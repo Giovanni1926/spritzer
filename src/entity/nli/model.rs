@@ -2,7 +2,7 @@
 
 use super::encoder::{Encoder, Scratch};
 use super::unigram::Unigram;
-use super::{Judgement, Quality};
+use super::{Judgement, Quality, Scores};
 use crate::entity::i18n::fill;
 
 pub struct Model {
@@ -28,9 +28,19 @@ impl Model {
 
     /// Confronto nei due versi di due frasi.
     pub fn compare(&self, a: &str, b: &str, scratch: &mut Scratch) -> Judgement {
-        let both = [self.tokenizer.pair(a, b), self.tokenizer.pair(b, a)];
-        let scores = self.encoder.scores(&both, scratch);
+        let scores = self.scores(&self.both_ways(a, b), scratch);
         Judgement { forward: scores[0], backward: scores[1] }
+    }
+
+    /// Le due sequenze di un confronto: `a` → `b` e `b` → `a`, lunghe uguali.
+    pub fn both_ways(&self, a: &str, b: &str) -> [Vec<u32>; 2] {
+        [self.tokenizer.pair(a, b), self.tokenizer.pair(b, a)]
+    }
+
+    /// Probabilità di più sequenze insieme (vedi [`super::encoder`]): stessi numeri di una alla
+    /// volta, in meno tempo.
+    pub fn scores(&self, sequences: &[Vec<u32>], scratch: &mut Scratch) -> Vec<Scores> {
+        self.encoder.scores(sequences, scratch)
     }
 
     /// `true` se il modello sa giudicare una frase sola ([`Model::quality`]).

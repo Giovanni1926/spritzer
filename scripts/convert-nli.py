@@ -14,7 +14,9 @@ Alla fine stampa byte e SHA-256 da riportare in src/boundary/system/prose/models
     (con --with torch se la sorgente ha solo pytorch_model.bin)
 
 Il modello distillato si converte allo stesso modo: le teste `head_nli` e `head_prompt` restano con
-il loro nome e Spritzer le riconosce. I pesi convertiti non vanno nel repository.
+il loro nome e Spritzer le riconosce. Da PyTorch basta `torch.save(modello.state_dict(),
+"pytorch_model.bin")`; un ONNX va bene solo se scritto con `torch.onnx.export(..., dynamo=False)`,
+perché quello nuovo cambia i nomi dei pesi. I pesi convertiti non vanno nel repository.
 """
 
 import argparse
@@ -106,10 +108,8 @@ def from_onnx(path):
                     if other != node.output[0] and other.endswith(".bias"):
                         by_bias = other.removesuffix(".bias")
             name = by_bias or by_path
-            if not name:
-                fail(f"MatMul senza nome: {node.name or node.output[0]}")
-            if by_bias and by_path and by_bias != by_path:
-                fail(f"il nodo {node.name} porta a {by_path}, il suo bias a {by_bias}")
+            if not name or (by_bias and by_path and by_bias != by_path):
+                fail(f"non riconosco il peso del nodo {node.name or node.output[0]}: serve un ONNX con dynamo=False, o i pesi di PyTorch")
             put(f"{name}.weight", weight.T)
         elif node.op_type == "Gemm" and is_const(node.input[1]):
             attrs = {a.name: onnx.helper.get_attribute_value(a) for a in node.attribute}

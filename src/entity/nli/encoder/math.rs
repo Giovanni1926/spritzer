@@ -33,24 +33,20 @@ pub fn product(m: usize, k: usize, n: usize, scale: f32, a: View, b: View, c: &m
     unsafe { matrixmultiply::sgemm(m, k, n, scale, a, a_row, a_col, b, b_row, b_col, 0.0, c.as_mut_ptr(), step as isize, 1) }
 }
 
-/// `c = a × b + c`, tutte per righe e senza spazi: `a` m×k, `b` k×n, `c` m×n.
+/// `c = a × b + c`, tutte per righe e senza spazi: `a` m×k, `b` k×n, `c` m×n. Si calcola la
+/// trasposta: così `matrixmultiply` divide in blocchi i pesi (`b`), che sono la matrice grande, e
+/// la sua memoria di lavoro resta di un centinaio di KB.
 pub fn product_added(m: usize, k: usize, n: usize, a: &[f32], b: &[f32], c: &mut [f32]) {
-    /// Colonne di `b` per giro: il blocco copiato da `matrixmultiply` resta nella cache di
-    /// secondo livello e la sua memoria di lavoro resta piccola.
-    const COLUMNS: usize = 192;
     assert!(a.len() >= m * k && b.len() >= k * n && c.len() >= m * n);
-    for from in (0..n).step_by(COLUMNS) {
-        let width = COLUMNS.min(n - from);
-        // SAFETY: gli intervalli sono controllati qui sopra; ogni giro scrive colonne diverse.
-        unsafe {
-            matrixmultiply::sgemm(
-                m, k, width, 1.0,
-                a.as_ptr(), k as isize, 1,
-                b.as_ptr().add(from), n as isize, 1,
-                1.0,
-                c.as_mut_ptr().add(from), n as isize, 1,
-            );
-        }
+    // SAFETY: le matrici stanno nelle loro fette e `c` è presa in modo esclusivo.
+    unsafe {
+        matrixmultiply::sgemm(
+            n, k, m, 1.0,
+            b.as_ptr(), 1, n as isize,
+            a.as_ptr(), 1, k as isize,
+            1.0,
+            c.as_mut_ptr(), 1, n as isize,
+        );
     }
 }
 
@@ -252,12 +248,12 @@ mod tests {
         let mut c = [100.0, 0.0, 0.0, 1.0];
         product_added(2, 3, 2, &a, &b, &mut c);
         assert_eq!(c, [105.0, 11.0, 14.0, 24.0]);
-        // Oltre un blocco di colonne.
+        // Oltre un blocco di righe dei pesi.
         let (k, n) = (3, 500);
         let b: Vec<f32> = (0..k * n).map(|i| (i % 7) as f32).collect();
         let mut c = vec![0.0; 2 * n];
         product_added(2, k, n, &a, &b, &mut c);
-        for j in [0, 191, 192, 383, 384, 499] {
+        for j in [0, 63, 64, 127, 128, 499] {
             let want: f32 = (0..k).map(|i| a[3 + i] * b[i * n + j]).sum();
             assert_eq!(c[n + j], want, "{j}");
         }
