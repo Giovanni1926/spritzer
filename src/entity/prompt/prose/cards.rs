@@ -415,6 +415,8 @@ pub struct Card {
     pub exception: bool,
     /// Passo successivo: «poi…», «infine…».
     pub then: bool,
+    /// Vale solo adesso: «non ancora», «per ora».
+    pub for_now: bool,
     /// Parole di contenuto che non sono verbo, bersaglio né condizione.
     pub leftover: Vec<String>,
 }
@@ -440,7 +442,7 @@ impl Card {
 }
 
 const EXCEPTIONS: &[&str] = &[
-    "tranne", "eccetto", "salvo", "a meno che", "a meno di", "fatta eccezione", "ad eccezione di", "a eccezione di", "fuorché",
+    "tranne", "eccetto", "salvo", "a meno che", "fatta eccezione", "ad eccezione di", "a eccezione di", "fuorché",
     "escluso quando", "esclusa quando", "except", "unless", "other than", "apart from", "with the exception",
 ];
 
@@ -455,6 +457,9 @@ const THEN: &[&str] = &[
     "poi", "infine", "dopodiché", "successivamente", "alla fine", "in seguito", "then", "finally", "afterwards", "after that",
     "next", "at the end", "lastly",
 ];
+
+/// «Non committare ancora»: un divieto che vale adesso, non dopo.
+const FOR_NOW: &[&str] = &["ora", "adesso", "ancora", "per il momento", "subito", "now", "yet", "for the moment", "right away"];
 
 /// Scheda di una proposizione con i pronomi già risolti.
 pub fn card(prop: &Prop) -> Card {
@@ -508,6 +513,7 @@ pub fn card(prop: &Prop) -> Card {
         otherwise: clause.conditions.iter().any(|c| c.kind == ConditionKind::Otherwise),
         exception: clause.conditions.iter().any(|c| c.kind == ConditionKind::Except) || find_phrase(&tokens, EXCEPTIONS).is_some(),
         then: find_phrase(&tokens, THEN).is_some_and(|(at, _)| at <= 2),
+        for_now: find_phrase(&tokens, FOR_NOW).is_some(),
         leftover,
         verb,
     };
@@ -647,6 +653,10 @@ const STOPWORDS: &[&str] = &[
 /// Parole di contenuto che restano tolti verbo, nomi, pronomi, condizioni e parole di servizio.
 fn leftover(clause: &Clause, tokens: &[Word]) -> Vec<String> {
     let base = clause.range.start;
+    // «Fai il deploy» può avere come verbo `deployare`: la parola «deploy» è già lì.
+    let verb = clause.verb.as_ref().map(|v| v.lemma.to_lowercase()).unwrap_or_default();
+    let stem = |w: &str| w.chars().take(4).collect::<String>();
+    let is_verb = |w: &str| w == verb || (w.chars().count() >= 4 && stem(w) == stem(&verb));
     let mut taken: Vec<&Range<usize>> = clause.targets.iter().chain(&clause.around).map(|t| &t.range).collect();
     taken.extend(clause.verb.iter().map(|v| &v.range));
     taken.extend(clause.conditions.iter().map(|c| &c.range));
@@ -654,7 +664,7 @@ fn leftover(clause: &Clause, tokens: &[Word]) -> Vec<String> {
     let mut out: Vec<String> = tokens
         .iter()
         .filter(|w| w.text.chars().next().is_some_and(char::is_alphanumeric))
-        .filter(|w| !STOPWORDS.contains(&w.text.as_str()))
+        .filter(|w| !STOPWORDS.contains(&w.text.as_str()) && !is_verb(&w.text))
         .filter(|w| !taken.iter().any(|r| r.start < base + w.range.end && base + w.range.start < r.end))
         .map(|w| w.text.clone())
         .collect();
@@ -739,7 +749,7 @@ pub fn unit(word: &str) -> Option<(&'static str, f64, bool)> {
         "paragrafo" | "paragrafi" | "paragraph" | "paragraphs" => ("paragrafi", 1.0, true),
         "ms" | "millisecondo" | "millisecondi" | "millisecond" | "milliseconds" => ("tempo", 1.0, false),
         "s" | "sec" | "secondo" | "secondi" | "second" | "seconds" => ("tempo", 1000.0, false),
-        "minuto" | "minuti" | "minute" | "minutes" => ("tempo", 60_000.0, false),
+        "min" | "minuto" | "minuti" | "minute" | "minutes" => ("tempo", 60_000.0, false),
         "ora" | "ore" | "hour" | "hours" => ("tempo", 3_600_000.0, false),
         "kb" | "kilobyte" => ("dimensione", 1.0, false),
         "mb" | "megabyte" => ("dimensione", 1024.0, false),

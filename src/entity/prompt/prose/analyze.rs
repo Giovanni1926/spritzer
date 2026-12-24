@@ -747,6 +747,9 @@ mod tests {
         let ask = c("Committa le modifiche").verb("committare", Action::Deliver).obj("le modifiche", "modifica", &[], F, P);
         let (_, f) = assert_certain(&[ban.clone(), ask]);
         assert!(f.rewrite.is_none());
+        // Anche quando il verbo viene da un nome: «fai il deploy» è `deployare`.
+        let deploy = |t: &str| c(t).verb("deployare", Action::Deliver);
+        assert_certain(&[deploy("Non fare il deploy").ban(), deploy("Fai il deploy adesso")]);
         let other = c("Apri una PR").verb("aprire", Action::Deliver).obj("una PR", "pr", &[], F, S);
         let (source, analysis) = run(&[ban, other]);
         assert_eq!(contrasts(&source, &analysis), []);
@@ -819,6 +822,15 @@ mod tests {
             change("cambia il nome della firma", "il nome della firma", "nome", &["firma"]).join(", ma "),
         ]);
         assert_exempt(&[touch("Non toccare la firma", "la firma", "firma", &[]), change("Cambia solo il nome della firma", "il nome della firma", "nome", &["firma"]).only()]);
+        let any = |t: &str| c(t).verb("usare", Use).obj("any", "any", &[], M, S);
+        assert_exempt(&[any("Non usare any").ban(), any("Usa any solo in legacy.ts").place("legacy.ts").only()]);
+        // Un complemento diverso: «su main» non è «sul branch».
+        let push = |t: &str| c(t).verb("fare", Deliver).obj("push", "push", &[], M, S);
+        assert_exempt(&[push("Non fare push su main").ban().near("main", "main", &[], M, S), push("Fai push sul branch nuovo").near("branch nuovo", "branch", &["nuovo"], M, S)]);
+        // «Non ancora» e «poi».
+        assert_exempt(&[commit("Non fare ancora commit").ban(), commit("Alla fine fai commit")]);
+        let lines = |t: &str| c(t).verb("riassumere", Inspect);
+        assert_exempt(&[lines("Riassumi in massimo 3 righe"), lines("Poi riassumi i dettagli in almeno 20 righe")]);
         // Una richiesta generale e il suo caso vietato.
         assert_exempt(&[change("Cambia le API", "le API", "api", &[]), touch("Non toccare le API pubbliche", "le API pubbliche", "api", &["pubblico"])]);
         // Affermazioni e domande.
@@ -999,7 +1011,9 @@ mod tests {
     }
 
     #[test]
-    fn orphans_are_forgiven_when_there_is_material() {
+    fn orphans_are_forgiven_when_there_is_material_or_in_a_tale() {
+        assert_eq!(run(&[c("Questo è un progetto Rust").pron("Questo", M, S).state()]).1.findings, []);
+        assert_eq!(run(&[c("Fai questo").verb("fare", Action::Other).pron("questo", M, S), no_deps()]).1.findings, []);
         let parts = [c("Correggilo").verb("correggere", Action::Mutate).enclitic("lo", M, S)];
         let (source, sentences, clauses) = doc(&parts);
         let run = |material| from_clauses(sentences.clone(), clauses.clone(), material, &NoJudge, &Profile::default());

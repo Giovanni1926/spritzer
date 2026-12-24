@@ -215,7 +215,7 @@ fn only_first_limited(a: &Card, b: &Card) -> bool {
 type Ruled = Result<Option<(Clash, Strength)>, Exempt>;
 
 fn rule(a: Side, b: Side, same_text: bool) -> Ruled {
-    let facts = facts_clash(a, b)?;
+    let facts = facts_clash(a, b, same_text)?;
     if let Some((clash, Strength::Certain)) = facts {
         return Ok(Some((clash, Strength::Certain)));
     }
@@ -244,7 +244,7 @@ fn rule(a: Side, b: Side, same_text: bool) -> Ruled {
 }
 
 /// Fatti sullo stesso asse che non vanno d'accordo.
-fn facts_clash((pa, a): Side, (pb, b): Side) -> Ruled {
+fn facts_clash((pa, a): Side, (pb, b): Side, same_text: bool) -> Ruled {
     let mut caps: Option<(Clash, Strength)> = None;
     let mut seen: Vec<&str> = Vec::new();
     for fact in &a.facts {
@@ -264,8 +264,12 @@ fn facts_clash((pa, a): Side, (pb, b): Side) -> Ruled {
         if values && ((a.force == Force::Allowed && !b.exclusive) || (b.force == Force::Allowed && !a.exclusive)) {
             continue;
         }
-        if only_first_limited(a, b) || only_first_limited(b, a) {
+        if one_sided(a, b) {
             return Err(Exempt::Special);
+        }
+        // «Usa Node 18, poi passa a Node 22»: due momenti.
+        if b.then && same_text {
+            return Err(Exempt::Phase);
         }
         if shaky(pa, std::slice::from_ref(&fa.range), false) || shaky(pb, std::slice::from_ref(&fb.range), false) {
             return Err(Exempt::Unsure);
@@ -373,12 +377,16 @@ fn opposed((pc, c): Side, (pr, r): Side, first: bool, same_text: bool) -> Result
     let Some(found) = same_object(c, forbidden, r) else { return Ok(None) };
     let narrower = matches!(found.fit, Fit::Part | Fit::Place);
     // Un divieto che vale solo in certi casi è l'eccezione di una richiesta generale.
-    if only_first_limited(c, r) || (found.fit == Fit::Wider && !first) {
+    if only_first_limited(c, r) || (found.fit == Fit::Wider && !first) || !complements_meet(c, r) {
         return Err(Exempt::Special);
+    }
+    if c.for_now && !r.for_now {
+        return Err(Exempt::Phase);
     }
     // «Non toccare il parser, ma cambia il nome del parser»: l'eccezione è già scritta.
     let same_sentence = first && pc.clause.sentence == pr.clause.sentence && same_text;
-    if narrower && (r.exclusive || same_sentence) {
+    let special = narrower || only_first_limited(r, c);
+    if (special && r.exclusive) || (narrower && same_sentence) {
         return Err(Exempt::Exception);
     }
     let spans = (spans(pc, found.ban), spans(pr, found.request));
@@ -398,6 +406,13 @@ fn opposed((pc, c): Side, (pr, r): Side, first: bool, same_text: bool) -> Result
     let spans = if first { spans } else { (spans.1, spans.0) };
     let kept = c.action == Action::Preserve;
     Ok(Some((Opposed { ban_first: first, kept, allowed: r.force == Force::Allowed, exception, spans }, strength)))
+}
+
+/// I complementi del divieto valgono anche per la richiesta: «non fare push su main» non dice
+/// niente di «fai push» né di «fai push sul branch nuovo».
+fn complements_meet(c: &Card, r: &Card) -> bool {
+    let mut others = c.targets.iter().filter(|t| !t.direct && (!is_generic(&t.key) || !t.quals.is_empty())).peekable();
+    others.peek().is_none() || others.any(|t| r.targets.iter().any(|x| same_thing(t, x)) || r.places.iter().any(|p| same_path(p, &t.key)))
 }
 
 /// Il divieto riguarda anche quel tipo di azione.
@@ -500,7 +515,7 @@ fn fit(ban: &Target, request: &Target, same_verb: bool, adds: bool) -> Option<Fi
                 (false, false) if common && extra_ban.is_empty() => Some(Fit::Part),
                 // «Non creare file» e «crea il file note.md»: il divieto è di tutti, ma «file» da
                 // solo può voler dire altro.
-                (true, false) if adds => Some(Fit::Near),
+                (true, false) if adds || same_verb => Some(Fit::Near),
                 _ => None,
             };
         }

@@ -235,8 +235,9 @@ pub fn orphans(text: &Text, material: bool) -> Vec<Finding> {
     }
     let mut out = Vec::new();
     for (at, prop) in text.props.iter().enumerate() {
-        // Un'affermazione racconta: può parlare di quello che si vede nella conversazione.
-        if prop.pending || prop.clause.kind == ClauseKind::Question {
+        // «Questo è un progetto Rust», «it returns 500»: chi racconta può parlare di quello che si
+        // vede nella conversazione. Conta solo quello che si chiede di fare.
+        if prop.pending || prop.clause.kind != ClauseKind::Request {
             continue;
         }
         let Some(sentence) = text.sentences.get(prop.clause.sentence) else { continue };

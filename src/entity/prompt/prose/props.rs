@@ -106,6 +106,7 @@ pub fn resolve(sentences: &[Sentence], clauses: Vec<Clause>) -> Vec<Prop> {
         .filter(|t| plausible(t) && t.gender != Gender::Unknown && t.number != Number::Unknown)
         .map(|t| (t.gender, t.number))
         .collect();
+    let total = clauses.len();
     let mut known: Vec<Known> = Vec::new();
     let mut out: Vec<Prop> = Vec::with_capacity(clauses.len());
     for (index, clause) in clauses.into_iter().enumerate() {
@@ -154,7 +155,9 @@ pub fn resolve(sentences: &[Sentence], clauses: Vec<Clause>) -> Vec<Prop> {
                 .iter()
                 .any(|c| !c.lemmas.is_empty() && c.range.start < pronoun.range.start);
             let elsewhere = anywhere.iter().any(|(g, n)| *g == pronoun.gender && *n == pronoun.number);
-            if !own_condition && !elsewhere {
+            // «Fai questo: …»: annuncia quello che segue.
+            let ahead = kind == Form::Whole && total > 1;
+            if !own_condition && !elsewhere && !ahead {
                 prop.orphans.push(pronoun.clone());
             }
         }
