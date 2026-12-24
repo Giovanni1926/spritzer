@@ -40,6 +40,24 @@ const FAR_FORM: f32 = 0.9;
 /// Svantaggio delle forme dell'altra lingua.
 const FOREIGN: f32 = 0.35;
 
+/// Costo massimo di una correzione fatta senza chiedere: un errore di battitura.
+const SURE_COST: f32 = 0.95;
+/// Distacco minimo dalla seconda forma: sotto, la parola è dubbia.
+const SURE_GAP: f32 = 0.2;
+
+/// Come leggere una parola nella copia interna dell'analisi della prosa.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Correction {
+    /// Va bene com'è.
+    Known,
+    /// Una forma sola è molto più probabile delle altre.
+    To(String),
+    /// Sembra sbagliata, ma non si capisce che parola fosse.
+    Unsure,
+    /// Il lessico non ha ancora risposto.
+    Pending,
+}
+
 /// Cosa dice il lessico di una parola in una lingua.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -220,8 +238,45 @@ impl Spell {
     /// Forme proposte per una parola sconosciuta in una frase in `lang`, dalla più probabile, con
     /// le maiuscole di quella scritta. `None` se il lessico non le ha ancora.
     fn suggest(&self, typed: &str, lang: Lang, lexicon: &dyn Lexicon) -> Option<Vec<String>> {
-        let lower = normalize_word(typed);
-        let mut forms = lexicon.forms(&lower, lang)?;
+        let mut out: Vec<String> = Vec::new();
+        for (_, form) in self.ranked(&normalize_word(typed), lang, lexicon)? {
+            let form = rules::match_case(&form, typed);
+            if out.len() < MAX_SUGGESTIONS && !out.contains(&form) && !self.ignored.contains(&form) {
+                out.push(form);
+            }
+        }
+        Some(out)
+    }
+
+    /// Come leggere `word`, scritta in una frase in `lang`, nella copia interna dell'analisi della
+    /// prosa ([`super::prose::normalize`]). Corregge solo se la prima forma è a un errore comune di
+    /// distanza e stacca la seconda. Vale anche con il controllo ortografico spento.
+    pub fn correct(&self, word: &str, lang: Lang, lexicon: &dyn Lexicon) -> Correction {
+        let lower = normalize_key(word);
+        if lower.chars().count() < MIN_WORD_CHARS || self.custom.contains(&lower) || self.ignored.contains(&lower) {
+            return Correction::Known;
+        }
+        if let Some(fix) = rules::slip(&lower, lang) {
+            return Correction::To(fix.to_string());
+        }
+        match self.verdict(&lower, lang, lexicon) {
+            Verdict::Known | Verdict::Missing => return Correction::Known,
+            Verdict::Pending => return Correction::Pending,
+            Verdict::Unknown => {}
+        }
+        let Some(mut ranked) = self.ranked(&lower, lang, lexicon) else { return Correction::Pending };
+        ranked.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
+        let gap = ranked.get(1).map_or(f32::MAX, |second| second.0 - ranked[0].0);
+        match ranked.into_iter().next() {
+            Some((cost, form)) if cost <= SURE_COST && gap >= SURE_GAP => Correction::To(form),
+            _ => Correction::Unsure,
+        }
+    }
+
+    /// Forme vicine a una parola in minuscolo con il loro costo, dalla più probabile. `None` se il
+    /// lessico non le ha ancora.
+    fn ranked(&self, lower: &str, lang: Lang, lexicon: &dyn Lexicon) -> Option<Vec<(f32, String)>> {
+        let mut forms = lexicon.forms(lower, lang)?;
         let near = |forms: &mut Vec<String>, more: Vec<String>| {
             for f in more {
                 if !forms.contains(&f) {
@@ -229,26 +284,19 @@ impl Spell {
                 }
             }
         };
-        near(&mut forms, spell_rank::near(&lower, spell_rank::common(lang)));
-        near(&mut forms, spell_rank::near(&lower, WORDS_TECH));
-        near(&mut forms, spell_rank::near(&lower, self.custom.iter().map(String::as_str)));
-        let mut ranked = spell_rank::rank(&lower, &forms);
+        near(&mut forms, spell_rank::near(lower, spell_rank::common(lang)));
+        near(&mut forms, spell_rank::near(lower, WORDS_TECH));
+        near(&mut forms, spell_rank::near(lower, self.custom.iter().map(String::as_str)));
+        let mut ranked = spell_rank::rank(lower, &forms);
         if ranked.first().is_none_or(|(cost, _)| *cost > FAR_FORM) {
             // Parola dell'altra lingua dentro la frase (`il brwoser`).
             let other = if lang == Lang::It { Lang::En } else { Lang::It };
-            let mut more = lexicon.forms(&lower, other)?;
-            near(&mut more, spell_rank::near(&lower, spell_rank::common(other)));
-            ranked.extend(spell_rank::rank(&lower, &more).into_iter().map(|(cost, f)| (cost + FOREIGN, f)));
+            let mut more = lexicon.forms(lower, other)?;
+            near(&mut more, spell_rank::near(lower, spell_rank::common(other)));
+            ranked.extend(spell_rank::rank(lower, &more).into_iter().map(|(cost, f)| (cost + FOREIGN, f)));
             ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
-        let mut out: Vec<String> = Vec::new();
-        for (_, form) in ranked {
-            let form = rules::match_case(&form, typed);
-            if out.len() < MAX_SUGGESTIONS && !out.contains(&form) && !self.ignored.contains(&form) {
-                out.push(form);
-            }
-        }
-        Some(out)
+        Some(ranked)
     }
 
     fn is_in_base(&self, word: &str) -> bool {
@@ -364,8 +412,7 @@ impl Spell {
                 }
             }
         }
-        let slip = if italian { rules::wrong_accent(key).or_else(|| rules::known_slip(key)) } else { rules::english_slip(key) };
-        if let Some(fix) = slip {
+        if let Some(fix) = rules::slip(key, lang) {
             return push(NoteKind::UnknownWord, lead..trail, vec![rules::match_case(fix, token)]);
         }
 
@@ -1295,5 +1342,34 @@ mod tests {
         let found = it().0.check(text, &[11..text.len()], &it().1);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].range(), 3..10);
+    }
+
+    #[test]
+    fn reading_a_word_corrects_only_sure_typos() {
+        let read = |word: &str| it().0.correct(word, Lang::It, &lexicon());
+        assert_eq!(read("carrello"), Correction::Known);
+        assert_eq!(read("carello"), Correction::To("carrello".into()));
+        assert_eq!(read("mesaggio"), Correction::To("messaggio".into()));
+        assert_eq!(read("perchè"), Correction::To("perché".into()), "accento sempre sbagliato");
+        assert_eq!(read("worktree"), Correction::Known, "parola del mestiere");
+        assert_eq!(read("xqzwkt"), Correction::Unsure);
+        assert_eq!(en().0.correct("recieved", Lang::En, &lexicon()), Correction::To("received".into()));
+    }
+
+    #[test]
+    fn close_forms_leave_the_word_unsure() {
+        // `casa` o `cosa`.
+        assert_eq!(it().0.correct("chsa", Lang::It, &lexicon()), Correction::Unsure);
+    }
+
+    #[test]
+    fn reading_a_word_works_with_the_checker_off_and_never_waits() {
+        let off = Spell::new(Lang::It, false, vec!["Zorblax".into()], vec!["ordrs".into()]);
+        assert_eq!(off.correct("carello", Lang::It, &lexicon()), Correction::To("carrello".into()));
+        assert_eq!(off.correct("zorblax", Lang::It, &lexicon()), Correction::Known, "dizionario personale");
+        assert_eq!(off.correct("ordrs", Lang::It, &lexicon()), Correction::Known, "ignorata nel workspace");
+        let mut waiting = lexicon();
+        waiting.otherwise = Verdict::Pending;
+        assert_eq!(off.correct("carrozza", Lang::It, &waiting), Correction::Pending);
     }
 }

@@ -91,11 +91,11 @@ Skippa i test di integrazione. Correggi il bug sul filtro per data. Fai girare t
 ---
 @ d26 it contrasto
 Pulisci il modulo `billing` senza breaking change. Rinomina i metodi pubblici di `BillingService` in inglese.
-=> senza breaking change | Rinomina i metodi pubblici di `BillingService` in inglese
+=> Pulisci il modulo `billing` senza breaking change | Rinomina i metodi pubblici di `BillingService` in inglese
 ---
 @ d27 it contrasto
 Spiegami solo dove sono i bug senza modificare il codice. Dammi il file completo corretto.
-=> senza modificare il codice | Dammi il file completo corretto
+=> Spiegami solo dove sono i bug senza modificare il codice | Dammi il file completo corretto
 ---
 @ d28 it contrasto
 Riassumi le modifiche in massimo 3 righe. Fai un riepilogo dettagliato tra 15 e 20 righe.
