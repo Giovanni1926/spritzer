@@ -278,7 +278,7 @@ const IT_ACTIONS: &[(Action, &str)] = &[
     (
         Action::Remove,
         "rimuovere eliminare cancellare togliere disinstallare svuotare droppare scartare buttare levare azzerare \
-         sfoltire",
+         sfoltire abbandonare dismettere",
     ),
     (
         Action::Add,
@@ -344,7 +344,10 @@ const IT_ALIASES: &[(&str, &str)] = &[
 
 const EN_ACTIONS: &[(Action, &str)] = &[
     (Action::Preserve, "keep maintain preserve retain leave respect freeze stay remain"),
-    (Action::Remove, "remove delete drop erase strip uninstall purge prune eliminate discard clear unset"),
+    (
+        Action::Remove,
+        "remove delete drop erase strip uninstall purge prune eliminate discard clear unset abandon ditch",
+    ),
     (
         Action::Add,
         "add install insert include append attach import introduce create implement generate define declare scaffold \
@@ -392,6 +395,7 @@ const EN_OTHER: &str = "abort accept access achieve act activate adhere allow ap
      propagate propose protect provide provision pull put query queue raise reach rearrange recalculate receive \
      recommend recompile recompute reconcile record recreate redirect redo refer reference refine reformat refresh \
      regenerate register reindex reject relax reload rely remember repeat reproduce require reset resize resolve \
+     exceed surpass swallow leak favor \
      restrict retry revise revoke rewire roll rotate round route sanitize save say scale scan schedule scope scroll \
      see seed seem select send separate serialize serve set share shift shrink shuffle sign simulate sketch sleep \
      slow solve sort spawn specify speed spin stage standardize stash stick stop store stream stringify stub style \
@@ -549,6 +553,12 @@ const TECH_NAMES: &str = "actix alembic angular ansible apache astro async-std a
      ruby ruff scala sentry sequelize smol spring sqlalchemy sqlx storybook stripe supabase swc swift symfony tauri \
      tokio trpc turbopack turborepo typeorm uvicorn vercel vitest vuex webpack winston yup zustand";
 
+/// Strumenti e tecnologie fra i nomi del vocabolario tecnico: cose che si scelgono, non parti del
+/// programma come `email`.
+const TOOLS: &str = "docker eslint git github gitlab graphql java javascript kotlin kubernetes mysql next node npm oauth \
+     postgres postgresql prettier python react redis regex rust sass sql sqlite svelte tailwind terraform typescript \
+     vite vue yarn";
+
 /// Genere dei nomi stranieri che si usano in italiano e che Morph-it! non ha.
 const LOAN_FEMININE: &str = "api app build cache cli demo dashboard feature gui home homepage issue label lib pipeline \
      pr preview pull query release repository sandbox suite toolbar ui url codebase dependency patch";
@@ -639,6 +649,15 @@ pub fn italian_verbs(form: &str) -> Vec<VerbForm> {
             _ => continue,
         };
         add(alias, forms);
+    }
+    if out.is_empty() {
+        // Congiuntivo imperfetto, che le tabelle non hanno: `vorrei che i test passassero`.
+        for (end, base) in [("asse", "are"), ("esse", "ere"), ("isse", "ire")] {
+            let stem = form.strip_suffix("ro").unwrap_or(form).strip_suffix(end);
+            if let Some(lemma) = stem.map(|s| format!("{s}{base}")).filter(|v| verb_pack().find(v).is_some()) {
+                out.push(VerbForm { lemma, forms: Forms::SUBJUNCTIVE });
+            }
+        }
     }
     out
 }
@@ -868,7 +887,9 @@ pub fn english_singular(form: &str) -> String {
         "windows",
         "yes",
     ];
-    if form.len() < 4 || SAME.contains(&form) || !form.is_ascii() {
+    // `date-fns`: una sigla dopo il trattino non è un plurale.
+    let initials = form.rsplit_once('-').is_some_and(|(_, last)| last.len() < 4);
+    if form.len() < 4 || initials || SAME.contains(&form) || !form.is_ascii() {
         return form.to_string();
     }
     if let Some(stem) = form.strip_suffix("ies").filter(|s| s.len() > 1) {
@@ -888,6 +909,11 @@ pub fn english_singular(form: &str) -> String {
 pub fn is_tech_name(word: &str) -> bool {
     static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
     spell_lang::is_technical(word) || NAMES.get_or_init(|| TECH_NAMES.split_whitespace().collect()).contains(word)
+}
+
+/// Vero per una libreria, un linguaggio o un servizio che si può scegliere di usare o no.
+pub fn is_tool(word: &str) -> bool {
+    TECH_NAMES.split_whitespace().chain(TOOLS.split_whitespace()).any(|w| w == word)
 }
 
 /// Vero se la parola, in minuscolo, è un verbo, un nome o un aggettivo di questo lessico: non è un

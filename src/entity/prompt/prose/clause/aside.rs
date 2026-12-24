@@ -6,17 +6,37 @@ use crate::entity::i18n::Lang;
 
 use super::super::extract::TokenKind;
 use super::super::lexicon::{self, Forms};
-use super::super::{Action, Condition, ConditionKind, Gender};
-use super::reader::{EN_NOUN_VERBS, GERUND_REQUESTS, Order, Reader, Word, best, within};
+use super::super::{Action, Condition, ConditionKind, Gender, Number, Term};
+use super::draft::PLACES;
+use super::reader::{EN_NOUN_VERBS, GERUND_REQUESTS, Group, Order, Reader, Word, best, within};
 use super::words::{Class, Gov, Mark, environments, marks};
+
+/// Cose di cui si serve chi lavora: `senza X` le vieta sempre.
+const MEANS: &str = "asterisco abbreviazione boilerplate bullet chiacchiera code codice snippet crate dependency \
+     dipendenza emoji emoticon \
+     esempio example explanation fronzolo framework hack introduction introduzione libreria library macro markdown \
+     mock monkeypatch orm package pacchetto placeholder plugin polyfill preamble preambolo premessa scorciatoia \
+     shortcut spiegazione stub unwrap workaround";
+/// Cose che il codice può avere o no: `le funzioni senza test` le descrive, `implementa la ricerca senza test`
+/// le vieta.
+const TRAITS: &str = "commento comment docstring documentation documentazione errore error log logging migration \
+     migrazione test testing tipo type warning";
+
+const WORKING: &str = "funzionare work girare partire start load caricare comportare behave";
 
 /// Parole della frase che non sono la richiesta, ma dicono quando, perché o a che scopo vale.
 pub(super) struct Aside {
     pub(super) span: Range<usize>,
+    /// Parole della formula che la apre: `al posto di`.
+    pub(super) opening: usize,
     /// `None` per cause, concessioni e scopi.
     pub(super) condition: Option<Condition>,
     /// Viene prima della richiesta che limita, e vale anche per quelle coordinate.
     pub(super) leading: bool,
+}
+
+fn named_in(term: &Term, list: &str) -> bool {
+    within(list, &term.lemma) || term.qualifiers.iter().any(|q| within(list, q))
 }
 
 pub(super) fn separates(class: Class) -> bool {
@@ -40,8 +60,11 @@ impl Reader<'_> {
                     let wished = self.governor(t, 0).is_some_and(|(_, g)| g == Gov::Wrap);
                     let leads = k > 0
                         && self.order(t, k - 1).is_some_and(|o| lexicon::action_of(&o.lemma, o.lang) == Action::Other);
+                    // `I'm going to deploy it`.
+                    let going = before.is_some_and(|w| w.text == "going");
                     !wished
                         && !leads
+                        && !going
                         && !after(Class::Neg)
                         && !after(Class::Ask)
                         && self.infinitive(t, k + 1).is_some_and(|o| o.lang == Lang::En)
@@ -113,7 +136,7 @@ impl Reader<'_> {
                 if let Some(from) = from.filter(|f| *f < k && out.last().is_none_or(|a| a.span.end <= *f)) {
                     let mut condition = self.condition(ConditionKind::Except, from..k + 1, 0);
                     condition.lemmas.pop();
-                    out.push(Aside { span: from..k + 1, condition: Some(condition), leading: false });
+                    out.push(Aside { span: from..k + 1, opening: 0, condition: Some(condition), leading: false });
                 }
             }
             let Some((len, (kind, mut finite))) = self.mark(k) else {
@@ -128,12 +151,15 @@ impl Reader<'_> {
                 finite = inner;
             }
             let end = self.aside_end(from, kind, finite, leading).max(from.min(self.words.len()));
+            // `per sostituire lodash`: il verbo dello scopo non è un nome.
+            let purpose = kind.is_none() && len == 1 && self.infinitive(&self.all, from).is_some();
+            let opening = (from - k + usize::from(purpose)).min(end - k);
             let mut condition = kind.map(|kind| self.condition(kind, k..end, from - k));
             // `finché i test non passano`: vale prima che passino.
             if let Some(c) = condition.as_mut().filter(|c| c.negated && self.words[k].text.starts_with("fin")) {
                 (c.kind, c.negated) = (ConditionKind::Before, false);
             }
-            out.push(Aside { span: k..end, condition, leading });
+            out.push(Aside { span: k..end, opening, condition, leading });
             k = end;
         }
         out
@@ -257,6 +283,18 @@ impl Reader<'_> {
         made(v.lemma.clone(), Lang::En)
     }
 
+    /// Come [`Reader::participle`], dopo `be`: anche le forme uguali alla base (`must be read`) e i verbi
+    /// che il lessico non ha (`should never be swallowed`).
+    pub(super) fn passive(&self, w: &Word) -> Option<Order> {
+        let known = self.participle(w);
+        if known.is_some() || self.lang == Lang::It || w.class != Class::Content || w.kind != TokenKind::Word {
+            return known;
+        }
+        let same = within("cast cut hit put read reset run set split", &w.text).then(|| w.text.clone());
+        let unknown = w.text.strip_suffix("ed").filter(|s| s.len() > 3 && w.english.is_none()).map(str::to_string);
+        same.or(unknown).map(|lemma| Order { lemma, lang: Lang::En, strong: false, third: false, clitic: None })
+    }
+
     /// Condizione nelle parole `span`; le prime `opening` sono la formula che la apre.
     pub(super) fn condition(&self, kind: ConditionKind, span: Range<usize>, opening: usize) -> Condition {
         let end = span.clone().rev().find(|i| !separates(self.words[*i].class)).map_or(span.end, |i| i + 1);
@@ -298,7 +336,7 @@ impl Reader<'_> {
     /// Vero se in `k` comincia una proposizione con la sua azione. `subjects`: anche con un
     /// soggetto davanti (`l'endpoint restituisce`); `first`: niente di dubbio prima.
     pub(super) fn starts(&self, t: &[usize], mut k: usize, subjects: bool, first: bool) -> bool {
-        use Class::{Adverb, Always, Clitic, May, Neg, Never, NoDet, Only, Then};
+        use Class::{Adverb, Always, Clitic, May, Neg, Never, NoDet, Only, Subject, Then};
         while self.class(t, k).is_some_and(|c| matches!(c, Adverb | Always | May | Only | Then)) {
             k += 1;
         }
@@ -316,7 +354,7 @@ impl Reader<'_> {
             }
             // `in produzione manca la chiave` racconta: vale solo un verbo di richiesta.
             let asks = |o: &Order| o.strong || !o.third || lexicon::action_of(&o.lemma, o.lang) != Action::Other;
-            return self.sure_order(t, next, true).as_ref().is_some_and(asks);
+            return self.sure_order(t, next, true).as_ref().is_some_and(asks) || subjects && self.speaks(t, next);
         }
         match self.class(t, k) {
             None => return false,
@@ -331,6 +369,8 @@ impl Reader<'_> {
                     || self.governor(t, k).is_some()
                     || subjects && self.finite(t, k).is_some();
             }
+            // `lo faccio io`, `me ne occupo io`, `I'll do it`.
+            Some(Clitic | Subject) if subjects && self.speaks(t, k) => return true,
             Some(Clitic) if matches!(self.at(t, k).map(|w| w.text.as_str()), Some("mi" | "ci")) => k += 1,
             _ => {}
         }
@@ -342,10 +382,71 @@ impl Reader<'_> {
     /// Vero se in `k` c'è un nome seguito dal suo verbo: `i test devono`, `the endpoint returns`.
     pub(super) fn has_subject(&self, t: &[usize], k: usize) -> bool {
         let Some(mut g) = self.group(t, k) else { return false };
-        // `la pagina si blocca`.
-        g.next += usize::from(self.at(t, g.next).is_some_and(|w| w.text == "si"));
+        // `la pagina si blocca`, `i test li scrivo io`.
+        while self.class(t, g.next) == Some(Class::Clitic) {
+            g.next += 1;
+        }
         let verb = self.class(t, g.next).is_some_and(|c| matches!(c, Class::Aux | Class::Neg));
         verb || self.governor(t, g.next).is_some() || (self.only_verb(t, g.next) && self.finite(t, g.next).is_some())
+    }
+
+    /// Vero se in `k` parla una persona, con il verbo coniugato dopo i pronomi: `lo faccio io`, `me ne
+    /// occupo io`, `I'll do it`.
+    fn speaks(&self, t: &[usize], k: usize) -> bool {
+        let mut next = k;
+        while self.class(t, next).is_some_and(|c| matches!(c, Class::Clitic | Class::Subject)) {
+            next += 1;
+        }
+        if self.lang == Lang::En {
+            return matches!(self.at(t, k).map(|w| w.text.as_str()), Some("i" | "we"))
+                && self.class(t, next) == Some(Class::Aux);
+        }
+        self.only_verb(t, next) && self.finite(t, next).is_some()
+    }
+
+    /// Vero se `senza X` in `k` è un divieto per la richiesta (`implementa la ricerca senza test`) e non
+    /// un attributo del nome prima (`elimina i file senza estensione`).
+    fn bans_name(&self, t: &[usize], from: usize, k: usize) -> bool {
+        let Some(at) = self.without(t, k) else { return false };
+        // `senza la mia conferma`, `without a config file`: una cosa precisa, non un divieto.
+        let Some(g) = self.group(t, at) else { return false };
+        let one = named_in(&g.term, MEANS) && self.at(t, at).is_some_and(|w| within("a an un uno una un'", &w.text));
+        if self.class(t, at).is_some_and(|c| matches!(c, Class::Det | Class::Clitic | Class::Demo))
+            && !self.at(t, at).is_some_and(|w| within("any alcun alcuna alcun' altri altre other", &w.text))
+            && !one
+        {
+            return false;
+        }
+        // `senza nuove dipendenze`, `without additional libraries`.
+        let news = ["nuovo", "ulteriore", "aggiuntivo", "new", "additional", "extra", "altro", "other", "breaking"];
+        let added = g.term.qualifiers.iter().any(|q| news.contains(&q.as_str()));
+        let named = |list: &str| named_in(&g.term, list);
+        let means = added || g.code || lexicon::is_tool(&g.term.lemma) || named(MEANS);
+        let order = (from..k)
+            .find_map(|j| self.sure_order(t, j, j == from).or_else(|| self.infinitive_it(t, j)).map(|o| (j, o)));
+        let ruled = (from..k).any(|j| self.governor(t, j).is_some_and(|(_, g)| g != Gov::Tell));
+        let Some((verb, order)) = order else { return separates(self.words[t[k - 1]].class) || means && ruled };
+        let tells = "spiegare descrivere riassumere illustrare dire explain describe summarize summarise tell";
+        match lexicon::action_of(&order.lemma, order.lang) {
+            Action::Add | Action::Emit | Action::Mutate | Action::Use => {}
+            Action::Run if order.lemma == "build" => {}
+            Action::Inspect if within(tells, &order.lemma) => {}
+            // `fallo senza librerie`; `deve funzionare senza JavaScript` invece dice come deve essere.
+            Action::Other if means && !within(WORKING, &order.lemma) => {}
+            _ => return added,
+        }
+        if means || separates(self.words[t[k - 1]].class) {
+            return true;
+        }
+        // Senza un oggetto (`rispondi in italiano senza preamboli`) il divieto è del verbo.
+        let object = (verb + 1..k).find(|j| self.group(t, *j).is_some());
+        let Some(object) = object.filter(|j| self.class(t, j - 1) != Some(Class::Prep)) else { return true };
+        // `la ricerca senza test` sì, `le funzioni senza test` no.
+        let inside = (object..k).any(|j| self.class(t, j) == Some(Class::Prep));
+        let several = self.group(t, object).is_some_and(|g| g.term.number == Number::Plur);
+        let makes = matches!(lexicon::action_of(&order.lemma, order.lang), Action::Add | Action::Emit)
+            && !matches!(self.class(t, object), Some(Class::Det | Class::Clitic));
+        named(TRAITS) && !inside && (!several || makes)
     }
 
     /// Prime parole delle proposizioni di `t`.
@@ -369,18 +470,22 @@ impl Reader<'_> {
             self.class(t, j).is_some_and(|c| matches!(c, Content | All | Object | NoDet))
                 && self.governed_by(t, from, j).is_none()
         });
+        // `senza librerie esterne, implementa il parser`: prima un divieto, poi la richiesta.
+        if previous.class == Punct && self.without(t, from).is_some() && self.bare_ban(&t[from..k - 1]).is_some() {
+            return self.sure_order(t, k, true).is_some() || self.governor(t, k).is_some();
+        }
         if !full || separates(w.class) || (matches!(previous.class, Punct | And | Or) && self.only_place(t, from, k)) {
             return false;
         }
+        if matches!(w.text.as_str(), "senza" | "without" | "with" | "con") && self.without(t, k).is_some() {
+            return self.bans_name(t, from, k);
+        }
         if matches!(w.text.as_str(), "senza" | "without") {
-            let news = ["nuovo", "ulteriore", "aggiuntivo", "new", "additional", "extra", "more", "any", "altro"];
-            let added = || {
-                self.at(t, k + 1).is_some_and(|w| {
-                    news.contains(&w.text.as_str())
-                        || lexicon::italian_adjective(&w.text).is_some_and(|a| news.contains(&a.as_str()))
-                })
-            };
-            return self.infinitive_it(t, k + 1).is_some() || self.gerund(t, k + 1).is_some() || added();
+            return self.infinitive_it(t, k + 1).is_some() || self.gerund(t, k + 1).is_some();
+        }
+        // Dentro `the build and release scripts`.
+        if (from + 1..k).rev().take(5).any(|j| self.paired_name(t, j).is_some_and(|end| end > k)) {
+            return false;
         }
         let names = matches!(previous.class, Content | Object | Punct | And | But) || previous.text == "by";
         if names
@@ -412,6 +517,12 @@ impl Reader<'_> {
         match w.class {
             Rel => return gap && (self.governor(t, k + 1).is_some() || self.class(t, k + 1) == Some(Neg)),
             Neg | Never if matches!(joint, But | Punct) && ellipsis(k + 1) => return true,
+            // `usa Postgres e non MySQL`.
+            Neg if joint == And
+                && self.group(t, k + 1).is_some_and(|g| self.class(t, g.next).is_none_or(separates)) =>
+            {
+                return true;
+            }
             Only if (joint == But || joint == Punct && self.is_negated(t, from, k)) && ellipsis(k + 1) => return true,
             NoDet if joint == Or => return false,
             Det | Clitic | Content | Prep if joint == But && self.is_negated(t, from, k) && ellipsis(k) => return true,
@@ -421,12 +532,31 @@ impl Reader<'_> {
         if joint == Punct && matches!(w.text.as_str(), "massimo" | "max" | "minimo" | "min" | "almeno") {
             return true;
         }
+        let relative_place = (from..k).any(|j| self.class(t, j) == Some(Rel));
+        // `nel backend usa Rust, nel frontend React`.
+        let environment = self.phrase(environments(), t, k).is_some();
+        if let Some(end) = self.place_end(t, k).filter(|_| !relative_place && !environment)
+            && let Some(first) = self.at(t, from).filter(|p| p.class == Prep)
+            && (first.text == w.text || within(PLACES, &first.text) && within(PLACES, &w.text))
+            && ((from + 2..k).any(|j| self.sure_order(t, j, true).is_some()) || self.place_end(t, from).is_some())
+        {
+            return end < t.len();
+        }
+        // `usa Postgres in produzione e SQLite nei test`.
+        if matches!(joint, And | Punct)
+            && !relative_place
+            && self.object_there(t, k).is_some_and(|end| self.class(t, end).is_none_or(separates))
+            && (from + 2..k - 1).any(|j| self.place_at(t, j) == Some(k - 1))
+            && (from..k).any(|j| self.sure_order(t, j, j == from).is_some())
+        {
+            return true;
+        }
         // `in locale usa SQLite, in produzione Postgres`.
         if let Some((len, _)) = self.phrase(environments(), t, k)
             && (from..k).any(|j| self.phrase(environments(), t, j).is_some())
         {
             let mut next = k + len;
-            while self.class(t, next).is_some_and(separates) {
+            while self.class(t, next).is_some_and(|c| separates(c) || c == Only) {
                 next += 1;
             }
             return self.group(t, next).is_some() || self.starts(t, next, false, true);
@@ -435,7 +565,7 @@ impl Reader<'_> {
         if order.as_ref().is_some_and(|o| relative && o.third && joint != Punct) {
             return false;
         }
-        // `the build and release scripts`: un nome solo.
+        // `the API and release notes`: un altro nome, non un ordine.
         let bare =
             self.class(t, k + 1) == Some(Content) && order.as_ref().is_some_and(|o| o.lang == Lang::En && !o.strong);
         let modifier =
@@ -449,7 +579,10 @@ impl Reader<'_> {
     /// Vero se da `from` a `to` c'è solo un luogo messo davanti: `nel parser,`, `on staging,`.
     fn only_place(&self, t: &[usize], from: usize, to: usize) -> bool {
         let environment = self.phrase(environments(), t, from).map(|(len, _)| from + len);
-        let place = || self.group(t, from + 1).filter(|_| self.class(t, from) == Some(Class::Prep)).map(|g| g.next);
+        let front = |g: &Group| {
+            self.class(t, from) == Some(Class::Prep) && self.place_end(t, from).is_none_or(|end| end >= g.next)
+        };
+        let place = || self.group(t, from + 1).filter(front).map(|g| g.next);
         let end = environment.or_else(place);
         end.is_some_and(|end| end <= to && (end..to).all(|j| self.class(t, j).is_some_and(separates)))
     }

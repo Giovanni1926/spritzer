@@ -119,7 +119,8 @@ pub(super) const WORDS_EN: &[(Class, &str)] = &[
     (
         Class::Adverb,
         "please just now first again still already here there too very really actually simply directly together \
-         instead ok okay yes thanks well even currently longer anymore ever",
+         instead ok okay yes thanks well even currently longer anymore ever myself yourself itself themselves \
+         ourselves",
     ),
     (Class::Aux, "is are was were am be been being has have had do does did will would 're 've 'll 'd 'm"),
     (Class::Rel, "which who whom whose"),
@@ -183,7 +184,8 @@ pub(super) const GOVERNORS_IT: &[(Gov, &str)] = &[
     (
         Gov::Must,
         "devi|dovete|deve|devono|dovrai|dovrà|dovranno|dobbiamo|bisogna|occorre|è necessario|è obbligatorio|\
-         è obbligatoria|è fondamentale|è importante|è indispensabile|è essenziale|obbligatorio|obbligatoria",
+         è obbligatoria|è fondamentale|è importante|è indispensabile|è essenziale|obbligatorio|obbligatoria|\
+         ci vuole|ci vogliono",
     ),
     (Gov::Should, "dovresti|dovrebbe|dovrebbero|dovreste|dovremmo|è meglio|è preferibile|meglio|conviene"),
     (
@@ -201,7 +203,9 @@ pub(super) const GOVERNORS_IT: &[(Gov, &str)] = &[
     ),
     (
         Gov::Weak,
-        "non serve|non servono|non occorre|non è necessario|non è obbligatorio|non è richiesto|non c' è bisogno di|\
+        "non serve|non servono|non occorre|non occorrono|non è necessario|non è obbligatorio|non è richiesto|\
+         non richiede|non richiedono|non necessita di|non necessitano di|non ha bisogno di|non hanno bisogno di|\
+         non vogliono|non mi serve|non mi servono|non ci vuole|non ci vogliono|non c' è bisogno di|\
          non c' è bisogno che|non devi per forza|non devi necessariamente|non hai bisogno di|non preoccuparti di|\
          è inutile|inutile",
     ),
@@ -212,7 +216,8 @@ pub(super) const GOVERNORS_IT: &[(Gov, &str)] = &[
          assicurati di|assicurati che|assicurarsi di|assicurarsi che|accertati di|accertati che|ricorda di|\
          ricordati di|fai in modo che|fai in modo di|fa in modo che|fare in modo che|fare in modo di|cerca di|prova a|\
          tenta di|vorrei che tu|vorrei che|vorrei|voglio che tu|voglio che|voglio|mi serve che|mi serve|mi servono|\
-         mi servirebbe|serve|servono|ho bisogno che|ho bisogno di|mi piacerebbe che|mi piacerebbe|sarebbe bello che|sarebbe bello|sarebbe utile|\
+         mi servirebbe|mi servirebbero|serve|servono|servirebbe|servirebbero|ho bisogno che|ho bisogno di|\
+         abbiamo bisogno di|mi piacerebbe che|mi piacerebbe|sarebbe bello che|sarebbe bello|sarebbe utile|\
          ti chiedo di|ti chiederei di|ti prego di|vi prego di|si prega di|vai a|procedi a|\
          inizia a|comincia a|continua a|limitati a",
     ),
@@ -228,7 +233,8 @@ pub(super) const GOVERNORS_EN: &[(Gov, &str)] = &[
     (
         Gov::Must,
         "you must|must|we must|you have to|have to|has to|you need to|need to|needs to|you shall|shall|is required to|\
-         are required to|it is required to|it 's required to",
+         are required to|it is required to|it 's required to|it is important to|it 's important to|\
+         it is important that|it 's important that|it is essential to|it is essential that",
     ),
     (Gov::Should, "you should|should|we should|ought to|you 'd better"),
     (
@@ -252,7 +258,10 @@ pub(super) const GOVERNORS_EN: &[(Gov, &str)] = &[
         "don't need to|do not need to|doesn't need to|does not need to|don't have to|do not have to|\
          you don't need to|you don't have to|you do not need to|you do not have to|no need to|there 's no need to|\
          there is no need to|needn't|you needn't|not necessary to|it is not necessary to|it 's not necessary to|\
-         not required to|don't worry about|do not worry about|don't bother with|don't bother",
+         not required to|don't worry about|do not worry about|don't bother with|don't bother|\
+         don't need|doesn't need|do not need|does not need|you don't need|you do not need|we don't need|\
+         i don't need|don't require|doesn't require|do not require|does not require|need no|needs no|no need for|\
+         there 's no need for|there is no need for",
     ),
     (Gov::WrapMust, "don't forget to|do not forget to|never forget to"),
     (
@@ -260,7 +269,8 @@ pub(super) const GOVERNORS_EN: &[(Gov, &str)] = &[
         "be careful|take care to|make sure to|make sure that|make sure you|make sure|be sure to|ensure that|ensure|\
          remember to|try to|i want you to|i want to|i want|i 'd like you to|i 'd like to|i 'd like|\
          i would like you to|i would like to|i would like|i need you to|i need to|i need|we need to|we want to|\
-         let 's|lets|go ahead and|help me to|help me|continue to|it would be nice to|it would be great to|would be nice to|i ask you to",
+         let 's|lets|go ahead and|help me to|help me|continue to|it would be nice to|it would be great to|\
+         would be nice to|i ask you to|we need|we want|i 'd love",
     ),
     (
         Gov::Tell,
@@ -321,7 +331,9 @@ pub(super) const MARKS: &[(Option<ConditionKind>, bool, &str)] = &[
         None,
         false,
         "invece di|invece del|invece della|invece dei|invece delle|invece degli|anziché|al posto di|al posto del|\
-         al posto della|al posto dei|al posto delle|piuttosto che|instead of|rather than|in place of",
+         al posto dello|al posto dell'|al posto della|al posto dei|al posto degli|al posto delle|invece dell'|\
+         invece dello|in sostituzione di|in sostituzione del|in sostituzione della|piuttosto che|instead of|\
+         rather than|in place of",
     ),
 ];
 
@@ -396,6 +408,18 @@ pub(super) const ENVIRONMENT_TITLES: &[(&str, &str)] = &[
 pub(super) fn environments() -> &'static Phrases<&'static str> {
     static TABLE: OnceLock<Phrases<&'static str>> = OnceLock::new();
     TABLE.get_or_init(|| phrases(ENVIRONMENTS.iter().copied()))
+}
+
+/// Ambiente detto con il solo nome, dopo un altro: `in dev, staging e produzione`.
+pub(super) fn bare_environment(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "locale" | "local" | "dev" | "sviluppo" | "development" => "local",
+        "ci" => "ci",
+        "staging" | "collaudo" | "preprod" => "staging",
+        "preview" | "anteprima" => "preview",
+        "produzione" | "production" | "prod" => "production",
+        _ => return None,
+    })
 }
 
 /// Titoli che danno il loro peso a quello che introducono.

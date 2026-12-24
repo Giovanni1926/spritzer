@@ -968,6 +968,10 @@ fn word_weight(t: &Token) -> i32 {
     if w.contains('\'') {
         return -2;
     }
+    // `Node`, `React`, `Express`: il nome di uno strumento non dice la lingua.
+    if lexicon::is_tool(w) {
+        return 0;
+    }
     spell_lang::language_weight(w, lexicon::knows_italian(w), lexicon::english_verb(w).is_some())
 }
 

@@ -4,11 +4,10 @@ use std::ops::Range;
 
 use crate::entity::i18n::Lang;
 
-use super::super::extract::TokenKind;
 use super::super::lexicon::{self, Forms};
 use super::super::{Action, Clause, ClauseKind, Force, Gender, Number, Pronoun, Verb};
 use super::reader::*;
-use super::words::{Class, Gov, environments};
+use super::words::{Class, Gov, bare_environment, environments};
 
 /// Quello che si sa di una proposizione mentre la si legge.
 #[derive(Default)]
@@ -28,6 +27,8 @@ pub(super) struct Draft {
     pub(super) ordered: bool,
     /// Il pronome è il soggetto (`it should return null`), non l'oggetto.
     pub(super) agent: bool,
+    /// Luogo messo davanti al verbo: `nel backend usa Rust`.
+    pub(super) placed: Option<String>,
 }
 
 impl Draft {
@@ -41,6 +42,11 @@ impl Draft {
     /// Negazione e forza, da formule e avverbi.
     pub(super) fn settle(&mut self, question: bool) {
         let c = &mut self.clause;
+        c.by_user &= !question;
+        if c.by_user {
+            (c.kind, c.negated, c.force) = (ClauseKind::Request, true, Force::Ban);
+            return;
+        }
         let request = self.governor.is_some() || self.ordered && !question;
         c.kind = if question && !(self.governor.is_some_and(|g| matches!(g, Gov::May | Gov::Polite)) || self.ordered) {
             ClauseKind::Question
@@ -92,10 +98,26 @@ pub(super) const PREDICATES: &[(Gov, &str)] = &[
     ),
     (
         Gov::Must,
-        "obbligatorio obbligatoria obbligatori obbligatorie necessario necessaria necessari necessarie required \
-         mandatory",
+        "obbligatorio obbligatoria obbligatori obbligatorie necessario necessaria necessari necessarie richiesto \
+         richiesta richiesti richieste required mandatory needed",
     ),
 ];
+/// Ultime parole delle formule che dicono di cosa c'è bisogno: dopo viene un nome.
+const NEEDS: &str = "serve servono servirebbe servirebbero occorre occorrono richiede richiedono vogliono vuole need \
+     needs require bisogno di for";
+/// Verbi che nella forma impersonale danno una regola: `si usano i tab`, `si lavora su main`.
+const RULES: &str = "aggiungere committare documentare formattare lavorare mergiare modificare nominare pushare \
+     scrivere testare toccare usare utilizzare";
+/// Verbi che non dicono l'azione, detta dal nome: `il deploy lo faccio io`, `I'll handle the merge`.
+const HANDLING: &str = "fare pensare occupare gestire lasciare do handle manage take deal leave care";
+
+/// Nome del mestiere, non una parola comune: `unwrap`, `any`.
+fn is_jargon(lemma: &str, lang: Lang) -> bool {
+    match lang {
+        Lang::It => !lexicon::knows_italian(lemma),
+        Lang::En => within("any eval expect goto inheritance panic unsafe unwrap var globals", lemma),
+    }
+}
 
 impl Reader<'_> {
     pub(super) fn negate(&self, d: &mut Draft, w: &Word) {
@@ -130,18 +152,161 @@ impl Reader<'_> {
         d.clause.pronouns.push(Pronoun { form: w.text.clone(), range: w.range.clone(), gender, number });
     }
 
+    /// Verbo di una frase in cui chi scrive dice che ci pensa lui: `i test li scrivo io`, `ci penso io`,
+    /// `I'll do it myself`, `leave the deploy to me`.
+    fn user_does(&self, t: &[usize]) -> Option<usize> {
+        let text = |k: usize| self.at(t, k).map_or("", |w| w.text.as_str());
+        let says = |word: &str| (0..t.len()).find(|k| text(*k) == word);
+        let asks = |c: Class| matches!(c, Class::Neg | Class::Never | Class::Ask | Class::Rel);
+        if (0..t.len()).any(|k| self.class(t, k).is_some_and(asks)) {
+            return None;
+        }
+        if let Some(io) = says("io").filter(|io| *io > 0) {
+            let mine = |w: &Word| {
+                w.class == Class::Content && (w.has(Forms::FIRST) || w.has(Forms::FUTURE) && w.text.ends_with('ò'))
+            };
+            return (0..io).rev().find(|k| self.at(t, *k).is_some_and(mine));
+        }
+        // `lascia a me il deploy`, `leave it to me`.
+        if says("me").is_some_and(|k| k > 0 && matches!(text(k - 1), "a" | "to")) {
+            let left = |k: &usize| self.order(t, *k).is_some_and(|o| matches!(o.lemma.as_str(), "lasciare" | "leave"));
+            return (0..t.len()).find(left);
+        }
+        let i = says("i")?;
+        let own = says("myself").is_some();
+        let mut v = i + 1;
+        let will = matches!(text(v), "'ll" | "will" | "'m" | "am");
+        while matches!(text(v), "'ll" | "will" | "am" | "'m" | "going" | "to" | "prefer" | "'d" | "rather") {
+            v += 1;
+        }
+        let base = text(v) == "do" || self.at(t, v).is_some_and(|w| w.english_has(Forms::IMPERATIVE));
+        let handled = match text(v) {
+            "handle" | "manage" => true,
+            "take" => text(v + 1) == "care",
+            "deal" => text(v + 1) == "with",
+            "do" => matches!(text(v + 1), "it" | "that" | "this" | "them"),
+            _ => false,
+        };
+        (base && (own || will && handled)).then_some(v)
+    }
+
+    /// Proposizione in cui ci pensa chi scrive: il verbo è quello del nome d'azione, se c'è.
+    fn user_draft(&self, t: &[usize]) -> Option<Draft> {
+        let v = self.user_does(t)?;
+        let word = self.at(t, v)?;
+        let (lemma, lang) = if self.lang == Lang::En || word.verbs.is_empty() {
+            (word.english.as_ref().map_or(word.text.clone(), |e| e.lemma.clone()), Lang::En)
+        } else {
+            (best(&word.verbs, Forms::FIRST.with(Forms::FUTURE).with(Forms::IMPERATIVE))?, Lang::It)
+        };
+        let mut d = Draft::default();
+        d.clause.by_user = true;
+        let mut k = 0;
+        while let Some(w) = self.at(t, k) {
+            if let Some((len, env)) = self.phrase(environments(), t, k) {
+                d.envs.push(env);
+                k += len;
+                continue;
+            }
+            let linked = matches!(w.class, Class::Prep | Class::Di);
+            // `I'm going to deploy it`: fra il soggetto e il verbo non ci sono oggetti.
+            let subject =
+                self.lang == Lang::En && k < v && (0..=k).any(|j| self.at(t, j).is_some_and(|w| w.text == "i"));
+            if subject || k == v || k == v + 1 && w.text == "care" {
+                k += 1;
+                continue;
+            }
+            // `le lancio io`: `le` è un pronome, non l'articolo di un nome.
+            let apart = |g: &Group| k > v || g.next <= v;
+            let Some(g) = self.group(t, k + usize::from(linked)).filter(apart) else {
+                if matches!(w.class, Class::Clitic | Class::Object)
+                    && !matches!(w.text.as_str(), "mi" | "ti" | "ci" | "vi" | "si" | "ne")
+                {
+                    self.pronoun(&mut d, w);
+                }
+                k += 1;
+                continue;
+            };
+            k = g.next;
+            // `al merge ci penso io`, `del deploy me ne occupo io`.
+            let object =
+                !linked || w.class == Class::Di || within(PLACES_TO, &w.text) || matches!(w.text.as_str(), "with");
+            if object && d.clause.targets.is_empty() {
+                d.clause.targets.push(g.term);
+            } else {
+                self.locate(&mut d, &w.text, &g, Action::Other);
+            }
+        }
+        let vague = within(HANDLING, &lemma);
+        // `lo faccio io`: `lo` è quello che si è appena detto, non un nome.
+        if !d.clause.targets.is_empty() || vague {
+            d.clause
+                .pronouns
+                .retain(|p| d.clause.targets.is_empty() && matches!(p.form.as_str(), "li" | "le" | "la" | "them"));
+        }
+        let event = d.clause.targets.first().filter(|_| vague).and_then(|g| lexicon::event_verb(&g.lemma, self.lang));
+        let (lemma, lang) = event.map_or((lemma, lang), |verb| (verb.to_string(), self.lang));
+        let action = lexicon::action_of(&lemma, lang);
+        d.clause.verb = Some(Verb { lemma, range: word.range.clone(), action });
+        Some(d)
+    }
+
+    /// Proposizione che riprende il verbo di prima con un altro luogo: `nel frontend React`, `SQLite
+    /// nei test`.
+    fn elsewhere(&self, t: &[usize], last: &Draft) -> Option<Draft> {
+        last.clause.verb.as_ref()?;
+        let mut d = Draft { neg: last.neg, governor: last.governor, ..Draft::default() };
+        d.clause.exclusive = false;
+        let joined = t.first().is_some_and(|i| *i > 0 && matches!(self.words[i - 1].class, Class::And | Class::Punct));
+        let there = last.placed.is_some() && self.phrase(environments(), t, 0).is_none();
+        let action = last.clause.verb.as_ref().map_or(Action::Other, |v| v.action);
+        if let Some(from) = self.place_end(t, 0).filter(|end| there && *end < t.len()) {
+            let g = self.group(&t[..from], 1)?;
+            self.locate(&mut d, "in", &g, action);
+            d.placed = Some(g.term.lemma);
+            self.complements(t, from, &mut d, action);
+        } else if joined
+            && (!last.envs.is_empty() || !last.clause.scope.places.is_empty())
+            && self.object_there(t, 0) == Some(t.len())
+        {
+            self.complements(t, 0, &mut d, action);
+        } else {
+            return None;
+        }
+        d.clause.verb = last.clause.verb.clone();
+        (!d.clause.targets.is_empty()).then_some(d)
+    }
+
     /// Legge la proposizione nelle parole `t`; `last` è quella prima, per i verbi sottintesi.
     pub(super) fn draft(&self, t: &[usize], last: Option<&Draft>) -> Draft {
         use Class::{
             Adverb, All, Always, And, Ask, Aux, But, Clitic, Content, Demo, Det, Di, May, Neg, Never, NoDet, Object,
             Only, Or, Possessive, Prep, Punct, Rel, Subject, Then,
         };
+        if let Some(d) = self.user_draft(t).or_else(|| last.and_then(|last| self.elsewhere(t, last))) {
+            return d;
+        }
         let mut d = Draft::default();
+        if let Some(from) = self.bare_ban(t) {
+            self.complements(t, from, &mut d, Action::Other);
+            d.neg = true;
+            return d;
+        }
         let mut subject: Option<Group> = None;
         let mut verb: Option<(Order, usize)> = None;
         let (mut body, mut k, mut k_predicate) = (None, 0, 0);
         let (mut aux, mut passive, mut someone, mut gerund, mut predicate) = (false, false, false, false, false);
+        // Prima parola dopo `le funzioni private non servono`, e la formula di un divieto (`evita`).
+        let (mut needs, mut formula) = (None, None);
+        // `come si usa Zod?`: non è un ordine.
+        let asking = self.text.trim_end().ends_with('?');
         while let Some(w) = self.at(t, k) {
+            // `non più di due dipendenze`: `non` è del numero.
+            if let Some(number) = self.more_than(t, k).filter(|_| matches!(w.class, Neg | NoDet)) {
+                body.get_or_insert(k);
+                k = number;
+                continue;
+            }
             if let Some((len, g)) = self.governor(t, k) {
                 // `I can't compile the project`: racconta, non vieta.
                 let mine =
@@ -167,14 +332,20 @@ impl Reader<'_> {
                         | "evitare"
                         | "evitando"
                 );
+                if gerund {
+                    formula = Some(k);
+                }
                 k += len;
+                if within(NEEDS, closing) && matches!(g, Gov::Weak | Gov::Wrap | Gov::Must) {
+                    needs = Some((k, subject.is_some())).filter(|(k, _)| self.group(t, *k).is_some());
+                }
                 continue;
             }
             if let Some((len, env)) = self.phrase(environments(), t, k) {
                 body.get_or_insert(k);
                 d.envs.push(env);
                 d.front = true;
-                k += len;
+                k = self.more_environments(t, k + len, &mut d.envs);
                 continue;
             }
             let wants = d.neg || d.governor.is_some();
@@ -206,7 +377,11 @@ impl Reader<'_> {
                     someone |= w.class == Demo;
                     d.agent |= w.class == Demo;
                 }
-                Prep if matches!(w.text.as_str(), "senza" | "without") => {
+                // `senza toccare i test`, `senza commit`; `gli utenti senza email` è un attributo.
+                Prep if matches!(w.text.as_str(), "senza" | "without")
+                    && (self.infinitive_it(t, k + 1).or_else(|| self.gerund(t, k + 1)).is_some()
+                        || k == 0 && self.event(t, k + 1).is_some()) =>
+                {
                     d.neg = true;
                     gerund = w.text == "without";
                 }
@@ -233,13 +408,27 @@ impl Reader<'_> {
                     break;
                 }
                 Aux if w.text == "do" && self.class(t, k + 1) == Some(Neg) && subject.is_none() && !someone => {}
+                // `password cannot be empty`, `il campo non può essere vuoto`.
+                Aux if d.governor.is_some()
+                    && matches!(w.text.as_str(), "be" | "essere")
+                    && self.at(t, k + 1).is_some_and(|w| {
+                        self.passive(w).is_none() && !PREDICATES.iter().any(|(_, list)| within(list, &w.text))
+                    }) =>
+                {
+                    body.get_or_insert(k);
+                    let lang = if w.text == "be" { Lang::En } else { Lang::It };
+                    verb = Some((Order { lemma: w.text.clone(), lang, strong: true, third: false, clitic: None }, k));
+                    break;
+                }
                 Aux => {
                     body.get_or_insert(k);
                     let mut n = k + 1;
                     while self.class(t, n).is_some_and(|c| matches!(c, Aux | Adverb | Always | Neg)) {
                         n += 1;
                     }
-                    let done = self.at(t, n).is_some_and(|w| self.participle(w).is_some());
+                    let be = matches!(w.text.as_str(), "be" | "is" | "are" | "was" | "were" | "been" | "being");
+                    let past = |w: &Word| if be { self.passive(w) } else { self.participle(w) };
+                    let done = self.at(t, n).is_some_and(|w| past(w).is_some());
                     match w.text.as_str() {
                         "va" | "vanno" | "vada" | "vadano"
                             if done || self.at(t, k + 2).is_some_and(|w| within(STYLES, &w.text)) =>
@@ -250,13 +439,26 @@ impl Reader<'_> {
                         _ => d.told |= d.governor.is_none(),
                     }
                     let having = [
-                        "ha", "ho", "hai", "abbiamo", "avete", "hanno", "aveva", "avevano", "avrà", "have", "has",
-                        "had", "'ve", "do", "does", "did",
+                        "ha", "ho", "hai", "abbiamo", "avete", "hanno", "aveva", "avevano", "avrà", "abbia", "abbiano",
+                        "avere", "have", "has", "had", "'ve", "do", "does", "did",
                     ];
-                    if d.governor.is_some() && !done && matches!(w.text.as_str(), "avere" | "have") {
-                        let lang = if w.text == "have" { Lang::En } else { Lang::It };
+                    // `le route interne non hanno limiti`, `ogni funzione deve avere un test`.
+                    let owned = having.contains(&w.text.as_str())
+                        && !matches!(w.text.as_str(), "do" | "does" | "did")
+                        && self.class(t, n) != Some(Prep)
+                        && self.group(t, n).is_some();
+                    if !done && (owned || d.governor.is_some() && matches!(w.text.as_str(), "avere" | "have")) {
+                        let english = matches!(w.text.as_str(), "have" | "has" | "had" | "'ve");
+                        let (lemma, lang) = if english { ("have", Lang::En) } else { ("avere", Lang::It) };
+                        for j in k + 1..n {
+                            if let Some(w) = self.at(t, j).filter(|w| w.class == Neg) {
+                                self.negate(&mut d, w);
+                            }
+                        }
+                        // `non deve avere più di 300 righe`: il limite si legge dopo il verbo.
+                        let at = if self.more_than(t, k + 1).is_some() { k } else { n - 1 };
                         verb =
-                            Some((Order { lemma: w.text.clone(), lang, strong: true, third: false, clitic: None }, k));
+                            Some((Order { lemma: lemma.into(), lang, strong: true, third: false, clitic: None }, at));
                         break;
                     }
                     passive = done && !having.contains(&w.text.as_str());
@@ -279,26 +481,30 @@ impl Reader<'_> {
                         k += 1;
                         continue;
                     }
-                    if aux && let Some(o) = self.participle(w) {
+                    if aux && let Some(o) = if passive { self.passive(w) } else { self.participle(w) } {
                         verb = Some((o, k));
                         break;
                     }
                     let found = if gerund {
                         self.gerund(t, k)
+                    } else if needs.is_some() && self.lang == Lang::En {
+                        // `private functions don't need tests`.
+                        None
                     } else if aux && d.governor.is_some() {
                         // `non può essere vuota`: non è un ordine.
                         None
                     } else if d.governor.is_some() {
                         self.infinitive(t, k).or_else(|| self.sure_order(t, k, true)).or_else(|| {
                             self.finite(t, k)
-                                .filter(|_| !w.noun && (self.lang == Lang::It || subject.is_some() || someone))
+                                .filter(|_| !w.noun || subject.is_some() && w.has(Forms::SUBJUNCTIVE))
+                                .filter(|_| self.lang == Lang::It || subject.is_some() || someone)
                         })
                     } else if d.neg {
                         let plural = |w: &Word| w.text.ends_with("te") || self.lang == Lang::En;
                         self.infinitive(t, k)
                             .or_else(|| self.gerund(t, k))
                             .or_else(|| self.sure_order(t, k, true).filter(|_| plural(w)))
-                    } else if subject.is_none() && !someone && !aux {
+                    } else if subject.is_none() && !someone && !aux && !(asking && d.told) {
                         let order = self.sure_order(t, k, true);
                         d.ordered = order.is_some();
                         let request = |o: &Order| GERUND_REQUESTS.contains(&o.lemma.as_str());
@@ -321,7 +527,10 @@ impl Reader<'_> {
                             || d.neg
                             || if self.lang == Lang::It { !w.noun } else { self.only_verb(t, k) }
                     };
-                    if let Some(o) = self.finite(t, k).filter(|_| told && !gerund && (!aux || d.governor.is_none())) {
+                    let named = needs.is_some() && self.lang == Lang::En;
+                    if let Some(o) =
+                        self.finite(t, k).filter(|_| told && !gerund && !named && (!aux || d.governor.is_none()))
+                    {
                         let we = w.has(Forms::WE) && !someone && subject.is_none();
                         let action = lexicon::action_of(&o.lemma, o.lang);
                         d.told |= !(we
@@ -335,13 +544,29 @@ impl Reader<'_> {
                         if d.neg && impersonal && rules.contains(&o.lemma.as_str()) {
                             d.govern(Gov::Must);
                             passive = true;
+                        } else if !d.neg
+                            && impersonal
+                            && within(RULES, &o.lemma)
+                            && !w.has(Forms::PAST)
+                            && !(0..k).any(|j| self.class(t, j) == Some(Ask))
+                        {
+                            // `i commit si scrivono in inglese`.
+                            d.ordered = true;
+                            passive = true;
                         }
                         verb = Some((o, k));
                         break;
                     }
                     if matches!(w.class, Prep | Di) {
                         if let Some(g) = self.group(t, k + 1) {
-                            self.locate(&mut d, &w.text, &g, Action::Other);
+                            let front = subject.is_none() && d.governor.is_none() && !d.neg && !someone;
+                            let serves = matches!(w.text.as_str(), "per" | "for");
+                            let component = within(COMPONENTS, &g.term.lemma);
+                            let preposition = if front && serves && component { "in" } else { &w.text };
+                            if front && d.placed.is_none() && (serves || within(PLACES, &w.text)) {
+                                d.placed = Some(g.term.lemma.clone());
+                            }
+                            self.locate(&mut d, preposition, &g, Action::Other);
                             k = g.next;
                             continue;
                         }
@@ -374,8 +599,22 @@ impl Reader<'_> {
             }
             return d;
         }
+        let mut resumed = false;
         let (lemma, lang, at, from) = match verb {
             Some((order, at)) => {
+                // `i test non li toccare`, `il parser lo riscriviamo dopo`: il nome davanti è l'oggetto.
+                let w = &self.words[t[at]];
+                if let Some(g) = &subject
+                    && at > g.next
+                    && (order.strong || !w.has(Forms::THIRD))
+                    && let Some(p) = d.clause.pronouns.last()
+                    && self.words[t[at - 1]].range == p.range
+                    && matches!(p.form.as_str(), "lo" | "la" | "li" | "le" | "l'")
+                    && (p.gender == Gender::Unknown || g.term.gender == Gender::Unknown || p.gender == g.term.gender)
+                {
+                    d.clause.pronouns.pop();
+                    resumed = true;
+                }
                 if let Some(c) = &order.clitic {
                     let word = &self.words[t[at]].range;
                     let range = word.start + c.at..word.end;
@@ -390,6 +629,16 @@ impl Reader<'_> {
             }
             None => {
                 let Some(start) = body else { return d };
+                if let Some((at, true)) = needs
+                    && let Some(g) = subject.take()
+                {
+                    // `le funzioni private non servono test`.
+                    d.clause.around.clear();
+                    d.clause.scope.places.clear();
+                    self.complements(t, at, &mut d, Action::Other);
+                    self.locate(&mut d, "in", &g, Action::Other);
+                    return d;
+                }
                 // `refactor del parser`, `nessuna modifica alle API`.
                 let event = self.event(t, start).filter(|(_, _, next, whole)| {
                     *whole || self.class(t, *next).is_none_or(|c| matches!(c, Prep | Punct))
@@ -405,6 +654,15 @@ impl Reader<'_> {
                         from = k_predicate + 1;
                     }
                     self.complements(t, from, &mut d, Action::Other);
+                    // `evita unwrap`, `avoid lodash`: non usarlo.
+                    if d.governor == Some(Gov::Ban)
+                        && let Some(at) = formula
+                        && d.clause.targets.first().is_some_and(|g| g.technical || is_jargon(&g.lemma, self.lang))
+                    {
+                        let lemma = if self.lang == Lang::En { "use" } else { "usare" };
+                        let range = self.words[t[at]].range.clone();
+                        d.clause.verb = Some(Verb { lemma: lemma.into(), range, action: Action::Use });
+                    }
                     return d;
                 };
                 d.neg |= self.class(t, start) == Some(NoDet);
@@ -413,7 +671,7 @@ impl Reader<'_> {
                 (verb.to_string(), self.lang, at, if whole { next } else { at })
             }
         };
-        let object = subject.is_some() && (passive || predicate);
+        let object = subject.is_some() && (passive || predicate || resumed);
         self.act(t, d, (lemma, lang), at..from, subject, object)
     }
 
@@ -430,6 +688,17 @@ impl Reader<'_> {
     ) -> Draft {
         let (mut lemma, mut lang) = verb;
         let (mut at, mut from) = (spot.start, spot.end);
+        // `make the tests pass`: come `fai passare i test`.
+        if matches!(lemma.as_str(), "make" | "let" | "get")
+            && let Some((g, verb, next)) = self.made_to(t, from)
+        {
+            d.clause.targets.push(g.term);
+            let word = &self.words[t[next - 1]];
+            let action = lexicon::action_of(&verb, Lang::En);
+            d.clause.verb = Some(Verb { lemma: verb, range: word.range.clone(), action });
+            self.complements(t, next, &mut d, Action::Other);
+            return d;
+        }
         if let Some(verb) = lexicon::event_verb(&lemma, Lang::It).filter(|_| self.lang == Lang::It && lang == Lang::En)
         {
             // `senza commit`.
@@ -506,8 +775,9 @@ impl Reader<'_> {
         d.clause.verb = Some(Verb { lemma: lemma.clone(), range: word.range.clone(), action });
         self.complements(t, from, &mut d, if limits { Action::Add } else { action });
         // `only run the tests in CI` limita il dove, non l'oggetto.
-        let bare = d.clause.targets.is_empty() && d.clause.pronouns.is_empty();
-        d.clause.exclusive &= !(restricted && (bare || d.envs.len() > front));
+        let empty = d.clause.targets.is_empty() && d.clause.pronouns.is_empty();
+        d.clause.exclusive &= !(restricted && (empty || d.envs.len() > front));
+        let bare = d.clause.targets.is_empty();
         d.clause.exclusive |= limits;
         if let Some(g) = subject {
             // `nessun test deve fallire`.
@@ -559,11 +829,49 @@ impl Reader<'_> {
             action = Action::Mutate;
         } else if lemma == "lanciare" && about(&["errore", "eccezione", "error", "exception"]) {
             action = Action::Other;
+        } else if lemma == "rendere" && !d.clause.targets.is_empty() {
+            // `rendi il parser più veloce`.
+            action = Action::Mutate;
+        } else if lemma == "make" && bare && d.clause.around.iter().any(|g| is_state(&g.lemma)) {
+            // `make it faster`.
+            action = Action::Mutate;
+        } else if lemma == "make"
+            && let Some(target) = d.clause.targets.first_mut()
+            && let Some(at) = target.qualifiers.iter().position(|q| is_state(q))
+        {
+            target.qualifiers.remove(at);
+            action = Action::Mutate;
         }
         if let Some(verb) = &mut d.clause.verb {
             verb.action = action;
         }
         d
+    }
+
+    /// Gli altri ambienti di `in dev, staging e produzione`: aggiunge quelli che trova da `k` e dà la
+    /// parola dopo.
+    fn more_environments(&self, t: &[usize], mut k: usize, envs: &mut Vec<&'static str>) -> usize {
+        loop {
+            let mut next = k;
+            while self.class(t, next).is_some_and(|c| matches!(c, Class::Punct | Class::And | Class::Or)) {
+                next += 1;
+            }
+            let env = self.at(t, next).filter(|_| next > k).and_then(|w| bare_environment(&w.text));
+            let Some(env) = env else { return k };
+            envs.push(env);
+            k = next + 1;
+        }
+    }
+
+    /// `the tests pass` dopo `make`: il nome, il verbo e la parola dopo.
+    fn made_to(&self, t: &[usize], k: usize) -> Option<(Group, String, usize)> {
+        let acts = "appear build compile crash exit fail load pass render respond restart return run start stop work";
+        let v = (k + 1..t.len())
+            .take_while(|j| self.class(t, *j).is_some_and(|c| matches!(c, Class::Content | Class::Det)))
+            .find(|j| within(acts, &self.words[t[*j]].text))?;
+        let nominal = self.class(t, v + 1) == Some(Class::Content);
+        let g = self.group(&t[..v], k).filter(|g| g.next == v && !nominal)?;
+        Some((g, self.words[t[v]].text.clone(), v + 1))
     }
 
     /// Nome d'azione in `k` (`il merge della PR`): il suo verbo, dove sta, la parola dopo e se
@@ -631,26 +939,22 @@ impl Reader<'_> {
         let mut preposition: Option<&str> = None;
         while let Some(w) = self.at(t, k) {
             if let Some((len, env)) = self.phrase(environments(), t, k) {
-                if !relative {
-                    d.envs.push(env);
-                }
+                let mut envs = vec![env];
                 object &= k == start;
-                k += len;
+                k = self.more_environments(t, k + len, &mut envs);
+                if !relative {
+                    d.envs.extend(envs);
+                }
                 continue;
             }
             if let Some((len, _)) = self.governor(t, k).filter(|(_, g)| relative || asked || *g != Gov::Wrap) {
                 k += len;
                 continue;
             }
-            // `non modificare più di 3 file`: un limite, non un divieto.
-            let from = k + usize::from(matches!(w.class, Neg | NoDet));
-            let more = self.at(t, from).is_some_and(|w| matches!(w.text.as_str(), "più" | "more"));
-            let than = self.at(t, from + 1).is_some_and(|w| matches!(w.text.as_str(), "di" | "than"));
-            if more && than && self.at(t, from + 2).is_some_and(|w| w.kind == TokenKind::Number) {
-                if std::mem::take(&mut d.neg) {
-                    d.clause.force = Force::Allowed;
-                }
-                k = from + 2;
+            // `non modificare più di 3 file`: un limite ([`Clause::is_cap`]), non un divieto.
+            if let Some(number) = self.more_than(t, k) {
+                d.neg = false;
+                k = number;
                 continue;
             }
             let goes_on = |next: usize| self.at(t, next).is_some_and(|w| matches!(w.class, And | Or) || w.text == ",");
@@ -669,13 +973,12 @@ impl Reader<'_> {
                     object = false;
                 }
                 // `al massimo 3 dipendenze`, `at most 3 files`.
-                Prep if matches!(w.text.as_str(), "al" | "at")
-                    && self.at(t, k + 2).is_some_and(|n| n.kind == TokenKind::Number)
-                    && self
-                        .at(t, k + 1)
-                        .is_some_and(|n| matches!(n.text.as_str(), "massimo" | "minimo" | "most" | "least")) =>
-                {
-                    k += 1;
+                Prep if self.at_most(t, k).is_some() => k += 1,
+                // `in no more than 5 lines`, `con non più di 3 file`.
+                Prep if self.more_than(t, k + 1).is_some() => {
+                    (object, preposition) = (false, Some(w.text.as_str()));
+                    k = self.more_than(t, k + 1).unwrap_or(k + 1);
+                    continue;
                 }
                 Prep | Di => {
                     let partitive = w.class == Di && !matches!(w.text.as_str(), "di" | "d'" | "of") && object;
@@ -700,13 +1003,20 @@ impl Reader<'_> {
                     // `mantieni intatte le API`.
                     let quality =
                         w.adjective && !w.noun || w.foreign() && (w.text.ends_with("bile") || w.text.ends_with("bili"));
+                    // `rendi pubblico il metodo`, `mantieni verde la build`.
+                    let renders = w.adjective
+                        && d.clause.verb.as_ref().is_some_and(|v| {
+                            matches!(v.lemma.as_str(), "rendere" | "mantenere" | "tenere" | "lasciare")
+                        });
                     let state = w.class == Content
-                        && quality
+                        && (quality || renders)
                         && self.class(t, k + 1).is_some_and(|c| matches!(c, Clitic | Det | Demo));
-                    let after_aux = || k > 0 && self.class(t, k - 1).is_some_and(|c| matches!(c, Neg | Aux | Subject));
+                    let after_aux =
+                        || k > start && self.class(t, k - 1).is_some_and(|c| matches!(c, Neg | Aux | Subject));
                     let verbal = w.class == Content
                         && (self.only_verb(t, k)
-                            || (w.english.is_some() || self.participle(w).is_some()) && after_aux()
+                            || (w.english.is_some() && !w.is_ing_noun() || self.participle(w).is_some())
+                                && after_aux()
                             || (asked && self.finite(t, k).is_some() && !w.noun));
                     if state || verbal {
                         object &= asked || state;
