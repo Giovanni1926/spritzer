@@ -11,7 +11,7 @@ use super::super::clause::{Class, grammar_class};
 use super::super::extract::{Token, TokenKind};
 use super::super::lexicon::{self, Forms};
 use super::super::{Gender, Number};
-use super::familiar::one_slip;
+use super::familiar::near_orders;
 
 /// Una parola e quelle intorno.
 pub(super) struct Place<'a> {
@@ -142,7 +142,7 @@ impl Place<'_> {
         };
         !lexicon::knows(w)
             && verdict(w) == Verdict::Unknown
-            && lexicon::orders(Lang::It).iter().any(|f| infinitive(f) && one_slip(w, f))
+            && near_orders(w, Lang::It).into_iter().any(infinitive)
     }
 
     /// Negazione scritta con un errore che il controllo parola per parola non può vedere.

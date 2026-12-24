@@ -206,10 +206,10 @@ fn guesses(word: &str, place: &Place) -> Vec<(String, f32)> {
     };
     if order > 0.0 {
         for (l, less) in [(lang, 0.0), (other, 0.3)] {
-            let forms = lexicon::orders(l).iter().filter(|f| familiar::one_slip(word, f));
+            let forms = familiar::near_orders(word, l).into_iter();
             // Un verbo che non cambia niente (`mark`) è meno probabile di uno che lo fa.
             let plain = |f: &str| l == Lang::En && lexicon::action_of(f, l) == Action::Other && !familiar::is_top(f, l);
-            out.extend(forms.map(|f| (f.clone(), order - less - if plain(f) { 0.2 } else { 0.0 })));
+            out.extend(forms.map(|f| (f.to_string(), order - less - if plain(f) { 0.2 } else { 0.0 })));
         }
     }
     let leads = place.leads();
@@ -345,6 +345,9 @@ pub fn normalize(s: Sentence, spell: &Spell, lexicon: &dyn Lexicon, known_name: 
         if spell_lang::slip(word, out.lang).is_none()
             && (lexicon::knows(word) || lexicon::is_tech_name(&lexicon::english_singular(word)))
         {
+            continue;
+        }
+        if spell_lang::slip(word, out.lang).is_none() && verdict(word) != Verdict::Unknown {
             continue;
         }
         let near = guesses(word, &place);
