@@ -503,7 +503,7 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante.
 - Le note aspettano la fine della frase come le altre, e una coppia aspetta anche quando si sta
   scrivendo nell'altra frase. In un testo lungo l'analisi si rifà alla fine della pausa (2 secondi);
-  si leggono i primi 24.000 caratteri circa scritti a mano e le prime 200 richieste.
+  si leggono i primi 24.000 caratteri circa e le prime 200 richieste.
   L'invio non la aspetta mai.
 - Sullo stesso punto resta una nota sola: quella dell'analisi della prosa prende il posto di
   «Contraddizioni e ripetizioni», del riferimento non risolto e del requisito attenuato del lint.
@@ -518,7 +518,10 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   impostazioni della finestra, sotto «Analisi della prosa», o da quelle del workspace, voce «Note del
   prompt» (`prompt_lint_disabled`: `contrasto_richieste`, `ripetizione_richieste`,
   `riferimento_orfano`, `frase_estranea`).
-- Non legge il materiale incollato, i blocchi di codice e i file di istruzioni aperti nella finestra.
+- Un prompt incollato si legge come uno scritto a mano, fino a circa 4.000 caratteri di prosa
+  incollata; oltre è trattato come un documento e resta fuori. Restano fuori anche codice, log e dati
+  incollati, i testi copiati da Spritzer con la loro provenienza, i blocchi di codice e i file di
+  istruzioni aperti nella finestra.
   Spenta la funzione, modello e risposte escono subito dalla memoria.
 
 ## Affermazioni sul progetto verificate

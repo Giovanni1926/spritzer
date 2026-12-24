@@ -26,8 +26,8 @@ nuovi non è raggiunto (vedi [Misure](#misure)).
 Il testo passa da sette passi (`analyze.rs` li mette in fila).
 
 1. **Frasi** (`extract.rs`). Ricava le frasi con gli intervalli in byte nel testo di partenza.
-   Materiale incollato, blocchi di codice, citazioni, tabelle e righe di codice o di log restano
-   fuori. Percorsi, codice fra backtick, URL e identificatori sono una parola sola.
+   Codice, log e dati incollati, blocchi di codice, citazioni e tabelle restano fuori. La prosa
+   incollata si legge fino a 4.000 byte: oltre è un documento, non un prompt. Percorsi, codice fra backtick, URL e identificatori sono una parola sola.
 2. **Refusi** (`normalize.rs`). Scrive una copia interna corretta (vedi [Refusi](#refusi)). Il testo
    dell'utente non cambia.
 3. **Proposizioni** (`clause.rs`, `lexicon.rs`). Per ogni frase ricava verbo, oggetto, negazione,
@@ -132,8 +132,12 @@ I campi che mancano hanno il valore predefinito, e senza `model.json` valgono tu
 `model.json` scritto male dà un errore.
 
 L'encoder è XLM-RoBERTa con le dimensioni lette da `config.json`. La testa si riconosce dai tensori:
-quella attuale (`classifier.dense` e `classifier.out_proj`) oppure `head_nli`, con `head_prompt`
-facoltativa. La seconda giudica una frase sola e alimenta la nota sui verbi vaghi.
+quella attuale (`classifier.dense`, tanh e `classifier.out_proj`) oppure `head_nli` lineare, con
+`head_prompt` facoltativa. La seconda giudica una frase sola e alimenta la nota sui verbi vaghi.
+
+Il modello distillato v5 non si converte così com'è: la sua testa è `head_nli.dense`, tanh e
+`head_nli.out_proj`, e `convert-nli.py` la rifiuta. Prima va rinominata in `classifier.*`, togliendo
+`head_prompt`. I pesi non cambiano, ma la nota sui verbi vaghi resta alle sole regole.
 
 Per provare un modello:
 
@@ -155,7 +159,9 @@ Per pubblicarlo: carica i quattro file (`model.safetensors`, `config.json`, `tok
 in `models.rs`. Il download controlla dimensione e SHA-256 di ogni file e scrive `.ready` per
 ultimo. Le risposte in memoria si buttano quando cambiano i file.
 
-Il passo successivo è il modello distillato, in lavorazione a parte. Per passare a `level: decide`
+Il modello distillato v5 si usa per ora solo in locale, con `prompt_nli_dir`: i suoi pesi non si
+pubblicano finché non sono chiarite le licenze dei dati di addestramento. Resta su `level: advise` e
+`breadth: filtered` (vedi [Modello distillato v5](#modello-distillato-v5)). Per passare a `level: decide`
 il piano chiede: almeno l'85% nel confronto fra modelli, zero falsi sulle frasi neutre, meno di 5
 punti persi con i refusi, oltre l'80% di precisione sulle coppie filtrate e nessun falso sui prompt
 puliti del corpus.
@@ -232,6 +238,22 @@ stato confrontato.
 | Memoria con il modello caricato | 112 MB |
 | Memoria dopo lo scarico | 4,8 MB |
 | File da scaricare | 94 milioni di byte (la finestra dice 90 MB) |
+
+### Modello distillato v5
+
+MiniLMv2 a 12 strati invece di 6, stesso tokenizer. 340 prompt di due frasi: 136 con un contrasto,
+204 puliti.
+
+| | MiniLMv2-L6 | v5, `filtered` |
+|---|---|---|
+| Contrasti trovati | 46 su 136 | 45 su 136 |
+| Prompt puliti segnalati | 28 su 204 | 7 su 204 |
+| Tempo per direzione | circa 6 ms | circa 11 ms |
+| Memoria dopo il lavoro | 105 MB | 147 MB |
+
+Il numero di contrasti trovati è quasi uguale, i prompt puliti segnalati sono un quarto. Con `breadth: wide` ne trova 91 su
+136, ma segnala 5 prompt puliti su 20 del corpus di sviluppo, e alzare le soglie non risolve: non va
+attivato. Il v5 non ha superato tutti i criteri per `level: decide`.
 
 ## Limiti noti
 

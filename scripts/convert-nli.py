@@ -13,8 +13,13 @@ Alla fine stampa byte e SHA-256 da riportare in src/boundary/system/prose/models
     uv run --python 3.12 --with onnx --with numpy --with safetensors python scripts/convert-nli.py SORGENTE USCITA
     (con --with torch se la sorgente ha solo pytorch_model.bin)
 
-Il modello distillato si converte allo stesso modo: le teste `head_nli` e `head_prompt` restano con
-il loro nome e Spritzer le riconosce. Da PyTorch basta `torch.save(modello.state_dict(),
+Teste riconosciute: `classifier.dense` + tanh + `classifier.out_proj`, oppure `head_nli` lineare (un
+solo strato) con `head_prompt` lineare facoltativa. Un modello distillato con `head_nli.dense` + tanh
++ `head_nli.out_proj`, come il v5, viene rifiutato: prima di convertirlo rinomina `head_nli.*` in
+`classifier.*` e togli `head_prompt.*`, che Spritzer accetta solo insieme alla `head_nli` lineare.
+Senza `head_prompt` la nota sui verbi vaghi viene dalle sole regole.
+
+Da PyTorch basta `torch.save(modello.state_dict(),
 "pytorch_model.bin")`; un ONNX va bene solo se scritto con `torch.onnx.export(..., dynamo=False)`,
 perché quello nuovo cambia i nomi dei pesi. I pesi convertiti non vanno nel repository.
 """
