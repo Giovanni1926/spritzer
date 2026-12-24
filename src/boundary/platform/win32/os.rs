@@ -220,6 +220,12 @@ fn process_cmdline(pid: u32) -> String {
     String::from_utf16_lossy(&wide)
 }
 
+/// Riga di comando di un processo, `None` se non è leggibile o è vuota.
+pub fn process_command_line(pid: u32) -> Option<String> {
+    let cmd = process_cmdline(pid);
+    (!cmd.is_empty()).then_some(cmd)
+}
+
 /// `root` e i suoi processi discendenti ancora vivi, con nome dell'eseguibile e riga di comando.
 /// Vuoto se l'elenco dei processi non è leggibile.
 pub fn process_tree_info(root: u32) -> Vec<ProcessInfo> {

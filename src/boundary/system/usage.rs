@@ -793,62 +793,384 @@ struct CodexTracker {
     cwd_cache: HashMap<PathBuf, Option<String>>,
 }
 
-/// Ultima sessione opencode della cartella dal database locale (token e costo cumulativi).
+// ---------- opencode ----------
+
+/// Nome modello `provider/id` del pannello consumo; `unknown` se manca l'id.
+pub(crate) fn opencode_model_id(id: &str, provider: &str) -> String {
+    if id.is_empty() {
+        "unknown".to_string()
+    } else if provider.is_empty() {
+        id.to_string()
+    } else {
+        format!("{provider}/{id}")
+    }
+}
+
+/// Provider e id di un messaggio opencode: campi piatti (`modelID`, `providerID`) del formato
+/// precedente o oggetto `model: {id, providerID}` di `session_message`.
+pub(crate) fn opencode_model_parts(v: &Value) -> (String, String) {
+    if let Some(id) = v["modelID"].as_str().filter(|s| !s.is_empty()) {
+        return (v["providerID"].as_str().unwrap_or_default().to_string(), id.to_string());
+    }
+    let m = &v["model"];
+    let id = m["id"].as_str().unwrap_or_default();
+    let provider = m["providerID"].as_str().or_else(|| m["providerId"].as_str()).unwrap_or_default();
+    (provider.to_string(), id.to_string())
+}
+
+/// Nome modello di un messaggio opencode (`unknown` se manca), per i bucket del pannello.
+pub(crate) fn opencode_model(v: &Value) -> String {
+    let (provider, id) = opencode_model_parts(v);
+    opencode_model_id(&id, &provider)
+}
+
+fn session_model_parts(v: &Value) -> (String, String) {
+    if let Some(s) = v.as_str() {
+        return match s.split_once('/') {
+            Some((p, id)) => (p.to_string(), id.to_string()),
+            None => (String::new(), s.to_string()),
+        };
+    }
+    let id = v["id"].as_str().unwrap_or_default();
+    let provider = v["providerID"].as_str().or_else(|| v["providerId"].as_str()).unwrap_or_default();
+    (provider.to_string(), id.to_string())
+}
+
+/// Provider e id dal JSON salvato in `session_v2.model`.
+pub(crate) fn opencode_session_model_parts(s: Option<&str>) -> (String, String) {
+    s.and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|v| session_model_parts(&v)).unwrap_or_default()
+}
+
+/// Nome modello dal JSON salvato in `session_v2.model` (vuoto se assente).
+pub(crate) fn opencode_session_model(s: Option<&str>) -> String {
+    let (provider, id) = opencode_session_model_parts(s);
+    if id.is_empty() {
+        String::new()
+    } else if provider.is_empty() {
+        id
+    } else {
+        format!("{provider}/{id}")
+    }
+}
+
+/// Finestre di contesto dai cataloghi locali di opencode (cache per file e mtime).
+#[derive(Default)]
+struct OpencodeModels {
+    cache: Option<CatalogFile>,
+    config: Option<CatalogFile>,
+}
+
+struct CatalogFile {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    limits: HashMap<(String, String), u64>,
+}
+
+fn opencode_cache_models_path() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("XDG_CACHE_HOME") {
+        return Some(PathBuf::from(d).join("opencode").join("models.json"));
+    }
+    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".cache").join("opencode").join("models.json"))
+}
+
+fn opencode_config_models_path() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("XDG_CONFIG_HOME") {
+        return Some(PathBuf::from(d).join("opencode").join("models.json"));
+    }
+    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".config").join("opencode").join("models.json"))
+}
+
+fn limit_context(v: &Value) -> Option<u64> {
+    v["limit"]["context"].as_u64().filter(|n| *n > 0).or_else(|| v["contextWindow"].as_u64().filter(|n| *n > 0))
+}
+
+/// Provider → models → id → `limit.context` (catalogo in cache, `provider`/`providers` di una
+/// configurazione) e formato storico `models: [{provider, model|id, limit.context}]`.
+fn collect_model_limits(v: &Value, out: &mut HashMap<(String, String), u64>) {
+    let Some(obj) = v.as_object() else { return };
+    if let Some(arr) = obj.get("models").and_then(Value::as_array) {
+        for m in arr {
+            let provider = m["provider"].as_str().or_else(|| m["providerID"].as_str()).unwrap_or_default();
+            let id = m["id"].as_str().or_else(|| m["model"].as_str()).unwrap_or_default();
+            if !id.is_empty()
+                && let Some(c) = limit_context(m)
+            {
+                out.insert((provider.to_string(), id.to_string()), c);
+            }
+        }
+    }
+    let mut maps = Vec::new();
+    for w in ["provider", "providers"] {
+        if let Some(m) = obj.get(w).and_then(Value::as_object) {
+            maps.push(m);
+        }
+    }
+    if !obj.contains_key("models") && obj.values().any(|p| p.get("models").is_some_and(Value::is_object)) {
+        maps.push(obj);
+    }
+    for map in maps {
+        for (provider, pv) in map {
+            let Some(models) = pv.get("models").and_then(Value::as_object) else { continue };
+            for (id, mv) in models {
+                let Some(c) = limit_context(mv) else { continue };
+                out.insert((provider.clone(), id.clone()), c);
+                if let Some(real) = mv["id"].as_str() {
+                    out.entry((provider.clone(), real.to_string())).or_insert(c);
+                }
+            }
+        }
+    }
+}
+
+fn load_catalog<'a>(slot: &'a mut Option<CatalogFile>, path: Option<&Path>) -> Option<&'a HashMap<(String, String), u64>> {
+    let path = path?;
+    let m = mtime(path);
+    if slot.as_ref().is_none_or(|c| c.path != path || c.mtime != m) {
+        let limits = if m.is_some() {
+            std::fs::read(path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .map(|v| {
+                    let mut out = HashMap::new();
+                    collect_model_limits(&v, &mut out);
+                    out
+                })
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+        *slot = Some(CatalogFile { path: path.to_path_buf(), mtime: m, limits });
+    }
+    slot.as_ref().map(|c| &c.limits)
+}
+
+/// Finestra di contesto dei modelli noti, usata quando il modello non è nei cataloghi locali.
+fn known_model_context(provider: &str, id: &str) -> Option<u64> {
+    let (p, m) = (provider.to_ascii_lowercase(), id.to_ascii_lowercase());
+    if p == "claude-agent" && matches!(m.as_str(), "opus" | "sonnet" | "fable" | "haiku") {
+        return Some(1_000_000);
+    }
+    if m.starts_with("claude") {
+        return claude_price(&m).map(|x| x.context);
+    }
+    if m.starts_with("deepseek") {
+        if m.contains("free") {
+            return Some(200_000);
+        }
+        return Some(if m.contains("v4") || m.contains("flash") { 1_048_576 } else { 163_840 });
+    }
+    if m.contains("gpt-5.4") || m.starts_with("gpt-6") {
+        return Some(1_050_000);
+    }
+    if m.contains("gpt-5") {
+        return Some(400_000);
+    }
+    if m.contains("gpt-4.1") {
+        return Some(1_047_576);
+    }
+    if m.contains("gpt-4o") {
+        return Some(128_000);
+    }
+    if m.contains("gemini") {
+        return Some(1_048_576);
+    }
+    if m.contains("qwen3-coder") || m.contains("qwen3") {
+        return Some(262_144);
+    }
+    if m.contains("llama") {
+        return Some(131_072);
+    }
+    if m.contains("kimi") {
+        return Some(262_144);
+    }
+    if m.contains("glm-5") {
+        return Some(202_752);
+    }
+    if m.contains("minimax") {
+        return Some(1_000_000);
+    }
+    None
+}
+
+impl OpencodeModels {
+    fn window_with(&mut self, cache: Option<&Path>, config: Option<&Path>, provider: &str, id: &str) -> Option<u64> {
+        if id.is_empty() {
+            return None;
+        }
+        let key = (provider.to_string(), id.to_string());
+        let from_cache = load_catalog(&mut self.cache, cache).and_then(|m| m.get(&key).copied());
+        if from_cache.is_some() {
+            return from_cache;
+        }
+        let from_config = load_catalog(&mut self.config, config).and_then(|m| m.get(&key).copied());
+        from_config.or_else(|| known_model_context(provider, id))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AssistantUsage {
+    input: u64,
+    output: u64,
+    reasoning: u64,
+    cache_read: u64,
+    cache_write: u64,
+}
+
+impl AssistantUsage {
+    fn from_json(v: &Value) -> Option<Self> {
+        let tokens = v.get("tokens")?.as_object()?;
+        let num = |k: &str| tokens.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let cache = tokens.get("cache");
+        let cn = |k: &str| cache.and_then(|c| c.get(k)).and_then(Value::as_u64).unwrap_or(0);
+        Some(Self {
+            input: num("input"),
+            output: num("output"),
+            reasoning: num("reasoning"),
+            cache_read: cn("read"),
+            cache_write: cn("write"),
+        })
+    }
+
+    /// Contesto della chiamata: input + output + reasoning + cache read/write.
+    fn context(&self) -> u64 {
+        self.input
+            .saturating_add(self.output)
+            .saturating_add(self.reasoning)
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+    }
+}
+
+/// Sessione opencode del pane dal database locale, con contesto dell'ultima chiamata e finestra
+/// del modello (cataloghi locali, poi tabella dei modelli noti).
 #[derive(Default)]
 struct OpencodeTracker {
-    key: Option<(String, Option<SystemTime>, Option<SystemTime>)>,
+    key: Option<(String, Option<u32>, Option<String>, Option<SystemTime>, Option<SystemTime>)>,
     value: Option<Snapshot>,
+    models: OpencodeModels,
 }
 
 impl OpencodeTracker {
-    fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
+    fn poll(&mut self, cwd: &str, pid: Option<u32>, processes: &[ProcessInfo]) -> Option<Snapshot> {
         let db = opencode_db_path()?;
         let wal = db.with_file_name("opencode.db-wal");
-        let key = (cwd.to_string(), mtime(&db), mtime(&wal));
+        let hint = super::session_facts::opencode::session_hint(pid, processes);
+        let key = (cwd.to_string(), pid, hint.clone(), mtime(&db), mtime(&wal));
         if self.key.as_ref() != Some(&key) {
             self.key = Some(key);
-            self.value = opencode_snapshot(cwd, &db);
+            self.value = opencode_snapshot(cwd, &db, hint.as_deref(), &mut self.models);
         }
         self.value.clone()
     }
 }
 
 #[cfg(feature = "sqlite")]
-fn opencode_snapshot(cwd: &str, db: &Path) -> Option<Snapshot> {
+fn opencode_assistant_messages(conn: &rusqlite::Connection, session_id: &str) -> Option<(AssistantUsage, AssistantUsage, (String, String))> {
+    let parse_new = |rows: Vec<String>| -> Option<(AssistantUsage, (String, String))> {
+        rows.into_iter().find_map(|d| {
+            let v: Value = serde_json::from_str(&d).ok()?;
+            let u = AssistantUsage::from_json(&v)?;
+            Some((u, opencode_model_parts(&v)))
+        })
+    };
+    let query_new = |conn: &rusqlite::Connection, desc: bool| -> Vec<String> {
+        let ord = if desc { "DESC" } else { "ASC" };
+        let sql = format!("SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant' ORDER BY seq {ord} LIMIT 20");
+        let Ok(mut st) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = st.query_map([session_id], |r| r.get::<_, String>(0)) else { return Vec::new() };
+        rows.flatten().collect()
+    };
+    let query_old = |conn: &rusqlite::Connection, desc: bool| -> Vec<String> {
+        let ord = if desc { "DESC" } else { "ASC" };
+        let sql = format!("SELECT data FROM message WHERE session_id = ?1 ORDER BY time_created {ord} LIMIT 20");
+        let Ok(mut st) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = st.query_map([session_id], |r| r.get::<_, String>(0)) else { return Vec::new() };
+        rows.flatten().collect()
+    };
+    let parse_old = |rows: Vec<String>| -> Option<(AssistantUsage, (String, String))> {
+        rows.into_iter().find_map(|d| {
+            let v: Value = serde_json::from_str(&d).ok()?;
+            if v["role"].as_str() != Some("assistant") {
+                return None;
+            }
+            let u = AssistantUsage::from_json(&v)?;
+            Some((u, opencode_model_parts(&v)))
+        })
+    };
+    // Formato attuale (`session_message`), altrimenti il formato precedente (`message`).
+    if let Some((last, last_model)) = parse_new(query_new(conn, true)) {
+        let first = parse_new(query_new(conn, false)).map(|(u, _)| u).unwrap_or(last);
+        return Some((first, last, last_model));
+    }
+    let (last, last_model) = parse_old(query_old(conn, true))?;
+    let first = parse_old(query_old(conn, false)).map(|(u, _)| u).unwrap_or(last);
+    Some((first, last, last_model))
+}
+
+#[cfg(feature = "sqlite")]
+fn opencode_snapshot_at(db: &Path, cwd: &str, hint: Option<&str>, cache_models: Option<&Path>, config_models: Option<&Path>, models: &mut OpencodeModels) -> Option<Snapshot> {
     use rusqlite::{Connection, OpenFlags};
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
     let _ = conn.busy_timeout(Duration::from_millis(500));
-    let mut st = conn
-        .prepare("SELECT id, directory, title, time_updated, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 1000")
-        .ok()?;
-    let rows = st
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, f64>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, i64>(9)?,
-                r.get::<_, Option<String>>(10)?,
+    type Row = (String, String, i64, f64, i64, i64, i64, i64, i64, Option<String>);
+    // id, directory, time_updated, cost, input, output, reasoning, cache_read, cache_write, model
+    const COLS: &str = "id, directory, time_updated, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model";
+    let row: Row = if let Some(sid) = hint {
+        conn.query_row(
+            &format!("SELECT {COLS} FROM session_v2 WHERE id = ?1 AND parent_id IS NULL AND time_archived IS NULL LIMIT 1"),
+            [sid],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                ))
+            },
+        )
+        .ok()?
+    } else {
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT {COLS} FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 5000"
             ))
-        })
-        .ok()?;
-    let best = rows.flatten().find(|row| same_dir(&row.1, cwd));
-    let (_, _, _, _, cost, input, output, reasoning, cache_read, cache_write, model) = best?;
-    let model = model
-        .as_deref()
-        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        .and_then(|v| {
-            let id = v["id"].as_str().unwrap_or_default();
-            let provider = v["providerID"].as_str().unwrap_or_default();
-            (!id.is_empty()).then(|| if provider.is_empty() { id.to_string() } else { format!("{provider}/{id}") })
-        })
-        .unwrap_or_default();
+            .ok()?;
+        let mut rows = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, Option<String>>(9)?,
+                ))
+            })
+            .ok()?;
+        rows.by_ref().flatten().find(|r| same_dir(&r.1, cwd))?
+    };
+    let (session_id, _, _, cost, input, output, reasoning, cache_read, cache_write, raw_model) = row;
+    let (first, last, (last_provider, last_id)) = opencode_assistant_messages(&conn, &session_id)?;
+    let (sess_provider, sess_id) = opencode_session_model_parts(raw_model.as_deref());
+    let (provider, model_id) = if sess_id.is_empty() { (last_provider, last_id) } else { (sess_provider, sess_id) };
+    let model = if model_id.is_empty() {
+        String::new()
+    } else if provider.is_empty() {
+        model_id.clone()
+    } else {
+        format!("{provider}/{model_id}")
+    };
+    let context_window = models.window_with(cache_models, config_models, &provider, &model_id);
     let n = |v: i64| v.max(0) as u64;
     Some(Snapshot {
         model,
@@ -856,13 +1178,23 @@ fn opencode_snapshot(cwd: &str, db: &Path) -> Option<Snapshot> {
         output: n(output).saturating_add(n(reasoning)),
         cache_read: n(cache_read),
         cache_write: n(cache_write),
+        context_tokens: last.context(),
+        context_window,
         cost_usd: Some(cost),
+        base_tokens: first.context(),
         ..Default::default()
     })
 }
 
+#[cfg(feature = "sqlite")]
+fn opencode_snapshot(cwd: &str, db: &Path, hint: Option<&str>, models: &mut OpencodeModels) -> Option<Snapshot> {
+    let cache = opencode_cache_models_path();
+    let config = opencode_config_models_path();
+    opencode_snapshot_at(db, cwd, hint, cache.as_deref(), config.as_deref(), models)
+}
+
 #[cfg(not(feature = "sqlite"))]
-fn opencode_snapshot(_cwd: &str, _db: &Path) -> Option<Snapshot> {
+fn opencode_snapshot(_cwd: &str, _db: &Path, _hint: Option<&str>, _models: &mut OpencodeModels) -> Option<Snapshot> {
     None
 }
 
@@ -1154,7 +1486,7 @@ fn worker(shared: Shared, waker: Waker) {
         let snap = match target.agent {
             Agent::Claude => claude.poll(&target.cwd, target.pid, &target.processes, target.pane_session.as_deref()),
             Agent::Codex => codex.poll(&target.cwd),
-            Agent::OpenCode => opencode.poll(&target.cwd),
+            Agent::OpenCode => opencode.poll(&target.cwd, target.pid, &target.processes),
             Agent::Copilot => copilot.poll(&target.cwd),
         };
         let mut s = lock.lock().unwrap();
@@ -1393,6 +1725,15 @@ fn is_subscription(plan: &str) -> bool {
     !plan.is_empty() && plan != "api"
 }
 
+/// Totale token della sessione mostrato nel riepilogo: per opencode esclude la cache
+/// (input + output, con il reasoning dentro output), che resta in una voce a parte.
+fn session_total(agent: Agent, s: &Snapshot) -> u64 {
+    match agent {
+        Agent::OpenCode => s.input.saturating_add(s.output),
+        _ => s.total(),
+    }
+}
+
 pub fn summary(agent: Agent, s: &Snapshot, plan: &str) -> String {
     let i18n = crate::entity::i18n::tr;
     let model = s.model.strip_prefix("claude-").unwrap_or(&s.model);
@@ -1403,21 +1744,25 @@ pub fn summary(agent: Agent, s: &Snapshot, plan: &str) -> String {
     out.push_str(&crate::entity::i18n::fill(
         " · sessione {} tok (in {} · out {} · cache {})",
         &[
-            &fmt_tokens(s.total()),
+            &fmt_tokens(session_total(agent, s)),
             &fmt_tokens(s.input),
             &fmt_tokens(s.output),
             &fmt_tokens(s.cache_read + s.cache_write),
         ],
     ));
     if let Some(c) = s.cost_usd {
-        let what = if plan == "api" {
-            i18n("spesa ~")
-        } else if is_subscription(plan) {
-            i18n("valore API ~")
+        if agent == Agent::OpenCode {
+            out.push_str(&crate::entity::i18n::fill(" · costo registrato {}", &[&fmt_usd(c)]));
         } else {
-            "~"
-        };
-        out.push_str(&format!(" · {what}{}", fmt_usd(c)));
+            let what = if plan == "api" {
+                i18n("spesa ~")
+            } else if is_subscription(plan) {
+                i18n("valore API ~")
+            } else {
+                "~"
+            };
+            out.push_str(&format!(" · {what}{}", fmt_usd(c)));
+        }
     }
     let no_limits = s.primary.is_none() && s.secondary.is_none() && s.spend.is_none();
     if agent == Agent::Claude && plan != "api" && no_limits && s.statusline_at.is_none() {
@@ -1652,7 +1997,9 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
         v.push(Line::Note(note.into()));
     }
     if let Some(c) = s.cost_usd {
-        let label = if plan == "api" {
+        let label = if agent == Agent::OpenCode {
+            "Costo registrato da opencode"
+        } else if plan == "api" {
             "Spesa stimata (prezzi API)"
         } else if is_subscription(plan) {
             "Valore a prezzi API (non addebitato)"
@@ -1668,7 +2015,12 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
         "Token della sessione".into(),
         crate::entity::i18n::fill(
             "{} (in {} · out {} · cache {})",
-            &[&fmt_tokens(s.total()), &fmt_tokens(s.input), &fmt_tokens(s.output), &fmt_tokens(s.cache_read + s.cache_write)],
+            &[
+                &fmt_tokens(session_total(agent, s)),
+                &fmt_tokens(s.input),
+                &fmt_tokens(s.output),
+                &fmt_tokens(s.cache_read + s.cache_write),
+            ],
         ),
     ));
     if let Some(window) = s.window() {
@@ -2113,6 +2465,268 @@ mod tests {
         let files = memory_files(proj.to_str().unwrap(), &home);
         assert_eq!(files.len(), 3);
         assert_eq!(estimate_tokens(9), 5);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(feature = "sqlite")]
+    fn opencode_db(name: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("spritzer-usage-opencode-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("opencode.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2(
+                id TEXT PRIMARY KEY, directory TEXT NOT NULL, time_updated INTEGER NOT NULL,
+                parent_id TEXT, time_archived INTEGER, cost REAL NOT NULL DEFAULT 0,
+                tokens_input INTEGER NOT NULL DEFAULT 0, tokens_output INTEGER NOT NULL DEFAULT 0,
+                tokens_reasoning INTEGER NOT NULL DEFAULT 0, tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+                tokens_cache_write INTEGER NOT NULL DEFAULT 0, model TEXT);
+             CREATE TABLE session_message(
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+                time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+             CREATE TABLE message(
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL, data TEXT NOT NULL);",
+        )
+        .unwrap();
+        (root, db)
+    }
+
+    fn assistant_json(
+        input: u64,
+        output: u64,
+        reasoning: u64,
+        cache_read: u64,
+        cache_write: u64,
+        model: Option<(&str, &str)>,
+    ) -> String {
+        let mut v = serde_json::json!({
+            "tokens": {"input": input, "output": output, "reasoning": reasoning,
+                       "cache": {"read": cache_read, "write": cache_write}},
+            "time": {"created": 1000, "completed": 2000}
+        });
+        if let Some((provider, id)) = model {
+            v["model"] = serde_json::json!({"id": id, "providerID": provider, "variant": "high"});
+        }
+        v.to_string()
+    }
+
+    fn legacy_assistant_json(
+        input: u64,
+        output: u64,
+        reasoning: u64,
+        cache_read: u64,
+        cache_write: u64,
+        provider: &str,
+        model: &str,
+    ) -> String {
+        serde_json::json!({
+            "role": "assistant",
+            "modelID": model,
+            "providerID": provider,
+            "tokens": {"input": input, "output": output, "reasoning": reasoning,
+                       "cache": {"read": cache_read, "write": cache_write}},
+            "time": {"created": 1000, "completed": 2000}
+        })
+        .to_string()
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[allow(clippy::too_many_arguments)]
+    fn insert_session(conn: &rusqlite::Connection, id: &str, cwd: &str, updated: i64, cost: f64, input: i64, output: i64, reasoning: i64, cr: i64, cw: i64, model: Option<&str>) {
+        conn.execute(
+            "INSERT INTO session_v2(id, directory, time_updated, cost, tokens_input, tokens_output, tokens_reasoning,
+                tokens_cache_read, tokens_cache_write, model) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![id, cwd, updated, cost, input, output, reasoning, cr, cw, model],
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "sqlite")]
+    fn insert_msg(conn: &rusqlite::Connection, id: &str, session: &str, ty: &str, seq: i64, time: i64, data: &str) {
+        conn.execute(
+            "INSERT INTO session_message VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            rusqlite::params![id, session, ty, seq, time, data],
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn opencode_snapshot_uses_last_assistant_and_cache_catalog() {
+        let (root, db) = opencode_db("snapshot");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let cwd = "C:/work/app";
+        let model = serde_json::json!({"id": "deepseek-flash", "providerID": "deepseek", "variant": "high"}).to_string();
+        insert_session(&conn, "s_new", cwd, 2000, 0.30286, 449_738, 58_234, 66_437, 53_533_184, 0, Some(&model));
+        insert_session(&conn, "s_old", cwd, 1000, 9.0, 10, 20, 0, 0, 0, Some(&model));
+        insert_session(&conn, "s_other", "C:/altro", 3000, 1.0, 10, 20, 0, 0, 0, Some(&model));
+        insert_msg(&conn, "m1", "s_new", "user", 1, 1000, r#"{"text":"ciao"}"#);
+        insert_msg(&conn, "m2", "s_new", "assistant", 2, 2000, &assistant_json(1000, 40, 10, 2000, 100, Some(("deepseek", "deepseek-flash"))));
+        insert_msg(&conn, "m3", "s_new", "assistant", 3, 3000, &assistant_json(200, 30, 5, 30_000, 0, Some(("deepseek", "deepseek-flash"))));
+        insert_msg(&conn, "m4", "s_new", "compaction", 4, 4000, r#"{"status":"completed"}"#);
+        insert_msg(&conn, "m5", "s_new", "assistant", 5, 5000, &assistant_json(50, 10, 0, 5000, 0, Some(("deepseek", "deepseek-flash"))));
+        drop(conn);
+        let cache = root.join("models.json");
+        std::fs::write(&cache, r#"{"deepseek":{"models":{"deepseek-flash":{"limit":{"context":1048576}}}}}"#).unwrap();
+        let missing_cfg = root.join("config-models.json");
+        let mut models = OpencodeModels::default();
+        let s = opencode_snapshot_at(&db, cwd, None, Some(&cache), Some(&missing_cfg), &mut models).unwrap();
+        assert_eq!(s.model, "deepseek/deepseek-flash");
+        assert_eq!((s.input, s.output, s.cache_read, s.cache_write), (449_738, 58_234 + 66_437, 53_533_184, 0));
+        assert!((s.cost_usd.unwrap() - 0.30286).abs() < 1e-9);
+        // Contesto dell'ultima chiamata assistant: 50 + 10 + 0 + 5000 + 0.
+        assert_eq!(s.context_tokens, 5_060);
+        assert_eq!(s.context_window, Some(1_048_576));
+        // Prima chiamata: 1000 + 40 + 10 + 2000 + 100.
+        assert_eq!(s.base_tokens, 3_150);
+        assert_eq!(session_total(Agent::OpenCode, &s), 449_738 + 58_234 + 66_437);
+        let b = breakdown(Agent::OpenCode, &s);
+        assert_eq!(sum(&b), 1_048_576);
+        let get = |k: SegKind| b.iter().find(|g| g.kind == k).map_or(0, |g| g.tokens);
+        assert_eq!(get(SegKind::System), 3_150);
+        assert_eq!(get(SegKind::Messages), 5_060 - 3_150);
+        assert_eq!(get(SegKind::Free), 1_048_576 - 5_060);
+        let ms = meters(Agent::OpenCode, &s, 0);
+        assert_eq!(ms[0].label, "contesto");
+        assert!(ms[0].bar && ms[0].frac > 0.0 && ms[0].frac < 0.01);
+        let expected_summary = format!(
+            "opencode · deepseek/deepseek-flash · sessione {} tok (in {} · out {} · cache {}) · costo registrato {}",
+            fmt_tokens(449_738 + 58_234 + 66_437),
+            fmt_tokens(449_738),
+            fmt_tokens(58_234 + 66_437),
+            fmt_tokens(53_533_184),
+            fmt_usd(0.30286)
+        );
+        assert_eq!(summary(Agent::OpenCode, &s, ""), expected_summary);
+        let lines = popup_lines(Agent::OpenCode, Some(&s), "", 0);
+        assert!(lines.contains(&Line::Kv("Costo registrato da opencode".into(), fmt_usd(0.30286))));
+        assert!(lines.contains(&Line::Kv("Token della sessione".into(), format!(
+            "{} (in {} · out {} · cache {})",
+            fmt_tokens(449_738 + 58_234 + 66_437),
+            fmt_tokens(449_738),
+            fmt_tokens(58_234 + 66_437),
+            fmt_tokens(53_533_184)
+        ))));
+        assert!(lines.iter().any(|l| matches!(l, Line::Header(h) if h.starts_with("Contesto 5,1k / 1,05M"))));
+        assert!(lines.iter().any(|l| matches!(l, Line::Seg { seg, .. } if seg.label == "Messaggi" && seg.tokens == 5_060 - 3_150)));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn opencode_snapshot_legacy_message_and_config_models() {
+        let (root, db) = opencode_db("legacy");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute("DROP TABLE session_message", []).unwrap();
+        let cwd = "C:/work/app";
+        insert_session(&conn, "s1", cwd, 2000, 0.5, 600, 30, 5, 2100, 50, None);
+        conn.execute(
+            "INSERT INTO message VALUES ('u1', 's1', 1000, 1000, ?1)",
+            [r#"{"role":"user","content":"ciao"}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message VALUES ('a1', 's1', 2000, 2000, ?1)",
+            rusqlite::params![legacy_assistant_json(500, 10, 0, 100, 0, "ollama", "qwen3-coder:30b")],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message VALUES ('a2', 's1', 3000, 3000, ?1)",
+            rusqlite::params![legacy_assistant_json(100, 20, 5, 2000, 50, "ollama", "qwen3-coder:30b")],
+        )
+        .unwrap();
+        drop(conn);
+        let missing_cache = root.join("cache-missing.json");
+        let config = root.join("config-models.json");
+        std::fs::write(
+            &config,
+            r#"{"provider":{"ollama":{"models":{"qwen3-coder:30b":{"limit":{"context":131072}}}}}}"#,
+        )
+        .unwrap();
+        let mut models = OpencodeModels::default();
+        let s = opencode_snapshot_at(&db, cwd, None, Some(&missing_cache), Some(&config), &mut models).unwrap();
+        assert_eq!(s.model, "ollama/qwen3-coder:30b", "modello dal messaggio legacy se session_v2 non lo ha");
+        assert_eq!((s.input, s.output, s.cache_read, s.cache_write), (600, 35, 2100, 50));
+        assert_eq!(s.context_tokens, 100 + 20 + 5 + 2000 + 50);
+        assert_eq!(s.base_tokens, 500 + 10 + 100);
+        assert_eq!(s.context_window, Some(131_072));
+        assert_eq!(session_total(Agent::OpenCode, &s), 635);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn opencode_snapshot_hint_selects_session() {
+        let (root, db) = opencode_db("hint");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let cwd = "C:/work/app";
+        let a_model = serde_json::json!({"id": "opus", "providerID": "claude-agent"}).to_string();
+        let b_model = serde_json::json!({"id": "deepseek-flash", "providerID": "deepseek"}).to_string();
+        insert_session(&conn, "a", cwd, 1000, 1.25, 100, 10, 0, 0, 0, Some(&a_model));
+        insert_session(&conn, "b", cwd, 2000, 2.5, 200, 20, 0, 0, 0, Some(&b_model));
+        insert_msg(&conn, "ma", "a", "assistant", 1, 1000, &assistant_json(10, 2, 0, 500, 0, Some(("claude-agent", "opus"))));
+        insert_msg(&conn, "mb", "b", "assistant", 1, 2000, &assistant_json(20, 4, 0, 300, 0, Some(("deepseek", "deepseek-flash"))));
+        drop(conn);
+        let mut models = OpencodeModels::default();
+        let missing = root.join("manca.json");
+        let a = opencode_snapshot_at(&db, cwd, Some("a"), Some(&missing), Some(&missing), &mut models).unwrap();
+        assert_eq!((a.model.as_str(), a.context_tokens, a.cost_usd), ("claude-agent/opus", 512, Some(1.25)));
+        assert_eq!(a.context_window, Some(1_000_000), "tabella dei modelli noti");
+        assert!(opencode_snapshot_at(&db, cwd, Some("missing"), Some(&missing), Some(&missing), &mut models).is_none());
+        let b = opencode_snapshot_at(&db, cwd, None, Some(&missing), Some(&missing), &mut models).unwrap();
+        assert_eq!((b.model.as_str(), b.context_tokens, b.cost_usd), ("deepseek/deepseek-flash", 324, Some(2.5)));
+        assert_eq!(b.context_window, Some(1_048_576), "tabella dei modelli noti senza cataloghi");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn opencode_window_catalog_config_and_known_models() {
+        let root = std::env::temp_dir().join(format!("spritzer-usage-opencode-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let cache = root.join("cache.json");
+        let config = root.join("config.json");
+        std::fs::write(
+            &cache,
+            r#"{"deepseek":{"models":{"deepseek-flash":{"limit":{"context":1048576}}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &config,
+            r#"{"models":[{"provider":"ollama","model":"qwen3-coder:30b","limit":{"context":999}}]}"#,
+        )
+        .unwrap();
+        let mut m = OpencodeModels::default();
+        assert_eq!(m.window_with(Some(&cache), Some(&config), "deepseek", "deepseek-flash"), Some(1_048_576));
+        assert_eq!(m.window_with(Some(&cache), Some(&config), "ollama", "qwen3-coder:30b"), Some(999));
+        assert_eq!(m.window_with(Some(&cache), Some(&config), "x", "sconosciuto"), None);
+        assert_eq!(m.window_with(None, None, "anthropic", "claude-opus-5-5"), Some(1_000_000));
+        assert_eq!(m.window_with(None, None, "anthropic", "claude-haiku-4-5"), Some(200_000));
+        assert_eq!(m.window_with(None, None, "opencode-go", "deepseek-v4.1-flash"), Some(1_048_576));
+        assert_eq!(m.window_with(None, None, "opencode", "deepseek-v4.1-flash-free"), Some(200_000));
+        // La cache vince sulla configurazione.
+        std::fs::write(&config, r#"{"deepseek":{"models":{"deepseek-flash":{"limit":{"context":42}}}}}"#).unwrap();
+        assert_eq!(m.window_with(Some(&cache), Some(&config), "deepseek", "deepseek-flash"), Some(1_048_576));
+        let s = Snapshot {
+            model: "x/sconosciuto".into(),
+            input: 1000,
+            output: 234,
+            context_tokens: 1234,
+            context_window: None,
+            cost_usd: Some(0.0),
+            ..Default::default()
+        };
+        let ms = meters(Agent::OpenCode, &s, 0);
+        assert_eq!(ms.len(), 1);
+        assert!(!ms[0].bar, "senza finestra niente barra né percentuale");
+        assert_eq!(ms[0].text, "1,2k tok");
+        assert!(!ms[0].text.contains('%'));
+        let lines = popup_lines(Agent::OpenCode, Some(&s), "", 0);
+        assert!(lines.contains(&Line::Header("Contesto 1,2k tok".into())));
+        assert!(lines.iter().any(|l| matches!(l, Line::Seg { seg, pct: None } if seg.label == "Usato" && seg.tokens == 1234)));
+        assert!(!lines.iter().any(|l| matches!(l, Line::CtxBar(_))));
         let _ = std::fs::remove_dir_all(root);
     }
 }

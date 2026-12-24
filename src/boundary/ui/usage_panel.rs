@@ -627,39 +627,6 @@ impl OpencodeCache {
     }
 }
 
-fn opencode_model_id(id: &str, provider: &str) -> String {
-    if id.is_empty() {
-        "unknown".to_string()
-    } else if provider.is_empty() {
-        id.to_string()
-    } else {
-        format!("{provider}/{id}")
-    }
-}
-
-/// Nome modello di un messaggio opencode: campi piatti (`modelID`, `providerID`) o oggetto
-/// `model: {id, providerID}`.
-fn opencode_model(v: &Value) -> String {
-    if let Some(id) = v["modelID"].as_str() {
-        return opencode_model_id(id, v["providerID"].as_str().unwrap_or_default());
-    }
-    let m = &v["model"];
-    if let Some(id) = m["id"].as_str() {
-        return opencode_model_id(id, m["providerID"].as_str().or_else(|| m["providerId"].as_str()).unwrap_or_default());
-    }
-    "unknown".to_string()
-}
-
-/// Nome modello dal JSON salvato in `session.model`.
-fn opencode_session_model(s: Option<&str>) -> String {
-    let Some(v) = s.and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return String::new() };
-    let id = v["id"].as_str().unwrap_or_default();
-    if id.is_empty() {
-        return String::new();
-    }
-    opencode_model_id(id, v["providerID"].as_str().or_else(|| v["providerId"].as_str()).unwrap_or_default())
-}
-
 #[cfg(feature = "sqlite")]
 fn opencode_activity(db: &Path, tz: i64, start_day: i64, now: i64) -> Option<ActivityReport> {
     use rusqlite::{Connection, OpenFlags};
@@ -695,7 +662,7 @@ fn opencode_activity(db: &Path, tz: i64, start_day: i64, now: i64) -> Option<Act
             }
             let ts = v["time"]["created"].as_i64().unwrap_or(ms);
             let b = Bucket { input, output, cache_read, cache_write, cost, ..Default::default() };
-            by_id.insert(id, (ts / 1000, opencode_model(&v), b));
+            by_id.insert(id, (ts / 1000, usage::opencode_model(&v), b));
         }
     };
     load("SELECT id, time_created, data FROM message WHERE time_created >= ?1", false);
@@ -732,7 +699,7 @@ fn opencode_activity(db: &Path, tz: i64, start_day: i64, now: i64) -> Option<Act
             let tokens = (input.max(0) + output.max(0) + reasoning.max(0) + cache_read.max(0) + cache_write.max(0)) as u64;
             sessions.push(Session {
                 name: short_name(&dir, &id),
-                model: opencode_session_model(model.as_deref()),
+                model: usage::opencode_session_model(model.as_deref()),
                 tokens,
                 cost,
                 last: updated / 1000,
