@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod encoder;
+pub mod model;
 pub mod profile;
 pub mod safetensors;
 pub mod unigram;
