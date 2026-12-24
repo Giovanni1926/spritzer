@@ -6,10 +6,11 @@
 //!
 //! Ondata 2, agente 2a.
 
-use crate::entity::index::spx::{SpxError, SpxReader};
+use crate::entity::index::spx::{MAGIC, SpxError, SpxReader};
+use crate::entity::index::FORMAT_VERSION;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -91,6 +92,39 @@ pub fn write_atomic(path: &Path, write: &mut dyn FnMut(&mut dyn io::Write) -> io
     res
 }
 
+/// Versione del formato se `path` è un `.spx` (o checkpoint `.part`) con magic `SPX1` e una
+/// versione diversa da [`FORMAT_VERSION`]; `None` se il file è compatibile o non è un indice.
+fn incompatible_version(path: &Path) -> Option<u16> {
+    let mut h = [0u8; 6];
+    let mut f = File::open(path).ok()?;
+    f.read_exact(&mut h).ok()?;
+    if &h[0..4] != MAGIC {
+        return None;
+    }
+    let v = u16::from_le_bytes([h[4], h[5]]);
+    (v != FORMAT_VERSION).then_some(v)
+}
+
+/// Pulizia mirata per un cambio incompatibile del formato `.spx`: cancella solo gli indici e i
+/// checkpoint `.spx`/`.spx.part` scritti con una versione del formato diversa da
+/// [`FORMAT_VERSION`], che verranno ricostruiti. Gli indici compatibili e ogni altro file nella
+/// cartella (dati dell'utente) restano intatti. Restituisce quanti file ha rimosso.
+pub fn purge_incompatible(dir: &Path) -> usize {
+    let Ok(rd) = fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        if !(name.ends_with(".spx") || name.ends_with(".spx.part")) {
+            continue;
+        }
+        if incompatible_version(&p).is_some() && fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Cancella i `.spx` e i checkpoint `.part` non usati da `stale_days` (e i `.tmp` rimasti).
 ///
 /// "Ultimo uso" = il più recente fra data di accesso e di modifica (l'accesso può essere
@@ -167,6 +201,36 @@ mod tests {
         let p = d.join("x.spx");
         fs::write(&p, b"non e un indice").unwrap();
         assert!(open(&p, &d).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn purge_incompatible_keeps_compatible_and_other_files() {
+        use crate::entity::index::spx::{self, SpxData};
+        let d = temp_dir("purge-compat");
+        let make = |version: u16| {
+            let mut b = Vec::new();
+            spx::write(&SpxData { root: "r".into(), ..SpxData::default() }, &mut b).unwrap();
+            b[4..6].copy_from_slice(&version.to_le_bytes());
+            b
+        };
+        let compatible = make(FORMAT_VERSION);
+        fs::write(d.join("ok.spx"), &compatible).unwrap();
+        fs::write(d.join("ok.spx.part"), &compatible).unwrap();
+        fs::write(d.join("vecchio.spx"), make(FORMAT_VERSION.wrapping_sub(1))).unwrap();
+        fs::write(d.join("vecchio.spx.part"), make(FORMAT_VERSION + 1)).unwrap();
+        fs::write(d.join("dato.txt"), b"dati dell'utente").unwrap();
+        fs::write(d.join("rotto.spx"), b"non un indice").unwrap();
+
+        assert_eq!(purge_incompatible(&d), 2);
+        assert_eq!(fs::read(d.join("ok.spx")).unwrap(), compatible);
+        assert!(d.join("ok.spx.part").exists(), "checkpoint compatibile resta");
+        assert!(!d.join("vecchio.spx").exists());
+        assert!(!d.join("vecchio.spx.part").exists());
+        assert_eq!(fs::read(d.join("dato.txt")).unwrap(), b"dati dell'utente");
+        assert!(d.join("rotto.spx").exists(), "un file non .spx non si tocca qui");
+        // Secondo giro: non resta nulla di incompatibile da togliere.
+        assert_eq!(purge_incompatible(&d), 0);
         let _ = fs::remove_dir_all(&d);
     }
 
