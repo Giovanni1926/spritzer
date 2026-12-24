@@ -196,16 +196,37 @@ pub(crate) fn find_codex_rollout(cwd: &str, cache: &mut HashMap<PathBuf, Option<
     find_codex_rollout_in(&root, cwd, cache)
 }
 
-/// Cwd dalla prima riga (`session.start`) di un `events.jsonl` di GitHub Copilot CLI.
+/// Cwd annidato in un evento Copilot (`context.cwd`, `cwd`, `workingDirectory`…).
+fn copilot_event_cwd(v: &Value) -> Option<&str> {
+    match v {
+        Value::Object(map) => {
+            for (k, val) in map {
+                let nk: String = k.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+                if matches!(nk.as_str(), "cwd" | "workingdirectory" | "workdir") {
+                    if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        return Some(s);
+                    }
+                }
+            }
+            map.values().find_map(copilot_event_cwd)
+        }
+        Value::Array(items) => items.iter().find_map(copilot_event_cwd),
+        _ => None,
+    }
+}
+
+/// Cwd da un `events.jsonl` di GitHub Copilot CLI: `session.start` (o ripresa/cambio cartella)
+/// nei primi eventi. Tollera i nomi dei campi delle diverse versioni della CLI.
 fn copilot_cwd(p: &Path) -> Option<String> {
     let mut f = File::open(p).ok()?;
     let mut buf = vec![0u8; 64 * 1024];
     let n = f.read(&mut buf).ok()?;
-    for line in buf[..n].split(|b| *b == b'\n').take(5) {
+    for line in buf[..n].split(|b| *b == b'\n').take(50) {
         let Ok(l) = std::str::from_utf8(line) else { continue };
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-        if v["type"] == "session.start" {
-            if let Some(c) = v["data"]["context"]["cwd"].as_str() {
+        let ty = v["type"].as_str().or_else(|| v["event"].as_str()).unwrap_or_default();
+        if matches!(ty, "session.start" | "session.resume" | "session.context_changed") {
+            if let Some(c) = copilot_event_cwd(&v["data"]) {
                 return Some(c.to_string());
             }
         }
@@ -283,6 +304,31 @@ mod tests {
         let mut cache = HashMap::new();
         assert_eq!(find_copilot_events_in(&copilot, r"c:/work/app", &mut cache), Some(mine.join("events.jsonl")));
         assert_eq!(find_copilot_events_in(&copilot, r"C:\manca", &mut cache), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copilot_cwd_reads_nested_and_snake_fields() {
+        let v = serde_json::json!({"context": {"working_directory": r"C:\work\app"}});
+        assert_eq!(copilot_event_cwd(&v), Some(r"C:\work\app"));
+        let v = serde_json::json!({"data": {"CWD": ""}, "nested": {"workDir": r"D:\altro"}});
+        assert_eq!(copilot_event_cwd(&v), Some(r"D:\altro"));
+        assert_eq!(copilot_event_cwd(&serde_json::json!({"x": 1})), None);
+
+        let root = std::env::temp_dir().join(format!("spritzer-copilot-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("sess-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("events.jsonl"),
+            "{\"type\":\"session.resume\",\"data\":{\"working_directory\":\"C:\\\\work\\\\app\"}}\n",
+        )
+        .unwrap();
+        let mut cache = HashMap::new();
+        assert_eq!(
+            find_copilot_events_in(&root, r"c:/work/app", &mut cache),
+            Some(dir.join("events.jsonl"))
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

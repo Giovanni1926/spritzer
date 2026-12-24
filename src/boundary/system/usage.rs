@@ -17,9 +17,14 @@
 //!   del pane. Eventi `token_count`: token totali/ultima chiamata e `rate_limits`.
 //! - **GitHub Copilot CLI**: `COPILOT_HOME\session-state\<id>\events.jsonl` (default
 //!   `%USERPROFILE%\.copilot`), il più recente il cui `session.start` (`data.context.cwd`)
-//!   coincide con il cwd del pane. Eventi `session.usage_record` (deduplicati per `usageId`):
-//!   `inputTokens` (comprende la cache), `maxPromptTokens` = finestra di contesto. Nessun
-//!   limite né costo in USD (Copilot fattura richieste premium).
+//!   coincide con il cwd del pane (anche quando la CLI è avviata da una shell). Contesto
+//!   dalla chiamata più recente, finestra da `maxPromptTokens` (128k se manca), modello da
+//!   `usage.model`/`data.model`/`session.model_change`. Formato attuale `session.usage_record`
+//!   (deduplicato per id evento): `inputTokens` comprende la cache (input netto = input - cache
+//!   read/write), `reasoningTokens` è già dentro `outputTokens`. Ripiego senza usage_record:
+//!   `session.shutdown` → `modelMetrics`, con delta fra shutdown successivi e deduplica per
+//!   `usageId` o `sourceSessionId`+`sequence`. Nessun limite né costo in USD (Copilot fattura
+//!   richieste premium; il costo stimato resta nel pannello consumo).
 //!
 //! Lettura in un thread di background, incrementale dall'ultimo offset, al più ogni
 //! [`POLL`] e solo se c'è un pane agente con il focus e la barra è attiva; quando i dati
@@ -71,7 +76,7 @@ use crate::boundary::platform::os::{self, ProcessInfo};
 use crate::entity::theme::Theme;
 use serde_json::Value;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1225,63 +1230,244 @@ impl CodexTracker {
 /// Finestra di contesto assunta se `maxPromptTokens` manca.
 const COPILOT_DEFAULT_WINDOW: u64 = 128_000;
 
+/// Contatori di token di una chiamata o di un modello (input comprende la cache).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CopilotTokens {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+}
+
+impl CopilotTokens {
+    fn from_json(u: &Value) -> Self {
+        let n = |snake: &str, camel: &str| field(u, snake, camel).as_u64().unwrap_or(0);
+        Self {
+            input: n("input_tokens", "inputTokens"),
+            output: n("output_tokens", "outputTokens"),
+            cache_read: n("cache_read_tokens", "cacheReadTokens"),
+            cache_write: n("cache_write_tokens", "cacheWriteTokens"),
+        }
+    }
+
+    fn delta(&self, prev: &Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(prev.input),
+            output: self.output.saturating_sub(prev.output),
+            cache_read: self.cache_read.saturating_sub(prev.cache_read),
+            cache_write: self.cache_write.saturating_sub(prev.cache_write),
+        }
+    }
+
+    fn high(&self, prev: &Self) -> Self {
+        Self {
+            input: self.input.max(prev.input),
+            output: self.output.max(prev.output),
+            cache_read: self.cache_read.max(prev.cache_read),
+            cache_write: self.cache_write.max(prev.cache_write),
+        }
+    }
+
+    /// Input al netto della cache (`inputTokens` la comprende).
+    fn net_input(&self) -> u64 {
+        self.input.saturating_sub(self.cache_read.saturating_add(self.cache_write))
+    }
+
+    /// Token del contesto dell'ultima chiamata: input (cache compresa) + output.
+    fn context(&self) -> u64 {
+        self.input.saturating_add(self.output)
+    }
+
+    fn used(&self) -> u64 {
+        self.input.saturating_add(self.output)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct CopilotBaseline {
+    tokens: CopilotTokens,
+    requests: u64,
+}
+
 /// Stato accumulato di una sessione Copilot (un `events.jsonl`).
 #[derive(Default)]
 pub struct CopilotSession {
     pub cwd: Option<String>,
     snap: Snapshot,
-    seen: std::collections::HashSet<String>,
+    /// Id degli eventi `session.usage_record` già contati.
+    seen_records: HashSet<String>,
+    /// Chiavi degli `session.shutdown` già contati (`usageId` o `sourceSessionId`+`sequence`).
+    seen_shutdowns: HashSet<String>,
+    /// Il file contiene `session.usage_record` (formato attuale): gli shutdown si ignorano.
+    has_usage_record: bool,
+    /// Ultimo cumulativo per modello degli `session.shutdown`.
+    shutdown_baselines: HashMap<String, CopilotBaseline>,
 }
 
 impl CopilotSession {
     pub fn feed_line(&mut self, line: &str) {
         // Righe enormi (payload di tool) che non servono: scartate senza parse.
-        if !line.contains("session.usage_record") && !line.contains("session.start") && !line.contains("session.model_change") {
+        if !line.contains("session.usage_record")
+            && !line.contains("session.start")
+            && !line.contains("session.resume")
+            && !line.contains("session.context_changed")
+            && !line.contains("session.model_change")
+            && !line.contains("session.shutdown")
+        {
             return;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return };
         let data = &v["data"];
         match v["type"].as_str().unwrap_or_default() {
-            "session.start" => {
-                if let Some(c) = data["context"]["cwd"].as_str() {
+            "session.start" | "session.resume" | "session.context_changed" => {
+                let c = data["context"]["cwd"]
+                    .as_str()
+                    .or_else(|| data["cwd"].as_str())
+                    .or_else(|| field(data, "working_directory", "workingDirectory").as_str());
+                if let Some(c) = c.filter(|c| !c.is_empty()) {
                     self.cwd = Some(c.to_string());
                 }
             }
             "session.model_change" => {
-                if let Some(m) = data["newModel"].as_str().filter(|m| !m.is_empty()) {
+                if let Some(m) = data["newModel"]
+                    .as_str()
+                    .or_else(|| data["model"].as_str())
+                    .filter(|m| !m.is_empty())
+                {
                     self.snap.model = m.to_string();
                 }
             }
-            "session.usage_record" => {
-                let u = &data["usage"];
-                if !u.is_object() {
-                    return;
-                }
-                let id = u["accounting"]["usageId"].as_str().or_else(|| v["id"].as_str()).filter(|s| !s.is_empty());
-                if let Some(id) = id
-                    && !self.seen.insert(id.to_string())
-                {
-                    return;
-                }
-                let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                let (prompt, out, read, write) = (n("inputTokens"), n("outputTokens"), n("cacheReadTokens"), n("cacheWriteTokens"));
-                let s = &mut self.snap;
-                s.requests += 1;
-                // `inputTokens` comprende la cache: l'input "netto" è il resto.
-                s.input += prompt.saturating_sub(read + write);
-                s.output += out;
-                s.cache_read += read;
-                s.cache_write += write;
-                s.context_tokens = prompt + out;
-                s.context_window = Some(u["maxPromptTokens"].as_u64().filter(|w| *w > 0).unwrap_or(COPILOT_DEFAULT_WINDOW));
-                if s.base_tokens == 0 {
-                    s.base_tokens = prompt;
-                }
-                if let Some(m) = u["modelDisplayName"].as_str().or_else(|| u["model"].as_str()).filter(|m| !m.is_empty()) {
-                    s.model = m.to_string();
-                }
-            }
+            "session.usage_record" => self.feed_usage_record(&v),
+            "session.shutdown" => self.feed_shutdown(&v),
             _ => {}
+        }
+    }
+
+    fn feed_usage_record(&mut self, v: &Value) {
+        let data = &v["data"];
+        let u = &data["usage"];
+        if !u.is_object() {
+            return;
+        }
+        let id = v["id"]
+            .as_str()
+            .or_else(|| u["accounting"]["usageId"].as_str())
+            .or_else(|| u["usageId"].as_str())
+            .or_else(|| data["usageId"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(id) = id
+            && !self.seen_records.insert(id.to_string())
+        {
+            return;
+        }
+        if !self.has_usage_record {
+            self.has_usage_record = true;
+            // Eventuali dati di ripiego dai shutdown precedenti non si sommano ai record.
+            let model = std::mem::take(&mut self.snap.model);
+            self.snap = Snapshot { model, ..Default::default() };
+        }
+        let t = CopilotTokens::from_json(u);
+        let s = &mut self.snap;
+        s.requests += 1;
+        // `inputTokens` comprende la cache: l'input "netto" è il resto.
+        s.input += t.net_input();
+        // `reasoningTokens` è già dentro `outputTokens`: non si somma di nuovo.
+        s.output += t.output;
+        s.cache_read += t.cache_read;
+        s.cache_write += t.cache_write;
+        s.context_tokens = t.context();
+        if let Some(w) = field(u, "max_prompt_tokens", "maxPromptTokens").as_u64().filter(|w| *w > 0) {
+            s.context_window = Some(w);
+        } else if s.context_window.is_none() {
+            s.context_window = Some(COPILOT_DEFAULT_WINDOW);
+        }
+        if s.base_tokens == 0 {
+            s.base_tokens = t.input;
+        }
+        if let Some(m) = u["modelDisplayName"]
+            .as_str()
+            .or_else(|| u["model"].as_str())
+            .or_else(|| data["model"].as_str())
+            .filter(|m| !m.is_empty())
+        {
+            s.model = m.to_string();
+        }
+    }
+
+    fn shutdown_key(&self, v: &Value, data: &Value) -> Option<String> {
+        let text = |x: &Value| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(id) = text(&data["usageId"])
+            .or_else(|| text(&v["usageId"]))
+            .or_else(|| text(&data["accounting"]["usageId"]))
+            .or_else(|| text(&v["accounting"]["usageId"]))
+            .or_else(|| text(&data["usage"]["usageId"]))
+        {
+            return Some(format!("usage:{id}"));
+        }
+        let src = text(&data["sourceSessionId"]).or_else(|| text(&v["sourceSessionId"]));
+        let seq_value = |x: &Value| {
+            x.as_u64()
+                .or_else(|| x.as_i64().filter(|n| *n >= 0).map(|n| n as u64))
+                .or_else(|| x.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        };
+        let seq = seq_value(&data["sequence"]).or_else(|| seq_value(&v["sequence"]));
+        if let (Some(src), Some(seq)) = (src, seq) {
+            return Some(format!("seq:{src}:{seq}"));
+        }
+        text(&v["id"]).map(|id| format!("event:{id}"))
+    }
+
+    fn feed_shutdown(&mut self, v: &Value) {
+        let data = &v["data"];
+        if self.has_usage_record {
+            return;
+        }
+        if let Some(key) = self.shutdown_key(v, data)
+            && !self.seen_shutdowns.insert(key)
+        {
+            return;
+        }
+        let Some(mm) = data["modelMetrics"].as_object() else { return };
+        let mut best: Option<(String, u64)> = None;
+        for (model, metrics) in mm {
+            let usage = &metrics["usage"];
+            if !usage.is_object() {
+                continue;
+            }
+            let cur = CopilotTokens::from_json(usage);
+            let cur_requests = metrics["requests"]["count"].as_u64().unwrap_or(0);
+            let prev = self.shutdown_baselines.get(model).copied().unwrap_or_default();
+            let delta = cur.delta(&prev.tokens);
+            let delta_requests = cur_requests.saturating_sub(prev.requests);
+            self.shutdown_baselines.insert(
+                model.clone(),
+                CopilotBaseline {
+                    tokens: cur.high(&prev.tokens),
+                    requests: cur_requests.max(prev.requests),
+                },
+            );
+            if delta.used() == 0 && delta_requests == 0 {
+                continue;
+            }
+            let s = &mut self.snap;
+            s.input += delta.net_input();
+            s.output += delta.output;
+            s.cache_read += delta.cache_read;
+            s.cache_write += delta.cache_write;
+            s.requests += delta_requests;
+            if s.base_tokens == 0 {
+                s.base_tokens = delta.input;
+            }
+            let used = delta.used();
+            if used > 0 && best.as_ref().is_none_or(|(_, b)| used > *b) {
+                best = Some((model.clone(), used));
+            }
+        }
+        if let Some((model, _)) = best
+            && self.snap.model.is_empty()
+        {
+            self.snap.model = model;
         }
     }
 
@@ -2212,6 +2398,94 @@ mod tests {
         assert_eq!(s.requests, 2, "u1 duplicato deduplicato, u2 seconda richiesta premium");
         assert!(tr.poll_in(&root, r"C:\Mai").is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copilot_usage_record_model_context_reasoning_and_window() {
+        let mut s = CopilotSession::default();
+        let lines = [
+            r#"{"type":"session.start","data":{"context":{"cwd":"C:\\work\\app"}}}"#,
+            r#"{"type":"session.model_change","data":{"newModel":"gpt-5"}}"#,
+            // Manca maxPromptTokens: finestra di ripiego 128k. Il modello arriva da data.model.
+            // `reasoningTokens` è dentro outputTokens e non si somma.
+            r#"{"id":"e1","type":"session.usage_record","data":{"model":"data-model","usage":{"inputTokens":1000,"outputTokens":100,"reasoningTokens":80,"cacheReadTokens":200,"cacheWriteTokens":300}}}"#,
+            // Stesso id evento: duplicato, non conta.
+            r#"{"id":"e1","type":"session.usage_record","data":{"model":"ignored","usage":{"inputTokens":99999,"outputTokens":99999}}}"#,
+            r#"{"id":"e2","type":"session.usage_record","data":{"usage":{"model":"claude-sonnet-4.5","inputTokens":2000,"outputTokens":200,"reasoningTokens":150,"cacheReadTokens":600,"cacheWriteTokens":0,"maxPromptTokens":200000}}}"#,
+            // Chiamata più recente: aggiorna il contesto; senza maxPromptTokens resta la finestra nota.
+            r#"{"id":"e3","type":"session.usage_record","data":{"usage":{"inputTokens":300,"outputTokens":10,"cacheReadTokens":100,"cacheWriteTokens":0}}}"#,
+        ];
+        for l in lines {
+            s.feed_line(l);
+        }
+        let snap = s.snapshot();
+        assert_eq!(snap.model, "claude-sonnet-4.5");
+        assert_eq!((snap.input, snap.output, snap.cache_read, snap.cache_write), (2100, 310, 900, 300));
+        assert_eq!((snap.context_tokens, snap.context_window), (310, Some(200_000)));
+        assert_eq!(snap.requests, 3);
+        assert_eq!(snap.base_tokens, 1000);
+        assert_eq!(snap.cost_usd, None, "nessun costo in dollari nella barra");
+
+        // Sessione con solo session.model_change prima di un record senza modello.
+        let mut m = CopilotSession::default();
+        m.feed_line(r#"{"type":"session.model_change","data":{"newModel":"gpt-5"}}"#);
+        m.feed_line(r#"{"id":"x1","type":"session.usage_record","data":{"usage":{"inputTokens":10,"outputTokens":2}}}"#);
+        assert_eq!(m.snapshot().model, "gpt-5");
+        assert_eq!(m.snapshot().context_window, Some(COPILOT_DEFAULT_WINDOW));
+    }
+
+    #[test]
+    fn copilot_shutdown_fallback_deltas_and_dedupe() {
+        let mut s = CopilotSession::default();
+        let shutdown = |data: &str| format!(r#"{{"type":"session.shutdown","data":{data}}}"#);
+        let lines = [
+            r#"{"type":"session.start","data":{"context":{"cwd":"C:\\work\\app"}}}"#.to_string(),
+            shutdown(
+                r#"{"usageId":"sh1","modelMetrics":{"claude-sonnet-4.5":{"requests":{"count":2},"usage":{"inputTokens":1000,"outputTokens":100,"cacheReadTokens":200,"cacheWriteTokens":50}}}}"#,
+            ),
+            // Stesso usageId: shutdown ripetuto, ignorato.
+            shutdown(
+                r#"{"usageId":"sh1","modelMetrics":{"claude-sonnet-4.5":{"requests":{"count":9},"usage":{"inputTokens":9000,"outputTokens":900,"cacheReadTokens":0,"cacheWriteTokens":0}}}}"#,
+            ),
+            // Secondo shutdown dopo la ripresa: si conta solo il delta.
+            shutdown(
+                r#"{"sourceSessionId":"sess-1","sequence":1,"modelMetrics":{"claude-sonnet-4.5":{"requests":{"count":3},"usage":{"inputTokens":1500,"outputTokens":150,"cacheReadTokens":300,"cacheWriteTokens":50}},"gpt-4.1":{"requests":{"count":1},"usage":{"inputTokens":200,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0}}}}"#,
+            ),
+            // sourceSessionId+sequence ripetuto: ignorato.
+            shutdown(
+                r#"{"sourceSessionId":"sess-1","sequence":1,"modelMetrics":{"gpt-4.1":{"requests":{"count":5},"usage":{"inputTokens":5000,"outputTokens":500}}}}"#,
+            ),
+        ];
+        for l in lines {
+            s.feed_line(&l);
+        }
+        let snap = s.snapshot();
+        assert_eq!(snap.model, "claude-sonnet-4.5");
+        assert_eq!((snap.input, snap.output, snap.cache_read, snap.cache_write), (1350, 170, 300, 50));
+        assert_eq!(snap.requests, 4);
+        assert_eq!(snap.cost_usd, None);
+    }
+
+    #[test]
+    fn copilot_usage_record_replaces_shutdown_fallback() {
+        let mut s = CopilotSession::default();
+        s.feed_line(
+            r#"{"type":"session.shutdown","data":{"usageId":"sh1","modelMetrics":{"claude-sonnet-4.5":{"usage":{"inputTokens":1000,"outputTokens":100,"cacheReadTokens":200,"cacheWriteTokens":50}}}}}"#,
+        );
+        assert_eq!((s.snapshot().input, s.snapshot().output), (750, 100));
+        // Arriva il formato nuovo: i totali di ripiego non si sommano ai usage_record.
+        s.feed_line(
+            r#"{"id":"r1","type":"session.usage_record","data":{"usage":{"model":"gpt-4.1","inputTokens":1000,"outputTokens":50,"cacheReadTokens":400,"cacheWriteTokens":100,"reasoningTokens":30}}}"#,
+        );
+        // Un shutdown successivo si ignora perché il file usa i usage_record.
+        s.feed_line(
+            r#"{"type":"session.shutdown","data":{"usageId":"sh2","modelMetrics":{"gpt-4.1":{"usage":{"inputTokens":99999,"outputTokens":99999}}}}}"#,
+        );
+        let snap = s.snapshot();
+        assert_eq!((snap.input, snap.output, snap.cache_read, snap.cache_write), (500, 50, 400, 100));
+        assert_eq!((snap.context_tokens, snap.context_window), (1050, Some(COPILOT_DEFAULT_WINDOW)));
+        assert_eq!(snap.model, "gpt-4.1");
+        assert_eq!(snap.requests, 1);
     }
 
     #[test]
