@@ -184,6 +184,8 @@ pub struct PromptAnalysis {
     pub cost: Option<String>,
     /// Note di `notes` che vengono dal lint: la loro scheda offre «Spegni regola».
     pub rules: Vec<LintRef>,
+    /// Coppie di frasi di `notes`: l'altro intervallo da segnare insieme a quello della nota.
+    pub contrasts: Vec<ContrastRef>,
     /// Stato di «Ignora» / «Ripristina» di ogni nota di `notes`, nello stesso ordine (#190, #208).
     pub checks: Vec<NoteCheck>,
 }
@@ -192,6 +194,12 @@ impl PromptAnalysis {
     /// Stato della nota `i`; una nota senza stato esplicito è aperta.
     pub fn note_check(&self, i: usize) -> NoteCheck {
         self.checks.get(i).copied().unwrap_or_default()
+    }
+
+    /// L'altra frase della nota `i`, se la nota riguarda due frasi.
+    pub fn other_range(&self, i: usize) -> Option<Range<usize>> {
+        let note = self.notes.get(i)?;
+        self.contrasts.iter().find(|c| c.range == note.range && c.message == note.message).map(|c| c.other.clone())
     }
 
     /// Ogni nota ha «Ignora» (o «Ripristina»).
@@ -245,6 +253,17 @@ pub struct LintRef {
     pub range: Range<usize>,
     pub title: &'static str,
     pub rule: RuleId,
+}
+
+/// L'altra frase di una nota che riguarda due frasi (contrasto o ripetizione), riconosciuta da
+/// intervallo e motivo: gli indici cambiano quando altre note si aggiungono davanti, e la stessa
+/// frase può contrastare con più di una.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContrastRef {
+    pub range: Range<usize>,
+    pub message: String,
+    /// Intervallo dell'altra frase nel «Prima».
+    pub other: Range<usize>,
 }
 
 /// Azione chiesta dalla vista al control.
@@ -1676,6 +1695,7 @@ mod tests {
             }],
             cost: None,
             rules: Vec::new(),
+            contrasts: Vec::new(),
             checks: Vec::new(),
         };
         pv.apply_analysis(a.clone(), 5);

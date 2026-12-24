@@ -17,6 +17,7 @@ pub mod programs;
 pub mod prompt_drafts;
 pub mod prompt_history;
 pub mod prompt_quota;
+pub mod prose;
 pub mod session_facts;
 pub mod session_groups;
 pub mod sessions;

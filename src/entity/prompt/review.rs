@@ -66,7 +66,15 @@ pub enum Family {
     TabellaInesistente,
     MaterialeTagliato,
     VincoloProgetto,
+    /// Due richieste che non possono valere insieme (analisi della prosa).
+    ContrastoRichieste,
     // Consigli.
+    /// Pronome senza niente a cui riferirsi (analisi della prosa).
+    RiferimentoOrfano,
+    /// Due richieste che dicono la stessa cosa (analisi della prosa).
+    RipetizioneRichieste,
+    /// Frase che non c'entra col resto (analisi della prosa).
+    FraseEstranea,
     VerificaAssente,
     SessioneNuova,
     NotaPassaggio,
@@ -123,6 +131,10 @@ impl Family {
         Family::TabellaInesistente,
         Family::MaterialeTagliato,
         Family::VincoloProgetto,
+        Family::ContrastoRichieste,
+        Family::RiferimentoOrfano,
+        Family::RipetizioneRichieste,
+        Family::FraseEstranea,
         Family::VerificaAssente,
         Family::SessioneNuova,
         Family::NotaPassaggio,
@@ -181,7 +193,7 @@ impl Family {
                 Severity::Info => Group::Info,
                 Severity::Suggestion | Severity::Warning => Group::Decide,
             },
-            Family::OperazioneRischiosa => match severity {
+            Family::OperazioneRischiosa | Family::ContrastoRichieste => match severity {
                 Severity::Info => Group::Info,
                 Severity::Suggestion => Group::Advice,
                 Severity::Warning => Group::Decide,
@@ -213,7 +225,10 @@ impl Family {
             | Family::TabelleNonCollegate
             | Family::Link
             | Family::BudgetProgetto
-            | Family::VincoliNonValidi => Group::Advice,
+            | Family::VincoliNonValidi
+            | Family::RiferimentoOrfano
+            | Family::RipetizioneRichieste
+            | Family::FraseEstranea => Group::Advice,
             Family::ParolaSconosciuta
             | Family::DoppieMaiuscole
             | Family::SpazioPunteggiatura
@@ -297,6 +312,13 @@ impl Family {
                 Group::Advice => 26,
                 _ => 11,
             },
+            Family::ContrastoRichieste => match self.group(severity) {
+                Group::Decide => 14,
+                _ => 9,
+            },
+            Family::RiferimentoOrfano => 9,
+            Family::RipetizioneRichieste => 27,
+            Family::FraseEstranea => 28,
             Family::VerificaAssente => 0,
             Family::SessioneNuova => 1,
             Family::NotaPassaggio => 2,
@@ -371,15 +393,17 @@ pub fn order_indices(metas: &[Meta]) -> Vec<usize> {
 }
 
 /// Vero se il consiglio `index` cade tutto dentro una cosa da decidere sulla stessa parola: in
-/// quel caso resta nascosto finché la cosa da decidere non è risolta.
+/// quel caso resta nascosto finché la cosa da decidere non è risolta. Un contrasto copre una frase
+/// intera, non una parola: non nasconde e non si nasconde.
 pub fn hidden_by_decision(metas: &[Meta], index: usize) -> bool {
     let Some(meta) = metas.get(index) else { return false };
-    if meta.group() != Group::Advice || meta.range.start >= meta.range.end {
+    if meta.group() != Group::Advice || meta.range.start >= meta.range.end || meta.family == Family::ContrastoRichieste {
         return false;
     }
     metas.iter().enumerate().any(|(j, other)| {
         j != index
             && other.group() == Group::Decide
+            && other.family != Family::ContrastoRichieste
             && other.range.start <= meta.range.start
             && meta.range.end <= other.range.end
     })

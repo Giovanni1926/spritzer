@@ -1764,6 +1764,7 @@ pub(super) fn analyze_prompt(
         transforms,
         cost: None,
         rules,
+        contrasts: Vec::new(),
         checks: Vec::new(),
     };
     (analysis, actions)

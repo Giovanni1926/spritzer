@@ -29,6 +29,7 @@ pub mod integrations;
 pub mod keymap;
 pub mod keys;
 pub mod layout;
+pub mod nli;
 pub mod onboarding;
 pub mod prompt;
 pub mod prompt_cache;
