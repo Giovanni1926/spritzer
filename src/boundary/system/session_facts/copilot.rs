@@ -228,6 +228,9 @@ impl CopilotReader {
         // Contesto della chiamata più recente: input (cache compresa) + output; il reasoning
         // è già compreso in outputTokens e non si somma.
         self.facts.context_tokens = Some(input.unwrap_or(0).saturating_add(output.unwrap_or(0)));
+        if let Some(w) = find_u64(u, &["maxprompttokens"]).filter(|w| *w > 0) {
+            self.facts.context_window = Some(w);
+        }
     }
 }
 
@@ -483,6 +486,7 @@ mod tests {
         );
         assert_eq!(f.modified, ["src/entity/sql.rs"]);
         assert_eq!(f.context_tokens, Some(12300));
+        assert_eq!(f.context_window, Some(200_000));
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:00:05.000Z"));
         assert!(f.compactions.is_empty());
     }
@@ -521,6 +525,7 @@ mod tests {
             ["notes.txt", "src/entity/sql.rs", "src/new.rs", "src/a.rs"]
         );
         assert_eq!(f.context_tokens, Some(550));
+        assert_eq!(f.context_window, None, "senza maxPromptTokens la finestra resta ignota");
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:01:01Z"));
     }
 

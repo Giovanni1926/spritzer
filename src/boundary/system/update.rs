@@ -3,8 +3,11 @@
 //! poi ogni 24 ore; se la versione è più recente di quella dell'eseguibile sveglia la UI
 //! (`Wake::Update`). Senza rete o con GitHub irraggiungibile non succede nulla.
 //!
-//! L'installazione la fa `install.ps1` della release (download, verifica SHA-256, copia): una
-//! finestra PowerShell attende la chiusura di spritzer, lo esegue e riapre spritzer.
+//! L'installazione la fa `install.ps1` della release (download, verifica SHA-256, copia dei soli
+//! file del programma): una finestra PowerShell attende la chiusura di spritzer, lo esegue e
+//! riapre spritzer. L'aggiornamento non pulisce i dati dell'utente e non invoca
+//! `uninstall.ps1 -Purge`; solo la compatibilità del formato `.spx` può far rimuovere, all'avvio,
+//! gli indici di una versione precedente (vedi `boundary::system::index::store::purge_incompatible`).
 
 use crate::boundary::platform::http;
 use crate::control::input::{Wake, Waker};

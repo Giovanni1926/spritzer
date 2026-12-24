@@ -442,6 +442,9 @@ impl IndexRegistry {
                 set_low_priority(true);
                 let dir = dir.unwrap_or_else(store::index_dir);
                 if let Some(d) = &dir {
+                    // Compatibilità del formato: si tolgono solo gli indici di un'altra versione
+                    // di `.spx` (dopo un update che cambia il formato), non i dati dell'utente.
+                    store::purge_incompatible(d);
                     store::cleanup(d, lifecycle::STALE_DAYS);
                 }
                 Coordinator::new(dir, tx2, notifier, stop2, paused2, queue2, policy, speed).run(rx);

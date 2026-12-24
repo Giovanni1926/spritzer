@@ -10,11 +10,13 @@ irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps
   WebView2, stampa l'avviso di licenza, scarica lo zip e ne verifica lo SHA-256.
 - Installa in `%LOCALAPPDATA%\Programs\spritzer`, aggiunge la cartella al PATH dell'utente
   (servono i comandi `spritzer hook`, `statusline` e `mcp`), crea il collegamento nel menu Start
-  e la voce in «App installate».
+  e la voce in «App installate». Sostituisce solo i file del programma: impostazioni, layout e
+  dati in `%APPDATA%\spritzer` e `%LOCALAPPDATA%\spritzer` (indici `.spx` compresi) restano.
 - Requisiti: Windows 10 1809 o successivo, x64 (ARM64 in emulazione); WebView2 per il browser di
   debug e la Linux sandbox. Eseguibile non firmato.
-- Disinstallazione da «App installate» o con `uninstall.ps1` (`-Purge` cancella anche
-  impostazioni e dati).
+- Disinstallazione da «App installate» o con `uninstall.ps1`; senza opzioni tiene impostazioni e
+  dati, mentre `-Purge` è la cancellazione completa esplicita di `%APPDATA%\spritzer` e
+  `%LOCALAPPDATA%\spritzer` (indici compresi).
 - Licenza Apache-2.0, niente telemetria.
 
 ## Aggiornamenti
@@ -22,7 +24,13 @@ irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps
 - Controllo in background all'avvio e ogni 24 ore sull'ultima release GitHub; si spegne con
   «Controlla aggiornamenti» (`update_check`).
 - Con una versione nuova compare «⬆ x.y.z» nella barra di stato. Il click, dopo conferma, chiude
-  Spritzer, esegue l'installer della versione nuova e lo riapre.
+  Spritzer, esegue l'installer della versione nuova e lo riapre. Come l'installazione,
+  l'aggiornamento sostituisce solo i file del programma e non cancella impostazioni, layout, dati
+  né gli indici `.spx`/`.spx.part` in `%LOCALAPPDATA%\spritzer\index`, e non esegue mai
+  `uninstall.ps1 -Purge`.
+- Se una versione nuova cambia in modo incompatibile il formato degli indici `.spx`, al primo
+  avvio Spritzer rimuove solo quei file di indice della versione vecchia e li ricostruisce; gli
+  altri dati dell'utente restano.
 
 ## Comandi
 

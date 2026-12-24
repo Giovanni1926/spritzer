@@ -2,7 +2,7 @@
 //! intestazioni dei pane e `relayout` (dimensioni dei terminali). La barra del titolo con le tab
 //! è in `titlebar.rs`.
 
-use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, PaneIo, STATUS_H, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H};
+use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, STATUS_H, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H};
 use crate::boundary::platform::browser;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn};
@@ -174,13 +174,10 @@ impl App {
         }
         let id = self.tabs[self.active].layout.focus;
         let p = self.panes.get(&id)?;
-        let agent = usage::detect(p.app(), &p.vt.title)?;
+        let pid = p.pid();
+        let (agent, processes) = usage::detect_pane_agent(p.app(), &p.vt.title, pid)?;
         let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
-        let pid = match &p.pty {
-            PaneIo::Pty(pty) => Some(pty.pid),
-            PaneIo::Sandbox(_) => None,
-        };
-        Some(usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid })
+        Some(usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid, processes })
     }
 
     /// Rettangolo della barra consumo (sotto l'area dei pane), se visibile.
