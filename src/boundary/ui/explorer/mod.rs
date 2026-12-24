@@ -50,7 +50,7 @@ mod symbol_link;
 mod unsaved;
 pub use symbol_link::SymbolClick;
 pub use prompt_attach::AttachRow;
-pub use prompt_view::{FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform, TargetLook};
 pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_destination::BarShown;
 pub use prompt_compare::{CompareAction, CompareColumn, CompareShown};
@@ -4385,6 +4385,33 @@ impl Explorer {
             }
         });
         changed
+    }
+
+    /// Logo, stato e piantina della destinazione nel selettore; true se è cambiato qualcosa.
+    pub fn set_prompt_look(&mut self, look: &TargetLook) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.set_look(look.clone());
+            }
+        });
+        changed
+    }
+
+    /// Viste del prompt a vista in questa finestra (i documenti attivi dei due gruppi).
+    fn shown_prompts(&self) -> impl Iterator<Item = &prompt_view::PromptView> {
+        let other = self.other.as_deref().and_then(|g| g.editor.as_ref());
+        self.editor.as_ref().into_iter().chain(other).filter_map(|e| e.prompt.as_deref()).filter(|_| self.visible)
+    }
+
+    /// La finestra del prompt si vede in questa finestra (non staccata né dietro un'altra tab).
+    pub fn prompt_shown(&self) -> bool {
+        self.shown_prompts().next().is_some()
+    }
+
+    /// Il pulsante «Invia» con il mouse sopra, nell'ultimo disegno.
+    pub fn prompt_send_aim(&self) -> Option<Rect> {
+        self.shown_prompts().find_map(|p| p.send_aim)
     }
 
     pub fn set_prompt_destination(&mut self, label: Option<String>, can_send: bool) -> bool {

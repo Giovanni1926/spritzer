@@ -110,15 +110,6 @@ fn session_tip(s: &SessionInfo, custom: Option<&str>, now: i64) -> String {
     text
 }
 
-fn agent_icon(a: Agent) -> Icon {
-    match a {
-        Agent::Claude => Icon::Claude,
-        Agent::Codex => Icon::Codex,
-        Agent::OpenCode => Icon::OpenCode,
-        Agent::Copilot => Icon::Copilot,
-    }
-}
-
 impl SessionsView {
     /// Nuovo elenco (`None` = scansione della cartella non ancora pronta).
     pub fn set(&mut self, list: Option<Arc<Vec<SessionInfo>>>) -> bool {
@@ -318,7 +309,7 @@ impl SessionsView {
                 Row::Group(a, count) => {
                     let open = !self.closed.contains(&a);
                     crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 6.0, y, es(12.0), row_h()), open, es(crate::entity::style::ICON_XS), hex(t.muted));
-                    agent_icon(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
+                    Icon::agent(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
                     d.etext(&format!("{}  {count}", agent_label(a)), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
                 }
                 Row::Session(i, grouped) => {
@@ -328,7 +319,7 @@ impl SessionsView {
                         d.fill_round(r.x + es(18.0), y + row_h() / 2.0 - es(3.0), es(6.0), es(6.0), es(3.0), hex(t.ok));
                     }
                     if grouped {
-                        agent_icon(s.agent).draw(d, t, x0, y + es(4.0), es(14.0), 1.0);
+                        Icon::agent(s.agent).draw(d, t, x0, y + es(4.0), es(14.0), 1.0);
                         x0 += es(20.0);
                     }
                     let age = age_text(now, s.modified);
