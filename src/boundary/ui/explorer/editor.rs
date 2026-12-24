@@ -218,6 +218,73 @@ impl Default for Geo {
     }
 }
 
+/// Pezzo di riga pronto per DirectWrite: colonna visiva relativa al segmento, testo e categoria
+/// di sintassi (colore e stile si ricavano da `tok`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DrawPiece {
+    col: usize,
+    text: String,
+    tok: syntax::Tok,
+}
+
+/// Caratteri che DirectWrite interpreterebbe come a capo o controllo di layout (per esempio il
+/// `\r` che resta in fondo alle righe incollando testo Windows con CRLF, e finisce in mezzo a una
+/// riga quando se ne uniscono due): nel disegno diventano spazi, così il layout resta su una
+/// riga sola e il clipping non taglia il resto della riga.
+fn breaks_layout(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Pezzi del segmento `seg` della riga `line` visibili fra le colonne `vis0` e `vis1` (relative
+/// al segmento, che parte dalla colonna visiva `base`). Ogni tratto di sintassi è spezzato al
+/// più ogni 240 byte; `col` è la colonna relativa al segmento e i caratteri prima della finestra
+/// visibile non entrano nei pezzi.
+fn line_draw_pieces(line: &str, runs: &[syntax::Span], seg: Segment, base: usize, vis0: usize, vis1: usize) -> Vec<DrawPiece> {
+    let mut pieces = Vec::new();
+    'runs: for &(s, e, tok) in runs {
+        let a = s.max(seg.start);
+        let b = e.min(seg.end);
+        if b <= a {
+            continue;
+        }
+        let mut chunk = String::new();
+        let mut col = vcol(line, a);
+        let mut chunk_col = col;
+        let flush = |chunk: &mut String, at: usize, pieces: &mut Vec<DrawPiece>| {
+            if !chunk.is_empty() {
+                pieces.push(DrawPiece { col: at.saturating_sub(base), text: std::mem::take(chunk), tok });
+            }
+        };
+        for c in line[a..b].chars() {
+            let w = if c == '\t' { TAB - col % TAB } else { char_cols(c) };
+            let screen_col = col.saturating_sub(base);
+            if screen_col + w <= vis0 {
+                col += w;
+                chunk_col = col;
+                continue;
+            }
+            if screen_col > vis1 {
+                flush(&mut chunk, chunk_col, &mut pieces);
+                break 'runs;
+            }
+            if c == '\t' {
+                chunk.extend(std::iter::repeat_n(' ', w));
+            } else if breaks_layout(c) {
+                chunk.push(' ');
+            } else {
+                chunk.push(c);
+            }
+            col += w;
+            if chunk.len() >= 240 {
+                flush(&mut chunk, chunk_col, &mut pieces);
+                chunk_col = col;
+            }
+        }
+        flush(&mut chunk, chunk_col, &mut pieces);
+    }
+    pieces
+}
+
 pub struct Editor {
     pub path: PathBuf,
     crlf: bool,
@@ -2321,48 +2388,11 @@ impl Editor {
                 runs = syntax::runs(line, &spans);
                 runs_line = i;
             }
-            'runs: for &(s, e, tok) in &runs {
-                let a = s.max(seg.start);
-                let b = e.min(seg.end);
-                if b <= a {
-                    continue;
-                }
-                let color = hex(syntax::palette_color(&et.syntax, t.fg, tok));
-                let (bold, italic) = syntax::style(tok);
-                let mut chunk = String::new();
-                let mut col = vcol(line, a);
-                let mut chunk_col = col;
-                let flush = |d: &mut Draw, chunk: &mut String, at: usize| {
-                    if !chunk.trim().is_empty() {
-                        let w = (chunk.chars().count() + 2) as f32 * cw * 2.0;
-                        d.text_pt(chunk, tx0 + at.saturating_sub(base) as f32 * cw, y + ty, w, ch, color, pt, bold, italic);
-                    }
-                    chunk.clear();
-                };
-                for c in line[a..b].chars() {
-                    let w = if c == '\t' { TAB - col % TAB } else { char_cols(c) };
-                    let screen_col = col.saturating_sub(base);
-                    if screen_col + w <= vis0 {
-                        col += w;
-                        chunk_col = col;
-                        continue;
-                    }
-                    if screen_col > vis1 {
-                        flush(d, &mut chunk, chunk_col);
-                        break 'runs;
-                    }
-                    if c == '\t' {
-                        chunk.extend(std::iter::repeat_n(' ', w));
-                    } else {
-                        chunk.push(c);
-                    }
-                    col += w;
-                    if chunk.len() >= 240 {
-                        flush(d, &mut chunk, chunk_col);
-                        chunk_col = col;
-                    }
-                }
-                flush(d, &mut chunk, chunk_col);
+            for piece in line_draw_pieces(line, &runs, seg, base, vis0, vis1) {
+                let color = hex(syntax::palette_color(&et.syntax, t.fg, piece.tok));
+                let (bold, italic) = syntax::style(piece.tok);
+                let w = (piece.text.chars().count() + 2) as f32 * cw * 2.0;
+                d.text_pt(&piece.text, tx0 + piece.col as f32 * cw, y + ty, w, ch, color, pt, bold, italic);
             }
             d.pop_clip();
             // Didascalia della provenienza del blocco incollato, sulla sua prima riga.
@@ -2980,6 +3010,79 @@ mod tests {
         let u = |line, color| Underlay { line, start: 0, end: 3, fill: FillStyle { color, alpha: 1.0, pad_x: 0.0, inset_y: 0.0 } };
         e.set_underlays(vec![u(1, 1), u(0, 2), u(1, 3)]);
         assert_eq!(e.underlays.iter().map(|u| (u.line, u.fill.color)).collect::<Vec<_>>(), vec![(0, 2), (1, 1), (1, 3)]);
+    }
+
+    /// Dopo aver unito due righe incollate da testo Windows (CRLF), il `\r` in fondo alla prima
+    /// riga finisce in mezzo alla riga unita: nel disegno non deve diventare un a capo di
+    /// DirectWrite che, con il clipping a una riga di altezza, farebbe sparire il resto del testo.
+    #[test]
+    fn joined_lines_keep_whole_line_visible() {
+        let mut b = Buffer::new("");
+        b.insert("Get-Thing -Filter uno\r\ne -Secondo due", EditKind::Other);
+        assert_eq!(b.lines, ["Get-Thing -Filter uno\r", "e -Secondo due"]);
+        b.cursor = Pos::new(1, 0);
+        b.anchor = Pos::new(1, 0);
+        b.backspace(false);
+        let line = &b.lines[0];
+        assert_eq!(line, "Get-Thing -Filter uno\re -Secondo due");
+        let seg = Segment { start: 0, end: line.len(), cols: 0 };
+        for lang in [Lang::Plain, Lang::PowerShell] {
+            let (spans, _) = syntax::highlight(lang, line, State::Normal);
+            let runs = syntax::runs(line, &spans);
+            let pieces = line_draw_pieces(line, &runs, seg, 0, 0, 200);
+            assert!(!pieces.is_empty(), "{lang:?}");
+            assert!(pieces.iter().all(|p| !p.text.chars().any(breaks_layout)), "{lang:?}: {pieces:?}");
+            let rebuilt: String = pieces.iter().map(|p| p.text.as_str()).collect();
+            let expected: String = line.chars().map(|c| if breaks_layout(c) { ' ' } else { c }).collect();
+            assert_eq!(rebuilt, expected, "{lang:?}");
+            assert!(rebuilt.ends_with("e -Secondo due"), "{lang:?}: {rebuilt}");
+        }
+        // Stessa cosa con i separatori di riga Unicode.
+        let unicode = "prima\u{2028}seconda";
+        let seg = Segment { start: 0, end: unicode.len(), cols: 0 };
+        let pieces = line_draw_pieces(unicode, &syntax::runs(unicode, &[]), seg, 0, 0, 200);
+        assert_eq!(pieces.iter().map(|p| p.text.as_str()).collect::<String>(), "prima seconda");
+    }
+
+    /// Riga unita lunga oltre il limite dei pezzi (240 byte) e scorrimento orizzontale: i pezzi
+    /// restano sulle colonne giuste e coprono tutta la parte visibile, senza buchi.
+    #[test]
+    fn joined_long_line_pieces_cover_visible_columns_after_join() {
+        let first = "Get-LongCommand -Param ".repeat(8) + "\r";
+        let second = "-Altro valore ".repeat(10);
+        let mut b = Buffer::new("");
+        b.insert(&format!("{first}\n{second}"), EditKind::Other);
+        b.cursor = Pos::new(1, 0);
+        b.anchor = Pos::new(1, 0);
+        b.backspace(false);
+        let line = &b.lines[0];
+        assert_eq!(line, &format!("{first}{second}"));
+        assert!(line.len() > 240);
+        let (spans, _) = syntax::highlight(Lang::PowerShell, line, State::Normal);
+        let runs = syntax::runs(line, &spans);
+        let seg = Segment { start: 0, end: line.len(), cols: 0 };
+        let pieces = line_draw_pieces(line, &runs, seg, 0, 0, 400);
+        assert!(pieces.len() > 1, "la riga lunga è divisa in più pezzi");
+        let mut col = 0usize;
+        for p in &pieces {
+            assert_eq!(p.col, col, "pezzo fuori colonna: {p:?}");
+            assert!(!p.text.chars().any(breaks_layout));
+            col += p.text.chars().map(char_cols).sum::<usize>();
+        }
+        let rebuilt: String = pieces.iter().map(|p| p.text.as_str()).collect();
+        let expected: String = line.chars().map(|c| if breaks_layout(c) { ' ' } else { c }).collect();
+        assert_eq!(rebuilt, expected);
+        // Finestra visibile a metà riga: i pezzi cominciano dalla colonna visibile e non
+        // contengono nulla di quanto sta fuori a sinistra o a destra.
+        let (vis0, vis1) = (60usize, 120usize);
+        let visible = line_draw_pieces(line, &runs, seg, 0, vis0, vis1);
+        assert!(!visible.is_empty());
+        for p in &visible {
+            assert!(p.col + p.text.chars().map(char_cols).sum::<usize>() > vis0, "pezzo prima della finestra: {p:?}");
+            assert!(p.col <= vis1 + 1, "pezzo dopo la finestra: {p:?}");
+        }
+        let visible_text: String = visible.iter().map(|p| p.text.as_str()).collect();
+        assert!(visible_text.contains("Param"), "{visible_text}");
     }
 
     #[test]
