@@ -705,6 +705,7 @@ mod tests {
             (touch("Non toccare il modulo", "il modulo", "modulo", &[]), change("Cambia il modulo pagamenti", "il modulo pagamenti", "modulo", &["pagamento"])),
             (touch("Non toccare la funzione parse_date", "la funzione parse_date", "funzione", &["parse_date"]), change("Cambia la funzione parse_time", "la funzione parse_time", "funzione", &["parse_time"])),
             (touch("Non toccare le API interne", "le API interne", "api", &["interno"]), change("Cambia le API pubbliche", "le API pubbliche", "api", &["pubblico"])),
+            (touch("Non toccare le firme dei metodi", "le firme dei metodi", "firma", &["metodo"]), change("Cambia le firme delle classi", "le firme delle classi", "firma", &["classe"])),
             (touch("Non toccare lo schema degli ordini", "lo schema degli ordini", "schema", &["ordine"]), change("Cambia lo schema degli utenti", "lo schema degli utenti", "schema", &["utente"])),
             (c("Non toccare orders.rs").verb("toccare", Action::Mutate).ban().tech("orders.rs"), c("Modifica users.rs").verb("modificare", Action::Mutate).tech("users.rs")),
             // La documentazione delle API non è le API.
@@ -715,6 +716,25 @@ mod tests {
             let (source, analysis) = run(&[ban, ask]);
             assert_eq!(contrasts(&source, &analysis), [], "{source}");
         }
+    }
+
+    #[test]
+    fn a_particular_change_does_not_stand_for_all() {
+        let ban = |t: &str, verb: &str| c(t).verb(verb, Action::Mutate).ban().obj("la firma", "firma", &[], F, S);
+        let ask = |t: &str, verb: &str| c(t).verb(verb, Action::Mutate).obj("la firma", "firma", &[], F, S);
+        assert_certain(&[ban("Non modificare la firma", "modificare"), ask("Rinomina la firma", "rinominare")]);
+        assert_certain(&[ban("Non rinominare la firma", "rinominare"), ask("Rinomina la firma", "rinominare")]);
+        for parts in [
+            [ban("Non rinominare la firma", "rinominare"), ask("Modifica la firma", "modificare")],
+            [ban("Non rinominare la firma", "rinominare"), ban("Non spostare la firma", "spostare")],
+            [ban("Non modificare la firma", "modificare"), c("riscrivila").verb("riscrivere", Action::Mutate).enclitic("la", F, S).join(", ")],
+        ] {
+            let (source, analysis) = run(&parts);
+            assert_eq!(analysis.findings, [], "{source}");
+        }
+        // Aprire una PR non è farne il merge.
+        let pr = |t: &str, verb: &str| c(t).verb(verb, Action::Deliver).obj("la PR", "pr", &[], F, S);
+        assert_eq!(run(&[pr("Non mergiare la PR", "mergiare").ban(), pr("Apri la PR", "aprire")]).1.findings, []);
     }
 
     #[test]

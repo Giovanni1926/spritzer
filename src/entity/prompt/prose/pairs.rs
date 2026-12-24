@@ -383,10 +383,11 @@ fn opposed((pc, c): Side, (pr, r): Side, first: bool, same_text: bool) -> Result
     if c.for_now && !r.for_now {
         return Err(Exempt::Phase);
     }
-    // «Non toccare il parser, ma cambia il nome del parser»: l'eccezione è già scritta.
+    // «Non toccare il parser, ma cambia il nome del parser»: l'eccezione è già scritta. «Non
+    // modificare il parser, riscrivilo»: una cosa al posto dell'altra.
     let same_sentence = first && pc.clause.sentence == pr.clause.sentence && same_text;
     let special = narrower || only_first_limited(r, c);
-    if (special && r.exclusive) || (narrower && same_sentence) {
+    if (special && r.exclusive) || (same_sentence && (narrower || c.verb != r.verb)) {
         return Err(Exempt::Exception);
     }
     let spans = (spans(pc, found.ban), spans(pr, found.request));
@@ -420,16 +421,31 @@ fn reaches(c: &Card, forbidden: Action, r: &Card, wanted: Action) -> bool {
     let same_verb = c.verb.is_some() && c.verb == r.verb;
     let writes = |v: &Option<String>| matches!(v.as_deref(), Some("scrivere" | "generare" | "write" | "generate"));
     match forbidden {
+        // «Non rinominare la funzione» lascia liberi di modificarla.
+        Action::Mutate if c.verb.as_deref().is_some_and(is_specific_change) => same_verb,
         Action::Mutate => matches!(wanted, Action::Mutate | Action::Remove),
         Action::Use => matches!(wanted, Action::Use | Action::Add),
         Action::Add => wanted == Action::Add || (wanted == Action::Emit && writes(&r.verb)),
         Action::Emit => wanted == Action::Emit && (same_verb || same_voice(c.verb.as_deref(), r.verb.as_deref())),
-        Action::Inspect => same_verb,
+        // «Non fare il merge della PR» e «apri la PR» sono due consegne diverse.
+        Action::Inspect | Action::Deliver => same_verb,
         // «Nessun commento», senza verbo: non metterne.
         Action::Other if c.verb.is_none() => matches!(wanted, Action::Add | Action::Use | Action::Emit),
         Action::Other => same_verb,
         other => other == wanted,
     }
+}
+
+/// Modi particolari di cambiare una cosa: vietarne uno non vieta gli altri.
+fn is_specific_change(verb: &str) -> bool {
+    matches!(
+        verb,
+        "rinominare" | "spostare" | "riscrivere" | "sostituire" | "rifattorizzare" | "refactorizzare" | "refactorare" | "tradurre"
+            | "formattare" | "riformattare" | "ordinare" | "riordinare" | "correggere" | "semplificare" | "ottimizzare" | "convertire"
+            | "migrare" | "aggiornare" | "estrarre" | "dividere" | "unire" | "migliorare" | "sistemare" | "rename" | "move" | "rewrite"
+            | "replace" | "refactor" | "translate" | "format" | "reformat" | "sort" | "reorder" | "fix" | "simplify" | "optimize"
+            | "convert" | "migrate" | "update" | "upgrade" | "extract" | "split" | "improve" | "correct"
+    )
 }
 
 /// Verbi che danno la stessa uscita: rispondere, stampare, scrivere.
@@ -507,6 +523,11 @@ fn fit(ban: &Target, request: &Target, same_verb: bool, adds: bool) -> Option<Fi
     let (extra_ban, extra_request) = differences(ban, request);
     let names = |extra: &[&str]| extra.iter().any(|q| looks_technical(q));
     let common = ban.quals.iter().any(|q| request.quals.contains(q));
+    // «Le firme dei metodi» e «le firme delle classi»: ognuna precisa in un altro modo.
+    let only = |x: &Target, y: &Target| x.quals.iter().any(|q| !y.quals.contains(q));
+    if ban.key == request.key && !common && only(ban, request) && only(request, ban) {
+        return None;
+    }
     if ban.key == request.key || (ban.technical && request.technical && same_path(&ban.key, &request.key)) {
         if is_generic(&ban.key) {
             return match (ban.quals.is_empty(), request.quals.is_empty()) {
@@ -660,7 +681,9 @@ fn twin((pa, a): Side, (pb, b): Side) -> bool {
         };
         of(a) == of(b)
     };
-    let verbs = a.verb == b.verb || (matches!(a.stance, Stance::Forbids(Action::Mutate | Action::Add | Action::Remove)) && a.action == b.action);
+    let general = |c: &Card| !c.verb.as_deref().is_some_and(is_specific_change);
+    let forbidden = matches!(a.stance, Stance::Forbids(Action::Mutate | Action::Add | Action::Remove));
+    let verbs = a.verb == b.verb || (forbidden && a.action == b.action && general(a) && general(b));
     let facts = a.facts.len() == b.facts.len() && a.facts.iter().zip(&b.facts).all(|(x, y)| x.axis == y.axis && x.claim == y.claim);
     let open = |p: &Prop| !p.orphans.is_empty() || !p.unsure.is_empty() || p.links.iter().any(|l| l.antecedent.is_empty());
     a.stance == b.stance
