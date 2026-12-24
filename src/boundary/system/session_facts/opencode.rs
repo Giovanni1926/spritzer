@@ -262,6 +262,9 @@ fn session_from_args(tokens: &[String]) -> Option<String> {
 #[cfg(all(test, feature = "sqlite"))]
 fn session_from_cmdline(cmd: &str) -> Option<String> {
     let tokens = opencode_args(cmd)?;
+    if tokens.iter().any(|t| t.eq_ignore_ascii_case("--fork")) {
+        return None;
+    }
     session_from_args(&tokens)
 }
 
