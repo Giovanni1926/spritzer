@@ -415,7 +415,7 @@ fn names(r: &Reading, out: &mut Vec<Fact>) {
     }
     let label = fill(if kept.is_some() { "di lasciare i nomi come sono" } else { "di rinominare" }, &[]);
     for kind in kinds {
-        let nouns = &["nome", "name", "naming", "funzione", "metodo", "variabile", "classe", "colonna", "tabella", "componente", "endpoint", "esistente"];
+        let nouns = &["nome", "name", "naming", "funzione", "metodo", "variabile", "classe", "colonna", "tabella", "componente", "endpoint", "esistente", "campo", "file"];
         out.push(Fact { policy: Policy::Act, nouns, implied: true, ..Fact::new(format!("nomi:{kind}"), yes_no(kept.is_none()), r.range(&span), label.clone()) });
     }
 }

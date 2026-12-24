@@ -208,8 +208,8 @@ fn yes_no_reason(a: &Fact, b: &Fact, other: &str) -> Option<String> {
         // Una cosa esclusa e usata: «niente emoji», «chiudi con un'emoji».
         ("cosa", true) if a.shown.to_lowercase() != b.shown.to_lowercase() => return Some(fill("Prima escludi «{}», qui c'è «{}»: quale vale?", &[&a.shown, &b.shown])),
         ("cosa", false) if a.shown.to_lowercase() != b.shown.to_lowercase() => return Some(fill("Prima c'è «{}», qui escludi «{}»: quale vale?", &[&a.shown, &b.shown])),
-        ("cosa", true) => "«{}» lo vieta, qui invece lo chiedi.",
-        ("cosa", false) => "«{}» lo chiede, qui invece lo vieti.",
+        ("cosa" | "si può", true) => "«{}» lo vieta, qui invece lo chiedi.",
+        ("cosa" | "si può", false) => "«{}» lo chiede, qui invece lo vieti.",
         ("cosa fissa" | "resta" | "nomi", true) => "«{}» chiede di lasciarlo com'è, qui invece lo cambi.",
         ("cosa fissa" | "resta" | "nomi", false) => "«{}» lo cambia, qui invece deve restare com'è.",
         ("perimetro", _) if a.axis == "perimetro:file" => return Some(fill("Prima si lavora su {}, qui su {}: su quali file?", &[&a.shown, &b.shown])),

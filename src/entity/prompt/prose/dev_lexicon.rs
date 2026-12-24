@@ -74,6 +74,8 @@ pub fn facts(prop: &Prop, words: &[Word], scene: &scene::Scene) -> Vec<Fact> {
     hands::read(&reading, &mut out);
     numbers::read(&reading, &mut out);
     order::read(&reading, &mut out);
+    // «Aspetta 2 secondi prima del controllo»: il «prima» non è un caso particolare.
+    out.iter_mut().filter(|f| f.axis == "attesa fissa").for_each(|f| f.only = true);
     // «Non toccare il formato JSON»: vuole tenerlo, non toglierlo.
     let keeps = prop.clause.negated && prop.clause.verb.as_ref().is_some_and(|v| UNTOUCHED.contains(&v.lemma.as_str()));
     if keeps {
@@ -195,7 +197,7 @@ fn self_only(r: &Reading, span: &Range<usize>) -> bool {
 }
 
 /// Assi dove il momento detto con una condizione è il valore stesso.
-const TIMED: &[&str] = &["quando controlla", "salvataggio", "quando parte", "caricamento"];
+const TIMED: &[&str] = &["quando controlla", "obbligatorio", "salvataggio", "quando parte", "caricamento"];
 
 /// Asse scritto come tabella.
 struct Axis {

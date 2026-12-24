@@ -40,7 +40,7 @@ const ASPECTS: &[Aspect] = &[
     aspect("attesa", Kind::Time, &["attesa", "ritardo", "delay", "pausa", "tempo"], "aspett* | attend* | attesa | wait/waits/waiting | delay | pausa | ritardo | sleep | debounce | throttle | risp* .. entro/sotto | respond* .. within/under"),
     aspect("tempo di risposta", Kind::Time, &["latenza", "latency", "tempo", "time", "risposta", "response", "p95", "p99"], "latenza | latency | response time/times | tempo/tempi di risposta | p95 | p99 | rispond* | respond* | risposta/risposte"),
     aspect("aggiornamento", Kind::Time, &["aggiornamento", "refresh", "intervallo", "interval", "polling"], "polling | poll | refresh interval | intervallo di aggiornamento | interval"),
-    aspect("porta", Kind::Count, &["porta", "port", "locale", "localhost"], "porta | port | localhost"),
+    aspect("porta", Kind::Count, &["porta", "port", "locale", "localhost"], "porta | port | localhost | listen/listens/listening/ascolta/ascoltare/ascolti/ascolto on/su/sulla"),
     aspect("elementi per pagina", Kind::Count, &["pagina", "elemento", "risultato", "item", "paginazione", "pagination", "volta"], "per pagina | a pagina | per page | page size | a page | in ogni pagina | alla volta | at a time"),
     aspect("repliche", Kind::Count, &["replica", "istanza", "instance", "pod", "deployment", "servizio", "grappolo", "numero", "number", "autoscaler", "autoscaling", "scale", "hpa"], "replica/repliche/replicas | istanza/istanze/instance/instances | pod/pods"),
     aspect("nodi", Kind::Count, &["nodo", "node", "grappolo", "numero", "number"], "nodo/nodi/node/nodes"),
@@ -84,7 +84,7 @@ const REJECTING: &str = "rifiutare bloccare scartare fallire respingere interrom
 /// Ogni quanto: valore in millisecondi.
 const RATES: &[(&str, f64)] = &[
     ("ogni minuto | every minute | once a minute | al minuto | per minute", 60_000.0),
-    ("ogni ora | every hour | hourly | orario/oraria/orari | una volta all ora | once an hour", 3_600_000.0),
+    ("ogni ora | every hour | hourly | orario/oraria/orari | una volta all ora | once an hour | all/per ora | volta l ora | per hour", 3_600_000.0),
     ("ogni giorno/notte/mattina/sera/mattino | every day/night/morning/evening | daily | nightly | giornalier* | quotidian* | una volta al giorno | once a/per day | tutti i giorni | tutte le notti/sere/mattine", 86_400_000.0),
     (
         "ogni settimana/lunedì/martedì/mercoledì/giovedì/venerdì/sabato/domenica/weekend | every week/monday/tuesday/wednesday/thursday/friday/saturday/sunday/weekend | weekly | settimanal* | una volta a/alla settimana | once a/per week",
@@ -159,6 +159,7 @@ pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
     windows(r, out);
     retention(r, out);
     jumps(r, out);
+    refused(r, out);
     statuses(r, out);
 }
 
@@ -299,6 +300,23 @@ fn retention(r: &Reading, out: &mut Vec<Fact>) {
     }
 }
 
+/// «Rifiuta i file oltre 5 MB»: il massimo è 5 MB.
+fn refused(r: &Reading, out: &mut Vec<Fact>) {
+    if !r.has_stem(&["rifiut", "respin", "reject", "refus", "blocca", "block", "scart", "discard"]) || r.clause.negated {
+        return;
+    }
+    for i in 1..r.words.len() {
+        let over = matches!(r.text(i - 1), "oltre" | "sopra" | "above" | "over" | "than" | "di" | "beyond");
+        let Some(value) = number(r.text(i)).filter(|_| over) else { continue };
+        if let Some((Kind::Size, factor)) = measure(r.text(i + 1)) {
+            let nouns = ASPECTS.iter().find(|a| a.axis == "dimensione").map_or(&[][..], |a| a.nouns);
+            let span = i - 1..i + 2;
+            out.retain(|f| f.axis != "numero:dimensione");
+            out.push(Fact { policy: Policy::Thing, nouns, only: true, ..Fact::new("numero:dimensione", bounded(Bound::Max, false, value * factor), r.range(&span), r.quote(&span)) });
+        }
+    }
+}
+
 /// «Solo aggiornamenti di patch», «porta Spring dalla 2.7 alla 3».
 fn jumps(r: &Reading, out: &mut Vec<Fact>) {
     static TABLE: OnceLock<Phrases<bool>> = OnceLock::new();
@@ -436,7 +454,8 @@ fn rates(r: &Reading, t: &Tables, out: &mut Vec<Fact>) -> Vec<Range<usize>> {
         }
     }
     for (span, value) in &spans {
-        if !r.free(span) || r.negated(span) {
+        // «Once an hour» non è un «once» di tempo.
+        if !r.free(span) && r.text(span.start) != "once" || r.negated(span) {
             continue;
         }
         out.push(Fact { policy: Policy::Thing, nouns: RATE_NOUNS, ..Fact::new("frequenza", exact(*value), r.range(span), r.quote(span)) });

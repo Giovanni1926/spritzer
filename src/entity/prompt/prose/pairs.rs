@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use super::cards::{self, disagree, inside, is_generic, same_path, Card, Claim, Disagreement, Fact, Limit, Mode, Policy, Stance, Target};
-use super::dev_lexicon::hands::{self, ONLY_LOOK};
+use super::dev_lexicon::hands::{self, CAN_DO, ONLY_LOOK};
 use super::dev_lexicon::work::FROZEN;
 use super::dev_lexicon::presence::{self, How, Item};
 use super::dev_lexicon::scene::{self, Relation};
@@ -339,7 +339,7 @@ fn facts_clash((pa, a): Side, (pb, b): Side, same_text: bool) -> Result<(Found, 
         let Some((fa, fb, how)) = axis_clash(&left, &right) else { continue };
         // Un permesso aggiunge un'alternativa: contrasta solo con chi la esclude.
         // «Facoltativo» è un permesso già nel valore.
-        let values = matches!((&fa.claim, &fb.claim), (Claim::One(_), Claim::One(_))) && matches!(fact.policy, Policy::Single | Policy::Thing) && axis != "obbligatorio";
+        let values = matches!((&fa.claim, &fb.claim), (Claim::One(_), Claim::One(_))) && matches!(fact.policy, Policy::Single | Policy::Thing) && !matches!(axis, "obbligatorio" | "accesso");
         let only = |c: &Card, f: &Fact| c.exclusive || f.only;
         if values && ((a.force == Force::Allowed && !only(b, fb)) || (b.force == Force::Allowed && !only(a, fa))) {
             continue;
@@ -546,6 +546,14 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
     // «Fai solo un'analisi», «quando confermo implementa»: due momenti.
     if fa.axis == ONLY_LOOK && (!a.limits.is_empty() || !b.limits.is_empty() || b.then && same_text) {
         return Err(Exempt::Phase);
+    }
+    if fa.axis.starts_with(CAN_DO) {
+        return if a.limited() || b.limited() { Err(Exempt::Special) } else { Ok(Strength::Advice) };
+    }
+    // «Traduci la guida in inglese», «lascia in italiano i nomi dei menu»: è l'eccezione.
+    let part = |c: &Card, o: &Card| c.action == Action::Preserve && o.action != Action::Preserve && c.scene.things.iter().any(|t| t.role == scene::Role::Core);
+    if fa.axis == "lingua" && (part(a, b) || part(b, a)) {
+        return Err(Exempt::Place);
     }
     // «Rispondi in italiano», «i nomi delle variabili in inglese».
     let speaks = |c: &Card| matches!(c.verb.as_deref(), Some("rispondere" | "answer" | "respond" | "reply" | "spiegare" | "explain"));

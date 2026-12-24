@@ -693,7 +693,7 @@ fn choice(r: &Reading, t: &Tables, span: &Range<usize>, verb: &str, action: Opti
     let owned = close && LINKS.contains(&link);
     let chosen = if r.clause.verb.is_none() || matches!(verb, "essere" | "be" | "dovere" | "volere" | "restare" | "rimanere" | "stay") {
         // «Solo REST», «Database: Postgres», «Kotlin per il codice nuovo», «l'API deve essere REST».
-        !owned && (r.clause.kind == ClauseKind::Request || r.clause.force == Force::Must) && (span.start <= 3 || !verb.is_empty() || r.clause.force == Force::Must || TOOLS.contains(&link))
+        !owned && (r.clause.kind == ClauseKind::Request || r.clause.force == Force::Must) && (span.start <= 3 || !verb.is_empty() || r.clause.force == Force::Must || TOOLS.contains(&link) || r.has(&["usa", "use", "usare"]))
     } else if action == Some(Action::Use) || within(TAKING, verb) {
         let object = after && !owned && (link.is_empty() || !close || TOOLS.contains(&link) || matches!(link, "come" | "as"));
         object || !after && !owned

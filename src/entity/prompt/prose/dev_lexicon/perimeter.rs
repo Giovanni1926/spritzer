@@ -92,6 +92,10 @@ pub(super) fn read(r: &Reading, scene: &Scene, out: &mut Vec<Fact>) {
     let action = r.clause.verb.as_ref().map(|v| v.action);
     let verb = r.clause.verb.as_ref().map_or("", |v| v.lemma.as_str());
     let wholes: Vec<_> = t.whole.find(r.words, |x, y| x == y).into_iter().filter(|(s, _)| r.free(s)).collect();
+    // «Non verificato a mano nell'interfaccia» racconta, non vieta.
+    if r.has_stem(&["verificat", "provat", "testat", "controllat", "verified", "tested", "checked"]) {
+        return;
+    }
     let speaks = !t.change.find(r.words, |_, _| true).is_empty();
     let kept = t.kept.find(r.words, |_, _| true).first().map(|(_, k)| **k);
     // «Solo frontend», «non toccare il database», «il backend è off limits».
@@ -163,6 +167,14 @@ fn changes(r: &Reading, scene: &Scene, action: Option<Action>, verb: &str, out: 
     }
     for (i, layer) in LAYERS.iter().enumerate() {
         let named = layer.parts.contains(&head.key.as_str());
+        // `discount_test.py` è un test.
+        if layer.axis == "test" && !named {
+            let text = r.text(at).to_lowercase();
+            if text.contains('.') && (text.contains("test") || text.contains("spec.")) {
+                put(out, i, true, &fact);
+                return;
+            }
+        }
         // `PaymentService`, `parseDate()`: codice, se non è un test.
         let identifier = layer.axis == "codice" && is_identifier(&r.quote(&(at..at + 1)));
         if (named || identifier) && (!tested || layer.axis == "test") && !is_ambiguous(r, layer.axis, &head.key) {

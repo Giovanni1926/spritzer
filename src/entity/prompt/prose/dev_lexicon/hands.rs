@@ -5,14 +5,15 @@ use std::sync::OnceLock;
 
 use super::super::cards::{canon, inside, path_key, same_path, Claim, Fact, Policy, Word};
 use super::super::props::Prop;
-use super::super::{Action, ClauseKind, Force};
+use super::super::{lexicon, Action, ClauseKind, Force};
 use super::pattern::Phrases;
+use super::scene;
 use super::Reading;
 
 /// Asse di chi chiede solo di guardare.
 pub const ONLY_LOOK: &str = "mani:codice";
 
-const LOOK: &str = "solo/soltanto/only/just .. analisi/analysis/spiegazione/explanation/review/report/diagnosi/analizza*/analyze/analyse/report/explain/spiega*/segnala*/describe/descriv* | \
+const LOOK: &str = "solo/soltanto/only/just .. suggerimenti/suggestions/consigli/feedback/osservazioni/parere/proposte/advice/findings/comments/analisi/analysis/spiegazione/explanation/review/report/diagnosi/analizza*/analyze/analyse/report/explain/spiega*/segnala*/describe/descriv* | \
      non/not/never/t/senza/without/niente/no scrivere/scrivi/write/writing/modificare/modify/modifying/toccare/touch/touching/cambiare/change/changing/fix/fixing/correggere/implement/implementare? any/alcun/il/the/nessun? codice/code/niente/nulla/anything/nothing";
 
 const WORKING: &[&str] = &["implementare", "implement", "correggere", "fix", "sviluppare", "develop", "rifattorizzare", "refactor", "riscrivere", "rewrite", "risolvere", "resolve", "programmare"];
@@ -23,6 +24,7 @@ pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
     if r.clause.kind == ClauseKind::Question || r.waived() {
         return;
     }
+    offered(r, out);
     let mut put = |yes: bool, span: Range<usize>| {
         let claim = Claim::One(if yes { "sì" } else { "no" }.into());
         out.push(Fact { policy: Policy::Work, implied: yes, ..Fact::new(ONLY_LOOK, claim, r.range(&span), r.quote(&span)) });
@@ -43,6 +45,34 @@ pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
         if let Some(at) = r.words.iter().position(|w| r.clause.range.start + w.range.start == verb.range.start) {
             put(true, at..at + 1);
         }
+    }
+}
+
+/// Assi di quello che chi usa il programma può fare: «un messaggio non si cancella».
+pub const CAN_DO: &str = "si può:";
+
+/// «I messaggi non si possono cancellare» contro «un pulsante per eliminare il messaggio».
+fn offered(r: &Reading, out: &mut Vec<Fact>) {
+    let Some(verb) = &r.clause.verb else { return };
+    let act = |w: &Word| lexicon::italian_verbs(&w.text).into_iter().map(|v| v.lemma).chain(lexicon::english_verb(&w.text).map(|v| v.lemma)).find_map(|v| scene::event(&v));
+    let objects = |words: &[Word]| words.iter().filter_map(|w| scene::thing_key(w, r.prop.lang, false, false)).take(3).collect::<Vec<_>>();
+    let (at, yes) = if r.clause.negated || r.clause.force == Force::Ban {
+        // Solo quello che vale per tutti: «non cancellare la tabella» riguarda chi lavora.
+        let can = r.has(&["può", "possono", "can", "cannot", "deve", "devono", "must", "possibile", "possible"]);
+        let Some(at) = r.words.iter().position(|w| can && r.clause.range.start + w.range.start == verb.range.start) else { return };
+        (at, false)
+    } else if verb.action == Action::Add && r.has(&["bottone", "pulsante", "button", "link", "comando", "command", "endpoint", "rotta", "route", "azione", "action", "opzione", "option", "possibilità", "voce", "icona", "icon", "menu"]) {
+        let Some(at) = (1..r.words.len()).find(|i| matches!(r.text(i - 1), "per" | "to" | "di") && act(&r.words[*i]).is_some()) else { return };
+        (at, true)
+    } else {
+        return;
+    };
+    let Some(event) = act(&r.words[at]) else { return };
+    let after = objects(&r.words[at + 1..]);
+    let named = if after.is_empty() { objects(&r.words[..at]) } else { after };
+    let span = at..at + 1;
+    for object in named {
+    out.push(Fact { policy: Policy::Work, ..Fact::new(format!("{CAN_DO}{event}:{object}"), Claim::One(if yes { "sì" } else { "no" }.into()), r.range(&span), r.quote(&span)) });
     }
 }
 
