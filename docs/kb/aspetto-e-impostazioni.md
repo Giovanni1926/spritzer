@@ -20,10 +20,11 @@
     l'app è aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti.
     Una ricerca che trova un'impostazione avanzata apre la sezione da sola;
   - Link e browser: dove si aprono i link;
-  - Sistema: controllo degli aggiornamenti; «Suggerimenti» (Sì/No) accende o spegne i riquadri
-    dei suggerimenti (spegnerlo chiude anche quello aperto); «Mostra di nuovo i suggerimenti»
-    (Invio o click) svuota l'elenco di quelli già visti, che ricompaiono alla prima occasione,
-    e accanto dice quanti ne risultano visti.
+  - Sistema: controllo degli aggiornamenti; «Velocità dell'indicizzazione» (Gentile, Normale,
+    Veloce; vedi [ricerca.md](ricerca.md#indice)); «Suggerimenti» (Sì/No) accende o spegne i
+    riquadri dei suggerimenti (spegnerlo chiude anche quello aperto); «Mostra di nuovo i
+    suggerimenti» (Invio o click) svuota l'elenco di quelli già visti, che ricompaiono alla
+    prima occasione, e accanto dice quanti ne risultano visti.
 - La categoria «Integrazioni» controlla il collegamento di Spritzer con gli agenti, con una
   sezione per Claude Code e una per Codex. Ogni riga mostra ✓ (a posto), ✕ (manca) o ⓘ
   (facoltativo non presente): comando dell'agente trovato (con la versione), `spritzer.exe` nel

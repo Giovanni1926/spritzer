@@ -10,6 +10,7 @@ use super::search::{gather, read_text, settle, workers, Cand, Pick, Pre, SpxLook
 use super::{rel_file, Published, Slot};
 use crate::boundary::platform::os::set_low_priority;
 use crate::control::input::{Wake, Waker};
+use crate::entity::config::IndexSpeed;
 use crate::entity::index::plan::{self, Candidates};
 use crate::entity::index::{facts, SearchOpts};
 use crate::entity::prompt::describe::{self, FileHit, HistoryEntry, Proposal, Workspace};
@@ -61,10 +62,11 @@ struct IndexWorkspace {
     cancel: Arc<AtomicBool>,
     paths: Vec<String>,
     paths_set: HashSet<String>,
+    speed: IndexSpeed,
 }
 
 impl IndexWorkspace {
-    fn new(root: PathBuf, pubd: Option<Arc<Published>>, cancel: Arc<AtomicBool>) -> Self {
+    fn new(root: PathBuf, pubd: Option<Arc<Published>>, cancel: Arc<AtomicBool>, speed: IndexSpeed) -> Self {
         let mut paths: Vec<String> = match &pubd {
             Some(p) if p.complete => {
                 let mut v: Vec<String> = p
@@ -85,13 +87,13 @@ impl IndexWorkspace {
         paths.sort();
         paths.dedup();
         let paths_set = paths.iter().cloned().collect();
-        Self { root, pubd, cancel, paths, paths_set }
+        Self { root, pubd, cancel, paths, paths_set, speed }
     }
 
     fn scan_one(&self, c: &Cand, searcher: &Searcher, pre: Option<&Pre>, buf: &mut Vec<u8>) -> (Vec<FileHit>, Vec<FileHit>) {
         let mut prod = Vec::new();
         let mut test = Vec::new();
-        let Some(text) = read_text(&self.root.join(&c.rel), buf) else {
+        let Some(text) = read_text(&self.root.join(&c.rel), buf, self.speed) else {
             return (prod, test);
         };
         if pre.is_some_and(|p| !p.found_in(&text)) {
@@ -160,7 +162,7 @@ impl Workspace for IndexWorkspace {
             }
         } else {
             let next = AtomicUsize::new(0);
-            let n = workers().min(cands.len());
+            let n = workers(self.speed).min(cands.len());
             let shared_prod = Mutex::new(Vec::new());
             let shared_test = Mutex::new(Vec::new());
             std::thread::scope(|s| {
@@ -221,7 +223,7 @@ impl Workspace for IndexWorkspace {
             return None;
         }
         let mut buf = Vec::with_capacity(READ_BUF);
-        read_text(&self.root.join(rel), &mut buf).map(|s| s.into_owned())
+        read_text(&self.root.join(rel), &mut buf, self.speed).map(|s| s.into_owned())
     }
 }
 
@@ -231,6 +233,7 @@ pub(super) fn start(
     slot: Option<Arc<Slot>>,
     waker: Waker,
     pool: Option<&Sender<super::search::Job>>,
+    speed: IndexSpeed,
 ) -> DescribeHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let result = Arc::new(Mutex::new(None));
@@ -245,7 +248,7 @@ pub(super) fn start(
         if c2.load(Ordering::Relaxed) {
             return;
         }
-        let ws = IndexWorkspace::new(req.root, pubd, c2.clone());
+        let ws = IndexWorkspace::new(req.root, pubd, c2.clone(), speed);
         let proposals = describe::resolve(&req.prompt, &ws, &req.history);
         if !c2.load(Ordering::Relaxed) {
             *r2.lock().unwrap() = Some(proposals);
@@ -268,7 +271,7 @@ pub(super) fn start(
 /// Esecuzione sincrona su una cartella senza registro (usata nei test).
 #[cfg(test)]
 pub(super) fn resolve_dir(root: &Path, prompt: &str, history: &[HistoryEntry]) -> Vec<Proposal> {
-    let ws = IndexWorkspace::new(root.to_path_buf(), None, Arc::new(AtomicBool::new(false)));
+    let ws = IndexWorkspace::new(root.to_path_buf(), None, Arc::new(AtomicBool::new(false)), IndexSpeed::Fast);
     describe::resolve(prompt, &ws, history)
 }
 

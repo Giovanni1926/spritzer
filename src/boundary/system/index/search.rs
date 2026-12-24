@@ -19,9 +19,10 @@
 //!
 //! Ondata 2, agente 2d.
 
-use super::{discover, store, Found, Progress, Published, SearchHandle, Slot, SearchRequest, SymbolQuery, SymbolRequest};
-use crate::boundary::platform::os::set_low_priority;
+use super::{discover, file_io_priority, store, Found, Progress, Published, SearchHandle, Slot, SearchRequest, SymbolQuery, SymbolRequest};
+use crate::boundary::platform::os::{set_file_io_priority, set_low_priority};
 use crate::control::input::{Wake, Waker};
+use crate::entity::config::IndexSpeed;
 use crate::entity::index::plan::{self, Candidates, Lookup};
 use crate::entity::prompt::resolve::typo_distance;
 use crate::entity::index::spx::{SpxError, SpxReader};
@@ -564,10 +565,14 @@ fn clip(line: &str, s: usize, e: usize) -> (String, u32) {
     (line[a..b].to_string(), a as u32)
 }
 
-/// Legge un file di testo nel buffer; `None` se troppo grande, binario o illeggibile.
-pub(super) fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
+/// Legge un file di testo nel buffer; `None` se troppo grande, binario o illeggibile. La
+/// priorità di I/O del file aperto dipende dal profilo di velocità.
+pub(super) fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>, speed: IndexSpeed) -> Option<Cow<'a, str>> {
     buf.clear();
     let f = std::fs::File::open(path).ok()?;
+    if let Some(prio) = file_io_priority(speed) {
+        let _ = set_file_io_priority(&f, prio);
+    }
     if f.metadata().ok()?.len() > MAX_FILE_BYTES {
         return None;
     }
@@ -578,12 +583,13 @@ pub(super) fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a,
     Some(String::from_utf8_lossy(buf))
 }
 
-pub(super) fn workers() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)
+pub(super) fn workers(speed: IndexSpeed) -> usize {
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    speed.search_workers(cores)
 }
 
 /// Verifica: prima i documenti non salvati (in memoria), poi i file su disco in parallelo.
-fn run(ctx: &Ctx, root: &Path, cands: Vec<Cand>, unsaved: Vec<UnsavedDoc>, m: &Matcher, dumb: bool) {
+fn run(ctx: &Ctx, root: &Path, cands: Vec<Cand>, unsaved: Vec<UnsavedDoc>, m: &Matcher, dumb: bool, speed: IndexSpeed) {
     ctx.begin((cands.len() + unsaved.len()) as u32, dumb);
     for d in &unsaved {
         if ctx.stopped() {
@@ -592,7 +598,7 @@ fn run(ctx: &Ctx, root: &Path, cands: Vec<Cand>, unsaved: Vec<UnsavedDoc>, m: &M
         ctx.add(m.scan(&d.text, d.lang, &Origin::Unsaved(d.path.clone()), ctx.remaining()));
     }
     let next = AtomicUsize::new(0);
-    let n = workers().min(cands.len());
+    let n = workers(speed).min(cands.len());
     std::thread::scope(|s| {
         for _ in 0..n {
             s.spawn(|| {
@@ -604,7 +610,7 @@ fn run(ctx: &Ctx, root: &Path, cands: Vec<Cand>, unsaved: Vec<UnsavedDoc>, m: &M
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(c) = cands.get(i) else { return };
-                    let found = match read_text(&root.join(&c.rel), &mut buf) {
+                    let found = match read_text(&root.join(&c.rel), &mut buf, speed) {
                         Some(text) => m.scan(&text, c.lang, &Origin::Disk(c.rel.clone()), ctx.remaining()),
                         None => Vec::new(),
                     };
@@ -620,7 +626,13 @@ fn run(ctx: &Ctx, root: &Path, cands: Vec<Cand>, unsaved: Vec<UnsavedDoc>, m: &M
 // ---------------------------------------------------------------------------------------------
 
 /// Cerca nei file.
-pub(super) fn start_text(req: SearchRequest, slot: Option<Arc<Slot>>, waker: Waker, pool: Option<&Sender<Job>>) -> SearchHandle {
+pub(super) fn start_text(
+    req: SearchRequest,
+    slot: Option<Arc<Slot>>,
+    waker: Waker,
+    pool: Option<&Sender<Job>>,
+    speed: IndexSpeed,
+) -> SearchHandle {
     launch(waker, req.max_hits, pool, move |ctx| {
         let pubd = settle(slot.as_deref(), &ctx.cancel);
         if ctx.cancel.load(Ordering::Relaxed) {
@@ -653,14 +665,20 @@ pub(super) fn start_text(req: SearchRequest, slot: Option<Arc<Slot>>, waker: Wak
         let unsaved: Vec<UnsavedDoc> = req.unsaved.iter().filter(|d| filter.matches(&rel_of(&req.root, d))).cloned().collect();
         let m = Matcher::text(&req.query, req.opts, searcher);
         if !ctx.cancel.load(Ordering::Relaxed) {
-            run(ctx, &req.root, cands, unsaved, &m, dumb);
+            run(ctx, &req.root, cands, unsaved, &m, dumb, speed);
         }
         ctx.finish(None);
     })
 }
 
 /// Definizioni o usage di un identificatore.
-pub(super) fn start_symbols(req: SymbolRequest, slot: Option<Arc<Slot>>, waker: Waker, pool: Option<&Sender<Job>>) -> SearchHandle {
+pub(super) fn start_symbols(
+    req: SymbolRequest,
+    slot: Option<Arc<Slot>>,
+    waker: Waker,
+    pool: Option<&Sender<Job>>,
+    speed: IndexSpeed,
+) -> SearchHandle {
     launch(waker, req.max_hits, pool, move |ctx| {
         let pubd = settle(slot.as_deref(), &ctx.cancel);
         if ctx.cancel.load(Ordering::Relaxed) {
@@ -702,7 +720,7 @@ pub(super) fn start_symbols(req: SymbolRequest, slot: Option<Arc<Slot>>, waker: 
         let unsaved: Vec<UnsavedDoc> = req.unsaved.iter().filter(|d| symbols::has_symbols(d.lang)).cloned().collect();
         let m = Matcher::Symbol { pre: Pre::of(&name, false), name, defs };
         if !ctx.cancel.load(Ordering::Relaxed) {
-            run(ctx, &req.root, cands, unsaved, &m, dumb);
+            run(ctx, &req.root, cands, unsaved, &m, dumb, speed);
         }
         ctx.finish(None);
     })
