@@ -257,7 +257,7 @@ Click, tasti e posizioni dei popup non cambiano.
 - Tooltip sulle icone dopo 500 ms di mouse fermo, con la scorciatoia della keymap.
 - Le liste lunghe dei menu scorrono; i titoli di gruppo non si selezionano.
 - Avvisi e conferme sono finestre nel tema dell'app, non MessageBox di Windows.
-- Icona: bicchiere di spritz con `>_`.
+- Icona: fetta d'arancia in pixel art con il prompt `>_` ritagliato, su sfondo trasparente.
 - **Micro-animazioni**: la comparsa di menu, sottomenu, popup, tooltip e finestre modali è
   accompagnata da una breve dissolvenza con un leggero scostamento di 4 px (verso l'alto, o verso
   il basso per i menu che si aprono in su); la chiusura è immediata. Anche lo sfondo sotto il mouse
