@@ -4,8 +4,8 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use super::super::cards::{Claim, Fact, Policy};
-use super::super::{Action, Force};
+use super::super::cards::{canon, Claim, Fact, Policy};
+use super::super::{Action, ClauseKind, Force};
 use super::pattern::Phrases;
 use super::Reading;
 use crate::entity::i18n::fill;
@@ -146,8 +146,8 @@ const ACTS: &[Act] = &[
         verbs: "mockare mock stubbare stub",
         yes: "di usare i mock",
         no: "di non usare mock",
-        asks: "mock* | stub/stubs/stubba* | fake/finto/finta/finti/finte/simulat*/simula* .. | in-memory database/db | database/db in memoria | msw | wiremock | nock | testdouble | doppi di test",
-        bans: "real/actual/live/vero/vera/veri/reale/reali database/db/api/server/service/servizio/network/rete/client/backend/postgres/smtp/broker/chiamate/dependencies? | database/db/api/server/servizio/servizi/rete/chiamate/backend/client/dipendenze/postgres vero/vera/veri/vere/reale/reali | testcontainers | contro/against il/lo/la/the/a? vero/vera/real/actual/reale ..",
+        asks: "mock* | stub/stubs/stubba* .. test/tests/service/services/api/client/servizio/servizi/chiamate/calls/network/rete/database/dependencies/dipendenze | fake/finto/finta/finti/finte/simulat*/simula* .. | in-memory database/db | database/db in memoria | msw | wiremock | nock | testdouble | doppi di test",
+        bans: "real/actual/live/vero/vera/veri/reale/reali database/db/api/server/service/servizio/network/rete/client/backend/postgres/smtp/broker/chiamate/dependencies | database/db/api/server/servizio/servizi/rete/chiamate/backend/client/dipendenze/postgres vero/vera/veri/vere/reale/reali | testcontainers | contro/against il/lo/la/the/a? vero/vera/real/actual/reale ..",
         not_with: &["mockup", "mockups", "dati", "disegno", "wireframe"],
         nouns: &["mock", "test", "stub", "fake", "libreria", "dato", "real", "reale", "vero", "database", "servizio"],
     },
@@ -196,7 +196,7 @@ const ACTS: &[Act] = &[
         verbs: "",
         yes: "di scrivere un segreto nel codice",
         no: "di tenere i segreti fuori dal codice",
-        asks: "hardcod* .. | hard-cod* .. | hard code* .. | chiave/chiavi/password/token/secret/segreto/segreti/credenziali/credentials/key/keys .. in/nel/nello/nella/the chiaro/plain/code/codice/repo/repository/sorgente/sorgenti/source/script/config*/file | password/token/secret/segreto/segreti/credenziali/credentials .. direttamente/directly in/nel/nello/nella | chiave/chiavi api .. direttamente/directly | api key/keys .. direttamente/directly | scriv*/metti*/put/write/store/salva* .. chiave/password/token/secret/segreto/credenziali/key/credentials .. in/nel/nella/into .. codice/code/sorgente/source/repo/repository/config*/chiaro/plain/plaintext/script/file | committa*/commit .. .env/credenziali/credentials/secrets/segreti",
+        asks: "hardcod*/hard-cod* .. chiave/chiavi/password/token/secret/segreto/segreti/credenziali/credentials/key/keys | chiave/chiavi/password/token/secret/segreto/segreti/credenziali/credentials/key/keys .. in/nel/nello/nella/the chiaro/plain/code/codice/repo/repository/sorgente/sorgenti/source/script/config*/file | password/token/secret/segreto/segreti/credenziali/credentials .. direttamente/directly in/nel/nello/nella | chiave/chiavi api .. direttamente/directly | api key/keys .. direttamente/directly | scriv*/metti*/put/write/store/salva* .. chiave/password/token/secret/segreto/credenziali/key/credentials .. in/nel/nella/into .. codice/code/sorgente/source/repo/repository/config*/chiaro/plain/plaintext/script/file | committa*/commit .. .env/credenziali/credentials/secrets/segreti",
         bans: "senza/niente/no/nessun/nessuna/never/not/mai .. segreti/password/credenziali/secrets/credentials/chiavi/keys/token/tokens/valori .. nel/in/nei/nella codice/code/repo/repository/sorgente/source/sorgenti/chiaro | variabili/variabile d ambiente | environment variable/variables | env vars/var | secret manager/store/vault | secrets manager | vault | key vault | da/from .. env",
         not_with: &["colore", "colori", "colors", "strings", "stringhe", "path", "url"],
         nouns: &["segreto", "secret", "password", "chiave", "token", "credenziale", "credential", "codice", "api", "variabile", "ambiente", "configurazione", "repo", "progetto", "sorgente", "file", "valore", "environment", "env", "repository", "script"],
@@ -233,6 +233,8 @@ pub const WORK_LABELS: &[&str] = &[
     "un deploy a mano",
     "di scrivere dati personali nei log",
     "di non scrivere dati personali nei log",
+    "di lasciare i nomi come sono",
+    "di rinominare",
 ];
 
 pub fn labels() -> impl Iterator<Item = &'static str> {
@@ -341,7 +343,94 @@ fn tables() -> &'static Tables {
     })
 }
 
+/// Asse delle cose che non si possono cambiare.
+pub const FROZEN: &str = "cosa fissa";
+
+/// «Le righe di audit sono immutabili» contro «aggiorna le righe di audit».
+fn frozen(r: &Reading, out: &mut Vec<Fact>) {
+    let writes = |v: &str| {
+        matches!(
+            v,
+            "aggiornare" | "modificare" | "sovrascrivere" | "cancellare" | "eliminare" | "svuotare" | "correggere" | "cambiare" | "inserire" | "update" | "modify" | "overwrite" | "delete"
+                | "edit" | "change" | "truncate" | "insert" | "rewrite" | "alter" | "mask" | "anonymize"
+        )
+    };
+    if let Some(verb) = r.clause.verb.as_ref().filter(|v| writes(&v.lemma) && !r.clause.negated && r.clause.kind == ClauseKind::Request) {
+        let shown = r.prop.clause.text.get(verb.range.start - r.clause.range.start..verb.range.end - r.clause.range.start).unwrap_or(&verb.lemma).to_string();
+        out.push(Fact { policy: Policy::Act, implied: true, ..Fact::new(FROZEN, yes_no(true), verb.range.clone(), shown) });
+        return;
+    }
+    static TABLE: OnceLock<Phrases<()>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        Phrases::new([(
+            "read-only | readonly | read only | sola lettura | immutabil* | immutable | append-only | append only | non modificabil* | not editable | solo in/per lettura | only read/reads | mai modificat* | never modified/changed/updated/edited",
+            (),
+        )])
+    });
+    if let Some((span, ())) = table.find(r.words, |_, _| true).into_iter().find(|(s, _)| r.free(s)) {
+        // «Sempre in sola lettura» vale anche detto come un fatto.
+        if !r.negated(&span) || r.text(span.start) == "non" {
+            out.push(Fact { policy: Policy::Act, firm: true, ..Fact::new(FROZEN, yes_no(false), r.range(&span), r.quote(&span)) });
+        }
+    }
+}
+
+/// Specie di nomi che si rinominano.
+const NAMED: &[&str] = &["funzione", "metodo", "variabile", "classe", "file", "colonna", "tabella", "endpoint", "componente", "branch", "cartella", "campo", "modulo", "servizio", "parametro"];
+const KEEP_NAMES: &str = "lascia*/mantien*/mantener*/keep/leave/tieni/conserva*/preserv* .. nomi/nome/names/name/naming | non/not/don/never/senza/without/t .. cambiar*/change/changing/modificar*/toccar*/touch/alter .. nomi/nome/names/name | nomi/names .. invariat*/unchanged/as-is/uguali/restano/stay/same/bloccat*/stable | non/not/never/senza/without/t/niente/no .. rinomin*/rename/renaming/renames";
+
+/// «Lascia i nomi delle funzioni come sono» contro «rinomina calcTot».
+fn names(r: &Reading, out: &mut Vec<Fact>) {
+    static TABLE: OnceLock<Phrases<()>> = OnceLock::new();
+    let renames = r.clause.verb.as_ref().is_some_and(|v| matches!(v.lemma.as_str(), "rinominare" | "rename")) && !r.clause.negated;
+    let kept = TABLE.get_or_init(|| Phrases::new([(KEEP_NAMES, ())])).find(r.words, |_, _| true).into_iter().map(|(s, _)| s).find(|s| r.free(s));
+    let Some(span) = kept.clone().or_else(|| renames.then(|| 0..1)) else { return };
+    if r.waived() || r.clause.kind != ClauseKind::Request || kept.is_some() && r.has(&["tranne", "except", "salvo"]) {
+        return;
+    }
+    let mut kinds: Vec<&str> = NAMED.iter().copied().filter(|k| r.words.iter().any(|w| canon(&w.text) == *k)).collect();
+    if kept.is_some() {
+        if kinds.is_empty() {
+            kinds = NAMED.to_vec();
+        }
+    } else if kinds.is_empty() {
+        let named = r.words.iter().enumerate().skip(1).map(|(i, _)| r.quote(&(i..i + 1))).find(|t| t.contains(['_', '/', '.']) || t.chars().skip(1).any(char::is_uppercase));
+        let Some(name) = named else { return };
+        kinds = match name.as_str() {
+            n if n.contains(['/', '.']) => vec!["file"],
+            n if n.contains('_') => vec!["variabile", "colonna", "funzione", "campo"],
+            n if n.starts_with(char::is_uppercase) => vec!["classe", "componente"],
+            _ => vec!["funzione", "variabile", "metodo", "campo"],
+        };
+    }
+    let label = fill(if kept.is_some() { "di lasciare i nomi come sono" } else { "di rinominare" }, &[]);
+    for kind in kinds {
+        let nouns = &["nome", "name", "naming", "funzione", "metodo", "variabile", "classe", "colonna", "tabella", "componente", "endpoint", "esistente"];
+        out.push(Fact { policy: Policy::Act, nouns, implied: true, ..Fact::new(format!("nomi:{kind}"), yes_no(kept.is_none()), r.range(&span), label.clone()) });
+    }
+}
+
+/// «Tieni tutte le risorse in main.tf»: un file solo.
+fn one_file(r: &Reading, out: &mut Vec<Fact>) {
+    let all = r.words.iter().position(|w| matches!(w.text.as_str(), "tutto" | "tutta" | "tutti" | "tutte" | "all" | "everything"));
+    let Some(all) = all.filter(|_| !r.clause.negated && !out.iter().any(|f| f.axis == "lavoro:file_unico")) else { return };
+    let path = |i: usize| {
+        let text = r.text(i);
+        let inside = matches!(r.text(i.wrapping_sub(1)), "in" | "dentro" | "inside" | "into" | "nel" | "within");
+        inside && text.rsplit_once('.').is_some_and(|(name, ext)| !name.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(char::is_alphabetic))
+    };
+    let keeps = r.clause.verb.as_ref().is_none_or(|v| matches!(v.lemma.as_str(), "tenere" | "mantenere" | "mettere" | "scrivere" | "lasciare" | "raccogliere" | "definire" | "keep" | "put" | "leave" | "write" | "define" | "collect" | "stay"));
+    if let Some(at) = (all..r.words.len()).find(|i| path(*i)).filter(|_| keeps) {
+        let act = ACTS.iter().find(|a| a.axis == "lavoro:file_unico");
+        let span = all..at + 1;
+        out.push(Fact { policy: Policy::Act, nouns: act.map_or(&[][..], |a| a.nouns), ..Fact::new("lavoro:file_unico", yes_no(true), r.range(&span), fill(act.map_or("", |a| a.yes), &[])) });
+    }
+}
+
 pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
+    frozen(r, out);
+    names(r, out);
+    one_file(r, out);
     let t = tables();
     acts(r, t, out);
     breaks(r, out);
@@ -431,6 +520,11 @@ const ACTIONS: &[Action] = &[Action::Add, Action::Remove, Action::Mutate, Action
 fn asks(r: &Reading, t: &Tables, out: &mut Vec<Fact>) {
     // Qui le condizioni contano: «chiedi prima di cancellare», «non pushare senza chiedere».
     let Some((span, before)) = t.asks.find(r.words, |_, _| true).into_iter().next() else { return };
+    // «Lo script chiede conferma», «si chiede il nome»: è il programma che chiede, non chi lavora.
+    let told = r.words[..span.start].iter().any(|w| matches!(w.text.as_str(), "il" | "lo" | "la" | "l" | "i" | "gli" | "le" | "the" | "si" | "it" | "un" | "una" | "a"));
+    if told && *before {
+        return;
+    }
     let before = *before != r.negated(&span);
     let mut about: Vec<Action> = Vec::new();
     for word in r.words {

@@ -45,7 +45,7 @@ const AXES: &[Axis] = &[
     ]),
     state("parallelo", &["modo"], &[
         ("sì", "in parallelo | in parallel | parallelizz* | parallelize | concurrently | contemporaneamente | simultaneamente | at the same time | all together | in contemporanea | multithread*"),
-        ("no", "in sequenza | sequenzial* | sequential* | in series/serie | serially | uno/una alla/per volta | one at a time | one by one | uno/una dopo l altro/altra | one after another/the | single-threaded | single thread | in un solo thread"),
+        ("no", "in sequenza | sequenzial* | sequential* | in series/serie | serially | uno/una alla/per volta | one at a time | one by one | uno/una dopo l altro/altra | one after another/the | single-threaded | single thread | in un solo thread | aspett*/attend*/wait/waits/waiting .. finit*/finisc*/termin*/complet*/finish/finishes/finished/end/ends/pass/passes/done/succeed/succeeds | solo/only .. dopo/after/quando/once/when .. finit*/finisc*/finished/finishes/done"),
     ]),
     state("a blocchi", &["riga", "record", "dato", "volta", "transazione"], &[
         ("sì", "a blocchi | in batches | in batch | a lotti | in/a chunks/chunk | a gruppi di | in small batches | a scaglioni | gradualmente | gradually | incrementally | a tappe | in più passaggi | in più step"),
@@ -85,8 +85,8 @@ const AXES: &[Axis] = &[
         ("centro", "al centro | centrat* | centered | in the center/middle | align* .. center | center it/the .."),
     ]),
     thing("altezza", &["parte", "pagina", "schermo", "zona", "area"], &[
-        ("alto", "in alto | in cima | at/on the top | top of/bar/right/left | in testa | sopra il/la/lo/i/gli/le | above the"),
-        ("basso", "in basso | in fondo | at/on the bottom | bottom of/bar/right/left | in calce | a piè di pagina | sotto il/la/lo/i/gli/le | below the"),
+        ("alto", "in alto | in cima | at/on the top | top of/bar/right/left | in testa"),
+        ("basso", "in basso | in fondo | at/on the bottom | bottom of/bar/right/left | in calce | a piè di pagina"),
     ]),
     thing("orientamento", &["layout", "orientamento", "orientation", "formato", "disposizione"], &[
         ("orizzontale", "orizzontal* | horizontal* | landscape | in riga | affiancat* | side by side"),

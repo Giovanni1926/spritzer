@@ -33,6 +33,9 @@ pub struct Fact {
     pub loose: Vec<Range<usize>>,
     /// Vale anche detto come un fatto: «il merge lo faccio io».
     pub firm: bool,
+    /// Si ricava da quello che la proposizione chiede, non è scritto: da solo non dice che due
+    /// proposizioni parlano della stessa cosa.
+    pub implied: bool,
 }
 
 /// Quando due valori diversi sullo stesso asse si scontrano.
@@ -51,6 +54,8 @@ pub enum Policy {
     Thing,
     /// Come [`Policy::Thing`], ma senza sapere di che cosa si parla è solo un sospetto.
     State,
+    /// Se ne possono avere tanti: contrasta solo con chi dice «solo».
+    Listed,
 }
 
 impl Fact {
@@ -65,6 +70,7 @@ impl Fact {
             only: false,
             loose: Vec::new(),
             firm: false,
+            implied: false,
         }
     }
 }
@@ -509,6 +515,7 @@ pub struct Card {
     /// Cose escluse e cose messe o usate, qualunque siano.
     pub banned: Vec<Item>,
     pub used: Vec<Item>,
+    pub asked: Vec<Item>,
     pub mode: Mode,
     pub env: Option<&'static str>,
     pub places: Vec<String>,
@@ -524,6 +531,8 @@ pub struct Card {
     pub for_now: bool,
     /// Parole di contenuto che non sono verbo, bersaglio né condizione.
     pub leftover: Vec<String>,
+    /// Senza verbo e dentro una frase più lunga, o un elenco: un inciso, non una richiesta.
+    pub fragment: bool,
 }
 
 impl Card {
@@ -570,8 +579,20 @@ const FOR_NOW: &[&str] = &["ora", "adesso", "ancora", "per il momento", "subito"
 pub fn cards(props: &[Prop]) -> Vec<Card> {
     let mut out: Vec<Card> = props.iter().map(card).collect();
     dev_lexicon::sequence(props, &mut out);
+    scene::topics(out.iter_mut().filter(|c| c.request).map(|c| &mut c.scene));
+    for (prop, card) in props.iter().zip(&mut out) {
+        let clause = &prop.clause;
+        let alone = props.iter().filter(|p| p.clause.sentence == clause.sentence).count() == 1;
+        let tokens = words(&clause.text);
+        // «Niente emoji» e «Solo REST» sono richieste anche senza verbo.
+        let told = card.ban && tokens.first().is_some_and(|w| presence::denies(&w.text)) || card.exclusive || clause.force == Force::Must || card.claims.iter().any(|f| f.only);
+        card.fragment = clause.verb.is_none() && !told && !(alone && tokens.len() <= FRAGMENT_WORDS);
+    }
     out
 }
+
+/// Senza verbo, una frase più lunga è una descrizione o un elenco.
+const FRAGMENT_WORDS: usize = 8;
 
 /// Scheda di una proposizione con i pronomi già risolti.
 pub fn card(prop: &Prop) -> Card {
@@ -605,15 +626,18 @@ pub fn card(prop: &Prop) -> Card {
         (action, false) => Stance::Wants(action),
     };
     let resolved = words(&prop.resolved);
-    let facts = bounds(clause);
-    let claims: Vec<Fact> = facts.iter().cloned().chain(dev_lexicon::facts(prop, &tokens)).collect();
-    // «Scrivi in Java», «Sul client»: è il valore, non il posto dove vale.
-    let value = |p: &str| claims.iter().any(|f| f.policy != Policy::Measure && (f.shown.to_lowercase().contains(p) || f.nouns.contains(&canon(p))));
-    let places: Vec<String> = clause.scope.places.iter().map(|p| path_key(p)).filter(|p| !value(p)).collect();
     let limited = |w: &Word| {
         let at = clause.range.start + w.range.start;
         clause.conditions.iter().any(|c| c.range.contains(&at) && is_limit(clause, c))
     };
+    let scene = scene::scene(prop, &tokens, &limited);
+    let facts = bounds(clause);
+    let claims: Vec<Fact> = facts.iter().cloned().chain(dev_lexicon::facts(prop, &tokens, &scene)).collect();
+    // «Scrivi in Java», «Sul client»: è il valore, non il posto dove vale.
+    let value = |p: &str| claims.iter().filter(|f| !f.implied).any(|f| f.axis == "lavoro:file_unico" || f.policy != Policy::Measure && (f.shown.to_lowercase().contains(p) || f.nouns.contains(&canon(p))));
+    let places: Vec<String> = clause.scope.places.iter().map(|p| path_key(p)).filter(|p| !value(p)).collect();
+    // «Come utente non root»: è il valore, non chi lo fa.
+    let role = clause.scope.role.as_ref().map(|r| r.to_lowercase()).filter(|r| !claims.iter().any(|f| f.policy == Policy::Thing && r.split_whitespace().any(|w| f.shown.to_lowercase().contains(w))));
     let mut card = Card {
         request: clause.kind == ClauseKind::Request || (clause.kind == ClauseKind::Statement && clause.force == Force::Must),
         action,
@@ -625,23 +649,26 @@ pub fn card(prop: &Prop) -> Card {
         targets,
         facts,
         claims,
-        scene: scene::scene(prop, &tokens, &limited),
+        scene,
         banned: Vec::new(),
         used: Vec::new(),
+        asked: Vec::new(),
         mode: Mode::Normal,
         env: clause.scope.env,
         places,
-        role: clause.scope.role.as_ref().map(|r| r.to_lowercase()),
+        role,
         limits: limits(clause),
         otherwise: clause.conditions.iter().any(|c| c.kind == ConditionKind::Otherwise),
         exception: clause.conditions.iter().any(|c| c.kind == ConditionKind::Except) || find_phrase(&tokens, EXCEPTIONS).is_some(),
         then: find_phrase(&tokens, THEN).is_some_and(|(at, _)| at <= 2),
         for_now: find_phrase(&tokens, FOR_NOW).is_some(),
         leftover,
+        fragment: false,
         verb,
     };
     card.mode = mode(&card, clause, &tokens);
-    (card.banned, card.used) = (presence::banned(&card, prop.lang), presence::used(&card, prop.lang));
+    (card.banned, card.used) = (presence::banned(&card, prop, &tokens), presence::used(&card, prop.lang));
+    card.asked = presence::asked(&card, prop);
     card
 }
 

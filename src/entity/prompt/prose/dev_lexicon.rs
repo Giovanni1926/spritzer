@@ -5,21 +5,27 @@
 //!
 //! - [`work`]: git e consegna, test, modo di lavorare, dipendenze, compatibilità, struttura;
 //! - [`tech`]: gruppi di tecnologie alternative;
-//! - [`traits`]: stati e stili di una cosa (attivo/spento, crescente/decrescente, lingua, tono);
+//! - [`traits`] e [`contrary`]: stati e stili di una cosa (attivo/spento, lingua, a pezzi/tutto insieme);
+//! - [`species`]: cose della stessa specie, quando una è l'unica ammessa («solo via email»);
+//! - [`perimeter`]: su quali parti del progetto si può lavorare;
+//! - [`presence`]: cose escluse e usate, qualunque siano;
 //! - [`numbers`]: numeri esatti, frequenze, versioni;
 //! - [`order`]: cosa viene prima e cosa dopo.
 //!
 //! [`scene`] dice di che cosa parla la proposizione: serve a non confrontare il timeout di lettura
 //! con quello di connessione.
 
+mod contrary;
 mod numbers;
 mod order;
 mod pattern;
+mod perimeter;
 pub mod presence;
 pub mod scene;
+mod species;
 mod tech;
 mod traits;
-mod work;
+pub mod work;
 
 
 use std::ops::Range;
@@ -47,18 +53,21 @@ pub struct Reading<'a> {
 /// ([`super::cards::disagree`]) e le esenzioni (ambienti, condizioni, luoghi, eccezioni) le applica
 /// [`super::pairs`]. Più [`Claim::One`] sullo stesso asse sono un elenco di valori che vanno tutti
 /// bene. Gli intervalli sono in [`super::Sentence::text`].
-pub fn facts(prop: &Prop, words: &[Word]) -> Vec<Fact> {
+pub fn facts(prop: &Prop, words: &[Word], scene: &scene::Scene) -> Vec<Fact> {
     let reading = Reading::new(prop, words);
     let mut out = Vec::new();
     work::read(&reading, &mut out);
     tech::read(&reading, &mut out);
     traits::read(&reading, &mut out);
+    contrary::read(&reading, &mut out);
+    species::read(&reading, &mut out);
+    perimeter::read(&reading, scene, &mut out);
     numbers::read(&reading, &mut out);
     order::read(&reading, &mut out);
     // «Non toccare il formato JSON»: vuole tenerlo, non toglierlo.
     let keeps = prop.clause.negated && prop.clause.verb.as_ref().is_some_and(|v| UNTOUCHED.contains(&v.lemma.as_str()));
     if keeps {
-        out.retain(|f| !matches!(f.policy, Policy::Single | Policy::Thing | Policy::State) || !matches!(f.claim, Claim::Not(_)));
+        out.retain(|f| !matches!(f.policy, Policy::Single | Policy::Thing | Policy::State | Policy::Listed) || !matches!(f.claim, Claim::Not(_)));
     }
     out
 }

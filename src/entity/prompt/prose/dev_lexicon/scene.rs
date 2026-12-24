@@ -47,12 +47,24 @@ pub struct Scene {
     pub event: Option<&'static str>,
     /// Vale ovunque: «in tutto il progetto», «sempre», «every».
     pub wide: bool,
+    /// Senza eccezioni: «mai», «sempre», «nessuna».
+    pub absolute: bool,
     /// Quando succede, se è un momento che si ripete: `notte`, `pr`, `push`.
     pub moments: Vec<&'static str>,
     /// «Gli altri», «il resto»: tutto tranne quello di cui si è parlato.
     pub others: bool,
+    /// Parla della cosa intera di cui parla il testo: «deve funzionare offline».
+    pub topic: bool,
     /// In inglese il nome principale è l'ultimo: «password authentication».
     english: bool,
+}
+
+impl Scene {
+    /// La prima cosa di cui si parla, con le parole che la precisano: quello che si cambia.
+    pub fn changed(&self) -> Option<Vec<&Thing>> {
+        let first = self.things.iter().find(|t| t.role == Role::Core && !t.denied && !t.range.is_empty())?;
+        Some(self.things.iter().filter(|t| t.group == first.group && t.role == first.role).collect())
+    }
 }
 
 /// Come stanno fra loro le cose di cui parlano due proposizioni.
@@ -226,7 +238,7 @@ pub fn event(verb: &str) -> Option<&'static str> {
 }
 
 /// Negano la cosa che segue, non il verbo.
-const DENYING: &[&str] = &["senza", "without", "niente", "nessun", "nessuna", "nessuno", "no", "zero"];
+pub const DENYING: &[&str] = &["senza", "without", "niente", "nessun", "nessuna", "nessuno", "no", "zero"];
 /// Uniscono due cose dello stesso elenco.
 const JOINING: &[&str] = &["e", "ed", "o", "od", "né", "and", "or", "nor", "oppure", "plus", "più"];
 
@@ -335,7 +347,8 @@ pub fn scene(prop: &Prop, tokens: &[Word], limited: &dyn Fn(&Word) -> bool) -> S
         }
         let marked = previous.is_none_or(|p| matches!(p, "to" | "not" | "must" | "should" | "can" | "will" | "never" | "don" | "t" | "always" | "may" | "and"));
         let after_verb = i > 0 && on_verb(&tokens[i - 1]);
-        let bare = !after_verb && previous.is_some_and(|p| !ASIDE.contains(&p) && !ARTICLES.contains(&p) && !OF.contains(&p));
+        let same = |p: &str| matches!(p, "stesso" | "stessa" | "stessi" | "stesse" | "nuovo" | "nuova" | "nuovi" | "nuove" | "ogni" | "qualsiasi" | "qualunque" | "primo" | "prima" | "ultimo" | "ultima" | "singolo" | "singola" | "solo" | "sola" | "più");
+        let bare = !after_verb && previous.is_some_and(|p| !same(p) && !ASIDE.contains(&p) && !ARTICLES.contains(&p) && !OF.contains(&p));
         // «`reports`», «/orders»: un nome scritto come codice non è un verbo.
         let code = clause.text.get(..word.range.start).is_some_and(|t| t.ends_with(['`', '/']));
         // Un nome proprio è una cosa anche se la parola vuol dire altro: «il bottone Salva».
@@ -357,14 +370,40 @@ pub fn scene(prop: &Prop, tokens: &[Word], limited: &dyn Fn(&Word) -> bool) -> S
                     | "qualsiasi" | "qualunque" | "entire" | "whole" | "intero" | "intera" | "mai" | "never"
             )
         });
+    let absolute = tokens.iter().any(|w| matches!(w.text.as_str(), "nessun" | "nessuna" | "nessuno" | "mai" | "sempre" | "any" | "never" | "always" | "zero"));
     const OTHERS: &[&str] = &["altri", "altre", "altro", "altra", "other", "others", "resto", "rest", "remaining", "rimanenti", "restanti", "rimanente", "restante"];
     let only_that = |i: usize| i > 0 && matches!(tokens[i - 1].text.as_str(), "nessun" | "nessuna" | "no" | "alcun" | "alcuna" | "any" | "un" | "un'" | "uno" | "una");
-    let others = tokens.iter().enumerate().any(|(i, w)| OTHERS.contains(&w.text.as_str()) && !only_that(i) && (w.text != "rest" || i > 0 && tokens[i - 1].text == "the"));
-    Scene { things, event: clause.verb.as_ref().and_then(|v| event(&v.lemma)), wide, moments: moments(tokens), others, english }
+    let others = tokens.iter().enumerate().any(|(i, w)| OTHERS.contains(&w.text.as_str()) && !only_that(i) && !(i > 0 && matches!(tokens[i - 1].text.as_str(), "dagli" | "dalle" | "dall" | "dal" | "from" | "tra" | "fra" | "between")) && (w.text != "rest" || i > 0 && tokens[i - 1].text == "the"));
+    Scene { things, event: clause.verb.as_ref().and_then(|v| event(&v.lemma)), wide, absolute, moments: moments(tokens), others, topic: false, english }
+}
+
+/// Cose che stanno dentro altre: «ogni pod» vale anche per i suoi container.
+const INSIDE: &[(&str, &[&str])] = &[
+    ("pod", &["contenitore", "sidecar", "init"]),
+    ("api", &["endpoint", "route", "rotta"]),
+    ("tabella", &["colonna", "indice", "riga"]),
+    ("notifica", &["email", "sms", "push", "avviso"]),
+    ("documento", &["sezione", "capitolo", "paragrafo", "titolo", "introduzione"]),
+    ("documentazione", &["readme", "guida", "sezione", "capitolo"]),
+    ("sito", &["pagina", "home", "blog", "intestazione", "piede"]),
+    ("pagina", &["bottone", "titolo", "modale", "intestazione", "piede", "tabella", "lista"]),
+    ("database", &["tabella", "colonna", "indice"]),
+    ("servizio", &["worker", "gateway", "api"]),
+    ("dipendenza", &["libreria", "pacchetto"]),
+    ("file", &["script", "readme", "config"]),
+    ("test", &["unitario", "integrazione", "e2e"]),
+    ("password", &["pin"]),
+    ("personale", &["email", "telefono", "indirizzo", "cognome"]),
+];
+
+fn holds(a: &[&str], b: &[&str]) -> bool {
+    INSIDE.iter().any(|(whole, parts)| a.contains(whole) && !b.contains(whole) && parts.iter().any(|p| b.contains(p)))
 }
 
 /// Confronta due scene, senza le parole dei fatti (`skip`) e quelle che nominano l'asse (`nouns`).
 pub fn relate(a: &Scene, skip_a: &[Range<usize>], b: &Scene, skip_b: &[Range<usize>], nouns: &[&str]) -> Relation {
+    let (wide_a, wide_b) = (a.wide, b.wide);
+    let topic = a.topic != b.topic;
     let (a, b) = (Split::new(a, skip_a, nouns), Split::new(b, skip_b, nouns));
     let meets = |x: &[&str], y: &[&str]| x.iter().any(|k| y.iter().any(|l| akin(k, l)));
     if excluded(&a.all(), &b.all()) {
@@ -396,7 +435,31 @@ pub fn relate(a: &Scene, skip_a: &[Range<usize>], b: &Scene, skip_b: &[Range<usi
     if meets(&a.core, &b.known()) || meets(&b.core, &a.known()) || meets(&a.place, &b.place) && (a.core.is_empty() || b.core.is_empty()) {
         return Relation::Near;
     }
-    Relation::Apart
+    fn every<'x>(x: &Split<'x>) -> Vec<&'x str> {
+        [x.core.as_slice(), &x.loose].concat()
+    }
+    if wide_a && holds(&every(&a), &every(&b)) || wide_b && holds(&every(&b), &every(&a)) {
+        return Relation::Near;
+    }
+    // «Deve funzionare offline»: vale per ogni pezzo di quello che si sta facendo.
+    if topic { Relation::Near } else { Relation::Apart }
+}
+
+/// Segna le proposizioni che parlano della cosa intera: la prima che il testo nomina.
+pub fn topics<'a>(scenes: impl Iterator<Item = &'a mut Scene>) {
+    let mut subject: Vec<String> = Vec::new();
+    for scene in scenes {
+        let core: Vec<String> = scene.things.iter().filter(|t| t.role == Role::Core && !t.denied).map(|t| t.key.clone()).collect();
+        if core.is_empty() {
+            continue;
+        }
+        if subject.is_empty() {
+            subject = core;
+            continue;
+        }
+        // Un pronome che la richiama, o lo stesso nome.
+        scene.topic = scene.things.iter().any(|t| t.range.is_empty() && subject.contains(&t.key));
+    }
 }
 
 /// Nomi di una scena divisi per la parte che hanno.

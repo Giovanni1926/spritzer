@@ -8,6 +8,7 @@
 use std::ops::Range;
 
 use super::cards::{self, disagree, inside, is_generic, same_path, Card, Claim, Disagreement, Fact, Limit, Mode, Policy, Stance, Target};
+use super::dev_lexicon::work::FROZEN;
 use super::dev_lexicon::presence::{self, How, Item};
 use super::dev_lexicon::scene::{self, Relation};
 use super::props::Prop;
@@ -155,6 +156,10 @@ fn consider(out: &mut Pairs, at: (usize, usize), a: Side, b: Side, profile: &Pro
             clash = Ok(Some(found));
         }
     }
+    if same_text {
+        let kept = std::mem::replace(&mut clash, Ok(None));
+        clash = kept.map(|found| found.and_then(|f| temper(a, b, f)));
+    }
     let shared = shared(a.1, b.1);
     if shared == Shared::Nothing && matches!(clash, Ok(None)) {
         if profile.breadth == Breadth::Wide && blocked.is_none() && comparable(a, b) {
@@ -170,6 +175,32 @@ fn consider(out: &mut Pairs, at: (usize, usize), a: Side, b: Side, profile: &Pro
     let clash = if status == Status::Candidate { std::mem::replace(&mut clash, Ok(None)).ok().flatten() } else { None };
     let twin = status == Status::Candidate && clash.is_none() && twin(a, b);
     out.list.push(Pair { a: at.0, b: at.1, status, clash, shared, twin });
+}
+
+/// Toglie o indebolisce i contrasti che stanno in un inciso o dentro una frase sola.
+fn temper((pa, a): Side, (pb, b): Side, (clash, strength): (Clash, Strength)) -> Found {
+    let together = pa.clause.sentence == pb.clause.sentence;
+    match &clash {
+        Clash::Values { a: fa, b: fb } | Clash::Caps { a: fa, b: fb } => {
+            // «Usa questo formato, non quello»: si precisa, non ci si contraddice.
+            if together && fa.policy != Policy::Measure || a.fragment && b.fragment {
+                return None;
+            }
+            // «Ogni lunedì: ordini», «ogni venerdì: resi»: voci di un elenco. «Database: Postgres» no.
+            let label = |p: &Prop| p.clause.text.contains(':') && p.clause.text.len() <= 40;
+            let item = |p: &Prop, c: &Card, f: &Fact| c.verb.is_none() && !c.ban && !c.exclusive && !f.only && c.force == Force::Plain && !(label(p) && f.policy == Policy::Single);
+            if item(pa, a, fa) && item(pb, b, fb) && !(label(pa) && label(pb)) {
+                return None;
+            }
+            Some((clash, if a.fragment || b.fragment { strength.min(Strength::Advice) } else { strength }))
+        }
+        Clash::Opposed(_) => {
+            // «Fallo tu, mai con uno script»: il verbo viene dalla prima.
+            let borrowed = pb.clause.verb.as_ref().is_none_or(|v| v.range.start < pb.clause.range.start);
+            (!(together && borrowed && a.verb == b.verb)).then_some((clash, strength))
+        }
+        Clash::Mode => Some((clash, strength)),
+    }
 }
 
 // ---- Esenzioni ----
@@ -343,7 +374,8 @@ fn presence_clash((pa, a): Side, (pb, b): Side, same_text: bool) -> Found {
         c.scene.things.iter().filter(own).any(|t| !o.scene.things.iter().any(|x| scene::akin(&x.key, &t.key)))
     };
     let mut best: Found = None;
-    for ((c, bans), (o, uses)) in [((a, &a.banned), (b, &b.used)), ((b, &b.banned), (a, &a.used))] {
+    let against = |bans: &[Item], o: &'_ Card| if bans.iter().any(|i| i.how == How::Reserved) { o.asked.clone() } else { o.used.clone() };
+    for ((c, bans), (o, uses)) in [((a, &a.banned), (b, against(&a.banned, b))), ((b, &b.banned), (a, against(&b.banned, a)))] {
         for (ban, used) in bans.iter().flat_map(|x| uses.iter().map(move |y| (x, y))) {
             if !presence::clash(ban, used) || elsewhere(c, ban, o) {
                 continue;
@@ -353,9 +385,20 @@ fn presence_clash((pa, a): Side, (pb, b): Side, same_text: bool) -> Found {
             if shaky(pa, std::slice::from_ref(&fa.range), true) || shaky(pb, std::slice::from_ref(&fb.range), true) {
                 continue;
             }
-            let Ok(strength) = weigh((a, &fa), (b, &fb), same_text) else { continue };
+            // «Deve funzionare senza JavaScript», «carica i dati con uno script JS».
+            let tools = ban.how == How::Means && used.how != How::Object && super::lexicon::is_tech_name(&ban.key) && c.verb.is_some();
+            let strength = match weigh((a, &fa), (b, &fb), same_text) {
+                Ok(strength) => strength,
+                Err(Exempt::Place | Exempt::Special) if tools && !c.limited() && !o.limited() => Strength::Advice,
+                Err(_) => continue,
+            };
+            // «Senza connessione» parla di quel caso: serve la stessa cosa.
+            let aside = ban.how == How::Means || used.range.is_empty();
+            if aside && !tools && (c.verb.is_none() || o.verb.is_none() || !matches!(related(a, &fa, b, &fb), Relation::Same | Relation::Near)) {
+                continue;
+            }
             // «Senza grafici» dentro un'altra richiesta è un dettaglio di quella.
-            let strength = if ban.how == How::Object && used.how != How::Inside && used.besides.is_empty() { strength } else { Strength::Advice };
+            let strength = if matches!(ban.how, How::Object | How::Reserved) && used.how == How::Object && used.besides.is_empty() { strength } else { Strength::Advice };
             if best.as_ref().is_none_or(|(_, s)| *s < strength) {
                 best = Some((Clash::Values { a: fa, b: fb }, strength));
             }
@@ -419,8 +462,15 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
             return Err(Exempt::Place);
         }
     }
+    if fa.policy == Policy::Listed && !(fa.only || fb.only) {
+        return Err(Exempt::Special);
+    }
     let relation = if fa.policy == Policy::Work { Relation::Same } else { related(a, fa, b, fb) };
     let wide = |c: &Card, f: &Fact| c.scene.wide || f.only || c.exclusive || forbids(f);
+    // Una cosa in sola lettura non si aggiorna; senza sapere quale non si può dire.
+    if fa.axis == FROZEN {
+        return if matches!(relation, Relation::Same | Relation::Near) { Ok(Strength::Advice) } else { Err(Exempt::Special) };
+    }
     let strength = match (fa.policy, relation) {
         (_, Relation::Opposite) => return Err(Exempt::Place),
         (_, Relation::Same) | (Policy::Work, _) => Strength::Certain,
@@ -438,7 +488,7 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
                 (true, _) | (false, Policy::Single) => Strength::Advice,
                 // «Kotlin per tutto il codice Android» e «scrivi la classe in Java».
                 _ if named.scene.wide || fn_.only => Strength::Advice,
-                _ => return Err(Exempt::Special),
+                _ => Strength::Advice,
             }
         }
         // «Aggiungi la cache al catalogo», «mai in cache il carrello».
@@ -461,6 +511,11 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
             let fy = if first { fb } else { fa };
             // «Nella dashboard niente librerie di grafici», «disegna il grafico con Chart.js».
             let only_there = x.env.is_none() && x.role.is_none() && x.limits.is_empty() && fx.policy == Policy::Single && forbids(fx) && !forbids(fy);
+            // «Senza nessuna interazione»: non lascia casi fuori, neanche quello.
+            let y = if first { b } else { a };
+            if y.scene.absolute && matches!(fx.policy, Policy::State | Policy::Thing) && x.env.is_none() && x.role.is_none() {
+                return Ok(Strength::Advice);
+            }
             if !fx.only && !only_there && (!absolute || forbids(fx) || !matches!(fx.policy, Policy::Work | Policy::Act | Policy::Single)) {
                 return Err(Exempt::Special);
             }
@@ -512,6 +567,10 @@ fn is_ordinary(limit: &Limit) -> bool {
 /// Contrasti che valgono anche fra coppie di solito esenti.
 fn outside_exemption(a: Side, b: Side, why: Option<Exempt>, same_text: bool) -> Found {
     let (ca, cb) = (a.1, b.1);
+    let reserved = |c: &Card| c.banned.iter().any(|i| i.how == How::Reserved);
+    if why == Some(Exempt::NotRequest) && (reserved(ca) || reserved(cb)) {
+        return presence_clash(a, b, same_text);
+    }
     let question = |s: Side| s.0.clause.kind == ClauseKind::Question;
     if question(a) || question(b) || ca.exception || cb.exception || ca.otherwise || cb.otherwise {
         return None;
@@ -681,7 +740,17 @@ fn opposed((pc, c): Side, (pr, r): Side, first: bool, same_text: bool) -> Result
         return Err(Exempt::Unsure);
     }
     // «Non fare commit. Se i test passano, committa»: può essere voluto.
-    let strength = if found.fit == Fit::Near || r.conditional() { Strength::Hint } else { Strength::Certain };
+    // «Non scrivere niente», «scrivi il riepilogo»: il primo di solito parla di altro.
+    let bare = c.targets.is_empty() && !r.targets.is_empty() && forbidden != Action::Deliver;
+    // Un pronome di qualche frase dopo può riferirsi ad altro.
+    let far = found.request.is_some_and(|t| t.range.is_empty()) && pc.clause.sentence.abs_diff(pr.clause.sentence) > 1;
+    let strength = if found.fit == Fit::Near || r.conditional() {
+        Strength::Hint
+    } else if bare || far {
+        Strength::Advice
+    } else {
+        Strength::Certain
+    };
     let exception = r
         .limits
         .iter()
@@ -935,7 +1004,7 @@ fn shared(a: &Card, b: &Card) -> Shared {
                 Policy::Work => true,
                 _ => !matches!(related(a, x, b, y), Relation::Apart | Relation::Opposite),
             };
-            x.axis == y.axis && same()
+            x.axis == y.axis && !(x.implied || y.implied) && same()
         })
     });
     let concept = a.concepts.iter().any(|c| c.pairs() && b.concepts.contains(c));

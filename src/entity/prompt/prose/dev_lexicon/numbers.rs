@@ -4,9 +4,10 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use super::super::cards::{bound_after, bound_before, canon, number, unit, Bound, Claim, Fact, Policy};
-use super::super::{lexicon, Force, Gender};
+use super::super::{lexicon, Force, Gender, Number};
 use super::pattern::Phrases;
 use super::Reading;
+use crate::entity::i18n::Lang;
 
 /// Cosa misura un numero, senza dire di che cosa.
 #[derive(Clone, Copy, PartialEq)]
@@ -154,6 +155,128 @@ pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
     let hours = hours(r, out);
     let taken = |i: usize| versions.iter().chain(&rates).chain(&hours).any(|s| s.contains(&i));
     amounts(r, t, &taken, out);
+    several(r, out);
+    windows(r, out);
+    statuses(r, out);
+}
+
+/// «Un solo indice», «più indici», «un file per servizio»: uno o tanti, anche senza un numero.
+fn several(r: &Reading, out: &mut Vec<Fact>) {
+    const ONE: &[&str] = &["solo", "sola", "unico", "unica", "single", "singolo", "singola"];
+    const MANY: &[&str] = &["più", "diversi", "diverse", "vari", "varie", "multiple", "several", "many", "various", "molteplici", "numerosi", "numerose", "multipli", "tanti", "tante", "separate", "distinct", "individual"];
+    const APART: &[&str] = &["separati", "separate", "separato", "separata", "distinti", "distinte", "distinto", "distinta", "multipli", "multiple", "diversi", "diverse", "singoli", "singole"];
+    const NAMES: &[&str] = &["page", "sign-on", "source", "responsibility", "quote", "quotes", "line", "thread", "tenant", "sign", "volta", "giorno", "colpo", "alla"];
+    let noun = |i: usize| -> Option<String> {
+        let text = r.text(i);
+        let lemma = lexicon::noun_lemma(text, r.prop.lang, Gender::Unknown);
+        let known = text.chars().count() > 2 && text.chars().all(|c| c.is_alphabetic() || c == '-') && !NAMES.contains(&text) && !ONE.contains(&text) && !MANY.contains(&text);
+        let is_noun = !lexicon::italian_nouns(text).is_empty() || lemma != text || r.prop.lang == Lang::En && !super::super::cards::STOPWORDS.contains(&text) && lexicon::english_verb(text).is_none_or(|v| v.lemma != text);
+        (known && is_noun && unit(text).is_none()).then(|| canon(&lemma).to_string())
+    };
+    let few = Claim::Span { min: 0.0, max: 1.0, cap: true };
+    let lots = Claim::Span { min: 2.0, max: f64::INFINITY, cap: false };
+    let mut put = |span: Range<usize>, key: String, claim: &Claim| {
+        let axis = format!("quanti:{key}");
+        if r.free(&span) && !r.negated(&span) && !r.clause.negated && !out.iter().any(|f| f.axis == axis) {
+            out.push(Fact { policy: Policy::State, ..Fact::new(axis, claim.clone(), r.range(&span), r.quote(&span)) });
+        }
+    };
+    for i in 0..r.words.len() {
+        let (word, before) = (r.text(i), r.text(i.wrapping_sub(1)));
+        let article = matches!(before, "un" | "uno" | "una" | "one" | "a" | "in" | "unica" | "unico");
+        if ONE.contains(&word) && (article || word == "single" || word.starts_with("unic")) {
+            // «Un solo turno», «one single index», «una dashboard unica».
+            let next = if ONE.contains(&r.text(i + 1)) { i + 2 } else { i + 1 };
+            if let Some(key) = noun(next) {
+                put(i.saturating_sub(usize::from(article))..next + 1, key, &few);
+            } else if word.starts_with("unic") {
+                if let Some(key) = i.checked_sub(1).and_then(noun) {
+                    put(i - 1..i + 1, key, &few);
+                }
+            }
+        } else if MANY.contains(&word) && !matches!(before, "di" | "di più" | "il" | "la" | "lo" | "i" | "le" | "the" | "più" | "how" | "molto") {
+            // «Più turni», non «più veloce» né «più di 3».
+            let plural = |i: usize| r.prop.lang == Lang::En && r.text(i).ends_with('s') || r.prop.lang == Lang::It && lexicon::italian_nouns(r.text(i)).iter().any(|(_, _, n)| *n == Number::Plur);
+            if let Some(key) = noun(i + 1).filter(|_| plural(i + 1)) {
+                put(i..i + 2, key, &lots);
+            }
+        }
+        if APART.contains(&word) && i > 0 {
+            if let Some(key) = noun(i - 1) {
+                put(i - 1..i + 1, key, &lots);
+            }
+        }
+        if matches!(word, "separate" | "distinct" | "its") && matches!(before, "a" | "an" | "in" | "into" | "own") {
+            if let Some(key) = noun(i + 1) {
+                put(i..i + 2, key, &lots);
+            }
+        }
+        // «Un file per servizio», «one index per tenant».
+        if matches!(word, "un" | "uno" | "una" | "one" | "a" | "an") && matches!(r.text(i + 2), "per" | "for" | "ogni" | "each") && (r.text(i + 2) == "per" || matches!(r.text(i + 3), "each" | "every")) {
+            let time = ["giorn", "settiman", "mes", "minut", "second", "day", "week", "month", "hour", "or", "volta"].iter().any(|s| r.text(i + 3).starts_with(s));
+            let each = matches!(r.text(i + 3), "ogni" | "ciascun" | "ciascuna" | "ciascuno" | "each" | "every") || r.prop.lang == Lang::En || word != "a" && noun(i + 3).is_some() && r.text(i + 4).is_empty();
+            if let Some(key) = noun(i + 1).filter(|_| each && !time) {
+                put(i..(i + 4).min(r.words.len()), key, &lots);
+            }
+        }
+    }
+}
+
+/// «Mai fra le 22 e le 8», «dalle 9 alle 18»: fra che ore, in minuti.
+fn windows(r: &Reading, out: &mut Vec<Fact>) {
+    let clock = |mut i: usize| -> Option<(f64, usize, bool)> {
+        while matches!(r.text(i), "le" | "the" | "alle" | "ore") {
+            i += 1;
+        }
+        let word = r.text(i);
+        match word {
+            "mezzanotte" | "midnight" => return Some((0.0, i + 1, true)),
+            "mezzogiorno" | "noon" => return Some((720.0, i + 1, true)),
+            _ => {}
+        }
+        let (digits, suffix) = word.split_at(word.find(|c: char| !c.is_ascii_digit()).unwrap_or(word.len()));
+        let hour: f64 = digits.parse().ok().filter(|h| *h <= 24.0)?;
+        let next = r.text(i + 1);
+        let (suffix, end) = if matches!(suffix, "am" | "pm") { (suffix, i + 1) } else if matches!(next, "am" | "pm") { (next, i + 2) } else { ("", i + 1) };
+        let minutes = suffix.strip_prefix(':').and_then(|m| m.parse::<f64>().ok()).unwrap_or(0.0);
+        let hour = match suffix {
+            "pm" if hour < 12.0 => hour + 12.0,
+            "am" if hour == 12.0 => 0.0,
+            _ => hour,
+        };
+        Some((hour * 60.0 + minutes, end, !suffix.is_empty()))
+    };
+    for i in 0..r.words.len() {
+        if !matches!(r.text(i), "tra" | "fra" | "between" | "dalle" | "from") {
+            continue;
+        }
+        let Some((from, mid, marked)) = clock(i + 1) else { continue };
+        let joined = matches!(r.text(mid), "e" | "and" | "alle" | "to" | "until" | "till");
+        let Some((to, end, late)) = clock(if r.text(mid) == "alle" { mid } else { mid + 1 }).filter(|_| joined) else { continue };
+        if !(marked || late || matches!(r.text(i + 1), "le") || r.text(i) == "dalle") {
+            continue;
+        }
+        let banned = r.clause.negated || r.negated(&(i..end));
+        let (min, max) = if banned { (to, from) } else { (from, to) };
+        if min < max {
+            let span = i..end;
+            out.push(Fact { policy: Policy::Thing, nouns: RATE_NOUNS, only: true, ..Fact::new("orario", Claim::Span { min, max, cap: false }, r.range(&span), r.quote(&span)) });
+        }
+    }
+}
+
+/// «Rispondi 404», «status 403».
+fn statuses(r: &Reading, out: &mut Vec<Fact>) {
+    let speaks = r.has_stem(&["restitu", "rispond", "return", "respond", "status", "http", "risposta", "torn", "ritorn"]);
+    for i in 0..r.words.len() {
+        let word = r.text(i);
+        let code = word.len() == 3 && word.starts_with(['2', '3', '4', '5']) && word.chars().all(|c| c.is_ascii_digit());
+        if code && speaks && r.free(&(i..i + 1)) && unit(r.text(i + 1)).is_none() {
+            let claim = if r.negated(&(i..i + 1)) { Claim::Not(word.into()) } else { Claim::One(word.into()) };
+            let nouns = &["errore", "risposta", "status", "codice", "http", "stato", "richiesta", "api"];
+            out.push(Fact { policy: Policy::State, nouns, ..Fact::new("stato http", claim, r.range(&(i..i + 1)), r.quote(&(i..i + 1))) });
+        }
+    }
 }
 
 fn exact(value: f64) -> Claim {
@@ -177,6 +300,7 @@ fn amounts(r: &Reading, t: &Tables, taken: &dyn Fn(usize) -> bool, out: &mut Vec
         let held = r.limited[i];
         let (from, to, claim) = match (bound_before(r.words, i), bound_after(r.words, last)) {
             (Some((from, bound, _)), _) if held => (from, last, bounded(if bound == Bound::Max { Bound::Min } else { Bound::Max }, false, value * factor)),
+            _ if held && matches!(r.text(i.wrapping_sub(1)), "after" | "dopo" | "oltre" | "over" | "above" | "beyond") => (i - 1, last, bounded(Bound::Max, false, value * factor)),
             _ if held => continue,
             (Some((from, bound, flips)), _) => (from, last, bounded(bound, flips && denied, value * factor)),
             (None, Some((bound, to))) => (i, to, bounded(bound, false, value * factor)),
@@ -217,7 +341,7 @@ fn amounts(r: &Reading, t: &Tables, taken: &dyn Fn(usize) -> bool, out: &mut Vec
             continue;
         }
         let whole = from..i + 2;
-        out.push(Fact { policy: Policy::State, ..Fact::new(format!("quanti:{}", canon(&lemma)), claim, r.range(&whole), r.quote(&whole)) });
+        out.push(Fact { policy: Policy::State, only: held, ..Fact::new(format!("quanti:{}", canon(&lemma)), claim, r.range(&whole), r.quote(&whole)) });
     }
 }
 

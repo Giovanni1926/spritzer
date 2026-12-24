@@ -4,10 +4,13 @@
 //! lo faccia con un verbo dello stesso tipo.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
-use super::super::cards::{is_soft, Card};
-use super::super::{Action, Force};
-use super::scene::{akin, is_container, Role, Thing};
+use super::super::cards::{is_soft, Card, Word};
+use super::super::props::Prop;
+use super::super::{Action, ClauseKind, Force};
+use super::pattern::Phrases;
+use super::scene::{akin, is_container, Role, Thing, DENYING};
 use crate::entity::i18n::Lang;
 
 /// Un nome escluso o messo da una proposizione.
@@ -20,6 +23,8 @@ pub struct Item {
     pub range: Range<usize>,
     pub kind: Kind,
     pub how: How,
+    /// Parola larga («i test», «il deploy»): conta solo se la riserva qualcun altro.
+    pub wide: bool,
 }
 
 /// Che tipo di verbo lo riguarda.
@@ -44,6 +49,8 @@ pub enum How {
     Means,
     /// «In una sottoquery».
     Inside,
+    /// Lo fa qualcun altro, o non ora: «ci penso io», «fuori ambito».
+    Reserved,
 }
 
 fn kind_of_verb(card: &Card) -> Option<Kind> {
@@ -67,6 +74,17 @@ fn kind_of_verb(card: &Card) -> Option<Kind> {
     })
 }
 
+/// Non sono cose, anche se stanno dove ci sarebbe un nome.
+fn is_no_thing(key: &str) -> bool {
+    let participle = key.is_ascii() && key.ends_with("ed") && key.len() > 5;
+    participle
+        || matches!(
+            key,
+            "quiet" | "silent" | "shown" | "else" | "wrong" | "short" | "long" | "true" | "false" | "null" | "blank" | "empty" | "left" | "right" | "altro" | "altra" | "altri" | "altre" | "stesso"
+                | "stessa" | "capo" | "answer" | "yes" | "point" | "kind" | "sort" | "matter" | "idea" | "sense" | "senso" | "fretta" | "hurry" | "rush" | "dubbio" | "doubt" | "bisogno" | "problemi"
+        )
+}
+
 /// Parole troppo larghe per dire che due proposizioni parlano della stessa cosa.
 fn is_vague(key: &str) -> bool {
     is_container(key)
@@ -80,8 +98,8 @@ fn is_vague(key: &str) -> bool {
 
 /// Il nome principale di un gruppo e quello che lo precisa. In inglese il principale è l'ultimo;
 /// se è un contenitore («uno script JS») conta chi lo precisa.
-fn head(group: &[&Thing], lang: Lang) -> Option<(usize, Vec<String>)> {
-    let plain = |i: &usize| !is_vague(&group[*i].key);
+fn head(group: &[&Thing], lang: Lang, wide: bool) -> Option<(usize, Vec<String>)> {
+    let plain = |i: &usize| if wide { !is_container(&group[*i].key) } else { !is_vague(&group[*i].key) };
     let order: Vec<usize> = if lang == Lang::En { (0..group.len()).rev().collect() } else { (0..group.len()).collect() };
     let first = *order.first()?;
     let at = if is_container(&group[first].key) { order.into_iter().find(plain)? } else { Some(first).filter(plain)? };
@@ -101,12 +119,40 @@ fn groups(card: &Card) -> Vec<Vec<&Thing>> {
 }
 
 fn item(group: &[&Thing], lang: Lang, kind: Kind, how: How) -> Option<Item> {
-    let (at, besides) = head(group, lang)?;
-    Some(Item { key: group[at].key.clone(), besides, range: group[at].range.clone(), kind, how })
+    let (at, besides) = head(group, lang, true)?;
+    if is_no_thing(&group[at].key) {
+        return None;
+    }
+    Some(Item { key: group[at].key.clone(), besides, range: group[at].range.clone(), kind, how, wide: is_vague(&group[at].key) })
+}
+
+/// La cosa la fa chi scrive o qualcun altro, o non fa parte del lavoro.
+const RESERVED: &str = "lo/la/li/le/l faccio/scrivo/gestisco/sistemo/preparo/seguo/curo/aggiungo/creo/aggiorno/lancio .. io/dopo/poi? | ci penso/pensa/pensiamo/pensano io/noi/lui/il/la/loro? | me ne occupo | ce ne occupiamo | se ne occupa/occupano | \
+     lascia*/lasciate .. a me/noi/loro | li/le/lo/la fa/fanno/scrive/scrivono/gestisce/cura/segue .. il/la/un/altro team/collega/reparto? | i ll do/handle/write/take/add/make/deal/run/manage/update/create/fix | i will do/handle/write/take/add/make/deal/run/manage/update/create/fix | i m handling/writing/doing | \
+     leave .. to me/us/them | handled/done/managed/written/owned/covered by me/us/the/another/our/someone | fuori ambito/scope/perimetro | out of scope | out-of-scope | not/non in scope | not/non part of this/the | non fa/fanno parte | non è/sono compito/tuo/oggetto/necessari* | not your job/task/concern | is/are my job | is/are on me | \
+     un/another altro team | in un altro ticket/issue/pr/momento | in a separate/different/later/follow-up/another ticket/issue/pr/task | in a follow-up";
+
+fn is_reserved(prop: &Prop, words: &[Word]) -> bool {
+    static TABLE: OnceLock<Phrases<()>> = OnceLock::new();
+    let hits = TABLE.get_or_init(|| Phrases::new([(RESERVED, ())])).find(words, |_, _| true);
+    !hits.is_empty() && prop.clause.kind != ClauseKind::Question
+}
+
+/// «Niente», «senza», «no»: dicono da sole che la cosa non ci deve essere.
+pub fn denies(word: &str) -> bool {
+    DENYING.contains(&word) || matches!(word, "not" | "non" | "never" | "mai")
 }
 
 /// Quello che la proposizione esclude.
-pub fn banned(card: &Card, lang: Lang) -> Vec<Item> {
+pub fn banned(card: &Card, prop: &Prop, words: &[Word]) -> Vec<Item> {
+    let lang = prop.lang;
+    if is_reserved(prop, words) && !card.exception && card.limits.is_empty() {
+        let mut out: Vec<Item> = groups(card).iter().filter(|g| g[0].role == Role::Core).filter_map(|g| item(g, lang, Kind::Create, How::Reserved)).collect();
+        if let (true, Some(event), Some(verb)) = (out.is_empty(), card.scene.event, &prop.clause.verb) {
+            out.push(Item { key: event.into(), besides: Vec::new(), range: verb.range.clone(), kind: Kind::Create, how: How::Reserved, wide: true });
+        }
+        return out;
+    }
     if card.force == Force::Allowed || !card.request {
         return Vec::new();
     }
@@ -144,8 +190,26 @@ pub fn used(card: &Card, lang: Lang) -> Vec<Item> {
     out
 }
 
+/// Quello che la proposizione chiede di fare, per chi si è riservato la stessa cosa.
+pub fn asked(card: &Card, prop: &Prop) -> Vec<Item> {
+    if card.ban || !card.request || matches!(card.action, Action::Inspect | Action::Preserve | Action::Skip) {
+        return Vec::new();
+    }
+    let mut out: Vec<Item> = groups(card).iter().filter(|g| g[0].role == Role::Core && !g[0].denied).take(1).filter_map(|g| item(g, prop.lang, Kind::Create, How::Object)).collect();
+    if let (Some(event), Some(verb)) = (card.scene.event, &prop.clause.verb) {
+        out.push(Item { key: event.into(), besides: Vec::new(), range: verb.range.clone(), kind: Kind::Create, how: How::Object, wide: true });
+    }
+    out
+}
+
 /// Chi esclude `ban` esclude anche quell'uso.
 pub fn clash(ban: &Item, used: &Item) -> bool {
+    if ban.how == How::Reserved {
+        return akin(&ban.key, &used.key) && ban.besides.iter().all(|b| used.besides.iter().any(|u| akin(b, u)));
+    }
+    if ban.wide || used.wide {
+        return false;
+    }
     let same_kind = match (ban.kind, used.kind) {
         // «Non creare file nuovi» lascia usare quelli che ci sono.
         (Kind::Create, k) => k == Kind::Create,
