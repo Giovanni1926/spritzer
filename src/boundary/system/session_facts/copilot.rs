@@ -19,11 +19,12 @@ pub struct CopilotReader {
     facts: SessionFacts,
     cwd: Option<String>,
     seen_calls: HashSet<String>,
+    seen_usage: HashSet<String>,
 }
 
 impl CopilotReader {
     pub fn new(cwd: Option<String>) -> Self {
-        Self { facts: SessionFacts::default(), cwd, seen_calls: HashSet::new() }
+        Self { facts: SessionFacts::default(), cwd, seen_calls: HashSet::new(), seen_usage: HashSet::new() }
     }
 
     pub fn facts(&self) -> &SessionFacts {
@@ -34,6 +35,7 @@ impl CopilotReader {
     /// senza parse (i risultati degli strumenti possono essere enormi).
     pub fn feed_line(&mut self, line: &str) {
         if !line.contains("session.start")
+            && !line.contains("session.resume")
             && !line.contains("session.context_changed")
             && !line.contains("assistant.message")
             && !line.contains("assistant.turn_end")
@@ -49,7 +51,7 @@ impl CopilotReader {
             .unwrap_or_default()
             .to_ascii_lowercase();
         match ty.as_str() {
-            "session.start" | "session.context_changed" => self.feed_cwd(&v),
+            "session.start" | "session.resume" | "session.context_changed" => self.feed_cwd(&v),
             "assistant.message" => {
                 if let Some(ts) = event_time(&v) {
                     self.facts.last_response_at = Some(ts);
@@ -207,11 +209,24 @@ impl CopilotReader {
     fn feed_usage(&mut self, v: &Value) {
         let data = &v["data"];
         let u = if data["usage"].is_object() { &data["usage"] } else { data };
+        let id = v["id"]
+            .as_str()
+            .or_else(|| find_str(u, &["usageid"]))
+            .or_else(|| find_str(data, &["usageid"]))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(id) = id
+            && !self.seen_usage.insert(id.to_string())
+        {
+            return;
+        }
         let input = find_u64(u, &["inputtokens", "prompttokens"]);
         let output = find_u64(u, &["outputtokens", "completiontokens"]);
         if input.is_none() && output.is_none() {
             return;
         }
+        // Contesto della chiamata più recente: input (cache compresa) + output; il reasoning
+        // è già compreso in outputTokens e non si somma.
         self.facts.context_tokens = Some(input.unwrap_or(0).saturating_add(output.unwrap_or(0)));
     }
 }
@@ -507,6 +522,22 @@ mod tests {
         );
         assert_eq!(f.context_tokens, Some(550));
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:01:01Z"));
+    }
+
+    #[test]
+    fn dedupes_usage_record_by_event_id_and_reads_resume_cwd() {
+        let mut r = CopilotReader::new(None);
+        for l in [
+            r#"{"type":"session.resume","data":{"context":{"working_directory":"C:\\work\\app"}}}"#,
+            r#"{"id":"e1","type":"session.usage_record","data":{"usage":{"inputTokens":1000,"outputTokens":100,"cacheReadTokens":300,"reasoningTokens":50}}}"#,
+            // stesso id evento: duplicato, non aggiorna il contesto
+            r#"{"id":"e1","type":"session.usage_record","data":{"usage":{"inputTokens":9000,"outputTokens":900}}}"#,
+            r#"{"id":"e2","type":"session.usage_record","data":{"usage":{"model":"gpt-4.1","inputTokens":2000,"outputTokens":200,"reasoningTokens":120}}}"#,
+        ] {
+            r.feed_line(l);
+        }
+        assert_eq!(r.facts().context_tokens, Some(2200));
+        assert_eq!(r.cwd.as_deref(), Some(r"C:\work\app"));
     }
 
     #[test]

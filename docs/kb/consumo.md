@@ -23,7 +23,13 @@ il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
 
 - Claude Code e Codex: contesto usato, costi, limiti.
 - opencode: token e costo della sessione.
-- GitHub Copilot CLI: contesto usato rispetto alla finestra, modello e token della sessione.
+- GitHub Copilot CLI: contesto dell'ultima chiamata rispetto alla finestra del modello (128k se
+  la sessione non la indica), modello e token della sessione, senza costo in dollari (quello
+  stimato resta nel pannello consumo). I dati vengono da
+  `%COPILOT_HOME%\session-state\<id>\events.jsonl` (default `%USERPROFILE%\.copilot`), dalla
+  sessione più recente della cartella del pane, anche quando Copilot è avviato dentro una shell;
+  se la sessione ha i record per chiamata si contano quelli, altrimenti si usa il riepilogo di
+  fine sessione contando solo le differenze fra un riepilogo e il successivo.
 - La sessione di Claude Code è quella del pane anche con più sessioni nella stessa cartella
   (trovata dal processo del pane, poi da hook e statusLine).
 
