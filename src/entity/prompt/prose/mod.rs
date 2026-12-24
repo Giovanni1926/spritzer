@@ -11,11 +11,14 @@
 //! 6. [`pairs`]: quali coppie confrontare e con che verdetto, con l'aiuto del modello ([`Judge`]);
 //! 7. [`findings`]: risultati da mostrare.
 //!
+//! Li mette in fila [`analyze`].
+//!
 //! Tutto è puro e non aspetta mai: dizionari e modello rispondono con quello che hanno già
 //! ([`Answer::Pending`] altrimenti) e l'analisi si rifà quando arrivano le risposte.
 
 #![allow(dead_code)]
 
+pub mod analyze;
 pub mod cards;
 pub mod clause;
 pub mod dev_lexicon;
