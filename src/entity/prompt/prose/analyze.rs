@@ -946,7 +946,9 @@ mod tests {
         // Una parola in più è una differenza.
         let login = |t: &str, what: &str| c(t).verb("aggiungere", Action::Add).obj("test", "test", &[what], M, P);
         assert_eq!(kinds(&[login("Aggiungi test per il login", "login"), login("Aggiungi test per il logout", "logout")], &NoJudge), []);
-        assert_eq!(kinds(&[json.clone(), json.must()], &NoJudge), [FindingKind::Repetition]);
+        assert_eq!(kinds(&[json.clone(), json.clone().must()], &NoJudge), [FindingKind::Repetition]);
+        // Scritta tre volte: una nota per ogni copia, non per ogni coppia.
+        assert_eq!(kinds(&[json.clone(), json.clone(), json], &NoJudge).len(), 2);
     }
 
     // ---- Risultati ----

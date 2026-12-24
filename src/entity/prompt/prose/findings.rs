@@ -72,10 +72,18 @@ fn quote(text: &str) -> String {
 /// Contrasti e ripetizioni. `first` ha la prima frase di ogni coppia, `second` quella segnata; in
 /// un testo solo sono lo stesso. `same_text`: il motivo può dire «prima» e «qui».
 pub fn from_verdicts(verdicts: &[Verdict], first: &Text, second: &Text, same_text: bool) -> Vec<Finding> {
-    // Per ogni coppia di frasi solo il risultato più forte.
+    // Per ogni coppia di frasi solo il risultato più forte; una frase scritta tre volte ripete la
+    // prima, non anche la seconda.
     let mut best: Vec<((usize, usize), &Verdict)> = Vec::new();
+    let mut repeated: Vec<usize> = Vec::new();
     for verdict in verdicts {
         let key = (first.props[verdict.a].clause.sentence, second.props[verdict.b].clause.sentence);
+        if verdict.kind == Kind::Repetition {
+            if repeated.contains(&verdict.b) {
+                continue;
+            }
+            repeated.push(verdict.b);
+        }
         match best.iter_mut().find(|(k, _)| *k == key) {
             Some((_, kept)) if rank(verdict) > rank(kept) => *kept = verdict,
             Some(_) => {}
@@ -452,4 +460,37 @@ fn precise(tokens: &[Word], card: &Card) -> bool {
     !card.facts.is_empty()
         || tokens.iter().any(|w| ASPECTS.contains(&w.text.as_str()))
         || find_phrase(tokens, CHECKS).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::i18n::t;
+
+    #[test]
+    fn every_reason_has_an_english_text() {
+        let source = include_str!("findings.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        let texts: Vec<&str> = code
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .flat_map(|l| l.split('"').skip(1).step_by(2))
+            .filter(|s| s.contains("{}") && s.chars().filter(|c| c.is_alphabetic()).count() > 8)
+            .collect();
+        assert!(texts.len() > 20, "{texts:?}");
+        for text in texts {
+            let english = t(Lang::En, text);
+            assert_ne!(english, text, "manca la traduzione");
+            assert_eq!(english.matches("{}").count(), text.matches("{}").count(), "{text}");
+        }
+    }
+
+    #[test]
+    fn long_quotes_are_cut_at_a_word() {
+        let text = "Non aggiungere dipendenze esterne al progetto senza prima averne parlato con tutto il resto della squadra.";
+        let cut = quote(text);
+        assert!(cut.chars().count() <= QUOTE_CHARS + 1 && cut.ends_with('…'));
+        assert!(text.starts_with(cut.trim_end_matches('…')) && !cut.contains(" …"));
+        assert_eq!(quote(" Non toccare le API. "), "Non toccare le API");
+    }
 }
