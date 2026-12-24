@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 pub use self::vague::{is_vague, vagues};
-use super::cards::{canon, find_phrase, words, Card, Claim, Fact, Mode};
+use super::cards::{canon, find_phrase, words, Card, Claim, Fact, Mode, Policy};
 use super::pairs::{Clash, Exception, Kind, Opposed, Verdict};
 use super::props::Prop;
 use super::{Action, ClauseKind, Finding, FindingKind, Sentence, WordFix};
@@ -126,7 +126,7 @@ fn finding(v: &Verdict, first: &Text, second: &Text, same_text: bool) -> Finding
         Kind::Contrast(Clash::Values { a, b }) => {
             fixes_a = first.fixes(v.a, std::slice::from_ref(&a.range), true);
             fixes_b = second.fixes(v.b, std::slice::from_ref(&b.range), true);
-            values_reason(a, b, same_text)
+            values_reason(a, b, &other, same_text)
         }
         Kind::Contrast(Clash::Caps { a, b }) => {
             fixes_a = first.fixes(v.a, std::slice::from_ref(&a.range), true);
@@ -176,7 +176,16 @@ fn finding(v: &Verdict, first: &Text, second: &Text, same_text: bool) -> Finding
     }
 }
 
-fn values_reason(a: &Fact, b: &Fact, same_text: bool) -> String {
+fn values_reason(a: &Fact, b: &Fact, other: &str, same_text: bool) -> String {
+    if let Some(reason) = yes_no_reason(a, b, other) {
+        return reason;
+    }
+    // Le parole del testo («solo su invio», «mentre scrive») non stanno in piedi dentro «chiedi …».
+    let quoted = |f: &Fact| matches!(f.policy, Policy::State | Policy::Listed) || f.policy == Policy::Work && !f.axis.contains(':');
+    if quoted(a) || quoted(b) {
+        let values = [a.shown.as_str(), b.shown.as_str()];
+        return if same_text { fill("Prima «{}», qui «{}»: non possono valere insieme.", &values) } else { fill("La regola dice «{}», qui «{}»: quale vale?", &values) };
+    }
     let excludes = |f: &Fact| matches!(f.claim, Claim::Not(_) | Claim::Nothing);
     let spans = matches!((&a.claim, &b.claim), (Claim::Span { .. }, Claim::Span { .. }));
     let values = [a.shown.as_str(), b.shown.as_str()];
@@ -189,6 +198,26 @@ fn values_reason(a: &Fact, b: &Fact, same_text: bool) -> String {
         (_, _, true) => fill("Prima chiedi {}, qui {}: quale vale?", &values),
         (_, _, false) => fill("La regola chiede {}, qui chiedi {}: quale vale?", &values),
     }
+}
+
+/// Fatti che dicono solo se una cosa si fa o no: il motivo dice chi la vuole e chi no.
+fn yes_no_reason(a: &Fact, b: &Fact, other: &str) -> Option<String> {
+    let banned = |f: &Fact| matches!(&f.claim, Claim::One(v) if v == "no");
+    let (group, _) = a.axis.split_once(':').unwrap_or((a.axis.as_str(), ""));
+    let text = match (group, banned(a)) {
+        // Una cosa esclusa e usata: «niente emoji», «chiudi con un'emoji».
+        ("cosa", true) if a.shown.to_lowercase() != b.shown.to_lowercase() => return Some(fill("Prima escludi «{}», qui c'è «{}»: quale vale?", &[&a.shown, &b.shown])),
+        ("cosa", false) if a.shown.to_lowercase() != b.shown.to_lowercase() => return Some(fill("Prima c'è «{}», qui escludi «{}»: quale vale?", &[&a.shown, &b.shown])),
+        ("cosa" | "si può", true) => "«{}» lo vieta, qui invece lo chiedi.",
+        ("cosa" | "si può", false) => "«{}» lo chiede, qui invece lo vieti.",
+        ("cosa fissa" | "resta" | "nomi", true) => "«{}» chiede di lasciarlo com'è, qui invece lo cambi.",
+        ("cosa fissa" | "resta" | "nomi", false) => "«{}» lo cambia, qui invece deve restare com'è.",
+        ("perimetro", _) if a.axis == "perimetro:file" => return Some(fill("Prima si lavora su {}, qui su {}: su quali file?", &[&a.shown, &b.shown])),
+        ("perimetro", true) => "«{}» lascia fuori questa parte del progetto, qui invece la cambi.",
+        ("perimetro", false) => "«{}» cambia una parte del progetto che qui lasci fuori.",
+        _ => return None,
+    };
+    Some(fill(text, &[other]))
 }
 
 fn opposed_reason(o: &Opposed, other: &str, fixable: bool) -> String {
@@ -366,6 +395,15 @@ mod tests {
             let english = t(Lang::En, text);
             assert_ne!(english, text, "manca la traduzione");
             assert_eq!(english.matches("{}").count(), text.matches("{}").count(), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_label_has_an_english_text() {
+        for label in super::super::dev_lexicon::work::labels() {
+            let english = t(Lang::En, label);
+            assert_ne!(english, label, "manca la traduzione");
+            assert_eq!(english.matches("{}").count(), label.matches("{}").count(), "{label}");
         }
     }
 

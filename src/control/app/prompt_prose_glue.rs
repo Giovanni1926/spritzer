@@ -600,8 +600,8 @@ mod tests {
     #[test]
     fn new_answers_of_the_model_redo_only_the_comparisons() {
         // Le regole da sole non vedono niente: decide il modello.
-        let parts = ["Indenta la query con i tab", "Indenta la query con gli spazi"]
-            .map(|t| c(t).verb("indentare", Action::Other).obj("la query", "query", &[], F, S));
+        let parts = ["Raggruppa la query per cliente", "Raggruppa la query per regione"]
+            .map(|t| c(t).verb("raggruppare", Action::Other).obj("la query", "query", &[], F, S));
         let mut b = Bench::new();
         b.run(&parts, request(&parts));
         let asked = b.judge.1.get();
@@ -685,6 +685,8 @@ mod tests {
         let ask = |parts: &[B]| Request { rules: rules.clone(), ..request(parts) };
         let (before, after) = ([push.clone(), no_deps()], [push, no_deps(), install_zod()]);
         assert_eq!(b.run(&before, ask(&before)).1.len(), 1);
+        // La prima analisi prepara le tabelle: qui conta solo il confronto con le regole.
+        b.results.cost = Duration::ZERO;
         b.results.rules_cost = SLOW_RULES * 3;
         let text = doc(&after).0;
         // Le note del prompt sono quelle nuove, quelle dei file di prima.

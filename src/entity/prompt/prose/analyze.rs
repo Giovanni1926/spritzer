@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::cards::{card, Card};
+use super::cards::{cards, Card};
 use super::findings::{self, Text};
 use super::props::{resolve, Prop};
 use super::{clause, extract, normalize, pairs, Analysis, Clause, Finding, FindingKind, Judge, Sentence};
@@ -52,7 +52,7 @@ pub fn read(
 /// Analisi dalle proposizioni in poi. `material`: nel prompt c'è del materiale incollato o allegato.
 pub fn from_clauses(sentences: Vec<Sentence>, clauses: Vec<Clause>, material: bool, judge: &dyn Judge, profile: &Profile) -> Analysis {
     let props = resolve(&sentences, clauses.clone());
-    let cards: Vec<Card> = props.iter().map(card).collect();
+    let cards = cards(&props);
     let text = Text { sentences: &sentences, props: &props, cards: &cards };
     let side = (props.as_slice(), cards.as_slice());
     let found = pairs::candidates(&props, &cards, profile);
@@ -73,7 +73,7 @@ pub fn from_clauses(sentences: Vec<Sentence>, clauses: Vec<Clause>, material: bo
 pub fn between(rules: (&[Sentence], Vec<Clause>), prompt: (&[Sentence], Vec<Clause>), judge: &dyn Judge, profile: &Profile) -> (Vec<Finding>, bool) {
     let read = |sentences: &[Sentence], clauses: Vec<Clause>| -> (Vec<Prop>, Vec<Card>) {
         let props = resolve(sentences, clauses);
-        let cards = props.iter().map(card).collect();
+        let cards = cards(&props);
         (props, cards)
     };
     let (rule_props, rule_cards) = read(rules.0, rules.1);
@@ -347,7 +347,7 @@ pub mod sample {
     }
 
     pub fn cards_of(parts: &[B]) -> Vec<Card> {
-        resolve_all(parts).iter().map(card).collect()
+        cards(&resolve_all(parts))
     }
 }
 
@@ -592,7 +592,7 @@ mod tests {
                 assert_eq!(prop.resolved, bare(&poc.resolved), "{name}");
             }
             // Stato delle coppie.
-            let cards: Vec<Card> = props.iter().map(card).collect();
+            let cards = cards(&props);
             let found = pairs::candidates(&props, &cards, &Profile::default());
             let id = |a: usize, b: usize| format!("P{}-P{}", a + 1, b + 1);
             for poc in &scenario.pairs {
@@ -880,25 +880,31 @@ mod tests {
     }
 
     #[test]
-    fn a_general_request_under_a_condition_needs_the_model() {
+    fn a_general_ban_covers_the_request_under_an_ordinary_condition() {
         let ban = c("Non fare commit").verb("fare", Action::Deliver).ban().obj("commit", "commit", &[], M, S);
         let ask = c("Se i test passano fai commit")
             .verb("fare", Action::Deliver)
             .cond(ConditionKind::If, "Se i test passano", false, &["test", "passare"])
             .obj("commit", "commit", &[], M, S);
-        let (source, analysis) = run(&[ban.clone(), ask.clone()]);
-        assert_eq!(contrasts(&source, &analysis), []);
-        let (source, analysis) = run_with(&[ban, ask], &Fixed::contrast(0.8, 0.3), &Profile::default());
-        assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, false)]));
+        let (source, analysis) = run(&[ban.clone(), ask]);
+        assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, true)]));
         assert_eq!(analysis.findings[0].rewrite.as_ref().unwrap().1, ", tranne se i test passano");
+        // Una condizione che può non arrivare mai fa della richiesta un'eccezione: decide chi scrive.
+        let rare = c("Se il cliente chiama fai commit")
+            .verb("fare", Action::Deliver)
+            .cond(ConditionKind::If, "Se il cliente chiama", false, &["cliente", "chiamare"])
+            .obj("commit", "commit", &[], M, S);
+        let (source, analysis) = run(&[ban, rare]);
+        assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, false)]));
     }
 
     // ---- Il modello ----
 
+    /// Diverse per il senso, senza parole che le regole conoscono.
     fn tabs() -> [B; 2] {
         [
-            c("Indenta la query con i tab").verb("indentare", Action::Other).obj("la query", "query", &[], F, S),
-            c("Indenta la query con gli spazi").verb("indentare", Action::Other).obj("la query", "query", &[], F, S),
+            c("Raggruppa la query per cliente").verb("raggruppare", Action::Other).obj("la query", "query", &[], F, S),
+            c("Raggruppa la query per regione").verb("raggruppare", Action::Other).obj("la query", "query", &[], F, S),
         ]
     }
 
