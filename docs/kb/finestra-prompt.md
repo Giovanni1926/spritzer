@@ -486,8 +486,8 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 | Verbo vago | «ottimizza», «migliora» senza dire quale aspetto; il motivo è più preciso di quello del lint, il resto della nota è lo stesso | «Applica», se c'è una correzione |
 
 - I contrasti sono segnati su tutte e due le frasi (vedi [Prima e Dopo](#prima-e-dopo)) e quelli da
-  decidere contano in «N da decidere». Si annullano con `Ctrl+Z` e si ripristinano come le altre
-  correzioni.
+  decidere contano in «N da decidere». Le correzioni fatte con i pulsanti si annullano con
+  `Ctrl+Z` come le altre.
 - I refusi non impediscono di riconoscere una frase: il testo non cambia, ma la nota dice come è
   stata letta («nn» è letto come «non»). Vale anche con il controllo ortografico spento; le parole
   del dizionario personale, quelle ignorate nel workspace e i nomi dei file e delle cartelle del
@@ -497,7 +497,8 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   quantità, file e cartelle, modo di lavorare («solo suggerimenti» e «riscrivi il file»), cose da
   fare e disfare. Non segnalano due frasi che valgono in casi, momenti, luoghi o ruoli diversi.
   Riconoscono solo le formulazioni e gli argomenti che conoscono: molti contrasti detti con altre
-  parole restano senza nota.
+  parole restano senza nota. Con il modello qualche
+  consiglio può essere sbagliato.
 - Senza il modello lavorano le sole regole, che riconoscono i contrasti più netti. Con il modello si
   aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante.
 - Le note aspettano la fine della frase come le altre, e una coppia aspetta anche quando si sta
@@ -511,7 +512,7 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 - Una richiesta contraria a una regola dei file di istruzioni attivi (gli stessi di «Conflitto con le
   istruzioni») dà una nota informativa sulla frase del prompt, con la regola e un collegamento alla
   riga del file (`CLAUDE.md:12`). Sono al più cinque, non bloccano niente e si spengono insieme a
-  «Contraddizioni e ripetizioni». Si guardano le prime 300 frasi dei file.
+  «Contraddizioni e ripetizioni». Si guardano le prime 300 richieste dei file.
 - «Ignora» si ricorda nel workspace: di un contrasto conta la coppia di frasi, quindi cambiandone una
   la nota torna. «Spegni regola» spegne un tipo di nota nel workspace; si riaccende dalle
   impostazioni della finestra, sotto «Analisi della prosa», o da quelle del workspace, voce «Note del

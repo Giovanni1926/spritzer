@@ -558,6 +558,26 @@ Build Date: Mon Dec  7 20:19:27 EST 2020
 Wordlist Command: mk-list --accents=strip en_US 60
 ```
 
+### Lessico italiano dell'analisi della prosa (Morph-it!)
+
+I file di `assets/prose/` (verbi, nomi e aggettivi italiani con le loro forme), inclusi
+nell'eseguibile come dati compressi, sono ricavati da
+[Morph-it!](https://docs.sslmit.unibo.it/doku.php?id=resources:morph-it) 0.48 di Marco Baroni ed
+Eros Zanchetta, Copyright (C) 2004-2007, con doppia licenza: Creative Commons Attribuzione -
+Condividi allo stesso modo 2.0 (<https://creativecommons.org/licenses/by-sa/2.0/>) oppure GNU
+Lesser General Public License versione 2 o successiva
+(<https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html>). Sono un'opera derivata e valgono le
+stesse licenze: dati separati, aggregati a Spritzer, che non ne cambiano la licenza. Lo script che
+li genera è `scripts/build-prose-data.py`.
+
+### Modello dell'analisi della prosa (non nell'eseguibile)
+
+Il modello che confronta due frasi non fa parte di `spritzer.exe`: si scarica solo se l'utente lo
+chiede. Deriva da
+[MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli](https://huggingface.co/MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli),
+la cui scheda dichiara la licenza MIT, costruito sul modello MiniLM multilingue di Microsoft e
+ridotto al vocabolario italiano e inglese.
+
 ### unkernel (Linux sandbox)
 
 I file di [unkernel](https://github.com/pithings/unkernel) `0.3.0-261211-8c60aa6` sono inclusi
