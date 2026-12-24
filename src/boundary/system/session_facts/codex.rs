@@ -128,6 +128,9 @@ impl CodexReader {
         if context > 0 {
             self.facts.context_tokens = Some(context);
         }
+        if let Some(w) = field(info, "model_context_window", "modelContextWindow").as_u64().filter(|w| *w > 0) {
+            self.facts.context_window = Some(w);
+        }
     }
 
     fn record_patch(&mut self, patch: &str) {
@@ -321,6 +324,7 @@ mod tests {
         );
         assert_eq!(f.modified, ["src/entity/sql.rs"]);
         assert_eq!(f.context_tokens, Some(2800));
+        assert_eq!(f.context_window, Some(272_000));
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:00:04.000Z"));
         assert!(f.compactions.is_empty());
     }
