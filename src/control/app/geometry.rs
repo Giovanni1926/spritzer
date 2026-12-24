@@ -2,7 +2,7 @@
 //! intestazioni dei pane e `relayout` (dimensioni dei terminali). La barra del titolo con le tab
 //! è in `titlebar.rs`.
 
-use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, STATUS_H, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H};
+use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, STATUS_H, TAB_H, TAB_NAME_MAX, WS_SEL_H};
 use crate::boundary::platform::browser;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn};
@@ -287,7 +287,7 @@ impl App {
             right: self.agents_w(),
             top: TAB_H,
             bottom: slot.y + slot.h,
-            tree_top: TAB_H + WS_LABEL_H + WS_SEL_H,
+            tree_top: TAB_H + WS_SEL_H,
             free_w: self.free_w(),
         };
         self.explorer.layout(self.win, self.renderer.dpi, cols);

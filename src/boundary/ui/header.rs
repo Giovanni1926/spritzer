@@ -223,8 +223,7 @@ pub struct HeaderView<'a> {
 /// Cornice del pane, sotto intestazione e terminale: fondo `pane` con angoli arrotondati,
 /// bordo da 1 DIP (`accent` se `accent`, altrimenti `border`) e, se l'agente ha uno stato,
 /// barretta da 2 DIP in cima col suo colore (prende il posto del bordo superiore e segue il
-/// raggio: clip sulla fascia alta e `fill_round` dell'intero pane). Sotto l'intestazione, il filo
-/// `border`.
+/// raggio: clip sulla fascia alta e `fill_round` dell'intero pane).
 pub fn draw_frame(d: &mut Draw, t: &Theme, pane: Rect, accent: bool, state: Option<Color>) {
     let o = tones(t);
     let (rad, bw) = (style::RADIUS_PANE, style::BORDER_W);
@@ -236,8 +235,6 @@ pub fn draw_frame(d: &mut Draw, t: &Theme, pane: Rect, accent: bool, state: Opti
         d.fill_round(pane.x, pane.y, pane.w, pane.h, rad, c);
         d.pop_clip();
     }
-    let h = header_rect(pane);
-    d.fill(h.x + bw, h.y + h.h - 1.0, (h.w - 2.0 * bw).max(0.0), 1.0, hex(o.border));
 }
 
 /// Inizio del nome nell'intestazione: dopo il pallino di stato, se c'è.

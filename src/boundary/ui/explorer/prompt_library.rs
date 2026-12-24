@@ -515,7 +515,6 @@ impl LibraryView {
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         d.fill(r.x, r.y, r.w, HEAD_H, hex(o.chrome));
-        d.fill(r.x, r.y + HEAD_H - 1.0, r.w, 1.0, hex(o.border));
         let title = match &self.mode {
             Mode::List => tr("Libreria").to_string(),
             Mode::Save { .. } => tr("Nuovo prompt nella libreria").to_string(),

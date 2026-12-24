@@ -1732,8 +1732,7 @@ impl Browser {
     fn paint_toolbar(&self, dc: HDC, w: i32) {
         let t = &self.theme;
         let tbh = self.toolbar_h();
-        fill(dc, &RECT { left: 0, top: 0, right: w, bottom: tbh }, t.mantle);
-        fill(dc, &RECT { left: 0, top: tbh - 1, right: w, bottom: tbh }, t.base);
+        fill(dc, &RECT { left: 0, top: 0, right: w, bottom: tbh }, t.bg);
 
         let errors = !CONSOLE_ERRORS.lock().unwrap().is_empty();
         let annotating = ANNOTATING.load(Ordering::SeqCst);
@@ -1751,7 +1750,7 @@ impl Browser {
                 fill(dc, &RECT { left: r.left + inset, top: r.bottom - self.px(2), right: r.right - inset, bottom: r.bottom }, t.accent);
             }
             let color = if disabled {
-                crate::entity::theme::mix(t.mantle, t.muted, 0.45)
+                crate::entity::theme::mix(t.bg, t.muted, 0.45)
             } else if active {
                 t.accent
             } else if tool == Tool::Errors && errors {
@@ -1861,11 +1860,9 @@ impl Browser {
             }
         }
 
-        // Testata: barra `mantle` con separatori `base`, come le barre dell'app.
+        // Testata: fondo `bg`, come le barre dell'app.
         let hd = self.panel_head(pr);
-        fill(dc, &hd, t.mantle);
-        fill(dc, &RECT { bottom: hd.top + 1, ..hd }, t.base);
-        fill(dc, &RECT { top: hd.bottom - 1, ..hd }, t.base);
+        fill(dc, &hd, t.bg);
         select_font(dc, self.font_bold);
         let title = crate::entity::i18n::tr("Errori console e rete");
         let tx = hd.left + self.px(PAD + 6);
@@ -1880,7 +1877,7 @@ impl Browser {
             fill(dc, &cr, t.surface);
         }
         let clear_color = if errors.is_empty() {
-            crate::entity::theme::mix(t.mantle, t.muted, 0.45)
+            crate::entity::theme::mix(t.bg, t.muted, 0.45)
         } else if clear_hover {
             t.fg
         } else {

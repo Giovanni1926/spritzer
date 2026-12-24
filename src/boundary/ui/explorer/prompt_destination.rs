@@ -134,7 +134,6 @@ impl DestinationPanel {
         let Some(shown) = self.shown.as_ref().filter(|_| r.h > 0.0 && r.w > 0.0) else { return hits };
         let o = tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y + r.h - 1.0, r.w, 1.0, hex(o.border));
         let can_choose = !matches!(shown, BarShown::Notice { can_choose: false, .. });
         let gear = (r.w >= 120.0).then(|| {
             Rect::new(r.x + r.w - PAD - GEAR_W, r.y + (r.h - GEAR_W) / 2.0, GEAR_W, GEAR_W)

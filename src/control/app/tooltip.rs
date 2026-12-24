@@ -123,7 +123,7 @@ impl App {
             let zone = b.pause.filter(|p| p.contains(x, y)).unwrap_or(b.rect);
             return Some((zone, self.index_tip(x, y)));
         }
-        if y < TAB_H {
+        if y < TAB_H && !self.ws_label_rect().contains(x, y) {
             // Pulsanti e tab della barra del titolo: stesse zone del click (src/control/app/titlebar.rs).
             return self.title_tooltip(x, y);
         }

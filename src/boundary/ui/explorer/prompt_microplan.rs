@@ -491,7 +491,6 @@ impl MicroPlanView {
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         d.fill(r.x, r.y, r.w, HEAD_H, hex(o.chrome));
-        d.fill(r.x, r.y + HEAD_H - 1.0, r.w, 1.0, hex(o.border));
         let title = self.title(&shown);
         d.push_clip(r.x, r.y, (r.w - 2.0 * PAD - 24.0).max(0.0), HEAD_H);
         d.ui_text_sized(&title, r.x + PAD, style::center_y(r.y, HEAD_H, 18.0), r.w, 20.0, hex(t.fg), style::FONT_SMALL, true);
@@ -587,7 +586,7 @@ impl MicroPlanView {
             MicroPhase::Preview => {
                 let edit_w = (d.r.ui_text_width(tr("Modifica")) + 16.0).max(48.0);
                 let ctx = Rect::new(x, y, w, CONTEXT_H);
-                d.fill_round(ctx.x, ctx.y, ctx.w, ctx.h, 4.0, hex(tones(t).chrome));
+                d.fill_round(ctx.x, ctx.y, ctx.w, ctx.h, 4.0, hex(tones(t).hover_pane));
                 let text_w = (ctx.w - edit_w - 12.0).max(0.0);
                 d.push_clip(ctx.x + 6.0, ctx.y, text_w, ctx.h);
                 d.ui_text_sized(tr("Contesto comune"), ctx.x + 6.0, ctx.y + 4.0, text_w, 18.0, hex(t.muted), style::FONT_SMALL, false);
