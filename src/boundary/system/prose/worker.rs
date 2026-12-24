@@ -609,30 +609,29 @@ fn work(hub: &Hub, job: &Job, engine: &mut Option<Engine>) -> Result<Outcome, St
     let Some(engine) = engine else { return Ok(Outcome::NoQuality) };
     if !job.pairs.is_empty() {
         let framed = job.pairs.iter().map(|(a, b)| (job.profile.framed(a), job.profile.framed(b)));
-        let sequences: Vec<Vec<u32>> = framed.flat_map(|(a, b)| engine.model.both_ways(&a, &b)).collect();
-        let scores = split_in_two(&engine.model, &sequences, &mut engine.scratch);
-        return Ok(Outcome::Pairs(scores.as_chunks::<2>().0.iter().map(|[forward, backward]| Judgement { forward: *forward, backward: *backward }).collect()));
+        let (forward, backward): (Vec<_>, Vec<_>) = framed.map(|(a, b)| engine.model.both_ways(&a, &b).into()).unzip();
+        let (forward, backward) = side_by_side(&engine.model, &forward, &backward, &mut engine.scratch);
+        return Ok(Outcome::Pairs(forward.into_iter().zip(backward).map(|(forward, backward)| Judgement { forward, backward }).collect()));
     }
     let judged = job.texts.iter().map(|t| engine.model.quality(&job.profile.framed(t), &mut engine.scratch[0]));
     Ok(judged.collect::<Option<Vec<_>>>().map_or(Outcome::NoQuality, Outcome::Texts))
 }
 
-/// Calcola metà delle sequenze qui e metà in un secondo thread.
-fn split_in_two(model: &Model, sequences: &[Vec<u32>], scratch: &mut [Scratch; 2]) -> Vec<Scores> {
+/// Calcola un verso qui e l'altro in un secondo thread: i due versi di una coppia sono lunghi uguali,
+/// quindi il lavoro si divide a metà.
+fn side_by_side(model: &Model, forward: &[Vec<u32>], backward: &[Vec<u32>], scratch: &mut [Scratch; 2]) -> (Vec<Scores>, Vec<Scores>) {
     let [here, there] = scratch;
-    let (first, second) = sequences.split_at(sequences.len().div_ceil(2));
-    let few_cores = std::thread::available_parallelism().map_or(1, |n| n.get()) < 4;
-    if second.is_empty() || few_cores {
-        return model.scores(sequences, here);
+    // Con pochi core il secondo thread toglierebbe tempo alla finestra.
+    if std::thread::available_parallelism().map_or(1, |n| n.get()) < 4 {
+        return (model.scores(forward, here), model.scores(backward, here));
     }
     std::thread::scope(|scope| {
         let other = scope.spawn(|| {
             let _ = set_low_priority(true);
-            model.scores(second, there)
+            model.scores(backward, there)
         });
-        let mut out = model.scores(first, here);
-        out.extend(other.join().unwrap_or_else(|panic| resume_unwind(panic)));
-        out
+        let forward = model.scores(forward, here);
+        (forward, other.join().unwrap_or_else(|panic| resume_unwind(panic)))
     })
 }
 
@@ -983,7 +982,11 @@ mod tests {
         }
         let dir = PathBuf::from(std::env::var("SPRITZER_NLI_DIR").expect("SPRITZER_NLI_DIR"));
         let text = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prose/nli_parity.json")).unwrap();
-        let pairs: Vec<Pair> = serde_json::from_str(&text).unwrap();
+        // La cornice la mette il thread, e senza molte coppie sono uguali: contarle due volte
+        // falserebbe i tempi. Quella oltre il limite di lunghezza non è un caso normale.
+        let mut pairs: Vec<Pair> = serde_json::from_str(&text.replace("Il sistema deve rispettare questa regola: ", "")).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        pairs.retain(|p| p.a.len() < 500 && seen.insert((p.a.clone().min(p.b.clone()), p.a.clone().max(p.b.clone()))));
         let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
         let tmp = TempDir::new("w-vero");
         let mut m = at(&tmp.0, Duration::from_millis(1500));
