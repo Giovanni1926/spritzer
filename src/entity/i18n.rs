@@ -294,8 +294,8 @@ static EN: &[(&str, &str)] = &[
     ("Normale", "Normal"),
     ("Veloce", "Fast"),
     (
-        "gentile usa pochi lettori, pause e priorità bassa per non bloccare Esplora risorse e Start; veloce usa più lettori; vale per le prossime indicizzazioni",
-        "gentle uses fewer readers, pauses and low priority so File Explorer and Start stay responsive; fast uses more readers; applies to upcoming indexes",
+        "gentile lascia reattivi Esplora risorse e Start",
+        "gentle keeps File Explorer and Start responsive",
     ),
     ("Suggerimenti", "Tips"),
     ("Mostra di nuovo i suggerimenti", "Show tips again"),
