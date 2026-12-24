@@ -3,6 +3,7 @@
 //! senza impostazioni si legge con i valori predefiniti.
 
 use crate::entity::config::Config;
+use crate::entity::nli::ModelState;
 use crate::entity::prompt::budget::BudgetLimits;
 use crate::entity::prompt::notes_checklist::NoteKey;
 use crate::entity::text::encoding::Encoding;
@@ -214,6 +215,11 @@ pub struct PromptWindowSettings {
     pub spell_check: bool,
     /// Template del Prompt Cleaner attivi nel campo «Prima» (`prompt_templates`).
     pub templates: bool,
+    /// Analisi della prosa accesa (`prompt_prose`).
+    pub prose: bool,
+    /// Dove si trova il modello dell'analisi della prosa: lo riempie il control (`from_parts`
+    /// non lo conosce e lascia `Absent`).
+    pub prose_model: ModelState,
     /// Regole del lint del prompt spente in questo workspace.
     pub lint_disabled: BTreeSet<String>,
     /// Limite di costo per prompt in questo workspace (`None` = nessun limite).
@@ -238,6 +244,8 @@ impl PromptWindowSettings {
             max_parallel_agents: config.parallel_agent_limit(),
             spell_check: config.prompt_spell_check && config.spell_check,
             templates: config.prompt_templates,
+            prose: config.prompt_prose,
+            prose_model: ModelState::Absent,
             lint_disabled: workspace.prompt_lint_disabled.clone(),
             max_cost_prompt: workspace.budget.prompt_limit(),
             max_cost_session: workspace.budget.session_limit(),

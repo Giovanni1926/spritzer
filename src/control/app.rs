@@ -60,6 +60,7 @@ mod prompt_microplan_glue;
 mod prompt_multi_glue;
 mod prompt_queue_glue;
 mod prompt_preview_glue;
+mod prompt_prose_glue;
 mod prompt_refs_glue;
 mod prompt_risk_glue;
 mod prompt_secrets_glue;
@@ -202,6 +203,8 @@ struct App {
     sidebar: workspace::SidebarState,
     /// Menu a comparsa aperto (src/boundary/ui/menu.rs) e cosa fare con la voce scelta.
     menu: Option<(OpenMenu, MenuCtx)>,
+    /// Stato del modello dell'analisi della prosa del Prompt Cleaner.
+    prose: prompt_prose_glue::ProseState,
     /// Launcher di programmi e template aperto (`Ctrl+B Spazio`, src/boundary/ui/launcher.rs).
     launcher: Option<Launcher>,
     /// Popup di scelta del workspace (`Ctrl+B w`, pulsante nella barra): righe come la
