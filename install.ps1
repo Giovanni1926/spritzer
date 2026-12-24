@@ -5,7 +5,13 @@
 # Con parametri:
 #   & ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.2.2
 # Oppure con variabili d'ambiente: SPRITZER_VERSION, SPRITZER_BASE_URL (cartella con zip e
-# SHA256SUMS.txt, per le prove in locale), SPRITZER_NO_SHORTCUT=1, SPRITZER_NO_PATH=1.
+# SHA256SUMS.txt, per le prove in locale), SPRITZER_NO_SHORTCUT=1, SPRITZER_NO_PATH=1,
+# SPRITZER_NO_UNINSTALL_ENTRY=1 (solo per le prove: non tocca il registro di Windows).
+#
+# L'installazione e l'aggiornamento sostituiscono solo i file del programma in
+# %LOCALAPPDATA%\Programs\spritzer: impostazioni, layout e dati in %APPDATA%\spritzer e
+# %LOCALAPPDATA%\spritzer (indici .spx compresi) restano intatti. Non si esegue mai
+# `uninstall.ps1 -Purge`: la pulizia completa e' solo la disinstallazione esplicita.
 #
 # Funziona in Windows PowerShell 5.1 e in PowerShell 7. Spritzer e' software libero sotto
 # licenza Apache-2.0: https://github.com/Giovanni1926/spritzer
@@ -149,6 +155,8 @@ try {
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     # Si sostituiscono solo i file del pacchetto: nella cartella non ci sono dati dell'utente.
+    # Anche in aggiornamento non si tocca %APPDATA%\spritzer ne' %LOCALAPPDATA%\spritzer
+    # (indici .spx compresi): la compatibilita' dei dati la gestisce l'app, solo se serve.
     Get-ChildItem -Path $root -Force | ForEach-Object {
         $dest = Join-Path $InstallDir $_.Name
         if (Test-Path $dest) { Remove-Item -Path $dest -Recurse -Force }
@@ -209,25 +217,27 @@ if (-not $NoShortcut) {
 
 # --- 8. Voce in "App installate" ----------------------------------------------------------------
 $uninstallPs1 = Join-Path $InstallDir 'uninstall.ps1'
-$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-New-Item -Path $UninstallKey -Force | Out-Null
-$size = [int]((Get-ChildItem -Path $InstallDir -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1KB)
-$values = @{
-    DisplayName     = 'Spritzer'
-    DisplayVersion  = $Version
-    Publisher       = 'Giovanni Balzano'
-    InstallLocation = $InstallDir
-    DisplayIcon     = (Join-Path $InstallDir 'spritzer.exe')
-    UninstallString = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPs1`""
-    QuietUninstallString = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPs1`" -Quiet"
-    URLInfoAbout    = "https://github.com/$Repo"
-    HelpLink        = "https://github.com/$Repo/issues"
-    InstallDate     = (Get-Date -Format 'yyyyMMdd')
+if ($env:SPRITZER_NO_UNINSTALL_ENTRY -ne '1') {
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    New-Item -Path $UninstallKey -Force | Out-Null
+    $size = [int]((Get-ChildItem -Path $InstallDir -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1KB)
+    $values = @{
+        DisplayName     = 'Spritzer'
+        DisplayVersion  = $Version
+        Publisher       = 'Giovanni Balzano'
+        InstallLocation = $InstallDir
+        DisplayIcon     = (Join-Path $InstallDir 'spritzer.exe')
+        UninstallString = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPs1`""
+        QuietUninstallString = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPs1`" -Quiet"
+        URLInfoAbout    = "https://github.com/$Repo"
+        HelpLink        = "https://github.com/$Repo/issues"
+        InstallDate     = (Get-Date -Format 'yyyyMMdd')
+    }
+    foreach ($name in $values.Keys) { Set-ItemProperty -Path $UninstallKey -Name $name -Value $values[$name] }
+    Set-ItemProperty -Path $UninstallKey -Name EstimatedSize -Value $size -Type DWord
+    Set-ItemProperty -Path $UninstallKey -Name NoModify -Value 1 -Type DWord
+    Set-ItemProperty -Path $UninstallKey -Name NoRepair -Value 1 -Type DWord
 }
-foreach ($name in $values.Keys) { Set-ItemProperty -Path $UninstallKey -Name $name -Value $values[$name] }
-Set-ItemProperty -Path $UninstallKey -Name EstimatedSize -Value $size -Type DWord
-Set-ItemProperty -Path $UninstallKey -Name NoModify -Value 1 -Type DWord
-Set-ItemProperty -Path $UninstallKey -Name NoRepair -Value 1 -Type DWord
 
 # --- 9. Fine --------------------------------------------------------------------------------------
 $exe = Join-Path $InstallDir 'spritzer.exe'

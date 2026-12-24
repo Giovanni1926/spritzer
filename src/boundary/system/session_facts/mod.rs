@@ -216,7 +216,7 @@ impl PaneReader {
         }
         if target.agent == Agent::OpenCode {
             let db = opencode_db_path();
-            let session = db.as_deref().and_then(|db| opencode::latest_session(db, &target.cwd));
+            let session = db.as_deref().and_then(|db| opencode::resolve_session(db, &target.cwd, target.pid, &target.processes));
             let changed = match (db, session) {
                 (Some(db), Some(sid)) => {
                     let switched = self.opencode_session.as_deref() != Some(sid.as_str())
