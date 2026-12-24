@@ -44,6 +44,8 @@ mod marks;
 mod review_panel;
 
 pub use actions::HeaderAction;
+#[cfg(test)]
+pub use marks::filled_texts;
 use layout::Tab;
 use review_panel::{PanelGroup, ReviewPanel};
 

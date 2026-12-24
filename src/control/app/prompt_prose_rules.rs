@@ -234,4 +234,40 @@ pub(super) mod tests {
         assert_eq!(state.ready(&changed, Lang::It, wake(&tx)).len(), 2);
         assert!(rx.try_recv().is_err());
     }
+
+    /// Quanto costa il confronto con i file di istruzioni di questo progetto:
+    /// `cargo test --release --lib -- prompt_prose_rules --ignored --nocapture`
+    #[test]
+    #[ignore = "misura"]
+    fn measure_a_long_prompt_against_the_rules() {
+        let rules = |name: &str, text: &str| Arc::new(RuleFile::read(InstructionFile::new(name, text), Lang::It));
+        let guide = include_str!("../../../CLAUDE.md");
+        let files = [rules("CLAUDE.md", guide), rules("AGENTS.md", &guide.replace("Rust", "Go"))];
+        let asks = "Aggiungi il campo totale alla griglia.\nNon modificare le API pubbliche.\nScrivi i test del parser.\nUsa cargo per la build.\nPuoi rinominare i file del modulo.\n";
+        for times in [1, 4, 12] {
+            let text = asks.repeat(times);
+            let spell = Spell::new(Lang::It, true, Vec::new(), Vec::new());
+            let start = std::time::Instant::now();
+            let (sentences, clauses) = analyze::read(&text, &[], Lang::It, &spell, &EveryWord, &|_| false);
+            let read = start.elapsed();
+            let judge = Counting::default();
+            let start = std::time::Instant::now();
+            analyze::from_clauses(sentences.clone(), clauses.clone(), false, &judge, &Profile::default());
+            let own = start.elapsed();
+            let start = std::time::Instant::now();
+            let found = against(&files, &sentences, &clauses, &judge, &Profile::default());
+            println!(
+                "{} proposizioni contro {}: lettura {read:?}, prompt {own:?}, regole {:?} ({} note)",
+                clauses.len(),
+                files.iter().map(|f| f.clauses.len()).sum::<usize>(),
+                start.elapsed(),
+                found.0.len(),
+            );
+            if times == 1 {
+                for a in found.0 {
+                    println!("  {} / {}:{} «{}»", a.reason, a.file, a.line + 1, a.rule);
+                }
+            }
+        }
+    }
 }

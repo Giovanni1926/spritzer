@@ -33,13 +33,19 @@ use crate::entity::prompt::lint;
 use crate::entity::prompt::prose::{Clause, Finding, Judge, Sentence, analyze};
 use crate::entity::prompt::review;
 use crate::entity::prompt::secret::KnownSecrets;
-use crate::entity::prompt::spell::Spell;
+use crate::entity::prompt::spell::{Lexicon, Spell};
 
 const CONFIRM_TEXT: &str = "Per trovare le frasi in contrasto si scarica un modello di {} MB (MiniLMv2, licenza MIT, da GitHub).\n\nMentre lavora usa circa 125 MB di memoria e la libera dopo un minuto. I testi restano sul computer.\n\nSenza il modello funzionano le sole regole.";
 
 /// Un'analisi più lenta di così non si rifà a ogni pausa nella scrittura, ma alla fine di quella
 /// delle note trattenute.
 const SLOW: Duration = Duration::from_millis(25);
+/// Lo stesso per il solo confronto con i file di istruzioni, che dà note informative.
+const SLOW_RULES: Duration = Duration::from_millis(8);
+/// Testo scritto (byte, senza il materiale) e proposizioni che si leggono al massimo: il confronto
+/// cresce con il quadrato delle proposizioni e gira sul thread della finestra.
+const MAX_WRITTEN: usize = 24_000;
+const MAX_CLAUSES: usize = 200;
 /// File del progetto di cui si ricordano i nomi.
 const MAX_NAMED_FILES: usize = 20_000;
 
@@ -72,6 +78,8 @@ struct Judged {
     stale: bool,
     findings: Vec<Finding>,
     against: Vec<Against>,
+    /// `against` viene ancora dal testo di prima: il confronto si fa alla fine della pausa.
+    rules_wait: bool,
 }
 
 /// Nomi dei file e delle cartelle del progetto, che non sono errori di scrittura.
@@ -111,6 +119,43 @@ fn names_of(files: &[String]) -> HashSet<String> {
     out
 }
 
+/// Dove fermarsi per leggere al massimo `max` byte fuori da `material`, a fine riga (o parola).
+fn reading_end(text: &str, material: &[Range<usize>], max: usize) -> usize {
+    let mut skip = material.to_vec();
+    skip.sort_by_key(|m| m.start);
+    let (mut at, mut left) = (0, max);
+    for m in skip {
+        let written = m.start.saturating_sub(at);
+        if written > left {
+            break;
+        }
+        left -= written;
+        at = at.max(m.end);
+    }
+    let end = at.saturating_add(left);
+    if end >= text.len() {
+        return text.len();
+    }
+    let last = |stop: u8| text.as_bytes()[..end].iter().rposition(|b| *b == stop);
+    last(b'\n').or_else(|| last(b' ')).unwrap_or(0)
+}
+
+/// Frasi e proposizioni di un prompt, entro i limiti di lunghezza.
+fn read_prompt(
+    text: &str,
+    material: &[Range<usize>],
+    lang: Lang,
+    spell: &Spell,
+    words: &dyn Lexicon,
+    known_name: &dyn Fn(&str) -> bool,
+) -> (Vec<Sentence>, Vec<Clause>) {
+    let end = reading_end(text, material, MAX_WRITTEN);
+    let skip: Vec<Range<usize>> = material.iter().filter(|m| m.start < end).map(|m| m.start..m.end.min(end)).collect();
+    let (sentences, mut clauses) = analyze::read(&text[..end], &skip, lang, spell, words, known_name);
+    clauses.truncate(MAX_CLAUSES);
+    (sentences, clauses)
+}
+
 /// Stato dell'analisi della prosa.
 #[derive(Default)]
 pub(super) struct ProseState {
@@ -138,8 +183,9 @@ struct Request {
 struct Results {
     reading: Option<Reading>,
     judged: Option<Judged>,
-    /// Quanto è costata l'ultima analisi.
+    /// Quanto sono costati l'ultima analisi del prompt e l'ultimo confronto con le regole.
     cost: Duration,
+    rules_cost: Duration,
     /// L'ultima analisi è rimandata alla fine della pausa.
     postponed: bool,
     /// Frase in cui si sta scrivendo mentre un'analisi aspetta.
@@ -157,14 +203,22 @@ impl Results {
     ) -> (Vec<Finding>, Vec<Against>) {
         self.postponed = false;
         let same_text = self.reading.as_ref().is_some_and(|r| r.key == request.key);
+        // Confronti con le regole del testo di prima, se quelli di questo devono aspettare.
+        let mut old_against = None;
         if let Some(j) = &self.judged {
             let same_rules = j.rules.len() == request.rules.len() && j.rules.iter().zip(&request.rules).all(|(a, b)| Arc::ptr_eq(a, b));
-            if same_text && !j.stale && j.attached == request.attached && same_rules && j.profile == request.profile {
+            let same = same_text && !j.stale && j.attached == request.attached && same_rules && j.profile == request.profile;
+            if same && !(j.rules_wait && request.now) {
+                self.postponed = j.rules_wait;
                 return (j.findings.clone(), j.against.clone());
             }
             if !same_text && !request.now && self.cost > SLOW {
                 self.postponed = true;
                 return shifted(&j.findings, &j.against, &j.text, &request.key.text);
+            }
+            if (!same_text || j.rules_wait) && !request.now && same_rules && self.rules_cost > SLOW_RULES {
+                self.postponed = true;
+                old_against = Some(shifted(&[], &j.against, &j.text, &request.key.text).1);
             }
         }
         let start = Instant::now();
@@ -176,8 +230,14 @@ impl Results {
         let material = request.attached || !reading.key.material.is_empty();
         // Prima il prompt: le sue domande al modello passano davanti a quelle sulle regole.
         let found = analyze::from_clauses(reading.sentences.clone(), reading.clauses.clone(), material, judge, &request.profile);
-        let (against, _) = prompt_prose_rules::against(&request.rules, &reading.sentences, &reading.clauses, judge, &request.profile);
         self.cost = start.elapsed();
+        let rules_wait = old_against.is_some();
+        let against = old_against.unwrap_or_else(|| {
+            let start = Instant::now();
+            let (against, _) = prompt_prose_rules::against(&request.rules, &reading.sentences, &reading.clauses, judge, &request.profile);
+            self.rules_cost = start.elapsed();
+            against
+        });
         let results = (found.findings, against);
         self.judged = Some(Judged {
             text: reading.key.text.clone(),
@@ -187,6 +247,7 @@ impl Results {
             stale: false,
             findings: results.0.clone(),
             against: results.1.clone(),
+            rules_wait,
         });
         results
     }
@@ -324,7 +385,7 @@ impl App {
         let read = || {
             // Le correzioni servono anche a chi ha spento le note dell'ortografia.
             let spell = Spell::new(lang, true, dictionary, ignored);
-            analyze::read(text, material, lang, &spell, speller, &|word| names.contains(&word.to_lowercase()))
+            read_prompt(text, material, lang, &spell, speller, &|word| names.contains(&word.to_lowercase()))
         };
         let (findings, against) = self.prose.results.get(request, &self.prose.model, read);
         self.prompt_spell_flush();
@@ -447,7 +508,12 @@ mod tests {
     use crate::entity::i18n::t_str;
     use crate::entity::nli::{Judgement, Scores};
     use crate::entity::prompt::prose::analyze::sample::*;
-    use crate::entity::prompt::prose::{Answer, FindingKind};
+    use crate::boundary::system::spell::Speller;
+    use crate::boundary::ui::explorer::{NoteSeverity, filled_texts};
+    use crate::entity::prompt::instruction_conflicts::InstructionFile;
+    use crate::entity::prompt::prose::{Answer, FindingKind, NoJudge};
+    use crate::entity::prompt::review::Family;
+    use crate::entity::prompt::spell::Verdict;
 
     // ---- Risultati già pronti ----
 
@@ -612,6 +678,30 @@ mod tests {
     }
 
     #[test]
+    fn a_long_comparison_with_the_rules_waits_alone() {
+        let mut b = Bench::new();
+        let rules = vec![rule_file("CLAUDE.md", &[ban_push()])];
+        let push = c("Fai push").verb("fare", Action::Deliver).obj("push", "push", &[], M, S);
+        let ask = |parts: &[B]| Request { rules: rules.clone(), ..request(parts) };
+        let (before, after) = ([push.clone(), no_deps()], [push, no_deps(), install_zod()]);
+        assert_eq!(b.run(&before, ask(&before)).1.len(), 1);
+        b.results.rules_cost = SLOW_RULES * 3;
+        let text = doc(&after).0;
+        // Le note del prompt sono quelle nuove, quelle dei file di prima.
+        for _ in 0..2 {
+            let (found, against) = b.run(&after, ask(&after));
+            assert_eq!((found.len(), against.len()), (1, 1));
+            assert!(b.results.wait(&text, text.len()));
+        }
+        b.results.answers_arrived();
+        b.run(&after, ask(&after));
+        assert!(b.results.wait(&text, text.len()) && b.results.rules_cost == SLOW_RULES * 3, "aspetta ancora");
+        b.run(&after, Request { now: true, ..ask(&after) });
+        assert!(!b.results.wait(&text, text.len()) && b.results.rules_cost != SLOW_RULES * 3);
+        assert_eq!(b.reads.get(), 2);
+    }
+
+    #[test]
     fn names_of_the_project_are_words() {
         let files = ["src/control/app/prompt_glue.rs", "docs/kb/README.md", ".github/dependabot.yml", "a/b.c"].map(String::from);
         let mut names = Names::default();
@@ -622,6 +712,175 @@ mod tests {
             assert!(set.contains(word), "{word}");
         }
         assert!(!set.contains("a") && !set.contains("rs"));
+    }
+
+    // ---- Dal testo all'editor ----
+
+    /// Dizionario che conosce tutte le parole.
+    struct EveryWord;
+
+    impl Lexicon for EveryWord {
+        fn verdict(&self, _: &str, _: Lang) -> Verdict {
+            Verdict::Known
+        }
+
+        fn forms(&self, _: &str, _: Lang) -> Option<Vec<String>> {
+            Some(Vec::new())
+        }
+    }
+
+    fn text_request(text: &str) -> Request {
+        let key = TextKey { text: text.into(), material: Vec::new(), lang: Lang::It, words: Vec::new(), names: 0 };
+        Request { key, ..request(&[]) }
+    }
+
+    /// Note della finestra per un testo scritto davvero, senza modello.
+    fn window(text: &str, results: &mut Results, request: Request, words: &dyn Lexicon) -> (PromptAnalysis, Vec<NoteDo>) {
+        let spell = Spell::new(Lang::It, true, Vec::new(), Vec::new());
+        let (found, against) =
+            results.get(request, &NoJudge, || read_prompt(text, &[], Lang::It, &spell, words, &|_| false));
+        let (mut analysis, mut actions) = (PromptAnalysis::default(), Vec::new());
+        let mut notes = prompt_prose_notes::notes(&found, &Facts { text, lang: Lang::It, disabled: &[], antecedent: false });
+        notes.extend(prompt_prose_notes::against_notes(&against, &[], None));
+        prompt_prose_notes::merge(&mut analysis, &mut actions, notes, &KnownSecrets::new());
+        (analysis, actions)
+    }
+
+    fn look(text: &str) -> (PromptAnalysis, Vec<NoteDo>) {
+        window(text, &mut Results::default(), text_request(text), &EveryWord)
+    }
+
+    /// Coppie di frasi in contrasto e testo evidenziato nell'editor.
+    fn contrasts(text: &str, a: &PromptAnalysis) -> Vec<(String, String)> {
+        (0..a.notes.len())
+            .filter(|&i| a.notes[i].family == Family::ContrastoRichieste)
+            .map(|i| (text[a.other_range(i).expect("coppia")].to_string(), text[a.notes[i].range.clone()].to_string()))
+            .collect()
+    }
+
+    fn pair(a: &str, b: &str) -> Vec<(String, String)> {
+        vec![(a.to_string(), b.to_string())]
+    }
+
+    #[test]
+    fn written_contrasts_are_highlighted_in_the_editor() {
+        let cases = [
+            (
+                "Non aggiungere dipendenze. Rinomina il campo `total` in `amount`. Installa zod per la validazione.",
+                "Non aggiungere dipendenze",
+                "Installa zod per la validazione",
+            ),
+            (
+                "Non modificare le API pubbliche.\n\n- Rinomina `total`\n- Cambia le API pubbliche degli ordini",
+                "Non modificare le API pubbliche",
+                "Cambia le API pubbliche degli ordini",
+            ),
+            (
+                "Do not add new dependencies. Rename the field. Install the zod library.",
+                "Do not add new dependencies",
+                "Install the zod library",
+            ),
+            // Con un refuso che cambia il senso.
+            ("nn aggiungere dipendenze. Installa zod per la validazione.", "nn aggiungere dipendenze", "Installa zod per la validazione"),
+        ];
+        for (text, first, second) in cases {
+            let (a, _) = look(text);
+            assert_eq!(contrasts(text, &a), pair(first, second), "{text}: {:?}", a.notes);
+            let filled = filled_texts(&a, text);
+            for part in [first, second] {
+                assert!(filled.iter().any(|f| f == part), "«{part}» non è evidenziata: {filled:?}");
+            }
+        }
+        let (a, _) = look(cases[3].0);
+        assert!(a.notes[0].message.ends_with("«nn» è letto come «non»."), "{}", a.notes[0].message);
+    }
+
+    #[test]
+    fn a_plain_prompt_has_no_notes() {
+        let text = "Aggiungi il campo `sconto` alla griglia degli ordini. Non modificare le API pubbliche. Scrivi i test del campo.";
+        let (a, _) = look(text);
+        assert!(a.notes.is_empty() && filled_texts(&a, text).is_empty(), "{:?}", a.notes);
+    }
+
+    #[test]
+    fn the_buttons_solve_their_note() {
+        for text in [
+            "Non aggiungere dipendenze. Rinomina il campo `total` in `amount`. Installa zod per la validazione.",
+            "Aggiungi i test del parser.\nRinomina `total` in `amount`.\nAggiungi i test del parser.",
+        ] {
+            let (a, actions) = look(text);
+            assert_eq!(a.notes.len(), 1, "{:?}", a.notes);
+            let NoteDo::Edit { range, replacement } = &actions[0] else { panic!("{text}: senza pulsante") };
+            let mut after = text.to_string();
+            after.replace_range(range.clone(), replacement);
+            assert!(look(&after).0.notes.is_empty(), "{after}: {:?}", look(&after).0.notes);
+        }
+    }
+
+    #[test]
+    fn dictionary_answers_complete_the_notes() {
+        let text = "Non aggiungere dipendnze. Installa zod per la validazione.";
+        let (mut speller, mut results) = (Speller::default(), Results::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (a, _) = window(text, &mut results, text_request(text), &speller);
+        assert!(contrasts(text, &a).is_empty(), "la parola sbagliata aspetta il dizionario");
+        for _ in 0..4 {
+            let tx = tx.clone();
+            speller.flush(move || tx.send(()).unwrap_or(()));
+            if rx.recv_timeout(Duration::from_secs(30)).is_err() || !speller.take_news() {
+                break;
+            }
+            results.words_arrived();
+            let (a, _) = window(text, &mut results, text_request(text), &speller);
+            if !contrasts(text, &a).is_empty() {
+                assert!(a.notes[0].message.contains("«dipendnze» è letto come «dipendenze»"), "{}", a.notes[0].message);
+                return;
+            }
+        }
+        panic!("nessuna nota dopo le risposte dei dizionari");
+    }
+
+    #[test]
+    fn a_written_rule_of_the_file_becomes_a_note_with_its_line() {
+        let mut state = RulesState::default();
+        let files = [InstructionFile::new("CLAUDE.md", "# Regole\n\n- Usa cargo per la build.\n- Non aggiungere dipendenze esterne.\n")];
+        let (tx, rx) = std::sync::mpsc::channel();
+        state.ready(&files, Lang::It, move || tx.send(()).unwrap_or(()));
+        rx.recv_timeout(Duration::from_secs(30)).expect("regole lette");
+        assert!(state.arrived());
+        let rules = state.ready(&files, Lang::It, || {});
+        let text = "Rinomina il campo `total`. Installa zod per la validazione.";
+        let (a, _) = window(text, &mut Results::default(), Request { rules, ..text_request(text) }, &EveryWord);
+        assert_eq!(a.notes.len(), 1, "{:?}", a.notes);
+        let n = &a.notes[0];
+        assert_eq!((n.family, n.severity), (Family::ConflittoIstruzioni, NoteSeverity::Info));
+        assert_eq!(&text[n.range.clone()], "Installa zod per la validazione");
+        assert!(n.message.contains("CLAUDE.md:4") && n.message.contains("Non aggiungere dipendenze esterne"), "{}", n.message);
+        assert!(a.contrasts.is_empty());
+    }
+
+    #[test]
+    fn long_texts_are_read_up_to_a_limit() {
+        // Il materiale incollato non conta, e ci si ferma a fine riga.
+        assert_eq!(reading_end("uno\ndue\ntre", &[], 100), 11);
+        assert_eq!(reading_end("uno\ndue\ntre", &[], 9), 7);
+        assert_eq!(reading_end("uno\nINCOLLATO\ntre è", &[4..13], 11), 20);
+        assert_eq!(reading_end("uno\nINCOLLATO\ntre è", &[4..13], 6), 13);
+        assert_eq!(reading_end("una riga sola è lunga", &[], 15), 13);
+        assert_eq!(reading_end("a", &[0..1], 0), 1);
+        let line = "Aggiungi il campo totale alla griglia.\n";
+        let text = format!("Non aggiungere dipendenze.\nInstalla zod per la validazione.\n{}", line.repeat(2000));
+        let results = &mut Results::default();
+        let (a, _) = window(&text, results, text_request(&text), &EveryWord);
+        assert_eq!(contrasts(&text, &a), pair("Non aggiungere dipendenze", "Installa zod per la validazione"));
+        assert_eq!(results.reading.as_ref().unwrap().clauses.len(), MAX_CLAUSES);
+        // Una richiesta dopo un incollato lungo si legge.
+        let log = "riga del log\n".repeat(9000);
+        let text = format!("Non aggiungere dipendenze.\n{log}Installa zod per la validazione.");
+        let pasted = 27..27 + log.len();
+        let spell = Spell::new(Lang::It, true, Vec::new(), Vec::new());
+        let (sentences, _) = read_prompt(&text, std::slice::from_ref(&pasted), Lang::It, &spell, &EveryWord, &|_| false);
+        assert_eq!(sentences.iter().map(|s| &text[s.range.clone()]).collect::<Vec<_>>(), ["Non aggiungere dipendenze", "Installa zod per la validazione"]);
     }
 
     // ---- Accensione e modello ----
@@ -676,5 +935,48 @@ mod tests {
     fn the_folder_of_the_model_is_optional() {
         assert_eq!(local_dir("  "), None);
         assert_eq!(local_dir(" C:/m "), Some(PathBuf::from("C:/m")));
+    }
+
+    /// Tutto il giro con il modello vero, dalla cartella alla nota:
+    /// `cargo test --release --lib -- prompt_prose --ignored --nocapture`
+    #[test]
+    #[ignore = "servono i pesi veri (SPRITZER_NLI_DIR)"]
+    fn the_real_model_adds_its_notes_and_goes_away() {
+        // Coppie che le sole regole non vedono.
+        let text = "Indenta la query con i tab. Rispondi in italiano. Ordina la lista per nome. Mostra i totali in alto. \
+            Indenta la query con quattro spazi. Rispondi in inglese. Ordina la lista per data. Mostra i totali in basso.";
+        let mut s = ProseState { source: Some(String::new()), ..Default::default() };
+        s.model.set_source(local_dir(&std::env::var("SPRITZER_NLI_DIR").expect("SPRITZER_NLI_DIR")));
+        assert!(matches!(s.model.state(), ModelState::Local(_)), "{:?}", s.model.state());
+        s.model.take_news();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let run = |s: &mut ProseState| {
+            let request = Request { profile: s.model.profile(), ..text_request(text) };
+            let spell = Spell::new(Lang::It, true, Vec::new(), Vec::new());
+            let (found, _) = s.results.get(request, &s.model, || read_prompt(text, &[], Lang::It, &spell, &EveryWord, &|_| false));
+            let tx = tx.clone();
+            s.model.flush(move || tx.send(()).unwrap_or(()));
+            found.into_iter().filter(|f| f.kind == FindingKind::Contrast).collect::<Vec<_>>()
+        };
+        let before = run(&mut s);
+        let start = Instant::now();
+        let mut after = before.clone();
+        while rx.recv_timeout(Duration::from_secs(20)).is_ok() {
+            if s.model.take_news() {
+                s.results.answers_arrived();
+                after = run(&mut s);
+                println!("risposte dopo {:?}: {} contrasti", start.elapsed(), after.len());
+            }
+        }
+        for p in prompt_prose_notes::notes(&after, &Facts { text, lang: Lang::It, disabled: &[], antecedent: false }) {
+            println!("{:?} «{}» — {}", p.note.severity, &text[p.note.range], p.note.message);
+        }
+        assert!(after.len() > before.len(), "{before:?}\n{after:?}");
+        s.off();
+        let gone = Instant::now();
+        while s.model.is_loaded() && gone.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!s.model.is_loaded(), "a funzione spenta il modello non resta in memoria");
     }
 }
