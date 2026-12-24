@@ -49,7 +49,9 @@
 //!   programmi installati, canale degli hook, verifica di un lock di sistema su un file
 //!   (`is_file_locked`, apertura in scrittura senza condivisione / `LockFileEx` non bloccante),
 //!   priorità di CPU bassa del thread corrente (`set_low_priority`, per l'indice di ricerca;
-//!   l'I/O resta a priorità normale).
+//!   l'I/O resta a priorità normale) e priorità di I/O di un file aperto
+//!   (`set_file_io_priority(&File, IoPriority)` con `Normal`/`Low`/`VeryLow`, per
+//!   l'indicizzazione gentile).
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
 //!   Option<Watch>`, fermato quando `Watch` viene distrutto): percorsi creati, eliminati, rinominati.
 
@@ -57,7 +59,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, capture, clipboard, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, capture, clipboard, conn_registry, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

@@ -14,8 +14,19 @@
 - Finché l'indice non è pronto tutto funziona lo stesso con una scansione diretta: risultati
   esatti, solo più lenti.
 - Gli indici dei workspace non attivi si scaricano dalla RAM dopo 10 s.
+- Velocità dell'indicizzazione (`index_speed` in `config.toml`, oppure Impostazioni › Sistema ›
+  «Velocità dell'indicizzazione»):
+  - `gentle` (predefinita): al più 2 lettori in parallelo, piccole pause fra i file (più lunghe
+    quando le letture rallentano e di nuovo brevi quando tornano veloci), priorità di I/O molto
+    bassa e CPU bassa, per non saturare disco e CPU e non bloccare Esplora risorse e la barra di
+    Start, anche con l'antivirus;
+  - `normal`: al più 4 lettori, una pausa minima e priorità di I/O bassa;
+  - `fast`: come prima, fino a 8 lettori, priorità di CPU bassa, nessuna pausa e I/O normale.
+  Il cambio vale per le prossime indicizzazioni (le ricerche partono subito col nuovo profilo);
+  barra di avanzamento, pausa e pannello della coda funzionano allo stesso modo in tutte le
+  modalità. Un valore sconosciuto in `config.toml` vale `gentle`.
 - Con un antivirus aggressivo la prima indicizzazione di un progetto grande può durare decine di
-  minuti.
+  minuti (di più in modalità gentile).
 
 ## Cerca file (doppio Shift)
 

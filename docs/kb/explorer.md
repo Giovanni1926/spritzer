@@ -30,8 +30,12 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
 
 - Nuovo file e nuova cartella con una riga da compilare direttamente nell'albero: Invio crea, Esc
   o click fuori annulla, nome validato. Il file nuovo si apre nell'editor, la cartella si espande.
-- Rinomina in linea con il nome selezionato; editor, anteprima e diff del file passano al nome
-  nuovo.
+- Rinomina in linea: la riga diventa un campo di testo completo, con il nome intero selezionato
+  all'apertura (il primo carattere scritto lo sostituisce). Frecce sinistra/destra, `Home`/`Fine`,
+  selezione con `Shift`+frecce e col mouse (click, doppio click per la parola, triplo click per
+  tutto il nome, trascinamento), `Ctrl+A`, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` e `Ctrl+Ins`/`Maiusc+Ins`,
+  `Canc`. Invio conferma, Esc o click fuori annulla; editor, anteprima e diff del file passano al
+  nome nuovo.
 - Eliminazione con conferma (una cartella con tutto il contenuto); l'editor del file eliminato
   si chiude. `Canc` con la tastiera sull'albero elimina le voci selezionate.
 - Con più voci selezionate, Copia, Taglia ed Elimina del menu su una voce selezionata valgono per

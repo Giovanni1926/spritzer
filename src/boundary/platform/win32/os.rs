@@ -321,12 +321,55 @@ pub(super) unsafe fn read_copydata<'a>(lp: LPARAM) -> Option<&'a [u8]> {
 /// L'I/O resta a priorità normale: con `THREAD_MODE_BACKGROUND_BEGIN` (I/O «molto bassa») la
 /// lettura a freddo con l'antivirus attivo era 2,6 volte più lenta a sistema fermo e quasi
 /// ferma con altro I/O in corso (una build); la UI non fa I/O dell'indice, quindi non ne
-/// risente. `false` se il sistema rifiuta.
+/// risente. Per limitare l'I/O si usa [`set_file_io_priority`] sui singoli file aperti.
+/// `false` se il sistema rifiuta.
 pub fn set_low_priority(on: bool) -> bool {
     use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
     let prio = if on { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
     // SAFETY: pseudo-handle del thread corrente, sempre valido.
     unsafe { SetThreadPriority(GetCurrentThread(), prio).is_ok() }
+}
+
+/// Priorità di I/O di un file aperto (a livello di handle, non di thread).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoPriority {
+    Normal,
+    Low,
+    VeryLow,
+}
+
+/// Imposta la priorità di I/O delle letture sul file aperto `file` (Windows:
+/// `SetFileInformationByHandle` con `FileIoPriorityHintInfo`; è un suggerimento e il driver può
+/// ignorarlo). Vale per l'handle, non per il thread: gli altri file restano alla priorità
+/// normale. Va chiamata subito dopo l'apertura; `false` se il sistema rifiuta.
+pub fn set_file_io_priority(file: &std::fs::File, priority: IoPriority) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_IO_PRIORITY_HINT_INFO, FileIoPriorityHintInfo, IoPriorityHintLow, IoPriorityHintNormal, IoPriorityHintVeryLow, SetFileInformationByHandle,
+    };
+    let hint = match priority {
+        IoPriority::Normal => IoPriorityHintNormal,
+        IoPriority::Low => IoPriorityHintLow,
+        IoPriority::VeryLow => IoPriorityHintVeryLow,
+    };
+    // La struttura va allineata a 8 byte (documentazione Win32), mentre `FILE_IO_PRIORITY_HINT_INFO`
+    // del crate ha l'allineamento naturale di 4: la si avvolge in un tipo allineato a 8.
+    #[repr(C, align(8))]
+    struct Aligned(FILE_IO_PRIORITY_HINT_INFO);
+    let info = Aligned(FILE_IO_PRIORITY_HINT_INFO { PriorityHint: hint });
+    let handle = HANDLE(file.as_raw_handle() as _);
+    // SAFETY: `handle` è l'handle aperto del file; `info` vive per la durata della chiamata ed è
+    // allineato a 8 byte; la dimensione è quella della struttura attesa dal sistema.
+    unsafe {
+        SetFileInformationByHandle(
+            handle,
+            FileIoPriorityHintInfo,
+            &info.0 as *const FILE_IO_PRIORITY_HINT_INFO as *const std::ffi::c_void,
+            std::mem::size_of::<FILE_IO_PRIORITY_HINT_INFO>() as u32,
+        )
+        .is_ok()
+    }
 }
 
 /// Memoria privata (commit) del processo corrente, in byte; 0 se il sistema non risponde. Solo
@@ -377,6 +420,20 @@ mod tests {
         assert!(is_file_locked(&f), "aperto senza condivisione");
         drop(held);
         assert!(!is_file_locked(&f), "di nuovo libero");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn file_io_priority_accetta_le_tre_priorita() {
+        let d = std::env::temp_dir().join(format!("spritzer-ioprio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("x.txt");
+        std::fs::write(&path, b"ciao").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        for p in [IoPriority::Normal, IoPriority::Low, IoPriority::VeryLow] {
+            assert!(set_file_io_priority(&file, p), "priorità {p:?} rifiutata");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

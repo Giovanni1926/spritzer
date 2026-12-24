@@ -326,6 +326,22 @@ fn mono_hit(text: &str, col: f32) -> u32 {
 }
 
 /// `<details>` contenuti (anche annidati), nell'ordine in cui li incontra l'impaginazione.
+/// Anteprima Markdown analizzata fuori dal thread UI: l'albero e lo stato dei `<details>`
+/// (niente risorse DirectWrite, quindi si può preparare in un thread di caricamento).
+pub(super) struct Parsed {
+    nodes: Vec<Node>,
+    lines: usize,
+    open: Vec<bool>,
+}
+
+/// Analizza il testo Markdown senza costruire risorse grafiche.
+pub(super) fn parse_source(text: &str) -> Parsed {
+    let nodes = markdown::parse(text);
+    let mut open = Vec::new();
+    details_open(&nodes, &mut open);
+    Parsed { nodes, lines: text.split('\n').count(), open }
+}
+
 fn details_open(nodes: &[Node], out: &mut Vec<bool>) {
     for n in nodes {
         match &n.block {
@@ -814,19 +830,21 @@ pub struct Preview {
 
 impl Preview {
     pub fn new(text: &str, base: PathBuf) -> Self {
-        let nodes = markdown::parse(text);
-        let mut open = Vec::new();
-        details_open(&nodes, &mut open);
+        Self::from_parsed(parse_source(text), base)
+    }
+
+    /// Costruisce l'anteprima dall'albero già analizzato in background.
+    pub(super) fn from_parsed(parsed: Parsed, base: PathBuf) -> Self {
         Self {
-            nodes,
-            lines: text.split('\n').count(),
+            nodes: parsed.nodes,
+            lines: parsed.lines,
             base,
             pieces: Vec::new(),
             decos: Vec::new(),
             regions: Vec::new(),
             map: LineMap::default(),
             anchors: HashMap::new(),
-            open,
+            open: parsed.open,
             key: None,
             stamp: 0,
             height: 0.0,
@@ -842,12 +860,11 @@ impl Preview {
 
     /// Nuovo testo mantenendo lo scorrimento (e i `<details>` aperti, se sono gli stessi).
     pub fn update(&mut self, text: &str) {
-        self.nodes = markdown::parse(text);
-        self.lines = text.split('\n').count();
-        let mut open = Vec::new();
-        details_open(&self.nodes, &mut open);
-        if open.len() != self.open.len() {
-            self.open = open;
+        let parsed = parse_source(text);
+        self.nodes = parsed.nodes;
+        self.lines = parsed.lines;
+        if parsed.open.len() != self.open.len() {
+            self.open = parsed.open;
         }
         self.key = None;
     }

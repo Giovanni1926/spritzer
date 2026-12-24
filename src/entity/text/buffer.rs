@@ -143,7 +143,18 @@ fn end_of(start: Pos, text: &str) -> Pos {
 impl Buffer {
     /// Crea il buffer da un testo con fine riga qualsiasi (`\r\n`, `\n`, `\r`).
     pub fn new(text: &str) -> Self {
-        let lf = text.replace("\r\n", "\n").replace('\r', "\n");
+        let lf = if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.to_string() };
+        Self::from_lf(lf)
+    }
+
+    /// Come [`Buffer::new`], consumando il testo già decodificato (niente copia intermedia quando
+    /// le fine riga sono già `\n`, il caso comune dei file grandi).
+    pub fn from_owned(text: String) -> Self {
+        let lf = if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text };
+        Self::from_lf(lf)
+    }
+
+    fn from_lf(lf: String) -> Self {
         let lines: Vec<String> = lf.split('\n').map(str::to_string).collect();
         let line_stamps = vec![0; lines.len()];
         Self {
