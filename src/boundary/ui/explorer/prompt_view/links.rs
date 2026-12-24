@@ -47,9 +47,10 @@ impl PromptView {
         }
     }
 
-    /// Il punto del «Prima» e la parola di una nota del pannello (cursore a manina).
+    /// Il punto del «Prima» e la parola di una nota del pannello (cursore a manina). Su una frase
+    /// intera il puntatore resta quello del testo: lì si clicca per scrivere.
     pub(crate) fn pointer_is_linked_word(&self, x: f32, y: f32) -> bool {
-        self.review_visible && !self.word_notes_at(x, y).is_empty()
+        self.review_visible && self.word_notes_at(x, y).first().is_some_and(|&i| self.analysis.other_range(i).is_none())
     }
 
     /// Aggiorna la nota illuminata dal collegamento parola ↔ nota; true se e cambiata.
@@ -67,8 +68,9 @@ impl PromptView {
     }
 
     /// Click su una parola con «Revisione» a vista: apre la nota piu importante fra quelle
-    /// sulla parola; ai click successivi passa alle altre. Restituisce l'intervallo della parola, o
-    /// della frase cliccata.
+    /// sulla parola; ai click successivi passa alle altre. Restituisce l'intervallo della parola a
+    /// cui portare il cursore; `None` su una frase in contrasto, dove il cursore va dove si è
+    /// cliccato, per poterla correggere.
     pub(crate) fn click_link_word(&mut self, x: f32, y: f32) -> Option<Range<usize>> {
         if !self.review_visible {
             return None;
@@ -81,8 +83,10 @@ impl PromptView {
         self.set_review_open(Some(target));
         self.review.request_reveal(target);
         self.review.set_hover_note(Some(target));
-        let other = self.other_words.iter().any(|(k, r)| *k == target && r.contains(x, y));
-        self.phrase_range(target, other)
+        if self.analysis.other_range(target).is_some() {
+            return None;
+        }
+        self.phrase_range(target, false)
     }
 
     pub(crate) fn take_text_jump_range(&mut self) -> Option<Range<usize>> {

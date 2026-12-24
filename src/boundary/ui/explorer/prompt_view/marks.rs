@@ -837,7 +837,8 @@ mod tests {
             v.review.set_hover_note(None);
             assert!(v.update_link_hover(x, y));
             assert_eq!(hover_ranges(&v), [at(&text, SECOND), at(&text, FIRST)]);
-            assert_eq!(v.click_link_word(x, y), Some(at(&text, part)), "resta sulla frase cliccata");
+            assert_eq!(v.click_link_word(x, y), None, "il cursore va dove si è cliccato");
+            assert!(!v.pointer_is_linked_word(x, y), "{part}");
             assert_eq!(v.review_open_index(), Some(0));
         }
     }
@@ -855,7 +856,7 @@ mod tests {
         assert_eq!(v.click_link_word(x, y), Some(at(&text, "zod")));
         assert_eq!(v.review_open_index(), Some(1));
         // Il secondo click passa alla frase in contrasto, il terzo torna alla parola.
-        assert_eq!(v.click_link_word(x, y), Some(at(&text, SECOND)));
+        assert_eq!(v.click_link_word(x, y), None);
         assert_eq!(v.click_link_word(x, y), Some(at(&text, "zod")));
         // Fuori dalla parola risponde la frase.
         let (x, y) = point(&text, "installa");
@@ -875,7 +876,7 @@ mod tests {
         let (x, y) = point(&text, FIRST);
         let mut opened = Vec::new();
         for _ in 0..3 {
-            assert_eq!(v.click_link_word(x, y), Some(at(&text, FIRST)));
+            assert_eq!(v.click_link_word(x, y), None);
             opened.push(v.review_open_index().unwrap());
             // Il mouse fermo illumina la coppia della nota aperta.
             v.update_link_hover(x, y);
