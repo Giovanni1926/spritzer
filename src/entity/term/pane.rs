@@ -8,6 +8,7 @@ use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator}
 use libghostty_vt::screen::{CellSemanticContent, CellWide, GridRef, TrackedGridRef};
 use super::copy::{self, Motion};
 use super::osc::{OscScanner, PromptMarker, Report};
+use super::wrap::{self, SelectionEnds};
 use libghostty_vt::fmt::Format;
 use libghostty_vt::selection::gesture::{Autoscroll, AutoscrollTickEvent, DragEvent, Gesture, Geometry, PressEvent, ReleaseEvent};
 use libghostty_vt::selection::{FormatOptions, Selection};
@@ -147,6 +148,9 @@ pub struct VtPane {
     /// C'è (probabilmente) una selezione installata nel terminale: evita di azzerarla a
     /// ogni tasto. Il terminale può toglierla da solo (es. cambio di schermo).
     selected: bool,
+    /// Estremi tracciati della selezione attiva: servono ad allineare le righe piene di input
+    /// mandate a capo per larghezza senza marcatura di wrap (PSReadLine e simili).
+    sel_span: Option<wrap::SelSpan>,
     /// Per ogni riga del viewport, colonne selezionate (estremi inclusi).
     pub sel_rows: Vec<Option<(u16, u16)>>,
     /// Colore di evidenziazione della selezione (dal tema).
@@ -233,6 +237,7 @@ impl VtPane {
             release_ev: ReleaseEvent::new()?,
             tick_ev: AutoscrollTickEvent::new()?,
             selected: false,
+            sel_span: None,
             sel_rows: vec![None; rows as usize],
             sel_color: RgbColor { r: 0x45, g: 0x47, b: 0x5a },
             copy: None,
@@ -475,7 +480,7 @@ impl VtPane {
 
     /// Prima riga fisica della riga logica che contiene la riga `y` dello schermo.
     fn logical_start(&self, mut y: u32) -> u32 {
-        while y > 0 && self.row_wrapped(y - 1) {
+        while y > 0 && self.row_continues(y - 1) {
             y -= 1;
         }
         y
@@ -499,16 +504,23 @@ impl VtPane {
 
     /// La riga `y` dello schermo continua sulla successiva (soft wrap).
     fn row_wrapped(&self, y: u32) -> bool {
-        self.term
-            .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
-            .and_then(|g| g.row())
-            .and_then(|r| r.is_wrapped())
-            .unwrap_or(false)
+        wrap::row_wrapped(&self.term, y)
+    }
+
+    #[cfg(test)]
+    fn row_fake_wrapped(&self, y: u32) -> bool {
+        wrap::row_fake_wrapped(&self.term, self.cols, y)
+    }
+
+    /// La riga `y` continua sulla successiva: soft wrap dell'emulatore oppure riga piena di
+    /// input continuata dalla successiva senza marcatura di wrap.
+    fn row_continues(&self, y: u32) -> bool {
+        self.row_wrapped(y) || wrap::row_fake_wrapped(&self.term, self.cols, y)
     }
 
     /// Testo di una riga dello schermo diviso per tipo di cella (OSC 133).
     fn semantic_row(&self, y: u32) -> RowSem {
-        let mut row = RowSem { wrapped: self.row_wrapped(y), ..Default::default() };
+        let mut row = RowSem { wrapped: self.row_continues(y), ..Default::default() };
         for x in 0..self.cols {
             let Ok(gref) = self.term.grid_ref(Point::Screen(PointCoordinate { x, y })) else { break };
             let Ok(cell) = gref.cell() else { break };
@@ -1004,11 +1016,20 @@ impl VtPane {
     }
 
     pub fn clear_selection(&mut self) {
+        self.sel_span = None;
         if self.selected {
             let _ = self.term.set_selection(None);
             self.selected = false;
             self.force_full = true;
         }
+    }
+
+    fn remember_selection(&mut self, ends: Option<SelectionEnds>) {
+        self.sel_span = ends.and_then(|e| {
+            let a = self.term.track_grid_ref(Point::Screen(PointCoordinate { x: e.a.0, y: e.a.1 })).ok()?;
+            let b = self.term.track_grid_ref(Point::Screen(PointCoordinate { x: e.b.0, y: e.b.1 })).ok()?;
+            Some(wrap::SelSpan { a, b, rectangle: e.rectangle })
+        });
     }
 
     fn viewport_point(&self, (x, y): (u16, u16)) -> PointCoordinate {
@@ -1026,9 +1047,24 @@ impl VtPane {
             .and_then(|e| e.set_repeat_interval(interval))
             .and_then(|e| e.set_repeat_distance(distance));
         let sel = ev.apply(&mut self.gesture, &self.term, gref).ok().flatten();
+        // Triplo click: estende la riga alle righe piene dello stesso comando non marcate
+        // come wrap da libghostty.
+        let expanded = if self.gesture.click_count(&self.term).unwrap_or(0) == 3 {
+            sel.as_ref()
+                .and_then(|s| wrap::expanded_line_ends(&self.term, self.cols, s))
+                .and_then(|ends| wrap::selection_from_ends(&self.term, ends))
+        } else {
+            None
+        };
         // Click singolo: nessuna selezione (toglie quella precedente).
-        let _ = self.term.set_selection(sel.as_ref());
-        self.selected = sel.is_some();
+        let chosen = expanded.as_ref().or(sel.as_ref());
+        let ends = chosen.and_then(|s| wrap::selection_ends(&self.term, s));
+        let _ = self.term.set_selection(chosen);
+        let selected = chosen.is_some();
+        drop(expanded);
+        drop(sel);
+        self.selected = selected;
+        self.remember_selection(ends);
         self.force_full = true;
     }
 
@@ -1040,8 +1076,12 @@ impl VtPane {
         let _ = self.drag_ev.set_position(pos.0, pos.1);
         let _ = self.drag_ev.set_rectangle(rectangle);
         if let Ok(sel) = self.drag_ev.apply(&mut self.gesture, &self.term, gref, geom) && self.gesture.click_count(&self.term).unwrap_or(0) > 0 {
+            let ends = sel.as_ref().and_then(|s| wrap::selection_ends(&self.term, s));
             let _ = self.term.set_selection(sel.as_ref());
-            self.selected = sel.is_some();
+            let selected = sel.is_some();
+            drop(sel);
+            self.selected = selected;
+            self.remember_selection(ends);
             self.force_full = true;
         }
         self.gesture.autoscroll(&self.term).unwrap_or(Autoscroll::None)
@@ -1054,8 +1094,11 @@ impl VtPane {
         let _ = self.tick_ev.set_position(pos.0, pos.1);
         let _ = self.tick_ev.set_rectangle(rectangle);
         if let Ok(Some(sel)) = self.tick_ev.apply(&mut self.gesture, &self.term, vp, geom) {
+            let ends = wrap::selection_ends(&self.term, &sel);
             let _ = self.term.set_selection(Some(&sel));
+            drop(sel);
             self.selected = true;
+            self.remember_selection(ends);
         }
         self.force_full = true;
         self.gesture.autoscroll(&self.term).unwrap_or(Autoscroll::None)
@@ -1069,8 +1112,11 @@ impl VtPane {
         let Ok(end) = self.term.grid_ref(point) else { return false };
         let Ok(Some(anchor)) = self.gesture.anchor(&self.term) else { return false };
         let sel = Selection::new(anchor, end, false);
+        let ends = wrap::selection_ends(&self.term, &sel);
         let _ = self.term.set_selection(Some(&sel));
+        drop(sel);
         self.selected = true;
+        self.remember_selection(ends);
         self.force_full = true;
         true
     }
@@ -1078,8 +1124,11 @@ impl VtPane {
     /// Seleziona tutto il contenuto (scrollback compreso).
     pub fn select_all(&mut self) {
         if let Ok(Some(sel)) = self.term.select_all() {
+            let ends = wrap::selection_ends(&self.term, &sel);
             let _ = self.term.set_selection(Some(&sel));
+            drop(sel);
             self.selected = true;
+            self.remember_selection(ends);
             self.force_full = true;
         }
     }
@@ -1116,7 +1165,7 @@ impl VtPane {
         let mut line = String::new();
         for y in 0..total {
             line.extend(self.row_chars(y));
-            if !self.row_wrapped(y) || y + 1 == total {
+            if !self.row_continues(y) || y + 1 == total {
                 line.truncate(line.trim_end().len());
                 rows.push(std::mem::take(&mut line));
             }
@@ -1136,10 +1185,35 @@ impl VtPane {
         if !self.selected {
             return None;
         }
-        let opts = FormatOptions::new().with_emit_format(Format::Plain).with_unwrap(true).with_trim(true);
-        let bytes = self.term.format_selection_alloc(None, opts).ok().flatten()?;
+        // Con `unwrap` l'emulatore riunisce le righe che ha marcato come soft wrap; se la
+        // selezione attraversa anche righe piene di input mandate a capo senza marcatura
+        // (PSReadLine), togliamo i loro fine riga dall'output del formatter senza trim.
+        if let Some((expected, remove)) = self.fake_wrap_newlines()
+            && !remove.is_empty()
+            && let Some(bytes) = self.format_selection(false)
+        {
+            let raw = String::from_utf8_lossy(&bytes);
+            if let Some(joined) = wrap::drop_newlines(&raw, expected, &remove) {
+                let text = copy::clipboard_text(&joined);
+                return (!text.is_empty()).then_some(text);
+            }
+        }
+        let bytes = self.format_selection(true)?;
         let text = copy::clipboard_text(&String::from_utf8_lossy(&bytes));
         (!text.is_empty()).then_some(text)
+    }
+
+    fn format_selection(&self, trim: bool) -> Option<libghostty_vt::alloc::Bytes<'_>> {
+        let opts = FormatOptions::new().with_emit_format(Format::Plain).with_unwrap(true).with_trim(trim);
+        self.term.format_selection_alloc(None, opts).ok().flatten()
+    }
+
+    /// Fine riga da togliere al testo del formatter per unire le righe piene di input non
+    /// marcate come wrap dall'emulatore (vedi `super::wrap`). `None` se non ce ne sono o se
+    /// la selezione è a blocco / non tracciata.
+    fn fake_wrap_newlines(&self) -> Option<(usize, Vec<usize>)> {
+        let span = self.sel_span.as_ref()?;
+        wrap::fake_wrap_newlines(&self.term, self.cols, &span.a, &span.b, span.rectangle)
     }
 
     // ---------- copy mode ----------
@@ -1252,10 +1326,15 @@ impl VtPane {
         if new_top != top {
             self.term.scroll_viewport(libghostty_vt::terminal::ScrollViewport::Delta(new_top as isize - top as isize));
         }
+        let mut ends = None;
         if let Some(c) = self.copy.as_ref() && let Some(a) = c.anchor.as_ref() && let (Ok(Some(ga)), Ok(Some(gc))) = (a.snapshot(&self.term), c.cursor.snapshot(&self.term)) {
             let sel = Selection::new(ga, gc, false);
+            ends = wrap::selection_ends(&self.term, &sel);
             let _ = self.term.set_selection(Some(&sel));
             self.selected = true;
+        }
+        if ends.is_some() {
+            self.remember_selection(ends);
         }
         self.force_full = true;
     }
@@ -1288,6 +1367,7 @@ fn gesture_time(elapsed: Duration) -> Duration {
 impl Drop for VtPane {
     fn drop(&mut self) {
         // Libera i riferimenti tracciati finché il terminale è ancora vivo.
+        self.sel_span = None;
         self.copy = None;
         self.gesture.reset(&self.term);
     }
@@ -2106,5 +2186,145 @@ mod tests {
         p.resize(30, 5, 8, 16);
         assert_eq!(p.size(), (30, 5));
         assert_eq!(p.lines.len(), 5);
+    }
+
+    /// Prompt `$ ` (2 colonne) e comando input scritto in parti che riempiono righe intere,
+    /// come fa PSReadLine quando manda a capo un comando lungo senza marcatura di soft wrap:
+    /// la prima riga è piena fino all'ultima colonna e la successiva continua l'input.
+    fn feed_psreadline_wrapped(p: &mut VtPane, parts: &[&str]) {
+        let mut s = String::from("\x1b]133;A\x07$ \x1b]133;B\x07");
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 {
+                s.push_str("\r\n");
+            }
+            s.push_str(part);
+        }
+        s.push_str("\x1b]133;C\x07\x1b]133;D;0\x07");
+        p.feed(s.as_bytes());
+    }
+
+    #[test]
+    fn selection_joins_psreadline_wrapped_command_rows() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["abcdefgh", "ij"]);
+        // Le righe del comando non sono marcate come wrap dall'emulatore.
+        assert!(!p.row_wrapped(0));
+        assert!(p.row_fake_wrapped(0));
+        p.select_all();
+        assert_eq!(p.selection_text().as_deref(), Some("$ abcdefghij"));
+    }
+
+    #[test]
+    fn drag_selection_joins_input_wrapped_rows_across_prompt() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["abcdefgh", "ij"]);
+        let geom = Geometry { columns: 10, cell_width: 8, padding_left: 0, screen_height: 80 };
+        p.mouse_press((2, 0), (2.0 * 8.0 + 1.0, 2.0), Duration::from_millis(1000), Duration::from_millis(500), 4.0);
+        p.mouse_drag((1, 1), (1.0 * 8.0 + 6.0, 16.0), geom, false);
+        p.mouse_release((1, 1));
+        assert_eq!(p.selection_text().as_deref(), Some("abcdefghij"));
+        // Shift+click dall'ancora estende la selezione e unisce ancora le due righe.
+        assert!(p.extend_selection((1, 1)));
+        assert_eq!(p.selection_text().as_deref(), Some("abcdefghij"));
+    }
+
+    #[test]
+    fn selection_keeps_space_at_the_wrap_boundary() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["abcdefg ", "hij"]);
+        p.select_all();
+        assert_eq!(p.selection_text().as_deref(), Some("$ abcdefg hij"));
+    }
+
+    #[test]
+    fn selection_joins_multiple_psreadline_wrapped_rows() {
+        let mut p = VtPane::new(10, 6, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["abcdefgh", "0123456789", "xy"]);
+        assert!(p.row_fake_wrapped(0) && p.row_fake_wrapped(1));
+        p.select_all();
+        assert_eq!(p.selection_text().as_deref(), Some("$ abcdefgh0123456789xy"));
+    }
+
+    #[test]
+    fn triple_click_selects_all_psreadline_wrapped_rows() {
+        for (col, row) in [(4, 0), (0, 1)] {
+            let mut p = VtPane::new(10, 5, 100).unwrap();
+            feed_psreadline_wrapped(&mut p, &["abcdefgh", "ij"]);
+            press(&mut p, (col, row), 1000);
+            press(&mut p, (col, row), 1100);
+            press(&mut p, (col, row), 1200);
+            assert_eq!(p.selection_text().as_deref(), Some("abcdefghij"), "cell ({col}, {row})");
+        }
+    }
+
+    #[test]
+    fn triple_click_does_not_cross_a_real_newline() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["echo", "x"]);
+        press(&mut p, (3, 0), 1000);
+        press(&mut p, (3, 0), 1100);
+        press(&mut p, (3, 0), 1200);
+        assert_eq!(p.selection_text().as_deref(), Some("echo"));
+    }
+
+    #[test]
+    fn copy_mode_joins_psreadline_wrapped_rows() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["abcdefgh", "ij"]);
+        assert!(p.enter_copy_mode());
+        p.copy_move(Motion::Top);
+        p.copy_toggle_selection();
+        p.copy_move(Motion::Down);
+        p.copy_move(Motion::LineEnd);
+        assert_eq!(p.selection_text().as_deref(), Some("$ abcdefghij"));
+        p.exit_copy_mode();
+    }
+
+    #[test]
+    fn block_selection_keeps_rows_separate() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut p, &["abcdefgh", "klmnopqr"]);
+        let geom = Geometry { columns: 10, cell_width: 8, padding_left: 0, screen_height: 80 };
+        p.mouse_press((2, 0), (2.0 * 8.0 + 1.0, 2.0), Duration::from_millis(1000), Duration::from_millis(500), 4.0);
+        p.mouse_drag((5, 1), (5.0 * 8.0 + 6.0, 16.0), geom, true);
+        p.mouse_release((5, 1));
+        assert_eq!(p.selection_text().as_deref(), Some("abcd\r\nklmn"));
+    }
+
+    #[test]
+    fn selection_keeps_real_newlines_and_full_width_output_lines() {
+        let mut p = VtPane::new(10, 5, 100).unwrap();
+        p.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07cmd\r\n\x1b]133;C\x070123456789\r\nnext\r\n\x1b]133;D;0\x07");
+        p.select_all();
+        assert_eq!(p.selection_text().as_deref(), Some("$ cmd\r\n0123456789\r\nnext"));
+        // Anche un comando su due righe vere (non piene) resta su più righe.
+        let mut r = VtPane::new(10, 5, 100).unwrap();
+        feed_psreadline_wrapped(&mut r, &["echo", "x"]);
+        assert!(!r.row_fake_wrapped(0));
+        assert_eq!(r.selection_text(), None);
+        r.select_all();
+        assert_eq!(r.selection_text().as_deref(), Some("$ echo\r\nx"));
+    }
+
+    #[test]
+    fn wrapped_command_recorded_from_osc133_is_one_line() {
+        let mut p = VtPane::new(20, 6, 100).unwrap();
+        // Il prompt `PS C:\x> ` occupa 9 colonne: le prime 11 di input riempiono la riga.
+        let r = p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07echo uno du\r\ne\r\n\x1b]133;C\x07uno due\r\n\x1b]133;D;0\x07");
+        assert_eq!(r.finished_commands.len(), 1);
+        assert_eq!(r.finished_commands[0].command, "echo uno due");
+        assert_eq!(r.finished_commands[0].output, ["uno due"]);
+        let cmds = p.commands();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].command, "echo uno due");
+        assert_eq!(cmds[0].output, ["uno due"]);
+    }
+
+    #[test]
+    fn multiline_real_command_stays_multiline_when_not_full_width() {
+        let mut p = VtPane::new(20, 6, 100).unwrap();
+        let r = p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07echo a |\r\n>> sort\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07");
+        assert_eq!(r.finished_commands[0].command, "echo a |\n>> sort");
+        assert_eq!(r.finished_commands[0].output, ["a"]);
     }
 }

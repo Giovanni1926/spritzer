@@ -122,6 +122,11 @@ Il comportamento di riferimento è quello di Windows Terminal.
 - Selezione col trascinamento, doppio click per la parola, triplo per la riga; `Shift`+click
   estende, `Alt`+trascinamento seleziona a blocco, `Ctrl+Shift+A` seleziona tutto. Nei programmi
   che catturano il mouse (Claude Code, Codex, vim) si seleziona con `Shift`+trascinamento.
+- Copiando una selezione (anche con triplo click, `Ctrl+Shift+A`, copy mode o tasto destro) le
+  righe mandate a capo solo dalla larghezza del pane tornano un'unica riga: vale sia per il
+  testo andato a capo dal terminale sia per i comandi lunghi spezzati dalla shell (es. PSReadLine,
+  con le marcature OSC 133 attive). Il triplo click su un comando così ne prende tutte le righe.
+  Gli a capo veri restano e la selezione a blocco resta per colonne.
 - `Ctrl+C` copia se c'è una selezione, altrimenti invia l'interruzione; `Ctrl+Shift+C` copia
   sempre. `Ctrl+V` e `Ctrl+Shift+V` incollano (bracketed paste).
 - In un pane agente un incolla di 20 righe o più, da tastiera o con il tasto destro, aspetta la

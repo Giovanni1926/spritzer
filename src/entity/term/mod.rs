@@ -4,3 +4,4 @@ pub mod copy;
 pub mod commands;
 pub mod exit;
 pub mod prompt;
+pub mod wrap;
