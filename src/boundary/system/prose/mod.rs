@@ -2,3 +2,5 @@
 
 pub mod models;
 pub mod worker;
+#[cfg(test)]
+mod eval;
