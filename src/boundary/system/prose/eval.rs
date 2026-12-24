@@ -4,6 +4,8 @@
 //! `cargo test --lib -- prose::eval::report --ignored --nocapture` stampa contrasti trovati,
 //! mancati e falsi, con e senza refusi. `SPRITZER_PROSE_CORPUS` indica un altro corpus,
 //! `SPRITZER_NLI_DIR` la cartella del modello (senza, valgono le sole regole),
+//! `SPRITZER_PROSE_CEILING` mette al posto del modello un giudice che vede contrasti ovunque: i
+//! trovati sono il massimo a cui può arrivare un modello perfetto (`filtered` o `wide`);
 //! `SPRITZER_PROSE_TOTALS` stampa solo i totali (per un corpus da non guardare).
 
 use std::fmt::Write as _;
@@ -14,9 +16,10 @@ use std::time::{Duration, Instant};
 use super::worker::ProseModel;
 use crate::boundary::system::spell::Speller;
 use crate::entity::i18n::Lang;
-use crate::entity::nli::profile::Profile;
+use crate::entity::nli::profile::{Breadth, Profile};
+use crate::entity::nli::{Judgement, Scores};
 use crate::entity::prompt::prose::analyze::{Input, analyze};
-use crate::entity::prompt::prose::{Analysis, FindingKind, Judge, NoJudge};
+use crate::entity::prompt::prose::{Analysis, Answer, FindingKind, Judge, NoJudge};
 use crate::entity::prompt::spell::Spell;
 use crate::entity::prompt::spell_lang::is_technical;
 
@@ -157,7 +160,19 @@ fn with_typos(case: &Case, seed: u64) -> Case {
     Case { id: case.id.clone(), text: out, pairs }
 }
 
+/// Giudice che vede un contrasto in ogni coppia: conta le coppie che arrivano al modello.
+struct AlwaysContrast;
+
+impl Judge for AlwaysContrast {
+    fn compare(&self, _a: &str, _b: &str) -> Answer<Judgement> {
+        let sure = Scores { entailment: 0.0, neutral: 0.0, contradiction: 1.0 };
+        Answer::Ready(Judgement { forward: sure, backward: sure })
+    }
+}
+
 struct Bench {
+    /// Filtro delle coppie da misurare con [`AlwaysContrast`].
+    ceiling: Option<Breadth>,
     words: Speller,
     spell: Spell,
     model: Option<ProseModel>,
@@ -170,12 +185,17 @@ impl Bench {
             m.set_source(Some(PathBuf::from(dir)));
             m
         });
-        Bench { words: Speller::default(), spell: Spell::new(Lang::It, true, Vec::new(), Vec::new()), model }
+        let ceiling = std::env::var("SPRITZER_PROSE_CEILING").ok().map(|b| if b == "wide" { Breadth::Wide } else { Breadth::Filtered });
+        Bench { ceiling, words: Speller::default(), spell: Spell::new(Lang::It, true, Vec::new(), Vec::new()), model }
     }
 
     fn once(&self, text: &str) -> Analysis {
-        let profile = self.model.as_ref().map_or_else(Profile::default, |m| m.profile());
-        let judge: &dyn Judge = self.model.as_ref().map_or(&NoJudge, |m| m);
+        let mut profile = self.model.as_ref().map_or_else(Profile::default, |m| m.profile());
+        let mut judge: &dyn Judge = self.model.as_ref().map_or(&NoJudge, |m| m);
+        if let Some(breadth) = self.ceiling {
+            (profile.breadth, profile.max_pairs) = (breadth, 200);
+            judge = &AlwaysContrast;
+        }
         analyze(&Input {
             text,
             skip: &[],

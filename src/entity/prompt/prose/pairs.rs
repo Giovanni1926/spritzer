@@ -162,11 +162,17 @@ fn consider(out: &mut Pairs, at: (usize, usize), a: Side, b: Side, profile: &Pro
         clash = kept.map(|found| found.and_then(|f| temper(a, b, f)));
     }
     let shared = shared(a.1, b.1);
-    if shared == Shared::Nothing && matches!(clash, Ok(None)) {
-        if profile.breadth == Breadth::Wide && blocked.is_none() && comparable(a, b) {
+    // «Il framework deve essere Django»: detto come un fatto, ma un modello preciso lo confronta.
+    let told = blocked == Some(Exempt::NotRequest) && (a.1.request || b.1.request) && apart(a, b).is_none();
+    let nothing = shared == Shared::Nothing && matches!(clash, Ok(None));
+    if nothing || told {
+        if profile.breadth == Breadth::Wide && (blocked.is_none() || told) && comparable(a, b) {
             out.wide.push(at);
+            return;
         }
-        return;
+        if nothing {
+            return;
+        }
     }
     let status = match (&clash, blocked) {
         (_, Some(why)) => Status::Exempt(why),
@@ -214,6 +220,11 @@ fn exempt((pa, a): Side, (pb, b): Side) -> Option<Exempt> {
     if !a.request || !b.request {
         return Some(Exempt::NotRequest);
     }
+    apart((pa, a), (pb, b))
+}
+
+/// Ambienti, ruoli, luoghi, casi o momenti diversi: le due frasi non si toccano.
+fn apart((pa, a): Side, (pb, b): Side) -> Option<Exempt> {
     if a.exception || b.exception {
         return Some(Exempt::Exception);
     }
@@ -1128,8 +1139,8 @@ fn touches(a: &Target, b: &Target) -> bool {
 }
 
 /// Coppia che un modello può guardare anche senza niente in comune.
-fn comparable((pa, a): Side, (pb, b): Side) -> bool {
-    pa.unsure.is_empty() && pb.unsure.is_empty() && a.action != Action::Other && b.action != Action::Other && !one_sided(a, b)
+fn comparable((pa, _): Side, (pb, _): Side) -> bool {
+    pa.unsure.is_empty() && pb.unsure.is_empty()
 }
 
 fn one_sided(a: &Card, b: &Card) -> bool {
@@ -1273,9 +1284,11 @@ pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]
 /// Contrasto secondo il modello, con le soglie del profilo.
 fn contrasts(s: &Judgement, pair: &Pair, (pa, a): Side, (pb, b): Side, profile: &Profile) -> bool {
     let t = &profile.thresholds;
+    // Un modello che guarda tutte le coppie è abbastanza preciso da non volere conferme dalle regole.
+    let trusted = profile.breadth == Breadth::Wide;
     // Il modello legge tutta la frase: una parola dubbia può cambiarne il senso. E una regola che
     // vale solo in un caso non contrasta con quella generale.
-    if !pa.unsure.is_empty() || !pb.unsure.is_empty() || (one_sided(a, b) && pair.clash.is_none()) {
+    if !pa.unsure.is_empty() || !pb.unsure.is_empty() || (!trusted && one_sided(a, b) && pair.clash.is_none()) {
         return false;
     }
     let forbids = |c: &Card| matches!(c.stance, Stance::Forbids(_));
@@ -1289,7 +1302,7 @@ fn contrasts(s: &Judgement, pair: &Pair, (pa, a): Side, (pb, b): Side, profile: 
     let allowed = (strict(a) && b.force == Force::Allowed) || (strict(b) && a.force == Force::Allowed);
     let backed = pair.clash.is_some() || opposite_wishes(a, b);
     // Senza lo stesso bersaglio a un modello poco preciso serve anche un segno opposto.
-    if pair.shared != Shared::Target && pair.clash.is_none() && profile.level == Level::Advise {
+    if pair.shared != Shared::Target && pair.clash.is_none() && !trusted && profile.level == Level::Advise {
         return both && (forbids(a) != forbids(b) || a.exclusive || b.exclusive);
     }
     both || (allowed && max >= t.contrast_allowed)

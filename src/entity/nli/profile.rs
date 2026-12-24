@@ -21,7 +21,8 @@ pub enum Breadth {
     /// Solo quelle scelte dalle regole: stesso bersaglio o stesso concetto.
     #[default]
     Filtered,
-    /// Anche quelle senza niente in comune, dopo le altre e fino a [`Profile::max_pairs`].
+    /// Anche quelle senza niente in comune, dopo le altre e fino a [`Profile::max_pairs`]. È per un
+    /// modello preciso: i suoi contrasti valgono anche senza un segno opposto visto dalle regole.
     Wide,
 }
 
