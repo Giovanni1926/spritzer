@@ -405,7 +405,7 @@ Misure già fatte: RAM della build release con 1 e 8 pane (vedi sezione Misure).
 | 2026-12-20 | release, budget di leggerezza (#105), scena «agents», working set privato e working set dopo 30 s di riposo, baseline `main` | privata 79,21 MB / 78,98 MB (due giri); working set 80,86 MB / 64,92 MB; 36 thread; CPU 0,047-0,063 s negli ultimi 2 s |
 | 2026-12-20 | release, budget di leggerezza (#105), scena «agents», stesso test, dopo restyle | privata 77,68 MB / 77,14 MB; working set 81,44 MB / 65,50 MB; 36 thread; CPU 0,063-0,078 s negli ultimi 2 s; privata −1,5/−1,8 MB, working set +0,6 MB (entro ±1 MB) |
 | 2026-12-20 | release, budget di leggerezza (#105), `bench_pane` (600 fotogrammi, 200×50, Consolas 11, 144 DPI, a caldo) | **Prima**: mediana 6,94 / 6,98 ms, p95 7,75 / 7,76 ms; **Dopo**: mediana 7,01 / 7,02 ms, p95 7,80 / 7,72 ms (+0,8% mediana, +0,0% p95, entro +5%); nessun timer delle animazioni a riposo (`ANIM_TIMER` acceso solo se `AppAnim::running()`, 8 test di `entity::anim` verdi) |
-| 2026-12-24 | release, analisi della prosa | `spritzer.exe` PESO_EXE; modello MiniLMv2 (file da scaricare 94 milioni di byte): 6,0 ms per direzione con due thread, memoria 112 MB con il modello caricato e 4,8 MB dopo lo scarico, scarto massimo da ONNX Runtime 4,3e-6 |
+| 2026-12-24 | release, analisi della prosa | `spritzer.exe` 62 445 568 byte, +2 204 160 rispetto a `develop` 519f233 (+3,7%, oltre il budget di ±50 KB); modello MiniLMv2 (file da scaricare 94 milioni di byte): 6,0 ms per direzione con due thread, memoria 112 MB con il modello caricato e 4,8 MB dopo lo scarico, scarto massimo da ONNX Runtime 4,3e-6 |
 
 ## Storico decisioni
 
