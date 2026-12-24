@@ -87,6 +87,7 @@
             <li><a href="#partire-da-un-template">Partire da un template</a></li>
             <li><a href="#scheda-revisione">La scheda «Revisione»</a></li>
             <li><a href="#note-e-peso-in-token">Note e peso in token</a></li>
+            <li><a href="#analisi-della-prosa">Analisi della prosa</a></li>
             <li><a href="#ortografia-e-checklist">Ortografia e checklist</a></li>
             <li><a href="#riferimenti-e-scegli">Riferimenti e «Scegli»</a></li>
             <li><a href="#verifica-e-affermazioni">Verifica e affermazioni</a></li>
@@ -186,6 +187,13 @@ Verifica: il nome resta dopo il riavvio e `cargo test workspace` passa.</code></
 <p>Il peso in token è una stima calibrata per tipo di testo (codice, prosa, output), usata anche dal pannello consumo. I token prima e dopo, il risparmio in percentuale e il costo stanno a destra nella barra delle azioni.</p>
 
 <figure class="shot"><img src="../../assets/shots/it/prompt-after.webp" alt="Prompt Cleaner (SmallMonk) sulla scheda Dopo: in cima Quello che riceve l'agente con il pulsante Affianca, l'elenco delle modifiche fatte da Spritzer con il risparmio e Annulla, e sotto il testo che riceve l'agente in sola lettura con riga verticale e nome sui blocchi ridotti." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La scheda «Dopo»: le modifiche fatte da Spritzer con «Annulla» e «Rifai», il testo che riceve l'agente e «Affianca».</figcaption></figure>
+
+<h2 id="analisi-della-prosa">Analisi della prosa: richieste in contrasto</h2>
+<p>Il Prompt Cleaner può leggere le frasi del «Prima», in italiano e in inglese, e segnalare quelle che non possono valere insieme, per esempio «Non aggiungere dipendenze» e «Installa zod». Segnala anche richieste ripetute, pronomi senza riferimento e frasi fuori tema. È <strong>spenta di default</strong>: si accende nelle impostazioni della finestra, sezione «Analisi della prosa» (<code>prompt_prose</code>).</p>
+<p>Alla prima accensione Spritzer chiede se scaricare il modello (90 MB, MiniLMv2, licenza MIT, da GitHub). Mentre lavora usa circa 125 MB di memoria e la libera dopo un minuto; i testi restano sul computer. Con «Solo regole» l'analisi funziona senza scaricare niente, e riconosce meno contrasti.</p>
+<p>In un contrasto sono evidenziate tutte e due le frasi: riga piena se è da decidere, puntini se è un consiglio. Il mouse su una le contorna entrambe, e la nota le riporta una sotto l'altra. Se basta un'eccezione, la nota propone «Aggiungi «tranne …»». «Ignora» toglie il segno da tutte e due.</p>
+<figure class="shot"><img src="../../assets/shots/it/prompt-contrast.webp" alt="Prompt Cleaner (SmallMonk) con due frasi evidenziate nel Prima, Non aggiungere dipendenze e Installa zod per la validazione, e nella scheda Revisione la nota Richieste in contrasto con le due frasi, il motivo e il pulsante Aggiungi tranne zod." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Due richieste in contrasto, segnate tutte e due.</figcaption></figure>
+<p>Trova solo una parte dei contrasti: una nota assente non vuol dire che il prompt sia coerente. Con il modello qualche consiglio può essere sbagliato.</p>
 
 <h2 id="ortografia-e-checklist">Ortografia e checklist</h2>
 <p>Nel «Prima» le parole sconosciute, le doppie maiuscole, lo spazio prima della punteggiatura e l'apostrofo errato sono segnati con l'onda dell'ortografia (attivo di default; si spegne con <code>spell_check</code> o <code>prompt_spell_check</code> in <code>config.toml</code>). Nel gruppo <strong>Ortografia</strong> ogni parola è una riga sola: parola, freccia, forme proposte come pulsanti (la prima in evidenza), <strong>Ignora</strong> e l'icona <strong>Aggiungi al dizionario</strong> (<code>spell_dictionary</code> in <code>config.toml</code>, valido per tutti i workspace); «Ignora» si ricorda per workspace in <code>layout.json</code> (<code>spell_ignored</code>). <strong>Correggi tutte</strong>, nel titolo del gruppo, applica la prima forma proposta a ogni parola che ne ha una in un solo passo di <kbd>Ctrl+Z</kbd>, lasciando le altre com'erano. Senza una forma vicina restano solo «Ignora» e il dizionario. La stessa parola ripetuta è una riga sola con il numero e applicarne una forma corregge tutte le sue occorrenze. Codice in backtick e percorsi sono esenti.</p>
