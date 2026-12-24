@@ -70,6 +70,13 @@ pub struct Expected<'a> {
     pub alike: &'a dyn Fn(&str, &str) -> bool,
 }
 
+/// Del posto non si sa niente.
+impl Default for Expected<'_> {
+    fn default() -> Self {
+        Expected { forms: &[], weigh: &|_| 0.0, alike: &|_, _| false }
+    }
+}
+
 /// Cosa dice il lessico di una parola in una lingua.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -1375,30 +1382,44 @@ mod tests {
 
     #[test]
     fn reading_a_word_corrects_only_sure_typos() {
-        let read = |word: &str| it().0.correct(word, Lang::It, &lexicon());
+        let read = |word: &str| it().0.correct(word, Lang::It, &lexicon(), &Expected::default());
         assert_eq!(read("carrello"), Correction::Known);
         assert_eq!(read("carello"), Correction::To("carrello".into()));
         assert_eq!(read("mesaggio"), Correction::To("messaggio".into()));
         assert_eq!(read("perchè"), Correction::To("perché".into()), "accento sempre sbagliato");
         assert_eq!(read("worktree"), Correction::Known, "parola del mestiere");
         assert_eq!(read("xqzwkt"), Correction::Unsure);
-        assert_eq!(en().0.correct("recieved", Lang::En, &lexicon()), Correction::To("received".into()));
+        assert_eq!(en().0.correct("recieved", Lang::En, &lexicon(), &Expected::default()), Correction::To("received".into()));
     }
 
     #[test]
     fn close_forms_leave_the_word_unsure() {
         // `casa` o `cosa`.
-        assert_eq!(it().0.correct("chsa", Lang::It, &lexicon()), Correction::Unsure);
+        assert_eq!(it().0.correct("chsa", Lang::It, &lexicon(), &Expected::default()), Correction::Unsure);
+        // Il posto della parola decide.
+        let weigh = |form: &str| if form == "casa" { 0.7 } else { 0.0 };
+        let expected = Expected { weigh: &weigh, ..Expected::default() };
+        assert_eq!(it().0.correct("chsa", Lang::It, &lexicon(), &expected), Correction::To("casa".into()));
+    }
+
+    #[test]
+    fn an_expected_form_does_not_wait_for_the_dictionaries() {
+        let mut waiting = lexicon();
+        waiting.otherwise = Verdict::Unknown;
+        let forms = ["non".to_string()];
+        let weigh = |form: &str| if form == "non" { 0.7 } else { 0.0 };
+        let expected = Expected { forms: &forms, weigh: &weigh, ..Expected::default() };
+        assert_eq!(it().0.correct("nnon", Lang::It, &waiting, &expected), Correction::To("non".into()));
     }
 
     #[test]
     fn reading_a_word_works_with_the_checker_off_and_never_waits() {
         let off = Spell::new(Lang::It, false, vec!["Zorblax".into()], vec!["ordrs".into()]);
-        assert_eq!(off.correct("carello", Lang::It, &lexicon()), Correction::To("carrello".into()));
-        assert_eq!(off.correct("zorblax", Lang::It, &lexicon()), Correction::Known, "dizionario personale");
-        assert_eq!(off.correct("ordrs", Lang::It, &lexicon()), Correction::Known, "ignorata nel workspace");
+        assert_eq!(off.correct("carello", Lang::It, &lexicon(), &Expected::default()), Correction::To("carrello".into()));
+        assert_eq!(off.correct("zorblax", Lang::It, &lexicon(), &Expected::default()), Correction::Known, "dizionario personale");
+        assert_eq!(off.correct("ordrs", Lang::It, &lexicon(), &Expected::default()), Correction::Known, "ignorata nel workspace");
         let mut waiting = lexicon();
         waiting.otherwise = Verdict::Pending;
-        assert_eq!(off.correct("carrozza", Lang::It, &waiting), Correction::Pending);
+        assert_eq!(off.correct("carrozza", Lang::It, &waiting, &Expected::default()), Correction::Pending);
     }
 }

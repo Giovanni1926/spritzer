@@ -3,9 +3,11 @@
 //! Il testo dell'utente non cambia: ogni parola corretta resta in [`Sentence::fixes`] e la mappa
 //! della frase porta sempre al testo di partenza. Le parole che cambiano il senso (negazioni,
 //! modali, condizioni, eccezioni) hanno un elenco proprio: il correttore salta le parole di una o
-//! due lettere, e per lui `ont` è una parola inglese. Le altre le corregge [`Spell::correct`].
+//! due lettere, e per lui `ont` è una parola inglese. Le altre le corregge [`Spell::correct`], che dal
+//! posto della parola ([`Place`]) sa quali forme ci si aspetta.
 //!
-//! Limite: uno scambio che dà una parola vera (`mia` per `mai`) non si riconosce.
+//! Limite: un refuso che dà una parola vera (`cam` per `can`) si riconosce solo in pochi posti certi,
+//! come `mia` per `mai` davanti a un infinito.
 
 mod familiar;
 mod place;

@@ -179,7 +179,6 @@ fn vague_part(prop: &Prop, card: &Card, tokens: &[Word]) -> Option<(Kind, Range<
     let verb = card.verb.as_deref()?;
     let at = clause.verb.as_ref().map(|v| local(clause, &v.range))?;
     if MAKES.contains(&verb) {
-        // «più veloce», «faster»: la parola dopo può precisare («più veloce da compilare»).
         let i = tokens.iter().position(|w| NICER.contains(&w.text.as_str()) || FASTER.contains(&w.text.as_str()))?;
         let compared = i > 0 && matches!(tokens[i - 1].text.as_str(), "più" | "more");
         let own = tokens[i].text.ends_with("er") || matches!(tokens[i].text.as_str(), "migliore" | "migliori");
