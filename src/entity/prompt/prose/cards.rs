@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use super::dev_lexicon::presence::{self, Item};
 use super::dev_lexicon::scene::{self, Scene};
 use super::props::Prop;
-use super::{dev_lexicon, Action, Clause, ClauseKind, ConditionKind, Force, Term};
+use super::{dev_lexicon, lexicon, Action, Clause, ClauseKind, ConditionKind, Force, Term};
 
 /// Valore dichiarato su un asse. Due fatti sullo stesso asse si confrontano con [`disagree`].
 #[derive(Clone, Debug, PartialEq)]
@@ -639,7 +639,7 @@ pub fn card(prop: &Prop) -> Card {
     // «Come utente non root»: è il valore, non chi lo fa.
     let role = clause.scope.role.as_ref().map(|r| r.to_lowercase()).filter(|r| !claims.iter().any(|f| f.policy == Policy::Thing && r.split_whitespace().any(|w| f.shown.to_lowercase().contains(w))));
     let mut card = Card {
-        request: clause.kind == ClauseKind::Request || (clause.kind == ClauseKind::Statement && clause.force == Force::Must),
+        request: is_request(prop, &tokens),
         action,
         ban: ban || matches!(stance, Stance::Forbids(_)),
         stance,
@@ -657,7 +657,7 @@ pub fn card(prop: &Prop) -> Card {
         env: clause.scope.env,
         places,
         role,
-        limits: limits(clause),
+        limits: limits(clause).into_iter().chain(beyond(clause, &tokens)).collect(),
         otherwise: clause.conditions.iter().any(|c| c.kind == ConditionKind::Otherwise),
         exception: clause.conditions.iter().any(|c| c.kind == ConditionKind::Except) || find_phrase(&tokens, EXCEPTIONS).is_some(),
         then: find_phrase(&tokens, THEN).is_some_and(|(at, _)| at <= 2),
@@ -667,9 +667,40 @@ pub fn card(prop: &Prop) -> Card {
         verb,
     };
     card.mode = mode(&card, clause, &tokens);
-    (card.banned, card.used) = (presence::banned(&card, prop, &tokens), presence::used(&card, prop.lang));
+    (card.banned, card.used) = (presence::banned(&card, prop, &tokens), presence::used(&card, prop.lang, &tokens));
     card.asked = presence::asked(&card, prop);
     card
+}
+
+/// Chiede o vieta qualcosa, anche detto come un fatto.
+pub fn is_request(prop: &Prop, tokens: &[Word]) -> bool {
+    let clause = &prop.clause;
+    clause.kind == ClauseKind::Request || clause.kind == ClauseKind::Statement && (clause.force == Force::Must || is_order(prop, tokens))
+}
+
+/// Un'affermazione che dice come si deve fare: «gli allegati si cancellano solo dal pannello», «già
+/// che ci sei aggiorna», «do it with plain CSS».
+fn is_order(prop: &Prop, tokens: &[Word]) -> bool {
+    let text = |i: usize| tokens.get(i).map_or("", |w| w.text.as_str());
+    let has = |list: &[&str]| tokens.iter().any(|w| list.contains(&w.text.as_str()));
+    if prop.lang == crate::entity::i18n::Lang::En {
+        let start = if matches!((text(0), text(1)), ("while", "you")) { tokens.iter().position(|w| w.text == "it").map_or(0, |i| i + 1) } else { 0 };
+        return lexicon::english_verb(text(start)).is_some_and(|v| v.lemma == text(start)) && !matches!(text(start + 1), "is" | "are" | "was" | "of" | "has" | "must" | "should" | "");
+    }
+    let passive = tokens.iter().zip(tokens.iter().skip(1)).any(|(a, b)| a.text == "si" && !lexicon::italian_verbs(&b.text).is_empty());
+    let aside = matches!((text(0), text(1), text(2)), ("già" | "visto" | "dato", "che", "ci"));
+    aside && prop.clause.verb.is_some() || passive && has(&["solo", "soltanto", "sempre", "mai", "esclusivamente"])
+}
+
+/// «Per i file oltre 50.000 righe genera un CSV»: vale solo per quelli.
+fn beyond(clause: &Clause, tokens: &[Word]) -> Option<Limit> {
+    let opens = tokens.first().is_some_and(|w| matches!(w.text.as_str(), "per" | "for" | "con" | "with" | "su" | "on" | "sotto" | "sopra" | "oltre" | "over" | "above" | "below" | "under"));
+    let verb = clause.verb.as_ref().map(|v| v.range.start.saturating_sub(clause.range.start))?;
+    let bound = tokens.iter().position(|w| {
+        w.range.end <= verb && matches!(w.text.as_str(), "oltre" | "over" | "above" | "sopra" | "sotto" | "under" | "below" | "più" | "more" | "larger" | "bigger" | "smaller" | "less" | "meno" | "superiori" | "inferiori")
+    })?;
+    let lemmas: Vec<String> = tokens[bound..].iter().take_while(|w| w.range.end <= verb).map(|w| w.text.clone()).collect();
+    (opens && lemmas.iter().any(|l| number(l).is_some())).then(|| Limit { kind: ConditionKind::If, negated: false, lemmas, text: clause.text.get(..verb).unwrap_or_default().trim().to_string() })
 }
 
 fn is_install(verb: &str) -> bool {

@@ -115,7 +115,7 @@ const EMPTY: &[&str] = &[
     "so", "that", "these", "those", "such", "as", "like", "way", "time", "times", "need", "needs", "want", "ok", "okay", "sì", "yes",
     "ovunque", "dappertutto", "chiunque", "ognuno", "ciascuno", "ciascuna", "anche", "pure", "neanche", "nemmeno", "però", "ma", "oppure",
     "quindi", "cioè", "ecco", "appena", "finché", "mentre", "se", "whenever", "until", "unless", "before", "after", "once", "fine", "end",
-    "di", "del", "della", "dell", "dei", "degli", "delle", "dello", "of", "will", "would", "could", "has", "have", "had", "been", "being", "was",
+    "quello", "quella", "quelli", "quelle", "questo", "questa", "questi", "queste", "di", "del", "della", "dell", "dei", "degli", "delle", "dello", "of", "will", "would", "could", "has", "have", "had", "been", "being", "was",
     "were", "did", "done", "non", "senza", "without", "cannot", "eventualmente", "actually", "really", "simply", "automatically", "manually",
     "automaticamente", "manualmente", "già", "poter", "able", "adding", "entirely", "small", "single", "big", "large", "simple", "quick", "full", "corrispondente", "relativo", "relativa", "right", "away", "good", "best", "better", "meglio",
 ];
@@ -307,6 +307,10 @@ pub fn scene(prop: &Prop, tokens: &[Word], limited: &dyn Fn(&Word) -> bool) -> S
     let english = prop.lang == Lang::En;
     for (i, word) in tokens.iter().enumerate() {
         let text = word.text.as_str();
+        // «Una replica sola perché il servizio non regge»: il motivo non è una cosa in più.
+        if i > 0 && matches!(text, "because" | "perché" | "poiché" | "siccome" | "giacché") {
+            break;
+        }
         let previous = i.checked_sub(1).map(|p| tokens[p].text.as_str());
         if DENYING.contains(&text) {
             (group, denied, tool, role) = (group + 1, true, false, Role::Core);
@@ -380,7 +384,10 @@ pub fn scene(prop: &Prop, tokens: &[Word], limited: &dyn Fn(&Word) -> bool) -> S
 /// Cose che stanno dentro altre: «ogni pod» vale anche per i suoi container.
 const INSIDE: &[(&str, &[&str])] = &[
     ("pod", &["contenitore", "sidecar", "init"]),
-    ("api", &["endpoint", "route", "rotta"]),
+    ("api", &["endpoint", "route", "rotta", "callback", "firma", "prop", "props"]),
+    ("pdf", &["piede", "intestazione", "logo"]),
+    ("schema", &["colonna", "tabella", "campo", "indice"]),
+    ("interfaccia", &["bottone", "colore", "layout", "icona", "schermata", "menu"]),
     ("tabella", &["colonna", "indice", "riga"]),
     ("notifica", &["email", "sms", "push", "avviso"]),
     ("documento", &["sezione", "capitolo", "paragrafo", "titolo", "introduzione"]),
@@ -395,6 +402,30 @@ const INSIDE: &[(&str, &[&str])] = &[
     ("password", &["pin"]),
     ("personale", &["email", "telefono", "indirizzo", "cognome"]),
 ];
+
+impl Scene {
+    /// Le cose di cui parla vengono solo da un pronome.
+    pub fn borrowed(&self) -> bool {
+        let mut core = self.things.iter().filter(|t| t.role == Role::Core).peekable();
+        core.peek().is_some() && core.all(|t| t.range.is_empty())
+    }
+}
+
+/// Hanno una cosa in comune fra quelle di cui parlano.
+pub fn shares(a: &Scene, b: &Scene) -> bool {
+    // «Togli le voci dalla pagina» parla anche della pagina; «con il logger» non parla dei log.
+    let named = |s: &'_ Scene| -> Vec<(bool, String)> { s.things.iter().filter(|t| matches!(t.role, Role::Core | Role::Place) && !t.denied).map(|t| (t.role == Role::Core, t.key.clone())).collect() };
+    let y = named(b);
+    named(a).iter().any(|(ca, k)| y.iter().any(|(cb, l)| (*ca || *cb) && akin(k, l)))
+}
+
+/// Una delle due nomina un pezzo di quello di cui parla l'altra.
+pub fn contains(a: &Scene, b: &Scene) -> bool {
+    let core = |s: &Scene| -> Vec<String> { s.things.iter().filter(|t| t.role == Role::Core).map(|t| t.key.clone()).collect() };
+    let (x, y) = (core(a), core(b));
+    let (x, y): (Vec<&str>, Vec<&str>) = (x.iter().map(String::as_str).collect(), y.iter().map(String::as_str).collect());
+    holds(&x, &y) || holds(&y, &x)
+}
 
 fn holds(a: &[&str], b: &[&str]) -> bool {
     INSIDE.iter().any(|(whole, parts)| a.contains(whole) && !b.contains(whole) && parts.iter().any(|p| b.contains(p)))

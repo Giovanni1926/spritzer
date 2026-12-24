@@ -469,7 +469,10 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
     let wide = |c: &Card, f: &Fact| c.scene.wide || f.only || c.exclusive || forbids(f);
     // Una cosa in sola lettura non si aggiorna; senza sapere quale non si può dire.
     if fa.axis == FROZEN {
-        return if matches!(relation, Relation::Same | Relation::Near) { Ok(Strength::Advice) } else { Err(Exempt::Special) };
+        return if (relation != Relation::Opposite && scene::shares(&a.scene, &b.scene)) || scene::contains(&a.scene, &b.scene) { Ok(Strength::Advice) } else { Err(Exempt::Special) };
+    }
+    if fa.axis == "perimetro:file" {
+        return Ok(Strength::Certain);
     }
     let strength = match (fa.policy, relation) {
         (_, Relation::Opposite) => return Err(Exempt::Place),
@@ -494,6 +497,8 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
         // «Aggiungi la cache al catalogo», «mai in cache il carrello».
         (Policy::State | Policy::Act, Relation::Where) => return Err(Exempt::Place),
         (_, Relation::Near | Relation::Where) => Strength::Advice,
+        // «Fallo con CSS puro»: la cosa viene dalla frase prima, il divieto no.
+        (Policy::Act, Relation::Apart) if forbids(fa) && a.scene.borrowed() || forbids(fb) && b.scene.borrowed() => Strength::Advice,
         (Policy::Single, Relation::Apart) if fa.only || fb.only => Strength::Advice,
         (Policy::Single, Relation::Apart) if (a.scene.wide && wide(a, fa)) || (b.scene.wide && wide(b, fb)) => Strength::Advice,
         (_, Relation::Apart) => return Err(Exempt::Place),
@@ -722,7 +727,10 @@ fn opposed((pc, c): Side, (pr, r): Side, first: bool, same_text: bool) -> Result
     let Some(found) = same_object(c, forbidden, r) else { return Ok(None) };
     let narrower = matches!(found.fit, Fit::Part | Fit::Place);
     // Un divieto che vale solo in certi casi è l'eccezione di una richiesta generale.
-    if only_first_limited(c, r) || (found.fit == Fit::Wider && !first) || !complements_meet(c, r) {
+    // «Lascia il vecchio crontab finché non confrontiamo», «togli le voci del crontab»: aspettare
+    // vieta di farlo subito.
+    let waits = c.action == Action::Preserve && !c.limits.is_empty() && c.limits.iter().all(|l| l.kind == ConditionKind::Before) && !r.limited() && !r.then && c.env.is_none() && c.role.is_none() && c.places.is_empty();
+    if only_first_limited(c, r) && !waits || (found.fit == Fit::Wider && !first) || !complements_meet(c, r) {
         return Err(Exempt::Special);
     }
     if c.for_now && !r.for_now {
@@ -746,7 +754,7 @@ fn opposed((pc, c): Side, (pr, r): Side, first: bool, same_text: bool) -> Result
     let far = found.request.is_some_and(|t| t.range.is_empty()) && pc.clause.sentence.abs_diff(pr.clause.sentence) > 1;
     let strength = if found.fit == Fit::Near || r.conditional() {
         Strength::Hint
-    } else if bare || far {
+    } else if bare || far || waits {
         Strength::Advice
     } else {
         Strength::Certain

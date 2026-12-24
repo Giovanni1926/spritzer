@@ -132,6 +132,15 @@ const SPECIES: &[Species] = &[
         ("francia", "francia | france | french"),
         ("regno unito", "regno unito | uk | united kingdom"),
     ]),
+    many("da dove", &["utente", "operazione", "comando"], &[
+        ("interfaccia", "dal/dalla/dall/dai/nel/from/in/through/via/tramite .. pannello/interfaccia/ui/schermata/sito/app/panel/interface/screen/dashboard/console/backoffice"),
+        ("api", "via/tramite/con/dalle/from/through/by .. api | rotta/endpoint/route/chiamata/call .. .. per/to/that/che/for | the api"),
+        ("riga di comando", "da/dalla/from/via/through .. riga/linea/cli/command/terminale/terminal/shell"),
+    ]),
+    one("protocollo", &["traffico", "protocollo", "connessione", "richiesta", "url", "sito", "redirect"], &[
+        ("https", "https | tls | ssl"),
+        ("http", "in/over/via/su/plain/con/on/using/semplice http | http semplice/puro/senza/only/without | http in chiaro"),
+    ]),
     one("codifica", &["file", "codifica", "encoding", "testo", "charset"], &[
         ("utf-8", "utf-8 | utf8"),
         ("latin-1", "latin-1 | latin1 | iso-8859-1 | iso-8859-15"),
@@ -192,7 +201,7 @@ pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
         }
         let value = species.values[*v].0.to_string();
         // «Rimuovi il login con Google», «non usare email».
-        let negated = r.negated(&span) || matches!(action, Some(Action::Remove | Action::Skip));
+        let negated = r.negated(&span) || matches!(action, Some(Action::Remove | Action::Skip)) && species.axis != "da dove";
         let only = !negated && r.only(&span);
         let policy = if species.one { Policy::Thing } else { Policy::Listed };
         out.push(Fact { policy, nouns: species.nouns, only, ..Fact::new(species.axis, if negated { Claim::Not(value) } else { Claim::One(value) }, r.range(&span), r.quote(&span)) });

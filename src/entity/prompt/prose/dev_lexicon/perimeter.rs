@@ -136,7 +136,7 @@ fn is_narrowed(r: &Reading, scene: &Scene, span: &std::ops::Range<usize>, layer:
 /// Una richiesta di cambiare qualcosa dice da sola in che parte si lavora.
 fn changes(r: &Reading, scene: &Scene, action: Option<Action>, verb: &str, out: &mut Vec<Fact>) {
     let writes = matches!(verb, "scrivere" | "creare" | "write" | "create" | "implementare" | "implement" | "rinominare" | "rename" | "refactor" | "rifattorizzare" | "estrarre" | "extract");
-    if r.clause.negated || r.clause.force == Force::Ban || r.clause.kind != ClauseKind::Request || !(writes || matches!(action, Some(Action::Add | Action::Mutate | Action::Remove))) {
+    if r.clause.negated || r.clause.force == Force::Ban || !r.request || !(writes || matches!(action, Some(Action::Add | Action::Mutate | Action::Remove))) {
         return;
     }
     // Il primo nome dopo il verbo è quello che cambia: «aggiungi i test per l'endpoint».

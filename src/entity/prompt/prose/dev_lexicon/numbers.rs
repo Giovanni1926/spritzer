@@ -36,13 +36,13 @@ const fn aspect(axis: &'static str, kind: Kind, nouns: &'static [&'static str], 
 const ASPECTS: &[Aspect] = &[
     aspect("timeout", Kind::Time, &["timeout", "tempo", "time", "attesa"], "timeout | timeouts | time out | tempo limite/massimo | deadline"),
     aspect("scadenza", Kind::Time, &["scadenza", "durata", "ttl", "expiry", "validità", "lifetime", "tempo"], "scad* | expir* | ttl | validità | durata/durare/dura/durano | lifetime | time to live | last/lasts | valid/valida/valido/validi for/per"),
-    aspect("conservazione", Kind::Time, &["conservazione", "retention", "tempo", "periodo"], "conserv* | retention | retain* | keep | tieni/tenere/mantieni/mantenere/teniamo | delet* .. after/older | elimin* .. dopo | cancell* .. dopo | rimuov* .. dopo | older than | più vecchi di"),
+    aspect("conservazione", Kind::Time, &["conservazione", "retention", "tempo", "periodo", "cancellazione"], "conserv* | retention | retain* | keep | tieni/tenere/mantieni/mantenere/teniamo | delet* .. after/older | elimin* .. dopo | cancell* .. dopo | rimuov* .. dopo | older than | più vecchi di"),
     aspect("attesa", Kind::Time, &["attesa", "ritardo", "delay", "pausa", "tempo"], "aspett* | attend* | attesa | wait/waits/waiting | delay | pausa | ritardo | sleep | debounce | throttle | risp* .. entro/sotto | respond* .. within/under"),
     aspect("tempo di risposta", Kind::Time, &["latenza", "latency", "tempo", "time", "risposta", "response", "p95", "p99"], "latenza | latency | response time/times | tempo/tempi di risposta | p95 | p99 | rispond* | respond* | risposta/risposte"),
     aspect("aggiornamento", Kind::Time, &["aggiornamento", "refresh", "intervallo", "interval", "polling"], "polling | poll | refresh interval | intervallo di aggiornamento | interval"),
     aspect("porta", Kind::Count, &["porta", "port", "locale", "localhost"], "porta | port | localhost"),
     aspect("elementi per pagina", Kind::Count, &["pagina", "elemento", "risultato", "item", "paginazione", "pagination", "volta"], "per pagina | a pagina | per page | page size | a page | in ogni pagina | alla volta | at a time"),
-    aspect("repliche", Kind::Count, &["replica", "istanza", "instance", "pod", "deployment", "servizio", "grappolo", "numero", "number"], "replica/repliche/replicas | istanza/istanze/instance/instances | pod/pods"),
+    aspect("repliche", Kind::Count, &["replica", "istanza", "instance", "pod", "deployment", "servizio", "grappolo", "numero", "number", "autoscaler", "autoscaling", "scale", "hpa"], "replica/repliche/replicas | istanza/istanze/instance/instances | pod/pods"),
     aspect("nodi", Kind::Count, &["nodo", "node", "grappolo", "numero", "number"], "nodo/nodi/node/nodes"),
     aspect("tentativi", Kind::Count, &["tentativo", "volta", "retry", "errore", "attempt"], "tentativ* | riprov* | ritent* | retry/retries/retried/retrying | attempt/attempts"),
     aspect("copertura", Kind::Percent, &["copertura", "coverage", "test"], "copertura | coverage | coperto/coperta | covered"),
@@ -157,6 +157,8 @@ pub(super) fn read(r: &Reading, out: &mut Vec<Fact>) {
     amounts(r, t, &taken, out);
     several(r, out);
     windows(r, out);
+    retention(r, out);
+    jumps(r, out);
     statuses(r, out);
 }
 
@@ -175,12 +177,17 @@ fn several(r: &Reading, out: &mut Vec<Fact>) {
     };
     let few = Claim::Span { min: 0.0, max: 1.0, cap: true };
     let lots = Claim::Span { min: 2.0, max: f64::INFINITY, cap: false };
+    const COPIES: &[&str] = &["replica", "istanza", "instance", "pod"];
     let mut put = |span: Range<usize>, key: String, claim: &Claim| {
-        let axis = format!("quanti:{key}");
+        let axis = if COPIES.contains(&key.as_str()) { "numero:repliche".to_string() } else { format!("quanti:{key}") };
         if r.free(&span) && !r.negated(&span) && !r.clause.negated && !out.iter().any(|f| f.axis == axis) {
             out.push(Fact { policy: Policy::State, ..Fact::new(axis, claim.clone(), r.range(&span), r.quote(&span)) });
         }
     };
+    // Chi scala da solo ne avrà più di una.
+    if let Some(i) = (0..r.words.len()).find(|i| r.text(*i).starts_with("autoscal") || matches!(r.text(*i), "hpa" | "keda")) {
+        put(i..i + 1, "replica".into(), &lots);
+    }
     for i in 0..r.words.len() {
         let (word, before) = (r.text(i), r.text(i.wrapping_sub(1)));
         let article = matches!(before, "un" | "uno" | "una" | "one" | "a" | "in" | "unica" | "unico");
@@ -261,6 +268,62 @@ fn windows(r: &Reading, out: &mut Vec<Fact>) {
         if min < max {
             let span = i..end;
             out.push(Fact { policy: Policy::Thing, nouns: RATE_NOUNS, only: true, ..Fact::new("orario", Claim::Span { min, max, cap: false }, r.range(&span), r.quote(&span)) });
+        }
+    }
+}
+
+/// «Tieni i backup per 30 giorni», «cancella quelli più vecchi di una settimana».
+fn retention(r: &Reading, out: &mut Vec<Fact>) {
+    const AXIS: &str = "numero:conservazione";
+    if out.iter().any(|f| f.axis == AXIS) || r.clause.kind == super::super::ClauseKind::Question {
+        return;
+    }
+    let keeps = r.has_stem(&["conserv", "tien", "tener", "tenut", "manten", "mantien", "keep", "kept", "retain", "retention", "stored", "archivi"]);
+    let drops = r.has_stem(&["cancell", "elimin", "rimuov", "delet", "remov", "purg", "drop", "butta", "scart", "expire", "scad"]);
+    if keeps == drops || r.negators.first().is_some_and(|n| n.start < 3) {
+        return;
+    }
+    for i in 0..r.words.len() {
+        let one = matches!(r.text(i), "un" | "una" | "a" | "an" | "one");
+        let Some(value) = number(r.text(i)).or_else(|| one.then_some(1.0)) else { continue };
+        let Some((Kind::Time, factor)) = measure(r.text(i + 1)) else { continue };
+        let before = |list: &[&str]| (i.saturating_sub(4)..i).any(|k| list.contains(&r.text(k)));
+        let aged = before(&["più", "older", "vecchi", "vecchie", "oltre", "dopo", "after", "than", "over", "superano"]);
+        if factor < 3_600_000.0 || drops && !aged || keeps && !before(&["per", "for", "last", "ultimi", "ultime", "almeno", "least"]) {
+            continue;
+        }
+        let nouns = ASPECTS.iter().find(|a| a.axis == "conservazione").map_or(&[][..], |a| a.nouns);
+        let span = i..i + 2;
+        out.push(Fact { policy: Policy::Thing, nouns, only: true, ..Fact::new(AXIS, exact(value * factor), r.range(&span), r.quote(&span)) });
+        return;
+    }
+}
+
+/// «Solo aggiornamenti di patch», «porta Spring dalla 2.7 alla 3».
+fn jumps(r: &Reading, out: &mut Vec<Fact>) {
+    static TABLE: OnceLock<Phrases<bool>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        Phrases::new([
+            ("solo/only/soltanto/just .. patch/minor/minori | niente/no/nessuna/senza/without/non/not/never/avoid/evita* .. major/maggiori/maggiore .. | niente/no/senza/without/non/never .. salt*/jump/jumps .. versione/version?", false),
+            ("next/latest/new/prossima/ultima/nuova major/maggiore .. | major version/upgrade/upgrades/bump | versione maggiore | cambio di major", true),
+        ])
+    });
+    let nouns = &["versione", "aggiornamento", "dipendenza", "patch", "libreria", "major", "minor", "upgrade"];
+    let mut put = |yes: bool, span: Range<usize>| {
+        let claim = Claim::One(if yes { "sì" } else { "no" }.into());
+        out.push(Fact { policy: Policy::Act, nouns, ..Fact::new("salto di versione", claim, r.range(&span), r.quote(&span)) });
+    };
+    if let Some((span, yes)) = table.find(r.words, |_, _| true).into_iter().find(|(s, _)| r.free(s)) {
+        return put(*yes, span);
+    }
+    let raises = r.clause.verb.as_ref().is_some_and(|v| !r.clause.negated && matches!(v.lemma.as_str(), "portare" | "aggiornare" | "passare" | "migrare" | "update" | "upgrade" | "bump" | "move" | "migrate" | "bring"));
+    let major = |i: usize| r.text(i).trim_start_matches('v').split('.').next().and_then(|m| m.parse::<u32>().ok());
+    for i in 0..r.words.len() {
+        if raises && matches!(r.text(i), "dalla" | "da" | "dal" | "from") {
+            if let (Some(from), "alla" | "a" | "al" | "to", Some(to)) = (major(i + 1), r.text(i + 2), major(i + 3)) {
+                put(to > from, i..i + 4);
+                return;
+            }
         }
     }
 }

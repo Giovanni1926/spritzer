@@ -8,6 +8,7 @@
 //! - [`traits`] e [`contrary`]: stati e stili di una cosa (attivo/spento, lingua, a pezzi/tutto insieme);
 //! - [`species`]: cose della stessa specie, quando una è l'unica ammessa («solo via email»);
 //! - [`perimeter`]: su quali parti del progetto si può lavorare;
+//! - [`stays`]: cosa deve restare com'è;
 //! - [`presence`]: cose escluse e usate, qualunque siano;
 //! - [`numbers`]: numeri esatti, frequenze, versioni;
 //! - [`order`]: cosa viene prima e cosa dopo.
@@ -23,6 +24,7 @@ mod perimeter;
 pub mod presence;
 pub mod scene;
 mod species;
+mod stays;
 mod tech;
 mod traits;
 pub mod work;
@@ -30,7 +32,7 @@ pub mod work;
 
 use std::ops::Range;
 
-use super::cards::{is_limit, Card, Claim, Fact, Policy, Word};
+use super::cards::{is_limit, is_request, Card, Claim, Fact, Policy, Word};
 use super::props::Prop;
 use super::{Clause, Force};
 use pattern::Phrases;
@@ -42,6 +44,8 @@ pub struct Reading<'a> {
     pub prop: &'a Prop,
     pub clause: &'a Clause,
     pub words: &'a [Word],
+    /// Chiede qualcosa, anche detto come un fatto.
+    request: bool,
     /// Parole dentro una condizione, un tempo o un'eccezione.
     limited: Vec<bool>,
     /// Parole che negano, e fin dove arrivano.
@@ -62,6 +66,7 @@ pub fn facts(prop: &Prop, words: &[Word], scene: &scene::Scene) -> Vec<Fact> {
     contrary::read(&reading, &mut out);
     species::read(&reading, &mut out);
     perimeter::read(&reading, scene, &mut out);
+    stays::read(&reading, scene, &mut out);
     numbers::read(&reading, &mut out);
     order::read(&reading, &mut out);
     // «Non toccare il formato JSON»: vuole tenerlo, non toglierlo.
@@ -91,7 +96,7 @@ impl<'a> Reading<'a> {
             .iter()
             .map(|w| clause.conditions.iter().any(|c| c.range.start < base + w.range.end && base + w.range.start < c.range.end && is_limit(clause, c)))
             .collect();
-        let mut reading = Reading { prop, clause, words, limited, negators: Vec::new() };
+        let mut reading = Reading { prop, clause, words, request: is_request(prop, words), limited, negators: Vec::new() };
         reading.negators = (0..words.len()).filter_map(|i| reading.negator(i)).collect();
         reading
     }
@@ -183,6 +188,9 @@ fn self_only(r: &Reading, span: &Range<usize>) -> bool {
     r.only(span) && !r.negated(span)
 }
 
+/// Assi dove il momento detto con una condizione è il valore stesso.
+const TIMED: &[&str] = &["quando controlla", "salvataggio", "quando parte", "caricamento"];
+
 /// Asse scritto come tabella.
 struct Axis {
     name: &'static str,
@@ -208,10 +216,12 @@ impl Table {
     /// Un fatto per ogni valore nominato fuori dalle condizioni.
     fn read(&self, r: &Reading, out: &mut Vec<Fact>) {
         for (span, (a, v)) in self.phrases.find(r.words, |x, y| x.0 == y.0) {
-            if !r.free(&span) {
+            let axis = &self.axes[*a];
+            // «Controlla solo quando l'utente preme Invio»: qui il momento è il valore.
+            let when = TIMED.contains(&axis.name);
+            if !when && !r.free(&span) {
                 continue;
             }
-            let axis = &self.axes[*a];
             let negated = r.negated(&span);
             let claim = match (negated, axis.values.len()) {
                 (false, _) => Claim::One(axis.values[*v].0.into()),
@@ -222,7 +232,7 @@ impl Table {
             let from = if negated && axis.values.len() == 2 { r.negators.iter().map(|n| n.start).filter(|n| *n < span.start).max() } else { None };
             let shown = r.quote(&(from.filter(|f| span.start - f <= 4).unwrap_or(span.start)..span.end));
             let loose = if span.len() > 2 { self.phrases.skipped(r.words, &span).into_iter().map(|i| r.range(&(i..i + 1))).collect() } else { Vec::new() };
-            out.push(Fact { policy: axis.policy, nouns: axis.nouns, only: self_only(r, &span), loose, ..Fact::new(axis.name, claim, r.range(&span), shown) });
+            out.push(Fact { policy: axis.policy, nouns: axis.nouns, only: self_only(r, &span) || !r.free(&span), loose, ..Fact::new(axis.name, claim, r.range(&span), shown) });
         }
     }
 }

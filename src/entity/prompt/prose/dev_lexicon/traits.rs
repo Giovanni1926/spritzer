@@ -14,6 +14,10 @@ const fn thing(name: &'static str, nouns: &'static [&'static str], values: &'sta
     Axis { name, policy: Policy::Thing, nouns, values }
 }
 
+const fn whole(name: &'static str, nouns: &'static [&'static str], values: &'static [(&'static str, &'static str)]) -> Axis {
+    Axis { name, policy: Policy::Work, nouns, values }
+}
+
 const fn state(name: &'static str, nouns: &'static [&'static str], values: &'static [(&'static str, &'static str)]) -> Axis {
     Axis { name, policy: Policy::State, nouns, values }
 }
@@ -28,8 +32,8 @@ const AXES: &[Axis] = &[
         ("no", "nascond* | nascost* | nasconda/nascondano | invisibil* | hide/hides/hidden/hiding | invisible | chiuso/chiusa/closed/collapsed/collassato/collassata/compresso by/per default/impostazione"),
     ]),
     state("compreso", &["conteggio", "calcolo"], &[
-        ("sì", "includi/includere/include/included/including/inclus* | comprendi/comprendere/comprese/compresi/compreso/compresa | conta/contare/count/considera/considerare/consider anche/also/pure | tieni conto di/del/dei/degli/delle"),
-        ("no", "esclud* | esclus* | exclude/excluded/excluding/excludes | scarta/scartare/scartati/scartate | leave/filter out | filtra* via | ignora/ignorare/ignore/ignorati | ometti/omettere/omit/omitted | non contare | don t count | tralascia*"),
+        ("sì", "copri*/cover/covers/covering | anche/also/pure i/gli/le/il/la/the | includi/includere/include/included/including/inclus* | comprendi/comprendere/comprese/compresi/compreso/compresa | conta/contare/count/considera/considerare/consider anche/also/pure | tieni conto di/del/dei/degli/delle"),
+        ("no", "lascia*/lasciare/lascia .. fuori/perdere | leave/leaving/left .. out | tieni* fuori | non/not/don/t .. considerare/consider/cover/coprire | skip/salta* .. casi/cases/errori/errors | esclud* | esclus* | exclude/excluded/excluding/excludes | scarta/scartare/scartati/scartate | leave/filter out | filtra* via | ignora/ignorare/ignore/ignorati | ometti/omettere/omit/omitted | non contare | don t count | tralascia*"),
     ]),
     state("obbligatorio", &["campo", "valore", "inserimento", "compilazione"], &[
         ("sì", "obbligatori* | required | mandatory | compulsory | non può/possono/deve/devono essere vuot*/null/nullo | cannot/can't/must be empty/null/blank | can/must not be empty/null/blank | not null | non null | va/vanno/must/deve/devono sempre? be? compilat*/filled/inserit*/fornit*/provided"),
@@ -244,9 +248,10 @@ const AXES: &[Axis] = &[
         ("error", "livello/level .. error/errore | error level | log.error"),
         ("trace", "livello/level .. trace | trace level"),
     ]),
-    thing("lettori", &["guida", "guide", "testo", "documentazione", "lettore", "reader", "utente", "team", "spiegazione"], &[
-        ("principianti", "principiant* | beginner/beginners | newcomer/newcomers | junior | non tecnic* | non-technical | neofit* | chi non sa programmare | absolute beginners"),
-        ("esperti", "espert* | expert/experts | senior | advanced users/readers/developers | utenti/sviluppatori/lettori avanzati | chi conosce già"),
+    // Chi legge è lo stesso per tutto il testo.
+    whole("lettori", &["guida", "guide", "testo", "documentazione", "lettore", "reader", "utente", "team", "spiegazione"], &[
+        ("principianti", "mai/never .. usat*/vist*/used/seen/worked/scritto/written | non/not/doesn/don/t/without/senza .. conosc*/sa/sanno/know/knows/knowledge/experience/esperienza/familiar .. | chi parte/inizia da/a? | da zero | new to | no prior/previous .. knowledge/experience | principiant* | beginner/beginners | newcomer/newcomers | junior | non tecnic* | non-technical | neofit* | chi non sa programmare | absolute beginners"),
+        ("esperti", "già/already .. conosc*/sa/sanno/know/knows/familiar | dai/dare/diamo/take per/it scontato/for granted? | assum*/suppon* .. knows/know/familiar/knowledge/conosc*/sappia/sappiano | readers/users/they/lettori/reader .. know/knows/conoscono/familiar .. | familiar with | with .. experience | con esperienza | espert* | expert/experts | senior | advanced users/readers/developers | utenti/sviluppatori/lettori avanzati | chi conosce già"),
     ]),
     thing("forma", &["risposta", "testo", "output", "risultato", "riepilogo", "contenuto", "punto", "elenco"], &[
         ("elenco", "elenco/lista puntato/puntata/numerato/numerata | per punti | bullet/bulleted list/points | bullets | numbered list | a punti | as a list | come elenco/lista"),

@@ -177,7 +177,7 @@ const ACTS: &[Act] = &[
         yes: "un cambiamento che rompe chi usa le API",
         no: "di restare retrocompatibile",
         asks: "breaking change/changes | rompi*/rompere/break/breaking .. compatib*/api/client/clients/contratt*/contract*/consumer* | incompatibl* .. change*/version*/api | cambio/modifica incompatibil*",
-        bans: "senza/no/without/niente/nessun/zero any/introducing/alcun? breaking change/changes | retrocompatibil* | backward* compatib* | backwards-compatib* | backward-compatib* | compatib* .. indietro/all'indietro/precedent* | compatible .. existing/old/previous/older clients/callers/consumers/versions | existing/current/older/old/attuali client/clients/callers/consumers/integrations/apps/users .. must/should/keep/still/continue/have .. | client/clienti/integrazioni/chiamanti/consumatori .. esistenti/attuali/vecchi .. devono/deve/continu*/funzion* .. | non/not/never/t rompere/break/breaking .. api/client/clients/contratt*/contract*/callers/compatib*/integrazion*/consumer*/chi | contratt*/contract/contracts .. invariat*/unchanged/stabile/stable/same/uguale/frozen/congelat* | api .. invariat*/unchanged/stabil*/stable/frozen/congelat* | invariat*/intatt*/stabil* .. api/contratt* | keep/mantien*/lascia*/tieni/preserve .. v1/api/contratt*/contract .. working/attiv*/invariat*/stable/stabil*/intact/unchanged/funzionant*/alive/same/compatib*/disponibil*/available",
+        bans: "senza/no/without/niente/nessun/zero any/introducing/alcun? breaking change/changes | retrocompatibil* | backward* compatib* | backwards-compatib* | backward-compatib* | compatib* .. indietro/all'indietro/precedent* | compatible .. existing/old/previous/older clients/callers/consumers/versions | existing/current/older/old/attuali client/clients/callers/consumers/integrations/apps/users .. must/should/keep/still/continue/have .. | old/older/previous/existing/vecchie/precedenti versions/version/versioni/clients/app .. must/should/keep/still/continue/devono/continu* .. | client/clienti/integrazioni/chiamanti/consumatori .. esistenti/attuali/vecchi .. devono/deve/continu*/funzion* .. | non/not/never/t rompere/break/breaking .. api/client/clients/contratt*/contract*/callers/compatib*/integrazion*/consumer*/chi | contratt*/contract/contracts .. invariat*/unchanged/stabile/stable/same/uguale/frozen/congelat* | api .. invariat*/unchanged/stabil*/stable/frozen/congelat* | invariat*/intatt*/stabil* .. api/contratt* | keep/mantien*/lascia*/tieni/preserve .. v1/api/contratt*/contract .. working/attiv*/invariat*/stable/stabil*/intact/unchanged/funzionant*/alive/same/compatib*/disponibil*/available",
         not_with: &["privata", "private", "interna", "internal"],
         nouns: &["breaking", "change", "api", "client", "compatibilità", "contratto", "pubblico", "modifica", "esistente", "versione", "v1", "chiamante", "firma", "interfaccia", "endpoint", "integrazione", "consumatore", "caller", "consumer"],
     },
@@ -186,8 +186,8 @@ const ACTS: &[Act] = &[
         verbs: "",
         yes: "di fermare il servizio",
         no: "nessuna interruzione del servizio",
-        asks: "ferma*/stoppa*/spegn*/stop/shut/arresta* .. servizio/servizi/app/applicazione/sito/server/database/db/container/containers/application/service/services/site/website/instance/istanza/istanze/api/backend/worker/workers/processi/traffico/traffic | metti*/manda*/porta* .. offline/manutenzione | take/bring .. offline/down | maintenance mode/window/page | modalità/finestra/pagina di? manutenzione | chiud* .. al pubblico | pianifica*/schedule/allow/accetta* .. downtime | disconnett* .. utenti",
-        bans: "senza/zero/no/without/niente/nessun/nessuna any/alcun/alcuna? downtime/disservizio/disservizi/interruzioni/interruzione/fermi/fermo/outage/interruption/interruptions/disruption | senza/without fermare/interrompere/spegnere/stoppare/stopping/interrupting/taking .. | sempre/always/restare/rimanere/resti/stay/remain/keep/keeping/tenere/tieni .. online/raggiungibil*/disponibil*/available/up/running | while .. stays/keeps/remains online/up/running | zero-downtime | a caldo | online migration | rolling update/deploy/restart/release",
+        asks: "ferma*/stoppa*/spegn*/stop/shut/arresta* .. servizio/servizi/app/applicazione/sito/server/database/db/container/containers/application/service/services/site/website/instance/istanza/istanze/api/backend/worker/workers/processi/traffico/traffic | metti*/manda*/porta* .. offline/manutenzione | take/bring .. offline/down | maintenance mode/window/page | in manutenzione/maintenance | modalità/finestra/pagina di? manutenzione | chiud* .. al pubblico | pianifica*/schedule/allow/accetta* .. downtime | disconnett* .. utenti",
+        bans: "non/not/never/t/mai .. ferma*/fermarsi/interromp*/stop/go/down/offline/spegner* .. | sempre/always .. disponibil*/available/raggiungibil*/attiv*/su/acceso/up | senza/zero/no/without/niente/nessun/nessuna any/alcun/alcuna? downtime/disservizio/disservizi/interruzioni/interruzione/fermi/fermo/outage/interruption/interruptions/disruption | senza/without fermare/interrompere/spegnere/stoppare/stopping/interrupting/taking .. | sempre/always/restare/rimanere/resti/stay/remain/keep/keeping/tenere/tieni .. online/raggiungibil*/disponibil*/available/up/running | while .. stays/keeps/remains online/up/running | zero-downtime | a caldo | online migration | rolling update/deploy/restart/release",
         not_with: &["cache", "log"],
         nouns: &["servizio", "app", "sito", "server", "downtime", "online", "utente", "database", "traffico", "migrazione", "applicazione", "deploy", "aggiornamento", "interruzione", "service", "application", "container"],
     },
@@ -320,7 +320,7 @@ const NO_NEWS: &[(&str, bool)] = &[
     ),
 ];
 /// Solo quello che c'è già: vietano le librerie senza un «non».
-const STANDARD_ONLY: &str = "libreria standard | standard library | stdlib | std library | solo/only/just .. già/already .. presente/presenti/installat*/installed/c'è/available/have/dipendenze | vanilla js/javascript | javascript/js puro/vanilla | plain javascript/js/python/java | python/java/javascript puro | dependency-free | zero dipendenze | zero dependencies | zero-dependency | quello che c è già";
+const STANDARD_ONLY: &str = "libreria standard | standard library | stdlib | std library | solo/only/just .. già/already .. presente/presenti/installat*/installed/c'è/available/have/dipendenze | vanilla/plain/pure/native/raw js/javascript/css/html/python/java/sql | javascript/js/css/html/sql puro/vanilla/nativo | python/java/javascript puro | dependency-free | zero dipendenze | zero dependencies | zero-dependency | quello che c è già";
 /// Aggiunge una dipendenza: comandi e verbi con un nome.
 const NEWS: &str = "npm install/i/add | pnpm add/install/i | yarn add | bun add/install | pip install | pip3 install | poetry add | uv add | uv pip install | pipenv install | conda install | cargo add | go get | composer require | gem install | bundle add | dotnet add package | nuget install | apt install | apt-get install | brew install | npx expo install";
 
@@ -348,14 +348,24 @@ pub const FROZEN: &str = "cosa fissa";
 
 /// «Le righe di audit sono immutabili» contro «aggiorna le righe di audit».
 fn frozen(r: &Reading, out: &mut Vec<Fact>) {
+    let action = r.clause.verb.as_ref().map(|v| v.action);
+    let lets = r.clause.verb.as_ref().is_some_and(|v| matches!(v.lemma.as_str(), "let" | "allow" | "permettere" | "consentire" | "enable" | "potere" | "lasciare"));
     let writes = |v: &str| {
         matches!(
             v,
             "aggiornare" | "modificare" | "sovrascrivere" | "cancellare" | "eliminare" | "svuotare" | "correggere" | "cambiare" | "inserire" | "update" | "modify" | "overwrite" | "delete"
-                | "edit" | "change" | "truncate" | "insert" | "rewrite" | "alter" | "mask" | "anonymize"
-        )
+                | "edit" | "change" | "truncate" | "insert" | "rewrite" | "alter" | "mask" | "anonymize" | "spostare" | "move" | "convertire" | "convert" | "rinominare" | "rename"
+        ) || matches!(action, Some(Action::Mutate | Action::Remove)) && !matches!(v, "correggere" | "fix" | "ottimizzare" | "optimize" | "refactor" | "rifattorizzare" | "migliorare" | "improve" | "sistemare")
     };
-    if let Some(verb) = r.clause.verb.as_ref().filter(|v| writes(&v.lemma) && !r.clause.negated && r.clause.kind == ClauseKind::Request) {
+    // «Permetti agli admin di cancellare le voci».
+    let inner = r.words.iter().position(|w| lets && matches!(w.text.as_str(), "delete" | "edit" | "update" | "modify" | "remove" | "change" | "cancellare" | "modificare" | "eliminare" | "aggiornare" | "correggere"));
+    if let Some(at) = inner.filter(|_| !r.clause.negated && r.request) {
+        out.push(Fact { policy: Policy::Act, implied: true, ..Fact::new(FROZEN, yes_no(true), r.range(&(at..at + 1)), r.quote(&(at..at + 1))) });
+        return;
+    }
+    // «La rinomina», «the update»: un nome, non un ordine.
+    let named = |v: &super::super::Verb| r.words.iter().zip(r.words.iter().skip(1)).any(|(a, b)| matches!(a.text.as_str(), "la" | "l" | "una" | "the" | "an") && r.clause.range.start + b.range.start == v.range.start);
+    if let Some(verb) = r.clause.verb.as_ref().filter(|v| writes(&v.lemma) && !named(v) && !r.clause.negated && r.request) {
         let shown = r.prop.clause.text.get(verb.range.start - r.clause.range.start..verb.range.end - r.clause.range.start).unwrap_or(&verb.lemma).to_string();
         out.push(Fact { policy: Policy::Act, implied: true, ..Fact::new(FROZEN, yes_no(true), verb.range.clone(), shown) });
         return;
@@ -385,7 +395,7 @@ fn names(r: &Reading, out: &mut Vec<Fact>) {
     let renames = r.clause.verb.as_ref().is_some_and(|v| matches!(v.lemma.as_str(), "rinominare" | "rename")) && !r.clause.negated;
     let kept = TABLE.get_or_init(|| Phrases::new([(KEEP_NAMES, ())])).find(r.words, |_, _| true).into_iter().map(|(s, _)| s).find(|s| r.free(s));
     let Some(span) = kept.clone().or_else(|| renames.then(|| 0..1)) else { return };
-    if r.waived() || r.clause.kind != ClauseKind::Request || kept.is_some() && r.has(&["tranne", "except", "salvo"]) {
+    if r.waived() || !r.request || kept.is_some() && r.has(&["tranne", "except", "salvo"]) {
         return;
     }
     let mut kinds: Vec<&str> = NAMED.iter().copied().filter(|k| r.words.iter().any(|w| canon(&w.text) == *k)).collect();

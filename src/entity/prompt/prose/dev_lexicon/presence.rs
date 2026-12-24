@@ -107,6 +107,13 @@ fn head(group: &[&Thing], lang: Lang, wide: bool) -> Option<(usize, Vec<String>)
     Some((at, besides))
 }
 
+/// Contenitori che si possono contare: «nessuna tabella nuova» contro «crea la tabella export».
+fn named(group: &[&Thing], lang: Lang) -> Option<(usize, Vec<String>)> {
+    let kind = |t: &&Thing| is_countable(&t.key);
+    let at = if lang == Lang::En { group.iter().rposition(|t| kind(&t)) } else { group.iter().position(|t| kind(&t)) }?;
+    Some((at, group.iter().enumerate().filter(|(i, t)| *i != at && !is_soft(&t.key)).map(|(_, t)| t.key.clone()).collect()))
+}
+
 fn groups(card: &Card) -> Vec<Vec<&Thing>> {
     let mut out: Vec<Vec<&Thing>> = Vec::new();
     for t in &card.scene.things {
@@ -119,11 +126,17 @@ fn groups(card: &Card) -> Vec<Vec<&Thing>> {
 }
 
 fn item(group: &[&Thing], lang: Lang, kind: Kind, how: How) -> Option<Item> {
-    let (at, besides) = head(group, lang, true)?;
+    let (at, besides) = head(group, lang, true).or_else(|| (kind == Kind::Create).then(|| named(group, lang)).flatten())?;
     if is_no_thing(&group[at].key) {
         return None;
     }
-    Some(Item { key: group[at].key.clone(), besides, range: group[at].range.clone(), kind, how, wide: is_vague(&group[at].key) })
+    // Un contenitore da creare si conta: «nessuna tabella nuova».
+    let counted = kind == Kind::Create && is_countable(&group[at].key);
+    Some(Item { key: group[at].key.clone(), besides, range: group[at].range.clone(), kind, how, wide: is_vague(&group[at].key) && !counted })
+}
+
+fn is_countable(key: &str) -> bool {
+    matches!(key, "tabella" | "file" | "classe" | "colonna" | "campo" | "pagina" | "funzione" | "servizio" | "modulo" | "cartella" | "script" | "componente")
 }
 
 /// La cosa la fa chi scrive o qualcun altro, o non fa parte del lavoro.
@@ -171,21 +184,27 @@ pub fn banned(card: &Card, prop: &Prop, words: &[Word]) -> Vec<Item> {
 }
 
 /// Quello che la proposizione mette, usa o fa.
-pub fn used(card: &Card, lang: Lang) -> Vec<Item> {
+pub fn used(card: &Card, lang: Lang, words: &[Word]) -> Vec<Item> {
     let leaves = matches!(card.action, Action::Remove | Action::Skip | Action::Preserve) || matches!(card.verb.as_deref(), Some("sostituire" | "rimpiazzare" | "replace" | "swap" | "convertire" | "convert"));
-    if card.ban || leaves || !card.request {
+    // «In una tabella export_jobs che crei tu».
+    let creates = words.windows(2).any(|w| matches!((w[0].text.as_str(), w[1].text.as_str()), ("you", "create" | "add" | "make") | ("che", "crei" | "creerai" | "aggiungi") | ("da", "creare")));
+    if card.ban || leaves && !creates || !card.request {
         return Vec::new();
     }
     let kind = kind_of_verb(card);
     let mut out = Vec::new();
     for group in groups(card).into_iter().filter(|g| !g[0].denied) {
         let (kind, how) = match (group[0].role, kind) {
+            (Role::Place | Role::Means, _) if creates => (Kind::Create, How::Object),
             (Role::Core, Some(kind)) => (kind, How::Object),
             (Role::Means, _) if group[0].tool => (Kind::Put, How::Means),
             (Role::Place, _) if group[0].tool => (Kind::Put, How::Inside),
             _ => continue,
         };
         out.extend(item(&group, lang, kind, how));
+        if let Some((at, besides)) = named(&group, lang).filter(|_| kind == Kind::Create && how == How::Object) {
+            out.push(Item { key: group[at].key.clone(), besides, range: group[at].range.clone(), kind, how, wide: false });
+        }
     }
     out
 }
