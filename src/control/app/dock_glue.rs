@@ -236,7 +236,7 @@ impl App {
                 let t = self.theme;
                 let et = self.editor_theme;
                 let ex = &mut self.explorer;
-                let _ = self.renderer.frame(win, hex(t.base), |d| {
+                let _ = self.renderer.frame(win, hex(t.bg), |d| {
                     ex.with_floating(i, |ex| ex.draw(d, t, et));
                 });
                 repaint = false;

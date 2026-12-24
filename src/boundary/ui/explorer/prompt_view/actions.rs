@@ -324,7 +324,6 @@ impl PromptView {
         self.menu_overflow.clear();
         let o = tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }

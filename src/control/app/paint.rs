@@ -724,9 +724,7 @@ fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView, welcome: &crate::boun
 fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[std::path::PathBuf], f32, f32)>) {
     let y = v.client_h - STATUS_H;
     let o = tones(t);
-    // Livello `chrome` con il filo `border` sopra, verso l'area dei pane.
     d.fill(0.0, y, 10000.0, STATUS_H, hex(o.chrome));
-    d.fill(0.0, y, 10000.0, 1.0, hex(o.border));
     d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
     update_glue::draw(d, t, &v.update_badge);
     index_glue::draw(d, t, &v.index_badge);

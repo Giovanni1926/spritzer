@@ -86,7 +86,7 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   terminale resta a 2 DIP dal bordo: rispetto a prima un pane ha qualche DIP in meno di spazio
   (margine, spazio fra i pane, intestazione più alta), le dimensioni del carattere e della
   griglia non cambiano.
-- Intestazione del pane (22 DIP, stesso fondo del terminale, filo sottile sotto): mostra cosa sta
+- Intestazione del pane (22 DIP, stesso fondo del terminale): mostra cosa sta
   facendo (titolo o processo in primo piano), in grassetto leggero e colore pieno sul pane attivo,
   in grigio sugli altri; si rinomina con doppio click (campo arrotondato col bordo d'accento; il
   nome scelto resta e si salva finché non lo si azzera). Il menu del tasto destro offre split,

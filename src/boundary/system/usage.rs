@@ -2040,8 +2040,7 @@ pub struct View {
 /// Disegna la striscia e, se aperto, il riquadro di dettaglio.
 pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
     let r = v.strip;
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.fill(r.x, r.y, r.w, 1.0, hex(t.surface));
+    d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
     match &v.snap {
         None => {
             d.ui_text(&crate::entity::i18n::fill("{} · nessuna sessione trovata per questa cartella", &[agent_name(v.agent)]), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(t.muted));

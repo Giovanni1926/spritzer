@@ -195,7 +195,6 @@ impl MultiPanel {
         let Some(s) = self.shown.as_ref().filter(|_| r.h > 0.0) else { return };
         let o = tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
         d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
         let title = match choosing {
             Some(n) => fill("Più destinazioni, scelte: {}", &[&n.to_string()]),

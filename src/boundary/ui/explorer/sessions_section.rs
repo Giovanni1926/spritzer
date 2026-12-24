@@ -281,11 +281,8 @@ impl SessionsView {
             return;
         }
         d.push_clip(r.x, r.y, r.w, r.h);
-        // Livello `chrome` della colonna, filo `border` sopra e verso l'area dei pane.
         let o = crate::entity::style::tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w - 1.0, 1.0, hex(o.border));
-        d.fill(r.x + r.w - 1.0, r.y, 1.0, r.h, hex(o.border));
         let hov = |y: f32, h: f32| hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + h);
         crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, r.y + 1.0, head_h() - 1.0, hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)));
         let n = self.list.len();

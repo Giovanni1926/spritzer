@@ -396,7 +396,8 @@ impl App {
             return;
         }
         // Barra del titolo (src/control/app/titlebar.rs): pulsanti e tab.
-        if y < TAB_H {
+        // La riga «Workspace» a sinistra è della colonna (`click_ws_column`).
+        if y < TAB_H && !self.ws_label_rect().contains(x, y) {
             self.click_title_bar(x, y);
             return;
         }

@@ -139,8 +139,6 @@ const STATUS_H: f32 = crate::entity::style::STATUS_H;
 /// Barra del titolo unica in alto (36, src/entity/style.rs): tab dei terminali, pulsanti e
 /// controlli della finestra (src/control/app/titlebar.rs).
 const TAB_H: f32 = crate::entity::style::TITLE_H;
-/// Altezza della riga «Workspace» (etichetta e pulsante «/») in cima alla colonna sinistra.
-const WS_LABEL_H: f32 = crate::entity::style::SECTION_H;
 /// Altezza del selettore del workspace (sotto l'etichetta).
 const WS_SEL_H: f32 = crate::entity::style::WS_SEL_H;
 /// Larghezza dei pulsanti «+» (riga WORKSPACE) e «×» (selettore del workspace).
