@@ -41,7 +41,7 @@ mod tabs;
 mod marks;
 mod review_panel;
 
-pub use actions::HeaderAction;
+pub use actions::{HeaderAction, TargetLook};
 use layout::Tab;
 use review_panel::{PanelGroup, ReviewPanel};
 
@@ -424,6 +424,10 @@ pub struct PromptView {
     analyzed_version: u64,
     /// Etichetta della destinazione scelta (per la barra delle azioni).
     destination: Option<String>,
+    /// Aspetto della destinazione nel selettore accanto a «Invia».
+    look: TargetLook,
+    /// «Invia» con il mouse sopra nell'ultimo disegno: da lì parte la freccia.
+    pub(super) send_aim: Option<Rect>,
     /// Il pulsante «Invia» è attivo (destinazione esistente).
     can_send: bool,
     /// File `.prompt.md` collegato (#176).
@@ -504,6 +508,8 @@ impl PromptView {
             after,
             analyzed_version: u64::MAX,
             destination: None,
+            look: TargetLook::default(),
+            send_aim: None,
             can_send: false,
             file: None,
             cache: None,
@@ -692,6 +698,13 @@ impl PromptView {
         let changed = self.destination != label || self.can_send != can_send;
         self.destination = label;
         self.can_send = can_send;
+        changed
+    }
+
+    /// Logo, stato e piantina della destinazione; true se qualcosa è cambiato.
+    pub fn set_look(&mut self, look: TargetLook) -> bool {
+        let changed = self.look != look;
+        self.look = look;
         changed
     }
 
@@ -1125,6 +1138,7 @@ impl PromptView {
         let text = match hit {
             Hit::Bar => "Scegli la destinazione dell'invio",
             Hit::Send if self.multi.chosen().is_some() => "Invia a ogni destinazione scelta il suo «Dopo»",
+            Hit::Send if self.can_send && self.look.working() => "L'agente sta lavorando: il prompt parte a fine turno",
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
             Hit::Copy => "Copia il testo «Dopo»",
@@ -1235,6 +1249,7 @@ impl PromptView {
         self.sync_text(&text);
         self.sync_temporary();
         self.hits.clear();
+        self.send_aim = None;
         self.note_tips.clear();
         self.note_words.clear();
         self.sections.clear();

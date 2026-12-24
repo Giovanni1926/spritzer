@@ -4,13 +4,15 @@
 //! Scelta: glifi vettoriali disegnati con Direct2D invece di immagini o icone estratte dagli
 //! eseguibili: nitidi a ogni DPI, nessun file da distribuire, disponibili anche per i programmi
 //! non installati (voce disattivata) e per le distribuzioni WSL, che non hanno un eseguibile
-//! proprio. Sono richiami stilizzati, non i loghi ufficiali.
+//! proprio. Gli agenti hanno la forma del loro marchio ([`agent_logos`]); gli altri sono richiami
+//! stilizzati, non i loghi ufficiali.
 
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::entity::geom::Color;
 use crate::entity::sql::Engine;
-use crate::boundary::ui::es;
+use crate::boundary::system::usage::Agent;
+use crate::boundary::ui::{agent_logos, es};
 use crate::entity::sql_catalog::ObjKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,13 +21,13 @@ pub enum Icon {
     PowerShell,
     /// Rombo arancione stile logo Git (rami e nodi bianchi).
     GitBash,
-    /// Raggiera bianca su terracotta.
+    /// Raggiera di Claude, bianca su terracotta.
     Claude,
-    /// Esagono bianco su verde.
+    /// Fiore di OpenAI, nero su bianco.
     Codex,
-    /// Anello bianco su nero (opencode).
+    /// Cornice a pixel di opencode, chiara su nero.
     OpenCode,
-    /// Lettera bianca su viola (GitHub Copilot).
+    /// Visore di GitHub Copilot, bianco su viola.
     Copilot,
     /// Distribuzione WSL: cerchio col colore della distribuzione e l'iniziale; nome vuoto =
     /// pinguino stilizzato (voce generica «WSL»).
@@ -100,7 +102,28 @@ pub fn initial(name: &str) -> String {
     name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into())
 }
 
+/// Disegna un logo di [`agent_logos`] centrato nel quadrato (x, y, s); `k` è la parte del lato
+/// che occupa.
+fn logo(d: &mut Draw, shape: agent_logos::Logo, x: f32, y: f32, s: f32, k: f32, c: Color) {
+    let (side, pad) = (s * k / 1000.0, s * (1.0 - k) / 2.0);
+    let contours: Vec<Vec<(f32, f32)>> = shape
+        .iter()
+        .map(|pts| pts.iter().map(|&(px, py)| (x + pad + px as f32 * side, y + pad + py as f32 * side)).collect())
+        .collect();
+    d.fill_contours(&contours, c);
+}
+
 impl Icon {
+    /// Logo di un agente.
+    pub fn agent(a: Agent) -> Self {
+        match a {
+            Agent::Claude => Icon::Claude,
+            Agent::Codex => Icon::Codex,
+            Agent::OpenCode => Icon::OpenCode,
+            Agent::Copilot => Icon::Copilot,
+        }
+    }
+
     /// Disegna l'icona nel quadrato (x, y, s); `alpha` < 1 per le voci disattivate.
     pub fn draw(&self, d: &mut Draw, t: &Theme, x: f32, y: f32, s: f32, alpha: f32) {
         let c = |v: u32| hex(v).with_alpha(alpha);
@@ -127,33 +150,33 @@ impl Icon {
             }
             Icon::Claude => {
                 d.fill_round(x, y, s, s, r, c(0xD97757));
-                for k in 0..8 {
-                    let a = k as f32 * std::f32::consts::FRAC_PI_4 + 0.2;
-                    let outer = if k % 2 == 0 { 0.36 } else { 0.27 } * s;
-                    let inner = 0.07 * s;
-                    let (dx, dy) = (a.cos(), a.sin());
-                    d.polyline(&[(cx + dx * inner, cy + dy * inner), (cx + dx * outer, cy + dy * outer)], white, Some(s * 0.09));
-                }
+                logo(d, agent_logos::CLAUDE, x, y, s, 0.74, white);
             }
             Icon::Codex => {
-                d.fill_round(x, y, s, s, r, c(0x10A37F));
-                let hexagon: Vec<(f32, f32)> = (0..=6)
-                    .map(|k| {
-                        let a = k as f32 * std::f32::consts::PI / 3.0 + std::f32::consts::FRAC_PI_6;
-                        (cx + a.cos() * s * 0.3, cy + a.sin() * s * 0.3)
-                    })
-                    .collect();
-                d.polyline(&hexagon, white, Some(s * 0.09));
-                d.ellipse(cx, cy, s * 0.08, s * 0.08, white, None);
+                // Fondo chiaro con un filo neutro, che lo stacca anche dai temi chiari.
+                d.fill_round(x, y, s, s, r, white);
+                d.outline_round(x, y, s, s, r, c(0x808080).with_alpha(0.35 * alpha), 1.0);
+                logo(d, agent_logos::OPENAI, x, y, s, 0.88, c(0x0D0D0D));
             }
             Icon::OpenCode => {
-                d.fill_round(x, y, s, s, r, c(0x111111));
-                d.ellipse(cx, cy, s * 0.27, s * 0.27, white, Some(s * 0.08));
-                d.ellipse(cx, cy, s * 0.08, s * 0.08, white, None);
+                // Cornice quadrata a pixel del marchio, con la metà bassa del vuoto in grigio.
+                d.fill_round(x, y, s, s, r, c(0x131010));
+                d.outline_round(x, y, s, s, r, c(0x808080).with_alpha(0.35 * alpha), 1.0);
+                let k = d.r.dpi / 96.0;
+                let snap = |v: f32| (v * k).round() / k;
+                // Il segno è 4×5 moduli: bordi sui pixel fisici, così resta netto.
+                let m = snap((s * 0.14).max(1.0 / k));
+                let (ox, oy) = (snap(cx - 2.0 * m), snap(cy - 2.5 * m));
+                let light = c(0xF1ECEC);
+                d.fill(ox, oy, 4.0 * m, m, light);
+                d.fill(ox, oy + 4.0 * m, 4.0 * m, m, light);
+                d.fill(ox, oy + m, m, 3.0 * m, light);
+                d.fill(ox + 3.0 * m, oy + m, m, 3.0 * m, light);
+                d.fill(ox + m, oy + 2.0 * m, 2.0 * m, 2.0 * m, c(0x5A5454));
             }
             Icon::Copilot => {
-                d.fill_round(x, y, s, s, r, c(0x8957E5));
-                letter(d, "C", cx, cy, white);
+                d.fill_round(x, y, s, s, r, c(0x8534F3));
+                logo(d, agent_logos::COPILOT, x, y, s, 0.8, white);
             }
             Icon::Distro(name) if name.is_empty() => {
                 // Pinguino: corpo scuro, pancia chiara, becco arancione.
