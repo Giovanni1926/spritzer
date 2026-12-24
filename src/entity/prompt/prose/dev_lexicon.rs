@@ -9,6 +9,7 @@
 //! - [`species`]: cose della stessa specie, quando una è l'unica ammessa («solo via email»);
 //! - [`perimeter`]: su quali parti del progetto si può lavorare;
 //! - [`stays`]: cosa deve restare com'è;
+//! - [`hands`]: chi vuole solo un'analisi, e i percorsi da non toccare;
 //! - [`presence`]: cose escluse e usate, qualunque siano;
 //! - [`numbers`]: numeri esatti, frequenze, versioni;
 //! - [`order`]: cosa viene prima e cosa dopo.
@@ -27,7 +28,10 @@ mod species;
 mod stays;
 mod tech;
 mod traits;
+pub mod hands;
 pub mod work;
+#[cfg(test)]
+mod cases;
 
 
 use std::ops::Range;
@@ -67,6 +71,7 @@ pub fn facts(prop: &Prop, words: &[Word], scene: &scene::Scene) -> Vec<Fact> {
     species::read(&reading, &mut out);
     perimeter::read(&reading, scene, &mut out);
     stays::read(&reading, scene, &mut out);
+    hands::read(&reading, &mut out);
     numbers::read(&reading, &mut out);
     order::read(&reading, &mut out);
     // «Non toccare il formato JSON»: vuole tenerlo, non toglierlo.
@@ -86,6 +91,7 @@ const UNTOUCHED: &[&str] = &[
 /// Aggiunge alle schede l'ordine detto con due proposizioni: «prima le migrazioni, poi i container».
 pub fn sequence(props: &[Prop], cards: &mut [Card]) {
     order::sequence(props, cards);
+    work::asked_about(props, cards);
 }
 
 impl<'a> Reading<'a> {

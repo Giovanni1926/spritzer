@@ -8,6 +8,7 @@
 use std::ops::Range;
 
 use super::cards::{self, disagree, inside, is_generic, same_path, Card, Claim, Disagreement, Fact, Limit, Mode, Policy, Stance, Target};
+use super::dev_lexicon::hands::{self, ONLY_LOOK};
 use super::dev_lexicon::work::FROZEN;
 use super::dev_lexicon::presence::{self, How, Item};
 use super::dev_lexicon::scene::{self, Relation};
@@ -283,6 +284,11 @@ fn rule(a: Side, b: Side, same_text: bool) -> Ruled {
     if let Some((_, Strength::Certain)) = &found {
         return Ok(found);
     }
+    if found.is_none() {
+        if let Some(found) = path_clash(a, b).or_else(|| undone(a, b)) {
+            return Ok(Some(found));
+        }
+    }
     if facts.is_some() {
         return Ok(facts);
     }
@@ -407,6 +413,58 @@ fn presence_clash((pa, a): Side, (pb, b): Side, same_text: bool) -> Found {
     best
 }
 
+/// «Non toccare `docs/`» e «aggiorna `docs/guida.md`».
+fn path_clash((pa, a): Side, (pb, b): Side) -> Found {
+    let fact = |yes: bool, path: &hands::Path, prop: &Prop| {
+        let at = path.range.start.saturating_sub(prop.clause.range.start)..path.range.end.saturating_sub(prop.clause.range.start);
+        let shown = prop.clause.text.get(at).unwrap_or(&path.key).to_string();
+        Fact { policy: Policy::Act, ..Fact::new(FROZEN, Claim::One(if yes { "sì" } else { "no" }.into()), path.range.clone(), shown) }
+    };
+    for (first, kept, changed) in [(true, &a.paths.0, &b.paths.1), (false, &b.paths.0, &a.paths.1)] {
+        let Some((k, c)) = kept.iter().flat_map(|k| changed.iter().map(move |c| (k, c))).find(|(k, c)| hands::covers(k, c)) else { continue };
+        let (fa, fb) = if first { (fact(false, k, pa), fact(true, c, pb)) } else { (fact(true, c, pa), fact(false, k, pb)) };
+        if shaky(pa, std::slice::from_ref(&fa.range), true) || shaky(pb, std::slice::from_ref(&fb.range), true) || a.limited() != b.limited() {
+            return None;
+        }
+        return Some((Clash::Values { a: fa, b: fb }, Strength::Certain));
+    }
+    None
+}
+
+/// «Rimuovi il logger» e «aggiungi il logger a tutte le funzioni»: fare e disfare la stessa cosa.
+fn undone((pa, a): Side, (pb, b): Side) -> Found {
+    let (gone, put) = match (a.stance, b.stance) {
+        (Stance::Wants(Action::Remove), Stance::Wants(Action::Add)) => (a, b),
+        (Stance::Wants(Action::Add), Stance::Wants(Action::Remove)) => (b, a),
+        _ => return None,
+    };
+    let cased = |c: &Card| !c.limits.is_empty() || c.env.is_some() || c.role.is_some();
+    if cased(a) || cased(b) || b.then || a.scene.others || b.scene.others {
+        return None;
+    }
+    let renewed = |c: &Card| c.targets.iter().any(|t| t.soft.iter().chain(&t.quals).any(|s| matches!(cards::canon(s), "nuovo" | "vecchio" | "new" | "old" | "altro" | "another")));
+    if renewed(a) || renewed(b) {
+        return None;
+    }
+    let named = |t: &&Target| t.direct && !t.range.is_empty() && !is_generic(&t.key) && !t.others;
+    for t in gone.targets.iter().filter(named) {
+        // La cosa tolta è quella aggiunta, o il posto dove se ne aggiunge un'altra.
+        let same = put.targets.iter().find(|x| x.key == t.key && !x.range.is_empty() && t.quals.iter().all(|q| x.quals.contains(q)) && (x.quals.len() == t.quals.len() || !x.direct));
+        // «Aggiungi una ricerca alla barra» quando la barra va tolta.
+        let host = put.scene.things.iter().find(|x| t.quals.is_empty() && x.role == scene::Role::Place && x.key == t.key && !x.range.is_empty());
+        let Some(at) = same.map(|x| x.range.clone()).or_else(|| host.map(|x| x.range.clone())) else { continue };
+        let elsewhere = |c: &Card, own: &Target| c.scene.things.iter().any(|y| y.role != scene::Role::Core && !y.range.is_empty() && !scene::akin(&y.key, &own.key));
+        // «Togli il banner dalla home», «aggiungilo ai prezzi».
+        if elsewhere(gone, t) || shaky(pa, &[], true) || shaky(pb, &[], true) {
+            return None;
+        }
+        let fact = |yes: bool, at: &Range<usize>| Fact { policy: Policy::Act, ..Fact::new(format!("cosa:{}", t.key), Claim::One(if yes { "sì" } else { "no" }.into()), at.clone(), t.text.clone()) };
+        let (fa, fb) = if std::ptr::eq(gone, a) { (fact(false, &t.range), fact(true, &at)) } else { (fact(true, &at), fact(false, &t.range)) };
+        return Some((Clash::Values { a: fa, b: fb }, Strength::Advice));
+    }
+    None
+}
+
 /// Il fatto esclude qualcosa senza chiedere altro.
 fn forbids(f: &Fact) -> bool {
     matches!(&f.claim, Claim::Not(_) | Claim::Nothing) || matches!(&f.claim, Claim::One(v) if v == "no" && matches!(f.policy, Policy::Act | Policy::Work))
@@ -468,8 +526,20 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
     let relation = if fa.policy == Policy::Work { Relation::Same } else { related(a, fa, b, fb) };
     let wide = |c: &Card, f: &Fact| c.scene.wide || f.only || c.exclusive || forbids(f);
     // Una cosa in sola lettura non si aggiorna; senza sapere quale non si può dire.
+    if fa.axis == FROZEN && a.env != b.env {
+        return Err(Exempt::Environment);
+    }
     if fa.axis == FROZEN {
         return if (relation != Relation::Opposite && scene::shares(&a.scene, &b.scene)) || scene::contains(&a.scene, &b.scene) { Ok(Strength::Advice) } else { Err(Exempt::Special) };
+    }
+    // «Fai solo un'analisi», «quando confermo implementa»: due momenti.
+    if fa.axis == ONLY_LOOK && (!a.limits.is_empty() || !b.limits.is_empty() || b.then && same_text) {
+        return Err(Exempt::Phase);
+    }
+    // «Rispondi in italiano», «i nomi delle variabili in inglese».
+    let speaks = |c: &Card| matches!(c.verb.as_deref(), Some("rispondere" | "answer" | "respond" | "reply" | "spiegare" | "explain"));
+    if fa.axis == "lingua" && speaks(a) != speaks(b) && !(fa.only || fb.only || a.scene.wide || b.scene.wide) && matches!(relation, Relation::Open(..)) {
+        return Err(Exempt::Place);
     }
     if fa.axis == "perimetro:file" {
         return Ok(Strength::Certain);
@@ -514,6 +584,10 @@ fn weigh((a, fa): (&Card, &Fact), (b, fb): (&Card, &Fact), same_text: bool) -> R
             let (x, absolute, fx) = if first { (a, abs_b, fa) } else { (b, abs_a, fb) };
             // Con [`Fact::only`] il limite fa parte del valore: «aspetta 500 ms prima di rispondere».
             let fy = if first { fb } else { fa };
+            // «Lavora su main», «apri una PR quando hai finito»: prima o poi succede comunque.
+            if !absolute && fx.policy == Policy::Work && !forbids(fx) && !forbids(fy) && !x.limits.is_empty() && x.limits.iter().all(is_ordinary) && x.env.is_none() && x.role.is_none() && x.places.is_empty() {
+                return Ok(Strength::Advice);
+            }
             // «Nella dashboard niente librerie di grafici», «disegna il grafico con Chart.js».
             let only_there = x.env.is_none() && x.role.is_none() && x.limits.is_empty() && fx.policy == Policy::Single && forbids(fx) && !forbids(fy);
             // «Senza nessuna interazione»: non lascia casi fuori, neanche quello.
@@ -574,7 +648,9 @@ fn outside_exemption(a: Side, b: Side, why: Option<Exempt>, same_text: bool) -> 
     let (ca, cb) = (a.1, b.1);
     let reserved = |c: &Card| c.banned.iter().any(|i| i.how == How::Reserved);
     if why == Some(Exempt::NotRequest) && (reserved(ca) || reserved(cb)) {
-        return presence_clash(a, b, same_text);
+        if let Some(found) = presence_clash(a, b, same_text) {
+            return Some(found);
+        }
     }
     let question = |s: Side| s.0.clause.kind == ClauseKind::Question;
     if question(a) || question(b) || ca.exception || cb.exception || ca.otherwise || cb.otherwise {

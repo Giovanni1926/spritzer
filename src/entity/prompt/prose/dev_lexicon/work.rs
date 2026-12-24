@@ -555,6 +555,17 @@ fn asks(r: &Reading, t: &Tables, out: &mut Vec<Fact>) {
     }
 }
 
+/// «Rinomina i file», «senza chiedere»: la seconda parla solo dell'azione della prima.
+pub fn asked_about(props: &[super::super::props::Prop], cards: &mut [super::super::cards::Card]) {
+    for at in 1..props.len().min(cards.len()) {
+        let (before, own) = (&props[at - 1].clause, &props[at].clause);
+        let alone = own.sentence == before.sentence && own.text.split_whitespace().count() <= 3 && own.verb.as_ref().is_none_or(|v| before.verb.as_ref() == Some(v) || v.range.start >= own.range.start);
+        let Some(verb) = before.verb.as_ref().filter(|v| alone && ACTIONS.contains(&v.action) && v.action != Action::Other) else { continue };
+        let axis = format!("lavoro:chiedere:{:?}", verb.action);
+        cards[at].claims.retain(|f| !f.axis.starts_with("lavoro:chiedere:") || f.axis == axis);
+    }
+}
+
 const TEST_NOUNS: &[&str] = &["test", "suite", "e2e", "unitario", "integrazione", "end-to-end", "modifica", "change", "codice", "progetto"];
 const WHOLE: &[&str] = &["tutti", "tutta", "tutte", "all", "full", "whole", "entire", "completa", "completo", "complete", "intera", "every", "ogni"];
 

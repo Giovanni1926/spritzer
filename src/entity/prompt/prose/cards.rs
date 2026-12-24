@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use super::dev_lexicon::hands::{self, Path};
 use super::dev_lexicon::presence::{self, Item};
 use super::dev_lexicon::scene::{self, Scene};
 use super::props::Prop;
@@ -301,6 +302,7 @@ pub fn canon(lemma: &str) -> &str {
         "dependency" | "dependencies" | "dipendenze" | "libreria" | "librerie" | "library" | "libraries" | "pacchetto"
         | "pacchetti" | "package" | "packages" | "crate" | "crates" => "dipendenza",
         "response" | "responses" | "reply" | "answer" | "answers" | "risposte" => "risposta",
+        "stylesheet" | "stylesheets" => "css",
         "request" | "requests" | "richieste" => "richiesta",
         "signature" | "signatures" | "firme" => "firma",
         "interface" | "interfaces" | "interfacce" => "interfaccia",
@@ -514,6 +516,8 @@ pub struct Card {
     pub scene: Scene,
     /// Cose escluse e cose messe o usate, qualunque siano.
     pub banned: Vec<Item>,
+    /// Percorsi da lasciare come sono, e percorsi che cambia.
+    pub paths: (Vec<Path>, Vec<Path>),
     pub used: Vec<Item>,
     pub asked: Vec<Item>,
     pub mode: Mode,
@@ -635,7 +639,9 @@ pub fn card(prop: &Prop) -> Card {
     let claims: Vec<Fact> = facts.iter().cloned().chain(dev_lexicon::facts(prop, &tokens, &scene)).collect();
     // «Scrivi in Java», «Sul client»: è il valore, non il posto dove vale.
     let value = |p: &str| claims.iter().filter(|f| !f.implied).any(|f| f.axis == "lavoro:file_unico" || f.policy != Policy::Measure && (f.shown.to_lowercase().contains(p) || f.nouns.contains(&canon(p))));
-    let places: Vec<String> = clause.scope.places.iter().map(|p| path_key(p)).filter(|p| !value(p)).collect();
+    // «Il client deve riprovare»: è chi lo fa, non dove.
+    let subject = |p: &str| !p.contains(['/', '.', '_']) && clause.force == Force::Must && scene.things.first().is_some_and(|t| t.role == scene::Role::Core && t.key == canon(p) && !t.range.is_empty());
+    let places: Vec<String> = clause.scope.places.iter().map(|p| path_key(p)).filter(|p| !value(p) && !subject(p)).collect();
     // «Come utente non root»: è il valore, non chi lo fa.
     let role = clause.scope.role.as_ref().map(|r| r.to_lowercase()).filter(|r| !claims.iter().any(|f| f.policy == Policy::Thing && r.split_whitespace().any(|w| f.shown.to_lowercase().contains(w))));
     let mut card = Card {
@@ -651,6 +657,7 @@ pub fn card(prop: &Prop) -> Card {
         claims,
         scene,
         banned: Vec::new(),
+        paths: Default::default(),
         used: Vec::new(),
         asked: Vec::new(),
         mode: Mode::Normal,
@@ -669,6 +676,7 @@ pub fn card(prop: &Prop) -> Card {
     card.mode = mode(&card, clause, &tokens);
     (card.banned, card.used) = (presence::banned(&card, prop, &tokens), presence::used(&card, prop.lang, &tokens));
     card.asked = presence::asked(&card, prop);
+    card.paths = hands::touched(prop, &tokens, card.request);
     card
 }
 

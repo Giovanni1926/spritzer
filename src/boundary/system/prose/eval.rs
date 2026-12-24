@@ -314,6 +314,18 @@ fn report() {
     }
 }
 
+/// Le sole regole sul corpus di sviluppo: niente contrasti «certi» sui prompt puliti, e quasi tutti
+/// quelli piantati.
+#[test]
+fn rules_alone_find_the_planted_contrasts() {
+    let cases = parse(DEV);
+    let mut bench = Bench { model: None, ..Bench::new() };
+    let (score, _) = measure(&mut bench, &cases, true);
+    assert_eq!(score.false_certain, 0, "{}", score.line());
+    assert!(score.false_advice <= 1, "{}", score.line());
+    assert!(score.found >= 18 && score.found_certain >= 15, "{}", score.line());
+}
+
 #[test]
 fn typos_keep_the_pairs_on_their_sentences() {
     let cases = parse(DEV);

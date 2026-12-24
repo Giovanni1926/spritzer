@@ -44,7 +44,7 @@ const LAYERS: &[Layer] = &[
     Layer {
         axis: "documentazione",
         whole: "documentazione | documentation | docs | readme | readme.md | commenti | comments",
-        parts: &["documentazione", "readme", "readme.md", "docs", "changelog", "wiki", "guida", "commento"],
+        parts: &["documentazione", "readme", "readme.md", "docs", "changelog", "wiki", "guida"],
     },
     Layer {
         axis: "infrastruttura",
@@ -98,7 +98,8 @@ pub(super) fn read(r: &Reading, scene: &Scene, out: &mut Vec<Fact>) {
     for (span, layer) in &wholes {
         let fact = Fact { policy: Policy::Work, ..Fact::new("", Claim::Nothing, r.range(span), r.quote(span)) };
         let negated = r.negated(span) || r.clause.negated;
-        let narrowed = is_narrowed(r, scene, span, **layer);
+        // «I test esistenti»: quelli nuovi si scrivono.
+        let narrowed = is_narrowed(r, scene, span, **layer) || r.has(&["esistenti", "esistente", "existing", "vecchi", "vecchie", "old", "attuali", "current"]);
         let verbless = r.clause.verb.is_none();
         if (negated && (speaks || verbless && r.words.len() <= 6) || kept == Some(false) && !negated) && !narrowed && !r.waived() {
             put(out, **layer, false, &fact);

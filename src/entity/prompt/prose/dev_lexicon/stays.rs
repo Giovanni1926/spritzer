@@ -15,8 +15,9 @@ use super::Reading;
 const SAME: &str = "deve/devono/dev/must/should/has/have/to/keep/lascia*/tieni/mantieni/leave/resta/restano/restino/resti/rimane/rimangono/rimanga/stay/stays/remain/remains/be/is/are/essere/restare/rimanere .. .. \
      identic*/invariat*/unchanged/uguale/uguali/intatt*/untouched/immutat* | byte for byte | byte-for-byte | pixel perfect/per | pixel-perfect | exactly/esattamente as/come it/they/is/are/prima/adesso/ora/oggi/before | as/come it/they is/are/oggi/prima/adesso/before | \
      stay/stays/remain/remains/be/keep/keeps/kept .. the same | restare/resta/restano/restino/rimanere/rimanga/essere/tieni/mantieni/lascia .. lo/la/gli/le/il stesso/stessa/stessi/stesse | così com è/era | non/not/never/t/mai .. deve/devono/must/should/may/va/vanno .. cambi*/change/changes/variare | \
-     must/should/may/can not/never change | lascia*/leave/keep/tieni/mantieni .. in place | non cambi/cambino/cambia/varia/vari mai? | as is | as-is";
+     must/should/may/can not/never change | lascia*/leave/keep/tieni/mantieni .. in place | lascia*/leave .. alone/stare/perdere | non cambi/cambino/cambia/varia/vari mai? | as is | as-is";
 
+const SCHEMA: &[&str] = &["schema", "database", "tabella", "colonna", "indice", "campo"];
 const LOOKS: &str = "interfaccia/ui/grafica/aspetto/design/layout/look/interface/appearance/visuals/schermata/schermate/screens";
 const MOVES: &[&str] = &[
     "spostare", "move", "cambiare", "change", "restyle", "ridisegnare", "redesign", "colorare", "ingrandire", "rimpicciolire", "allargare", "enlarge", "resize", "aggiungere", "add", "togliere", "remove", "rimuovere",
@@ -66,6 +67,13 @@ pub(super) fn read(r: &Reading, scene: &Scene, out: &mut Vec<Fact>) {
             let loose = t.same.skipped(r.words, &span).into_iter().map(|i| r.range(&(i..i + 1))).collect();
             out.push(Fact { firm: true, loose, ..act(FROZEN, false, r.range(&span), r.quote(&span)) });
         }
+    }
+    // «Non modificare lo schema del database», «aggiungi una colonna».
+    let schema = |list: &[&str]| scene.changed().and_then(|g| g.into_iter().find(|t| list.contains(&t.key.as_str())).map(|t| t.range.start)).and_then(|s| r.words.iter().position(|w| r.clause.range.start + w.range.start == s));
+    if let Some(at) = schema(&["schema"]).filter(|_| hands_off) {
+        out.push(Fact { firm: true, nouns: SCHEMA, ..act("resta:schema", false, r.range(&(at..at + 1)), r.quote(&(at..at + 1))) });
+    } else if let Some(at) = schema(&["colonna", "indice", "tabella"]).filter(|_| changes && matches!(action, Some(Action::Add | Action::Remove))) {
+        out.push(Fact { nouns: SCHEMA, ..act("resta:schema", true, r.range(&(at..at + 1)), r.quote(&(at..at + 1))) });
     }
     // L'aspetto: chi lo vuole uguale non vuole bottoni spostati.
     if let Some(span) = looks.filter(|_| same.is_some() || hands_off) {

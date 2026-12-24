@@ -115,7 +115,7 @@ const EMPTY: &[&str] = &[
     "so", "that", "these", "those", "such", "as", "like", "way", "time", "times", "need", "needs", "want", "ok", "okay", "sì", "yes",
     "ovunque", "dappertutto", "chiunque", "ognuno", "ciascuno", "ciascuna", "anche", "pure", "neanche", "nemmeno", "però", "ma", "oppure",
     "quindi", "cioè", "ecco", "appena", "finché", "mentre", "se", "whenever", "until", "unless", "before", "after", "once", "fine", "end",
-    "quello", "quella", "quelli", "quelle", "questo", "questa", "questi", "queste", "di", "del", "della", "dell", "dei", "degli", "delle", "dello", "of", "will", "would", "could", "has", "have", "had", "been", "being", "was",
+    "alone", "stare", "quello", "quella", "quelli", "quelle", "questo", "questa", "questi", "queste", "di", "del", "della", "dell", "dei", "degli", "delle", "dello", "of", "will", "would", "could", "has", "have", "had", "been", "being", "was",
     "were", "did", "done", "non", "senza", "without", "cannot", "eventualmente", "actually", "really", "simply", "automatically", "manually",
     "automaticamente", "manualmente", "già", "poter", "able", "adding", "entirely", "small", "single", "big", "large", "simple", "quick", "full", "corrispondente", "relativo", "relativa", "right", "away", "good", "best", "better", "meglio",
 ];
@@ -442,8 +442,16 @@ pub fn relate(a: &Scene, skip_a: &[Range<usize>], b: &Scene, skip_b: &[Range<usi
     }
     if a.core.is_empty() || b.core.is_empty() {
         let named = |x: &Split| !x.core.is_empty() || !x.place.is_empty();
+        // «In produzione usa Postgres», «in produzione usa MySQL».
+        if a.core.is_empty() && b.core.is_empty() && meets(&a.place, &b.place) {
+            return Relation::Same;
+        }
         if meets(&a.loose, &b.loose) && !(named(&a) && named(&b)) {
             return if named(&a) || named(&b) { Relation::Near } else { Relation::Same };
+        }
+        // «La cache per il login», «la cache per le immagini».
+        if !a.purpose.is_empty() && !b.purpose.is_empty() && !meets(&a.purpose, &b.known()) && !meets(&b.purpose, &a.known()) {
+            return Relation::Apart;
         }
         if !(named(&a) && named(&b)) {
             return Relation::Open(!named(&a), !named(&b));
