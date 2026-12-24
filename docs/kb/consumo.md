@@ -21,23 +21,33 @@
 Barra in basso con il consumo dell'agente nel pane selezionato; cambia col pane e si nasconde se
 il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
 
-- Claude Code e Codex: contesto usato, costi, limiti.
-- opencode: contesto della sessione attuale rispetto alla finestra del modello, con percentuale e
-  barra quando la finestra è nota (catalogo locale di opencode, configurazione o tabella dei
-  modelli noti), altrimenti solo i token usati senza percentuale; modello `provider/id`, token
-  della sessione senza la cache (input, output e ragionamento), cache a parte e costo registrato
-  dalla sessione. La sessione segue il pane: se opencode è stato avviato con `--session` si usa
-  quella, altrimenti la più recente della cartella. Il riquadro di dettaglio mostra la
-  ripartizione del contesto (istruzioni, tool e primo messaggio stimati, messaggi e libero).
-- GitHub Copilot CLI: contesto usato rispetto alla finestra, modello e token della sessione.
+- Per tutti gli agenti (Claude Code, Codex, opencode, GitHub Copilot CLI) il contesto è quello
+  della sessione attuale: token dell'ultima chiamata e, quando la finestra del modello è nota,
+  barretta «usato / finestra» con la percentuale. Se la finestra non è nota si mostrano solo i
+  token usati, senza barretta né percentuale.
+- Claude Code e Codex: contesto, costi, limiti.
+- opencode: contesto, modello `provider/id`, token della sessione senza la cache (input, output e
+  ragionamento), cache a parte e costo registrato dalla sessione. La sessione segue il pane: se
+  opencode è stato avviato con `--session` si usa quella, altrimenti la più recente della
+  cartella. La finestra del modello viene dal catalogo locale di opencode, dalla configurazione
+  o dalla tabella dei modelli noti.
+- GitHub Copilot CLI: contesto, modello, token e richieste premium della sessione.
+- L'agente viene riconosciuto anche quando è avviato dentro una shell: oltre a OSC 7501,
+  programma di avvio e titolo, si guardano i processi discendenti del pane (`opencode`, `copilot`,
+  `claude`, `codex`). Se l'agente è riconosciuto ma la sessione non si trova ancora, la striscia
+  dice «nessuna sessione trovata per questa cartella».
 - La sessione di Claude Code è quella del pane anche con più sessioni nella stessa cartella
-  (trovata dal processo del pane, poi da hook e statusLine).
+  (trovata dai processi del pane, poi da hook e statusLine).
 
 ## Ripartizione del contesto
 
-Come `/context` di Claude Code: system prompt, tool, MCP, memoria, messaggi e spazio libero.
-Per Codex, opencode e GitHub Copilot CLI stimano istruzioni, tool e primo messaggio dalla prima
-chiamata, poi i messaggi e lo spazio libero.
+Nel riquadro di dettaglio il contesto si divide in istruzioni/tool (più memoria e primo messaggio
+per Claude Code), messaggi e spazio libero, con le voci stimate segnate da `~`; senza finestra
+nota non c'è la voce «libero» né percentuali. Per Codex, opencode e GitHub Copilot CLI
+istruzioni, tool e primo messaggio sono stimati dalla prima chiamata, poi i messaggi e lo spazio
+libero.
+
+Per Claude Code come `/context`: system prompt, tool, MCP, memoria, messaggi e spazio libero.
 
 La quota di memoria (CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md e MEMORY.md) e il primo
 messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown

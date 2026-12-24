@@ -57,10 +57,16 @@ pub(crate) enum PaneSession {
 /// corrente (aggiornati anche dopo `/clear` e `/resume`). Il formato non è documentato: se il
 /// file manca o cambia si passa al legame di hook/statusLine e poi al transcript più recente.
 pub(crate) fn session_transcript(root: u32) -> Option<PaneSession> {
+    session_transcript_in(&crate::boundary::platform::os::process_tree(root))
+}
+
+/// Come [`session_transcript`], cercando i file sessione fra i pid già raccolti del pane
+/// (processi discendenti di [`crate::boundary::system::usage::Target`]).
+pub(crate) fn session_transcript_in(pids: &[u32]) -> Option<PaneSession> {
     let home = claude_home()?;
     let projects = home.join("projects");
     let sessions = home.join("sessions");
-    crate::boundary::platform::os::process_tree(root).into_iter().find_map(|pid| {
+    pids.iter().copied().find_map(|pid| {
         let bytes = std::fs::read(sessions.join(format!("{pid}.json"))).ok()?;
         let v: Value = serde_json::from_slice(&bytes).ok()?;
         if v["pid"].as_u64().is_some_and(|p| p != u64::from(pid)) {

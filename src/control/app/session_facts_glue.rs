@@ -1,7 +1,7 @@
 //! Fatti della sessione di destinazione (lettura in `src/boundary/system/session_facts`):
 //! quali pane osservare. Per la finestra del prompt `session_facts::snapshot` dà i fatti di un pane.
 
-use super::{App, PaneIo};
+use super::App;
 use crate::boundary::system::{session_facts, usage};
 use crate::entity::layout::PaneId;
 
@@ -17,13 +17,10 @@ impl App {
     pub(super) fn sync_session_facts(&mut self) {
         let mut now: Vec<PaneId> = Vec::new();
         for (id, p) in &self.panes {
-            let Some(agent) = usage::detect(p.app(), &p.vt.title) else { continue };
-            let pid = match &p.pty {
-                PaneIo::Pty(pty) => Some(pty.pid),
-                PaneIo::Sandbox(_) => None,
-            };
+            let pid = p.pid();
+            let Some((agent, processes)) = usage::detect_pane_agent(p.app(), &p.vt.title, pid) else { continue };
             let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
-            session_facts::watch(u64::from(id.0), usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid });
+            session_facts::watch(u64::from(id.0), usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid, processes });
             now.push(*id);
         }
         let gone: Vec<PaneId> = self.facts.watched.iter().filter(|id| !now.contains(id)).copied().collect();

@@ -90,8 +90,18 @@ pub fn wsl_distros() -> (Vec<(String, String)>, Option<String>) {
     (entries, default)
 }
 
-/// Coppie (pid, genitore) dei processi in esecuzione; vuoto se l'elenco non è leggibile.
-fn process_pairs() -> Vec<(u32, u32)> {
+/// Processo in esecuzione: pid, pid del genitore, nome dell'eseguibile e riga di comando
+/// (vuota se non è leggibile).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub parent: u32,
+    pub name: String,
+    pub cmdline: String,
+}
+
+/// Elenco dei processi con pid, genitore e nome dell'eseguibile.
+fn process_entries() -> Vec<ProcessInfo> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -103,7 +113,8 @@ fn process_pairs() -> Vec<(u32, u32)> {
         let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
-            pairs.push((e.th32ProcessID, e.th32ParentProcessID));
+            let name = String::from_utf16_lossy(&e.szExeFile).trim_end_matches('\0').to_string();
+            pairs.push(ProcessInfo { pid: e.th32ProcessID, parent: e.th32ParentProcessID, name, cmdline: String::new() });
             ok = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -111,15 +122,18 @@ fn process_pairs() -> Vec<(u32, u32)> {
     pairs
 }
 
+/// Coppie (pid, genitore) dei processi in esecuzione; vuoto se l'elenco non è leggibile.
+fn process_pairs() -> Vec<(u32, u32)> {
+    process_entries().into_iter().map(|p| (p.pid, p.parent)).collect()
+}
+
 /// Pid dei processi in esecuzione (vuoto se l'elenco non è leggibile).
 pub fn running_pids() -> std::collections::HashSet<u32> {
     process_pairs().into_iter().map(|(p, _)| p).collect()
 }
 
-/// `root` e i suoi processi discendenti ancora vivi, dal più vicino (in ampiezza). Vuoto se
-/// l'elenco dei processi non è leggibile.
-pub fn process_tree(root: u32) -> Vec<u32> {
-    let pairs = process_pairs(); // (pid, genitore)
+/// `root` e i suoi discendenti vivi, in ampiezza (il primo è sempre `root`, se esiste).
+fn tree_pids(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
     if !pairs.iter().any(|(p, _)| *p == root) {
         return Vec::new();
     }
@@ -127,7 +141,7 @@ pub fn process_tree(root: u32) -> Vec<u32> {
     let mut i = 0;
     while i < out.len() && out.len() < 512 {
         let parent = out[i];
-        for (p, pp) in &pairs {
+        for (p, pp) in pairs {
             if *pp == parent && *p != parent && !out.contains(p) {
                 out.push(*p);
             }
@@ -137,60 +151,94 @@ pub fn process_tree(root: u32) -> Vec<u32> {
     out
 }
 
-/// Riga di comando completa di un processo, se leggibile (`NtQueryInformationProcess` con
-/// `ProcessCommandLineInformation`, `ntdll.dll` caricata a runtime). `None` se il processo non
-/// esiste, non è leggibile o la chiamata fallisce.
-pub fn process_command_line(pid: u32) -> Option<String> {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+/// `root` e i suoi processi discendenti ancora vivi, dal più vicino (in ampiezza). Vuoto se
+/// l'elenco dei processi non è leggibile.
+pub fn process_tree(root: u32) -> Vec<u32> {
+    tree_pids(root, &process_pairs())
+}
+
+/// Riga di comando di un processo (`NtQueryInformationProcess(ProcessCommandLineInformation)`),
+/// vuota se il processo non è leggibile.
+fn process_cmdline(pid: u32) -> String {
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::core::{PCSTR, w};
-
-    #[repr(C)]
-    struct UnicodeString {
-        len: u16,
-        max_len: u16,
-        buffer: *mut u16,
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            processhandle: *mut core::ffi::c_void,
+            processinformationclass: u32,
+            processinformation: *mut core::ffi::c_void,
+            processinformationlength: u32,
+            returnlength: *mut u32,
+        ) -> i32;
     }
-    type NtQueryInformationProcess = unsafe extern "system" fn(HANDLE, u32, *mut core::ffi::c_void, u32, *mut u32) -> i32;
     const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
-    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
-    const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
-
-    // SAFETY: handle e buffer sono aperti/allocati qui e vivono fino alla lettura della stringa;
-    // la funzione ntdll risolve il nome a runtime perché il crate `windows` non la espone.
-    unsafe {
-        let module = GetModuleHandleW(w!("ntdll.dll")).ok()?;
-        let proc = GetProcAddress(module, PCSTR(b"NtQueryInformationProcess\0".as_ptr()))?;
-        let query: NtQueryInformationProcess = std::mem::transmute(proc);
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut size = 0u32;
-        let status = query(handle, PROCESS_COMMAND_LINE_INFORMATION, std::ptr::null_mut(), 0, &mut size);
-        if (status != STATUS_INFO_LENGTH_MISMATCH && status != STATUS_BUFFER_TOO_SMALL) || size == 0 {
-            let _ = CloseHandle(handle);
-            return None;
-        }
-        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
-        let cap = (buf.len() * 8) as u32;
-        let status = query(handle, PROCESS_COMMAND_LINE_INFORMATION, buf.as_mut_ptr().cast(), cap, &mut size);
-        let _ = CloseHandle(handle);
-        if status < 0 || size < std::mem::size_of::<UnicodeString>() as u32 {
-            return None;
-        }
-        let us = &*(buf.as_ptr() as *const UnicodeString);
-        let n = usize::from(us.len) / 2;
-        if us.buffer.is_null() || n == 0 {
-            return Some(String::new());
-        }
-        // `Buffer` punta dentro il buffer restituito: si controlla prima di costruire la slice.
-        let base = buf.as_ptr() as usize;
-        let end = base + buf.len() * 8;
-        let start = us.buffer as usize;
-        if start < base || start + n * 2 > end {
-            return None;
-        }
-        Some(String::from_utf16_lossy(std::slice::from_raw_parts(us.buffer, n)))
+    // SAFETY: handle chiuso prima di uscire; buffer allineato e della dimensione dichiarata.
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return String::new() };
+    let mut raw = vec![0usize; 2048];
+    let bytes_len = raw.len() * std::mem::size_of::<usize>();
+    let mut ret = 0u32;
+    let status = unsafe {
+        NtQueryInformationProcess(
+            h.0,
+            PROCESS_COMMAND_LINE_INFORMATION,
+            raw.as_mut_ptr() as *mut core::ffi::c_void,
+            bytes_len as u32,
+            &mut ret,
+        )
+    };
+    let _ = unsafe { CloseHandle(h) };
+    if status < 0 || ret < 4 {
+        return String::new();
     }
+    let bytes = unsafe { std::slice::from_raw_parts(raw.as_ptr() as *const u8, bytes_len) };
+    let len = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
+    if len == 0 {
+        return String::new();
+    }
+    let ptr_off = if cfg!(target_pointer_width = "64") { 8 } else { 4 };
+    let ptr_size = std::mem::size_of::<usize>();
+    if (ret as usize) < ptr_off + ptr_size {
+        return String::new();
+    }
+    let mut ptr_bytes = [0u8; 8];
+    ptr_bytes[..ptr_size].copy_from_slice(&bytes[ptr_off..ptr_off + ptr_size]);
+    let raw_ptr = usize::from_le_bytes(ptr_bytes);
+    let base = bytes.as_ptr() as usize;
+    let (start, len) = if raw_ptr >= base && raw_ptr.checked_add(len).is_some_and(|end| end <= base + bytes.len()) {
+        (raw_ptr - base, len)
+    } else {
+        // Il puntatore non è stato ribasato nel buffer: la stringa segue l'UNICODE_STRING.
+        let data_off = ptr_off + ptr_size;
+        if data_off + len > bytes.len() {
+            return String::new();
+        }
+        (data_off, len)
+    };
+    let slice = &bytes[start..start + len];
+    let wide: Vec<u16> = slice.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&wide)
+}
+
+/// Riga di comando di un processo, `None` se non è leggibile o è vuota.
+pub fn process_command_line(pid: u32) -> Option<String> {
+    let cmd = process_cmdline(pid);
+    (!cmd.is_empty()).then_some(cmd)
+}
+
+/// `root` e i suoi processi discendenti ancora vivi, con nome dell'eseguibile e riga di comando.
+/// Vuoto se l'elenco dei processi non è leggibile.
+pub fn process_tree_info(root: u32) -> Vec<ProcessInfo> {
+    let all = process_entries();
+    let pairs: Vec<(u32, u32)> = all.iter().map(|p| (p.pid, p.parent)).collect();
+    tree_pids(root, &pairs)
+        .into_iter()
+        .filter_map(|pid| {
+            let mut p = all.iter().find(|e| e.pid == pid)?.clone();
+            p.cmdline = process_cmdline(pid);
+            Some(p)
+        })
+        .collect()
 }
 
 /// True se `path` esiste ed è bloccato da un altro processo: l'apertura in scrittura senza
@@ -491,6 +539,15 @@ mod tests {
             assert!(set_file_io_priority(&file, p), "priorità {p:?} rifiutata");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn process_tree_info_has_root_name() {
+        let me = std::process::id();
+        let list = process_tree_info(me);
+        assert_eq!(list.first().map(|p| p.pid), Some(me));
+        assert!(!list[0].name.is_empty());
+        assert!(process_tree_info(u32::MAX - 2).is_empty());
     }
 
     #[test]

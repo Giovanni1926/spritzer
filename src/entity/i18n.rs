@@ -1068,8 +1068,6 @@ static EN: &[(&str, &str)] = &[
     ("Token della sessione", "Session tokens"),
     ("{} (in {} · out {} · cache {})", "{} (in {} · out {} · cache {})"),
     ("Contesto {} / {} ({}%)", "Context {} / {} ({}%)"),
-    ("Contesto {} token", "Context {} tokens"),
-    ("Finestra di contesto del modello non nota", "Model context window unknown"),
     ("MCP incluso in sistema + tool: non separabile dai file locali", "MCP is included in system + tools: it cannot be separated from local files"),
     ("~ = stima (prima risposta, dimensione dei file, soglie documentate)", "~ = estimate (first response, file sizes, documented thresholds)"),
     ("Dati: transcript + statusLine ({})", "Data: transcript + statusLine ({})"),

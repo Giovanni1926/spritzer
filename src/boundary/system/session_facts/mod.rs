@@ -30,7 +30,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use transcript::{
     PaneSession, claude_transcript, copilot_sessions_dir, find_codex_rollout, find_copilot_events_in,
-    opencode_db_path, session_transcript,
+    opencode_db_path, session_transcript_in,
 };
 
 const BUSY: Duration = Duration::from_secs(1);
@@ -135,6 +135,11 @@ pub fn context_tokens(pane_id: u64) -> Option<u64> {
     lock().snaps.get(&pane_id)?.context_tokens
 }
 
+/// Finestra di contesto del pane, senza copiare tutti i fatti; `None` se non è nota.
+pub fn context_window(pane_id: u64) -> Option<u64> {
+    lock().snaps.get(&pane_id)?.context_window
+}
+
 /// Identificativo della sessione dal percorso del transcript: nome del file (Claude Code),
 /// uuid in coda al rollout (Codex), cartella di `events.jsonl` (Copilot).
 fn session_id_from_path(agent: Agent, path: &std::path::Path) -> String {
@@ -152,7 +157,12 @@ fn session_id_from_path(agent: Agent, path: &std::path::Path) -> String {
 }
 
 fn resolve_claude(target: &Target) -> Option<PathBuf> {
-    match target.pid.and_then(session_transcript) {
+    let pids: Vec<u32> = if target.processes.is_empty() {
+        target.pid.map(crate::boundary::platform::os::process_tree).unwrap_or_default()
+    } else {
+        target.processes.iter().map(|p| p.pid).collect()
+    };
+    match session_transcript_in(&pids) {
         Some(PaneSession::Transcript(p)) => Some(p),
         Some(PaneSession::Pending) => None,
         None => target
@@ -206,7 +216,7 @@ impl PaneReader {
         }
         if target.agent == Agent::OpenCode {
             let db = opencode_db_path();
-            let session = db.as_deref().and_then(|db| opencode::resolve_session(db, &target.cwd, target.pid));
+            let session = db.as_deref().and_then(|db| opencode::resolve_session(db, &target.cwd, target.pid, &target.processes));
             let changed = match (db, session) {
                 (Some(db), Some(sid)) => {
                     let switched = self.opencode_session.as_deref() != Some(sid.as_str())
@@ -312,6 +322,7 @@ impl PaneReader {
                 if facts.context_tokens.is_some() {
                     let session = self.path.as_deref().and_then(|p| p.file_stem()).and_then(|n| n.to_str());
                     facts.autocompact_window = super::usage::claude_autocompact_window(self.claude.model(), session.unwrap_or_default());
+                    facts.context_window = super::usage::claude_context_window(self.claude.model(), session.unwrap_or_default());
                 }
                 facts
             }
