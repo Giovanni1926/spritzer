@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 use crate::entity::i18n::Lang;
 use crate::entity::prompt::spell_rank::{common, typing_distance};
 
-use super::super::clause::{self, Class};
 use super::super::Gender;
+use super::super::clause::{self, Class};
 use super::super::lexicon::{self, Forms};
 
 /// Nomi e aggettivi italiani, nella forma base.
@@ -142,7 +142,11 @@ const TOP_EN: &str = "add branch button change class code component configuratio
 /// Vero per le parole più usate di tutte in una lingua.
 pub(super) fn is_top(form: &str, lang: Lang) -> bool {
     let list = if lang == Lang::It { TOP_IT } else { TOP_EN };
-    let lemma = if lang == Lang::It { lexicon::noun_lemma(form, lang, Gender::Unknown) } else { lexicon::english_singular(form) };
+    let lemma = if lang == Lang::It {
+        lexicon::noun_lemma(form, lang, Gender::Unknown)
+    } else {
+        lexicon::english_singular(form)
+    };
     list.split_whitespace().any(|w| w == form || w == lemma)
 }
 
@@ -165,9 +169,7 @@ pub(super) fn is_familiar(form: &str, lang: Lang) -> bool {
     names_it.contains(form)
         || lexicon::italian_nouns(form).iter().any(|(lemma, ..)| names_it.contains(lemma.as_str()))
         || lexicon::italian_adjective(form).is_some_and(|lemma| names_it.contains(lemma.as_str()))
-        || lexicon::italian_verbs(form).iter().any(|v| {
-            v.forms.has(everyday) && lexicon::is_everyday(&v.lemma)
-        })
+        || lexicon::italian_verbs(form).iter().any(|v| v.forms.has(everyday) && lexicon::is_everyday(&v.lemma))
 }
 
 /// Parole con le loro lettere, per scartare in fretta quelle lontane.

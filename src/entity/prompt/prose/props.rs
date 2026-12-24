@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use super::cards::{self, find_phrase, words, Word};
-use super::{Clause, Gender, Number, Pronoun, Sentence, Term};
+use super::{Clause, Gender, Number, Pronoun, Sentence, Term, lexicon};
 use crate::entity::i18n::Lang;
 
 /// Pronome legato a una proposizione precedente.
@@ -132,15 +132,17 @@ pub fn resolve(sentences: &[Sentence], clauses: Vec<Clause>) -> Vec<Prop> {
             if kind == Form::Skip || !is_reference(&form, &tokens, place.as_ref()) {
                 continue;
             }
-            if let Some(found) = antecedent(&known, pronoun, &prop.clause, index) {
-                let (to, term) = (found.0, found.1.clone());
-                prop.links.push(Link { form: pronoun.form.clone(), to, antecedent: term.text.clone() });
+            if let Some((to, terms)) = antecedent(&known, pronoun, &prop.clause, index) {
+                let named = joined(&terms, prop.lang);
+                prop.links.push(Link { form: pronoun.form.clone(), to, antecedent: named.clone() });
                 if kind == Form::Noun {
                     if let Some(place) = place {
-                        edits.push(replacement(&prop.clause.text, place, &term.text));
+                        edits.push(replacement(&prop.clause.text, place, &named));
                     }
-                    if !prop.inherited.iter().any(|t| t.lemma == term.lemma) {
-                        prop.inherited.push(term);
+                    for term in terms {
+                        if !prop.inherited.iter().any(|t| t.lemma == term.lemma) {
+                            prop.inherited.push(term);
+                        }
                     }
                 }
                 continue;
@@ -157,7 +159,13 @@ pub fn resolve(sentences: &[Sentence], clauses: Vec<Clause>) -> Vec<Prop> {
             let elsewhere = anywhere.iter().any(|(g, n)| *g == pronoun.gender && *n == pronoun.number);
             // «Fai questo: …»: annuncia quello che segue.
             let ahead = kind == Form::Whole && total > 1;
-            if !own_condition && !elsewhere && !ahead {
+            let told = index > 0 && (form == "it" || out.iter().any(|p| implies(p, pronoun)));
+            let again = prop.orphans.iter().any(|o| o.range == pronoun.range);
+            // «Chiedi il nome all'utente e salutalo»: il nome sta nella stessa proposizione.
+            let own = prop.clause.targets.iter().chain(&prop.clause.around).any(|t| {
+                t.range.end <= pronoun.range.start && plausible(t) && (compatible(t, pronoun) || stands_for_many(t, pronoun))
+            });
+            if !own_condition && !elsewhere && !ahead && !told && !again && !own {
                 prop.orphans.push(pronoun.clone());
             }
         }
@@ -198,14 +206,99 @@ fn remember(known: &mut Vec<Known>, index: usize, prop: &Prop) {
 
 /// Il nome più vicino che va bene. Nella stessa proposizione vince chi ha genere e numero certi,
 /// poi l'oggetto. Nella proposizione del pronome contano solo i nomi della sua condizione
-/// («se la funzione è lenta, riscrivila»).
-fn antecedent<'a>(known: &'a [Known], pronoun: &Pronoun, clause: &'a Clause, index: usize) -> Option<(usize, &'a Term)> {
+/// («se la funzione è lenta, riscrivila»). Se nessun nome va bene così com'è, valgono più nomi
+/// insieme («sposta il parser e il lexer e rinominali») e quelli che da singolari ne dicono molti
+/// ([`stands_for_many`]).
+fn antecedent(known: &[Known], pronoun: &Pronoun, clause: &Clause, index: usize) -> Option<(usize, Vec<Term>)> {
+    nearest(known, pronoun, clause, index, &compatible)
+        .map(|(prop, term)| (prop, vec![term.clone()]))
+        .or_else(|| inside(known, pronoun))
+        .or_else(|| together(known, pronoun))
+        .or_else(|| nearest(known, pronoun, clause, index, &stands_for_many).map(|(prop, term)| (prop, vec![term.clone()])))
+}
+
+/// Il nome che precisa l'ultimo: «la lista delle dipendenze non usate … rimuovile».
+fn inside(known: &[Known], pronoun: &Pronoun) -> Option<(usize, Vec<Term>)> {
+    let part = |term: &Term| -> Option<Term> {
+        let words = words(&term.text);
+        let (at, number) = words.iter().enumerate().skip(1).find_map(|(i, w)| {
+            let (gender, number) = lexicon::article_agreement(&w.text);
+            let next = words.get(i + 1)?;
+            if gender == pronoun.gender && number == pronoun.number && gender != Gender::Unknown {
+                return Some((i, number));
+            }
+            // In inglese lo dice il nome: «a list of the unused packages».
+            let last = words.last()?;
+            let plural = w.text == "of" && lexicon::english_singular(&last.text) != last.text;
+            (plural && next.text != "a" && pronoun.gender == Gender::Unknown && pronoun.number == Number::Plur).then_some((i, Number::Plur))
+        })?;
+        let noun = words.get(at + 1)?;
+        let english = pronoun.gender == Gender::Unknown;
+        let head = if english { words.last()? } else { noun };
+        let lang = if english { Lang::En } else { Lang::It };
+        Some(Term {
+            text: term.text[noun.range.start..].to_string(),
+            lemma: lexicon::noun_lemma(&head.text, lang, pronoun.gender),
+            qualifiers: Vec::new(),
+            range: 0..0,
+            gender: pronoun.gender,
+            number,
+            technical: term.technical,
+        })
+    };
+    known.iter().rev().find_map(|k| part(&k.term).map(|term| (k.prop, vec![term])))
+}
+
+/// Più oggetti della stessa proposizione, o delle ultime, ripresi da un plurale.
+fn together(known: &[Known], pronoun: &Pronoun) -> Option<(usize, Vec<Term>)> {
+    if pronoun.number != Number::Plur {
+        return None;
+    }
+    let objects = |prop: Option<usize>| -> Vec<Term> {
+        let mut out: Vec<Term> = Vec::new();
+        for k in known.iter().filter(|k| k.rank == 0 && prop.is_none_or(|p| p == k.prop)) {
+            if !out.iter().any(|t| t.lemma == k.term.lemma && t.qualifiers == k.term.qualifiers) {
+                out.push(k.term.clone());
+            }
+        }
+        out
+    };
+    // Al femminile sono tutti femminili; un maschile basta per il maschile.
+    let fits = |terms: &[Term]| {
+        terms.len() > 1
+            && match pronoun.gender {
+                Gender::Fem => terms.iter().all(|t| t.gender != Gender::Masc),
+                Gender::Masc => terms.iter().any(|t| t.gender != Gender::Fem),
+                Gender::Unknown => true,
+            }
+    };
+    let last = known.last()?.prop;
+    (0..=last).rev().map(|p| (p, objects(Some(p)))).chain([(last, objects(None))]).find(|(_, terms)| fits(terms))
+}
+
+/// I nomi in fila: «il parser e il lexer».
+fn joined(terms: &[Term], lang: Lang) -> String {
+    let names: Vec<&str> = terms.iter().map(|t| t.text.as_str()).collect();
+    let and = if lang == Lang::It { " e " } else { " and " };
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{}{and}{last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
+fn nearest<'a>(
+    known: &'a [Known],
+    pronoun: &Pronoun,
+    clause: &'a Clause,
+    index: usize,
+    fits: &dyn Fn(&Term, &Pronoun) -> bool,
+) -> Option<(usize, &'a Term)> {
     let own = clause.around.iter().chain(&clause.targets).filter(|t| {
         plausible(t)
             && t.range.end <= pronoun.range.start
             && clause.conditions.iter().any(|c| c.range.start <= t.range.start && t.range.end <= c.range.end)
     });
-    if let Some(term) = own.filter(|t| compatible(t, pronoun)).last() {
+    if let Some(term) = own.filter(|t| fits(t, pronoun)).last() {
         return Some((index, term));
     }
     let mut end = known.len();
@@ -214,7 +307,7 @@ fn antecedent<'a>(known: &'a [Known], pronoun: &Pronoun, clause: &'a Clause, ind
         let start = known[..end].iter().rposition(|k| k.prop != prop).map_or(0, |i| i + 1);
         let best = known[start..end]
             .iter()
-            .filter(|k| compatible(&k.term, pronoun))
+            .filter(|k| fits(&k.term, pronoun))
             .min_by_key(|k| (!exact(&k.term, pronoun), k.rank));
         if let Some(k) = best {
             return Some((k.prop, &k.term));
@@ -230,21 +323,64 @@ fn compatible(term: &Term, pronoun: &Pronoun) -> bool {
     gender && number
 }
 
+/// Nomi che al singolare ne dicono molti, o che hanno una forma sola: «per ogni file … rinominali»,
+/// «avvisa il team … e aggiornali», «non fare commit, li faccio io».
+fn stands_for_many(term: &Term, pronoun: &Pronoun) -> bool {
+    let gender = term.gender == Gender::Unknown || pronoun.gender == Gender::Unknown || term.gender == pronoun.gender;
+    let lemma = term.lemma.to_lowercase();
+    let first = term.text.split_whitespace().next().unwrap_or("").to_lowercase();
+    let each = matches!(first.as_str(), "ogni" | "ciascun" | "ciascuna" | "qualunque" | "qualsiasi" | "each" | "every" | "any");
+    // In inglese `them` riprende anche una persona sola.
+    let people = GROUPS.contains(&lemma.as_str()) || (pronoun.gender == Gender::Unknown && PEOPLE.contains(&lemma.as_str()));
+    let plural = pronoun.number == Number::Plur && (each || people);
+    (gender && plural) || (gender && lexicon::is_invariable(&lemma))
+}
+
+const GROUPS: &[&str] = &["team", "squadra", "gruppo", "staff", "cliente", "group", "company", "crew", "data", "metadata"];
+
+const PEOPLE: &[&str] = &[
+    "user", "customer", "client", "admin", "administrator", "developer", "reviewer", "visitor", "person", "someone", "member", "author",
+    "owner", "guest", "employee", "player", "student", "maintainer", "contributor", "operator", "buyer", "seller", "subscriber",
+];
+
+/// La proposizione porta con sé la cosa di cui si parla: «committa … e pushali», «rispondi in JSON.
+/// Formattalo bene».
+fn implies(prop: &Prop, pronoun: &Pronoun) -> bool {
+    let formatted = prop.clause.around.iter().any(|t| is_format(&t.lemma.to_lowercase()));
+    if formatted && pronoun.gender != Gender::Fem && pronoun.number == Number::Sing {
+        return true;
+    }
+    let Some(verb) = &prop.clause.verb else { return false };
+    let feminine = matches!(verb.lemma.as_str(), "buildare" | "compilare" | "rilasciare" | "deployare" | "release" | "build");
+    let masculine = matches!(verb.lemma.as_str(), "committare" | "testare" | "loggare" | "mockare" | "commit" | "test" | "log" | "mock");
+    match pronoun.gender {
+        Gender::Fem => feminine,
+        Gender::Masc => masculine || feminine,
+        Gender::Unknown => masculine || feminine,
+    }
+}
+
 fn exact(term: &Term, pronoun: &Pronoun) -> bool {
     (pronoun.gender == Gender::Unknown || term.gender == pronoun.gender)
         && (pronoun.number == Number::Unknown || term.number == pronoun.number)
 }
 
-/// Un nome a cui ha senso riferirsi: non un'unità di misura, un ambiente, un formato o una parola
-/// contenitore («modo», «caso»).
+/// Un nome a cui ha senso riferirsi: non una misura («3 righe», «50 ms»), un ambiente, un formato o
+/// una parola contenitore («modo», «caso»). Senza un numero davanti, una riga o una query sono cose.
 fn plausible(term: &Term) -> bool {
     let lemma = term.lemma.to_lowercase();
     !lemma.is_empty()
         && !lemma.starts_with(|c: char| c.is_ascii_digit())
         && !cards::is_filler(&lemma)
         && !cards::is_environment(&lemma)
-        && cards::unit(&lemma).is_none()
-        && !matches!(lemma.as_str(), "json" | "yaml" | "yml" | "xml" | "csv" | "html" | "markdown" | "sql" | "css" | "utf-8")
+        && cards::unit(&lemma)
+            .is_none_or(|(axis, ..)| !matches!(axis, "tempo" | "dimensione" | "percentuale") && !term.text.contains(|c: char| c.is_ascii_digit()))
+        // «in JSON» è il formato, «il CSV degli ordini» una cosa.
+        && !(is_format(&lemma) && term.text.to_lowercase().starts_with(lemma.as_str()))
+}
+
+fn is_format(lemma: &str) -> bool {
+    matches!(lemma, "json" | "yaml" | "yml" | "xml" | "csv" | "html" | "markdown" | "sql" | "css" | "utf-8")
 }
 
 /// Posizione del pronome in [`Clause::text`].
@@ -350,6 +486,51 @@ mod tests {
             c("Aggiorna la firma").verb("aggiornare", Action::Mutate).obj("la firma", "firma", &[], F, S),
         ]);
         assert!(props[0].orphans.is_empty() && props[0].links.is_empty());
+    }
+
+    #[test]
+    fn a_plural_pronoun_takes_nouns_in_a_row_loans_and_inner_nouns() {
+        let sorted = |t: &str| c(t).verb("ordinare", Action::Mutate);
+        // Due oggetti insieme.
+        let props = resolve_all(&[
+            c("Sposta il parser e il lexer").verb("spostare", Action::Mutate).obj("il parser", "parser", &[], M, S).obj("il lexer", "lexer", &[], M, S),
+            sorted("Ordinali").enclitic("li", M, P),
+        ]);
+        assert_eq!(props[1].resolved, "Ordina il parser e il lexer");
+        assert_eq!(props[1].inherited.len(), 2);
+        // Al femminile devono esserlo tutti.
+        let props = resolve_all(&[
+            c("Sposta il parser e la classe").verb("spostare", Action::Mutate).obj("il parser", "parser", &[], M, S).obj("la classe", "classe", &[], F, S),
+            sorted("Ordinale").enclitic("le", F, P),
+        ]);
+        assert_eq!(props[1].orphans.len(), 1);
+        // Una forma sola per singolare e plurale, e «ogni».
+        for (text, noun, lemma, gender) in [("Non fare il commit", "il commit", "commit", M), ("Apri ogni file", "ogni file", "file", U)] {
+            let props = resolve_all(&[
+                c(text).verb("fare", Action::Other).obj(noun, lemma, &[], gender, S),
+                sorted("Ordinali").enclitic("li", M, P),
+            ]);
+            assert_eq!(props[1].links[0].antecedent, noun);
+            assert!(props[1].orphans.is_empty());
+        }
+        // Il nome dentro il gruppo.
+        let list = c("Fai la lista delle dipendenze non usate").verb("fare", Action::Other).obj("la lista delle dipendenze non usate", "lista", &["dipendenza"], F, S);
+        let props = resolve_all(&[list, sorted("Ordinale").enclitic("le", F, P)]);
+        assert_eq!((props[1].links[0].antecedent.as_str(), props[1].inherited[0].lemma.as_str()), ("dipendenze non usate", "dipendenza"));
+    }
+
+    #[test]
+    fn measures_are_not_nouns_but_queries_are() {
+        let fast = |noun: &str, lemma: &str, gender| {
+            resolve_all(&[
+                c(noun).obj(noun, lemma, &[], gender, S),
+                c("Riscrivila").verb("riscrivere", Action::Mutate).enclitic("la", F, S),
+            ])
+        };
+        assert!(fast("la query", "query", F)[1].orphans.is_empty());
+        assert!(fast("la riga", "riga", F)[1].orphans.is_empty());
+        assert_eq!(fast("1 riga", "riga", F)[1].orphans.len(), 1);
+        assert_eq!(fast("un'ora", "ora", F)[1].orphans.len(), 1);
     }
 
     #[test]

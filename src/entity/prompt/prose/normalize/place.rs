@@ -43,7 +43,8 @@ pub(super) enum Denial {
 
 /// Refusi di `non` che non sono parole italiane; quelli dopo la barra lo sono in inglese o sono nomi
 /// (`nom` è una libreria) e valgono solo dove comincia una richiesta.
-const NON: (&str, &str) = ("nin npn nkn nonm nob nnn onn nion noin noj noh mno nokn nomn noon mon", "on no nom bon ion");
+const NON: (&str, &str) =
+    ("nin npn nkn nonm nob nnn onn nion noin noj noh mno nokn nomn noon mon", "on no nom bon ion");
 /// Refusi di `not`, dopo un ausiliare.
 const NOT: &str = "mot nit noy nor nott npt nog nt ot ont nto noe notr nkt nof";
 const AUXILIARY: &str = "do does did is are was were be been has have had should must can could will would may might \
@@ -51,15 +52,27 @@ const AUXILIARY: &str = "do does did is are was were be been has have had should
 
 /// Verbi brevi e frequenti con i refusi che sono sigle o parole di un'altra lingua.
 const ORDERS_IT: &[(&str, &str)] = &[("usa", "ua isa uda ysa usq us"), ("fai", "fao fsi gai fa ai"), ("senza", "sena")];
-const ORDERS_EN: &[(&str, &str)] =
-    &[("use", "ue ise yse usw ude"), ("add", "adf afd sdd ad"), ("fix", "fic fx dix"), ("run", "rn rin eun rum"),
-      ("avoid", "avid"), ("make", "male mae mak")];
+const ORDERS_EN: &[(&str, &str)] = &[
+    ("use", "ue ise yse usw ude"),
+    ("add", "adf afd sdd ad"),
+    ("fix", "fic fx dix"),
+    ("run", "rn rin eun rum"),
+    ("avoid", "avid"),
+    ("make", "male mae mak"),
+];
 /// Refusi che all'inizio di una frase sono anche parole giuste: ci vuole un oggetto dopo.
 const REAL_STARTS: &str = "fa ai ad";
 /// Parole grammaticali con i refusi che i dizionari prendono per parole.
-const GRAMMAR_IT: &[(&str, &str)] =
-    &[("per", "pe pr pet oer"), ("con", "co cn von xon"), ("che", "ch vhe"), ("nel", "mel el"), ("una", "ina unna"),
-      ("della", "dells"), ("dove", "doe"), ("nei", "neo nwi mei")];
+const GRAMMAR_IT: &[(&str, &str)] = &[
+    ("per", "pe pr pet oer"),
+    ("con", "co cn von xon"),
+    ("che", "ch vhe"),
+    ("nel", "mel el"),
+    ("una", "ina unna"),
+    ("della", "dells"),
+    ("dove", "doe"),
+    ("nei", "neo nwi mei"),
+];
 /// Parole italiane che un prompt non usa mai, e che sono refusi di quelle che usa sempre.
 const MISREAD_IT: &[(&str, &str)] = &[
     ("serve", "serbe"),
@@ -83,9 +96,15 @@ const MISREAD_IT: &[(&str, &str)] = &[
     ("errori", "orrori"),
     ("branch", "brache"),
 ];
-const GRAMMAR_EN: &[(&str, &str)] =
-    &[("the", "th te teh thee hte rhe"), ("for", "fro fpr"), ("and", "adn nad anf"), ("you", "ou yuo"), ("when", "wen"), ("any", "amy"),
-      ("new", "nee nwe")];
+const GRAMMAR_EN: &[(&str, &str)] = &[
+    ("the", "th te teh thee hte rhe"),
+    ("for", "fro fpr"),
+    ("and", "adn nad anf"),
+    ("you", "ou yuo"),
+    ("when", "wen"),
+    ("any", "amy"),
+    ("new", "nee nwe"),
+];
 
 fn listed(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
@@ -140,9 +159,7 @@ impl Place<'_> {
                 .iter()
                 .any(|end| f.ends_with(end))
         };
-        !lexicon::knows(w)
-            && verdict(w) == Verdict::Unknown
-            && near_orders(w, Lang::It).into_iter().any(infinitive)
+        !lexicon::knows(w) && verdict(w) == Verdict::Unknown && near_orders(w, Lang::It).into_iter().any(infinitive)
     }
 
     /// Negazione scritta con un errore che il controllo parola per parola non può vedere.
@@ -239,9 +256,9 @@ impl Place<'_> {
             return Some("than");
         }
         // `un pet`, `th` in fondo alla frase: lì la parola giusta non ci sta.
-        let named = self.previous().is_some_and(|p| {
-            matches!(self.class(p), Some(Class::Det | Class::Demo | Class::Di | Class::Clitic))
-        });
+        let named = self
+            .previous()
+            .is_some_and(|p| matches!(self.class(p), Some(Class::Det | Class::Demo | Class::Di | Class::Clitic)));
         // `from`, se dopo c'è l'arrivo: `move the tests fro Jest to Vitest`.
         let source = self.word() == "fro" && self.words[self.at + 1..].iter().take(4).any(|t| t.is("to"));
         match source {
@@ -293,7 +310,7 @@ impl Place<'_> {
     /// Vero dopo un articolo: ci vuole un nome.
     pub fn follows_an_article(&self) -> bool {
         self.previous().is_some_and(|p| {
-            let articulated = self.lang == Lang::It && article_agreement(&p.text).0 != Gender::Unknown;
+            let articulated = self.lang == Lang::It && lexicon::article_agreement(&p.text).0 != Gender::Unknown;
             articulated || self.lang == Lang::En && matches!(p.text.as_str(), "the" | "a" | "an")
         })
     }
@@ -302,7 +319,8 @@ impl Place<'_> {
     pub fn takes_a_tool(&self) -> bool {
         let users = "usa usare usando utilizza utilizzare adotta preferisci installa installare importa sostituisci con \
              tramite use using install import with via prefer adopt choose replace";
-        let before = self.words[..self.at].iter().rev().find(|t| !matches!(self.class(t), Some(Class::Only | Class::Always)));
+        let before =
+            self.words[..self.at].iter().rev().find(|t| !matches!(self.class(t), Some(Class::Only | Class::Always)));
         before.is_some_and(|t| listed(users, &t.text) || self.class(t) == Some(Class::Prep) && self.lang == Lang::En)
     }
 
@@ -330,7 +348,7 @@ impl Place<'_> {
     /// Svantaggio di un articolo che non va d'accordo con il nome che segue: fra `nel` e `nei`, che
     /// sono alla stessa distanza da `nek`, quello giusto.
     pub fn leaves(&self, form: &str) -> f32 {
-        let (gender, number) = article_agreement(form);
+        let (gender, number) = lexicon::article_agreement(form);
         let Some(next) = self.get(self.at + 1).filter(|_| self.lang == Lang::It && number != Number::Unknown) else {
             return 0.0;
         };
@@ -344,7 +362,9 @@ impl Place<'_> {
     /// dopo un articolo, un nome dopo `si`, un femminile dopo `il`.
     pub fn mismatch(&self, form: &str) -> f32 {
         const AWAY: f32 = 0.3;
-        let Some(p) = self.previous().filter(|p| self.lang == Lang::It && p.kind == TokenKind::Word) else { return 0.0 };
+        let Some(p) = self.previous().filter(|p| self.lang == Lang::It && p.kind == TokenKind::Word) else {
+            return 0.0;
+        };
         let verbs = lexicon::italian_verbs(form);
         let name = !lexicon::italian_nouns(form).is_empty()
             || lexicon::italian_adjective(form).is_some()
@@ -359,12 +379,13 @@ impl Place<'_> {
             // `per lo stato`, ma `lo sta usando`.
             (Some(Class::Clitic), _) if finite => {
                 let before = self.at.checked_sub(2).map(|i| &self.words[i]);
-                let ordered = |t: &Token| lexicon::italian_verbs(&t.text).iter().any(|v| v.forms.has(Forms::IMPERATIVE));
+                let ordered =
+                    |t: &Token| lexicon::italian_verbs(&t.text).iter().any(|v| v.forms.has(Forms::IMPERATIVE));
                 !name && before.is_some_and(|t| matches!(self.class(t), Some(Class::Prep | Class::Di)) || ordered(t))
             }
-            (Some(Class::Clitic), article) => disagrees(article_agreement(article), form),
+            (Some(Class::Clitic), article) => disagrees(lexicon::article_agreement(article), form),
             (Some(Class::Det | Class::Demo | Class::Di | Class::Prep), article) => {
-                finite && !name || disagrees(article_agreement(article), form)
+                finite && !name || disagrees(lexicon::article_agreement(article), form)
             }
             // `librerie esterne`: un aggettivo va d'accordo con il nome.
             (None, noun) if lexicon::italian_adjective(form).is_some() => {
@@ -374,26 +395,14 @@ impl Place<'_> {
         };
         // `bisogn usare`: davanti a un infinito ci sta un verbo che lo regge.
         let governs = listed("bisogna deve devi devono occorre può puoi possono vanno vorrei voglio", form)
-            && self.get(self.at + 1).is_some_and(|t| t.text.ends_with("re") && !lexicon::italian_verbs(&t.text).is_empty());
+            && self
+                .get(self.at + 1)
+                .is_some_and(|t| t.text.ends_with("re") && !lexicon::italian_verbs(&t.text).is_empty());
         match against {
             true => AWAY,
             false if governs => -0.2,
             false => 0.0,
         }
-    }
-}
-
-fn article_agreement(article: &str) -> (Gender, Number) {
-    match article {
-        "il" | "lo" | "un" | "uno" | "del" | "dello" | "al" | "allo" | "dal" | "dallo" | "nel" | "nello" | "sul"
-        | "sullo" | "questo" | "quel" => (Gender::Masc, Number::Sing),
-        "la" | "una" | "della" | "alla" | "dalla" | "nella" | "sulla" | "questa" | "quella" => {
-            (Gender::Fem, Number::Sing)
-        }
-        "i" | "gli" | "dei" | "degli" | "ai" | "agli" | "dai" | "dagli" | "nei" | "negli" | "sui" | "sugli"
-        | "questi" | "quei" => (Gender::Masc, Number::Plur),
-        "le" | "delle" | "alle" | "dalle" | "nelle" | "sulle" | "queste" | "quelle" => (Gender::Fem, Number::Plur),
-        _ => (Gender::Unknown, Number::Unknown),
     }
 }
 

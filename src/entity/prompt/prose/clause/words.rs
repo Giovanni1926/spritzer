@@ -74,7 +74,7 @@ pub(super) const WORDS_IT: &[(Class, &str)] = &[
     (
         Class::Adverb,
         "anche ancora già adesso ora subito molto poco troppo più meno bene male così insieme qui qua lì là davvero \
-         proprio almeno circa quasi prima dopo invece cioè ecco ok sì no grazie ciao neanche nemmeno neppure poter \
+         proprio almeno circa quasi prima dopo invece cioè ecco ok sì no grazie ciao neanche nemmeno neppure po' poter \
          dover voler",
     ),
     (

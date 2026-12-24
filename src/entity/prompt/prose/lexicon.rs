@@ -366,6 +366,7 @@ const IT_ALIASES: &[(&str, &str)] = &[
     ("refactorizzare", "refattorizzare"),
     ("rifattorizzare", "refattorizzare"),
     ("skipare", "skippare"),
+    ("velocizzare", "accelerare"),
 ];
 
 const EN_ACTIONS: &[(Action, &str)] = &[
@@ -382,7 +383,7 @@ const EN_ACTIONS: &[(Action, &str)] = &[
     (
         Action::Mutate,
         "modify change alter rewrite replace substitute update edit touch adapt transform refactor rename move convert \
-         migrate correct fix repair restructure simplify optimize optimise improve extend extract split unify reorder \
+         migrate correct fix repair restructure simplify optimize optimise improve polish extend extract split unify reorder \
          reduce increase clean bump revert modularize centralize parametrize parameterize shorten patch upgrade \
          downgrade tweak adjust overwrite override restore port inline rework reorganize swap align invert",
     ),
@@ -965,6 +966,30 @@ pub fn italian_adjective(form: &str) -> Option<String> {
     let participle = verb_pack().lookup(form).iter().any(|(_, cells)| cells.contains('p'));
     let stem = form.strip_suffix(['a', 'e', 'i', 'o'])?;
     participle.then(|| format!("{stem}o"))
+}
+
+/// Genere e numero che un articolo, o una preposizione articolata, chiede al nome.
+pub fn article_agreement(article: &str) -> (Gender, Number) {
+    match article {
+        "il" | "lo" | "un" | "uno" | "del" | "dello" | "al" | "allo" | "dal" | "dallo" | "nel" | "nello" | "sul"
+        | "sullo" | "questo" | "quel" => (Gender::Masc, Number::Sing),
+        "la" | "una" | "della" | "alla" | "dalla" | "nella" | "sulla" | "questa" | "quella" => {
+            (Gender::Fem, Number::Sing)
+        }
+        "i" | "gli" | "dei" | "degli" | "ai" | "agli" | "dai" | "dagli" | "nei" | "negli" | "sui" | "sugli"
+        | "questi" | "quei" => (Gender::Masc, Number::Plur),
+        "le" | "delle" | "alle" | "dalle" | "nelle" | "sulle" | "queste" | "quelle" => (Gender::Fem, Number::Plur),
+        _ => (Gender::Unknown, Number::Unknown),
+    }
+}
+
+/// Nome con una forma sola per singolare e plurale: `il test`, `i test`.
+pub fn is_invariable(word: &str) -> bool {
+    let singular = english_singular(word);
+    let loan = |list: &str| list.split_whitespace().any(|w| w == word || w == singular);
+    loan(LOAN_FEMININE)
+        || loan(LOAN_MASCULINE)
+        || matches!(noun_agreement(word), (Gender::Masc | Gender::Fem, Number::Unknown))
 }
 
 /// Genere e numero di un nome: vuoti se la forma vale per più letture (`città`, `test`) o non è

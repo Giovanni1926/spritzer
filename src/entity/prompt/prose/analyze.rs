@@ -967,6 +967,14 @@ mod tests {
         let login = |t: &str, what: &str| c(t).verb("aggiungere", Action::Add).obj("test", "test", &[what], M, P);
         assert_eq!(kinds(&[login("Aggiungi test per il login", "login"), login("Aggiungi test per il logout", "logout")], &NoJudge), []);
         assert_eq!(kinds(&[json.clone(), json.clone().must()], &NoJudge), [FindingKind::Repetition]);
+        // Due passi dello stesso lavoro: nella stessa frase, o legati da un pronome.
+        let find = c("Trova la causa").verb("trovare", Action::Inspect).obj("la causa", "causa", &[], F, S);
+        let fix = c("correggila").verb("correggere", Action::Mutate).enclitic("la", F, S);
+        let sure = Fixed::entails(0.95, 0.95);
+        assert_eq!(kinds(&[find.clone(), fix.clone().join(" e ")], &sure), []);
+        assert_eq!(kinds(&[find.clone(), fix], &sure), []);
+        let again = c("Cerca la causa").verb("cercare", Action::Inspect).obj("la causa", "causa", &[], F, S);
+        assert_eq!(kinds(&[find, again], &sure), [FindingKind::Repetition]);
         // Scritta tre volte: una nota per ogni copia, non per ogni coppia.
         assert_eq!(kinds(&[json.clone(), json.clone(), json], &NoJudge).len(), 2);
     }
@@ -1091,9 +1099,42 @@ mod tests {
             ("Sistema il bug del login", "sistemare"),
             ("Improve the readability of the parser", "improve"),
             ("Optimize the loop without breaking the tests", "optimize"),
+            // A chi ripara o pulisce basta una cosa concreta.
+            ("Sistema il calcolo dell'IVA nel carrello", "sistemare"),
+            ("Sistema il lint", "sistemare"),
+            ("Fix the flaky test in `cart.spec.ts`", "fix"),
+            ("Clean up the type hints", "clean up"),
+            ("Pulisci la cartella `dist`", "pulire"),
+            // Il modo e lo scopo.
+            ("Migliora il form aggiungendo la conferma", "migliorare"),
+            ("Ottimizza le immagini con sharp", "ottimizzare"),
+            ("Ottimizza il parser per leggere file vuoti", "ottimizzare"),
+            // Più veloce una parte precisa, o con una misura.
+            ("Rendi la query degli ordini più veloce", "rendere"),
+            ("Rendi l'app più veloce: sotto i 2 secondi", "rendere"),
+            ("Rendi il bottone più grande", "rendere"),
         ] {
             assert_eq!(vague(&[it(text, lemma)]), Vec::<String>::new(), "{text}");
         }
+        for (text, lemma, part) in [
+            ("Sistema tutto", "sistemare", "Sistema"),
+            ("Sistema il codice del progetto", "sistemare", "Sistema"),
+            ("Pulisci l'app", "pulire", "Pulisci"),
+            ("Ottimizza la query degli ordini", "ottimizzare", "Ottimizza"),
+            ("Rendi l'app più veloce", "rendere", "più veloce"),
+            ("Rendi la pagina più bella", "rendere", "più bella"),
+            ("Migliora le prestazioni dell'app", "migliorare", "Migliora"),
+        ] {
+            assert_eq!(vague(&[it(text, lemma)]), [part], "{text}");
+        }
+        for (text, lemma, part) in [("Fix everything", "fix", "Fix"), ("Make the app faster", "make", "faster")] {
+            assert_eq!(vague(&[it(text, lemma).en()]), [part], "{text}");
+        }
+        // «Lancia i test» è il passo dopo, non dice cosa migliorare.
+        let tests = c("Lancia i test").verb("lanciare", Action::Run).obj("i test", "test", &[], M, P);
+        assert_eq!(vague(&[it("Migliora il codice", "migliorare"), tests]), ["Migliora"]);
+        // Il fatto di prima dice cosa non va.
+        assert_eq!(vague(&[c("La pagina impiega 4 secondi").state(), it("Ottimizza la pagina", "ottimizzare")]), Vec::<String>::new());
         // Lo dice la frase dopo, o il contesto per chi ripara.
         assert_eq!(vague(&[it("Migliora la query", "migliorare"), it("Resta sotto i 50 ms", "restare")]), Vec::<String>::new());
         assert_eq!(vague(&[c("Il login va in crash").state(), it("Sistema il login", "sistemare")]), Vec::<String>::new());

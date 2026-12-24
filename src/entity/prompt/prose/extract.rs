@@ -980,7 +980,10 @@ fn word_weight(t: &Token) -> i32 {
     if lexicon::italian_verbs(w).iter().any(|v| v.forms.has(lexicon::Forms::INFINITIVE) && lexicon::is_everyday(&v.lemma)) {
         return 2;
     }
-    spell_lang::language_weight(w, lexicon::knows_italian(w), lexicon::english_verb(w).is_some())
+    let (italian, english) = (lexicon::knows_italian(w), lexicon::english_verb(w));
+    // «Improve performance»: un ordine inglese all'inizio decide per la frase.
+    let order = t.range.start == 0 && !italian && !lexicon::is_invariable(w) && english.as_ref().is_some_and(|v| v.lemma == w);
+    spell_lang::language_weight(w, italian, english.is_some()) - i32::from(order)
 }
 
 #[cfg(test)]
