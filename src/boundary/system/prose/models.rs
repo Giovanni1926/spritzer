@@ -120,7 +120,7 @@ impl Failure {
         match self {
             Failure::Canceled => tr("Download annullato").to_string(),
             Failure::Network(why) => fill("Rete assente o server non raggiungibile ({})", &[why]),
-            Failure::Status(404) => tr("Il modello non è più disponibile sul server (HTTP 404)").to_string(),
+            Failure::Status(404) => tr("Il modello non è disponibile sul server (HTTP 404)").to_string(),
             Failure::Status(code) => fill("Il server ha risposto con un errore (HTTP {})", &[&code.to_string()]),
             Failure::DiskFull => fill("Spazio su disco insufficiente: servono {} MB", &[&total(FILES).div_ceil(1_000_000).to_string()]),
             Failure::Disk(why) => fill("Non riesco a scrivere il modello ({})", &[why]),

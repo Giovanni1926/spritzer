@@ -669,7 +669,9 @@ mod tests {
 
     fn ring(m: &mut ProseModel) -> Receiver<()> {
         let (tx, rx) = channel();
-        m.flush(move || drop(tx.send(())));
+        m.flush(move || {
+            let _ = tx.send(());
+        });
         rx
     }
 
@@ -918,7 +920,9 @@ mod tests {
         assert_eq!(m.state(), ModelState::Absent);
         let total = models::total(&m.place.files);
         let (tx, rx) = channel();
-        m.download(move || drop(tx.send(())));
+        m.download(move || {
+            let _ = tx.send(());
+        });
         m.download(|| panic!("ce n'è già uno"));
         let half = |m: &ProseModel| matches!(m.state(), ModelState::Downloading { done, total: t } if t == total && done > 0 && done < total);
         wait("avanzamento", || half(&m));
