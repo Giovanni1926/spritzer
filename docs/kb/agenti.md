@@ -78,7 +78,7 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 
 ## Prompt Cleaner: invio sicuro
 
-- «Invia a ‹agente› ▾» manda il prompt a un agente scelto con il suo stato; un testo su più
+- «Invia» manda il prompt all'agente del selettore accanto, che ne mostra lo stato; un testo su più
   righe arriva come un solo messaggio (passa dal bracketed paste del pane).
 - Prima di inviare: la destinazione deve essere un pane agente con il bracketed paste attivo. Se
   l'agente è uscito e il pane è tornato alla shell, l'invio non parte e la finestra lo spiega.

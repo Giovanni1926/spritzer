@@ -11,6 +11,7 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::entity::geom::Color;
 use crate::entity::sql::Engine;
+use crate::boundary::system::usage::Agent;
 use crate::boundary::ui::{agent_logos, es};
 use crate::entity::sql_catalog::ObjKind;
 
@@ -113,6 +114,16 @@ fn logo(d: &mut Draw, shape: agent_logos::Logo, x: f32, y: f32, s: f32, k: f32, 
 }
 
 impl Icon {
+    /// Logo di un agente.
+    pub fn agent(a: Agent) -> Self {
+        match a {
+            Agent::Claude => Icon::Claude,
+            Agent::Codex => Icon::Codex,
+            Agent::OpenCode => Icon::OpenCode,
+            Agent::Copilot => Icon::Copilot,
+        }
+    }
+
     /// Disegna l'icona nel quadrato (x, y, s); `alpha` < 1 per le voci disattivate.
     pub fn draw(&self, d: &mut Draw, t: &Theme, x: f32, y: f32, s: f32, alpha: f32) {
         let c = |v: u32| hex(v).with_alpha(alpha);

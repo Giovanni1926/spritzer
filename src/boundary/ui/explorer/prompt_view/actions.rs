@@ -1,5 +1,5 @@
-//! Barra delle azioni della finestra del prompt (#204): «Invia a …» con il menu della
-//! destinazione, l'etichetta «N da decidere» o «Pronto», i pulsanti diretti (Copia, Dividi in
+//! Barra delle azioni della finestra del prompt (#204): il selettore della destinazione (logo,
+//! nome, stato e, se il terminale non è a vista, la piantina dei pane), «Invia» o «Metti in coda», l'etichetta «N da decidere» o «Pronto», i pulsanti diretti (Copia, Dividi in
 //! passi, Scarta bozza oppure Salva e Chiudi file) e il menu «⋯» con le azioni che non stanno
 //! come pulsanti e quelle fisse (Incolla senza inviare, Inserisci i consigli come checklist,
 //! Confronta destinazioni, Statistiche). A destra i token prima e dopo, il risparmio e il costo.
@@ -7,22 +7,53 @@
 use super::layout::Tab;
 use super::{Hit, PromptOut, PromptView, format_count};
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::Rect;
+use crate::entity::prompt::aim::{MAP_H, MAP_W, PaneMap};
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
-use crate::entity::theme::Theme;
+use crate::entity::geom::Color;
+use crate::entity::theme::{Theme, state_color};
 
 const PAD: f32 = 12.0;
 const GAP: f32 = 8.0;
 const SEND_GAP: f32 = 4.0;
-const CHEVRON_W: f32 = 28.0;
+/// Rientri e misure del selettore della destinazione.
+const PICK_PAD: f32 = 9.0;
+const PICK_GAP: f32 = 7.0;
+const PICK_ICON: f32 = 16.0;
+const PICK_DOT: f32 = 8.0;
+const PICK_CHEVRON: f32 = 12.0;
+/// Larghezza massima del nome; oltre si taglia.
+const PICK_NAME_MAX: f32 = 170.0;
+const PICK_MIN: f32 = 28.0;
 const MORE_W: f32 = 28.0;
 const BTN_H: f32 = 28.0;
 const PILL_H: f32 = 24.0;
 const INFO_GAP: f32 = 4.0;
 const INFO_COST_GAP: f32 = 6.0;
+
+/// Come si mostra la destinazione nel selettore.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TargetLook {
+    /// Logo dell'agente, se noto.
+    pub icon: Option<Icon>,
+    /// Stato dell'agente (`working`, `blocked`, …).
+    pub state: Option<String>,
+    /// Posizione del pane, quando il terminale non si vede accanto alla finestra del prompt.
+    pub map: Option<PaneMap>,
+    /// C'è almeno un agente da scegliere.
+    pub has_agents: bool,
+}
+
+impl TargetLook {
+    /// L'agente sta lavorando: l'invio finisce in coda.
+    pub fn working(&self) -> bool {
+        self.state.as_deref() == Some("working")
+    }
+}
 
 /// Azioni della barra e del menu «⋯» (pulsanti diretti che non stanno e voci fisse).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,8 +222,8 @@ pub(super) fn bar_buttons(file_linked: bool) -> Vec<BarButton> {
 /// Rettangoli della barra delle azioni, calcolati senza disegnare.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ActionsLayout {
+    pub pick: Rect,
     pub send: Rect,
-    pub chevron: Rect,
     pub status: Option<Rect>,
     pub buttons: Vec<(BarButton, Rect)>,
     pub more: Rect,
@@ -207,7 +238,8 @@ pub(super) struct ActionsLayout {
 /// stanno finiscono in `overflow`.
 pub(super) fn layout(
     r: Rect,
-    send_main_w: f32,
+    pick_w: f32,
+    send_w: f32,
     status_w: f32,
     buttons: &[(BarButton, f32)],
     info_w: (f32, f32),
@@ -216,9 +248,11 @@ pub(super) fn layout(
     let right = r.x + r.w - PAD;
     let y_btn = r.y + ((r.h - BTN_H) / 2.0).max(0.0);
     let y_pill = r.y + ((r.h - PILL_H) / 2.0).max(0.0);
-    let send = Rect::new(left, y_btn, send_main_w, BTN_H);
-    let chevron = Rect::new(left + send_main_w + SEND_GAP, y_btn, CHEVRON_W, BTN_H);
-    let mut x = chevron.x + chevron.w;
+    // In una finestra stretta cede il selettore: «Invia» e «⋯» restano.
+    let pick_room = right - left - SEND_GAP - send_w - GAP - MORE_W;
+    let pick = Rect::new(left, y_btn, pick_w.min(pick_room).max(PICK_MIN), BTN_H);
+    let send = Rect::new(pick.x + pick.w + SEND_GAP, y_btn, send_w, BTN_H);
+    let mut x = send.x + send.w;
     let status = if status_w > 0.0 && x + GAP + status_w + GAP + MORE_W <= right {
         let sr = Rect::new(x + GAP, y_pill, status_w, PILL_H);
         x = sr.x + sr.w;
@@ -252,7 +286,7 @@ pub(super) fn layout(
     }
     let more_x = (x + GAP).max(left).min((right - MORE_W).max(left));
     let more = Rect::new(more_x, y_btn, MORE_W, BTN_H);
-    ActionsLayout { send, chevron, status, buttons: placed, more, overflow, info }
+    ActionsLayout { pick, send, status, buttons: placed, more, overflow, info }
 }
 
 /// Larghezza di un pulsante con la sua etichetta.
@@ -293,11 +327,89 @@ fn info_parts(pv: &PromptView, d: &Draw) -> InfoParts {
     InfoParts { tokens, saving, cost, tokens_w, saving_w, cost_w, full_w, compact_w }
 }
 
-fn send_label(pv: &PromptView) -> String {
+/// Testo del pulsante: dice cosa succede premendolo.
+fn send_label(pv: &PromptView) -> &'static str {
+    if pv.multi.chosen().is_none() && pv.can_send && pv.look.working() { tr("Metti in coda") } else { tr("Invia") }
+}
+
+/// Nome mostrato nel selettore.
+fn pick_name(pv: &PromptView) -> String {
     match (pv.multi.chosen(), &pv.destination) {
-        (Some(n), _) => fill("Invia alle destinazioni scelte ({})", &[&n.to_string()]),
-        (None, Some(name)) => fill("Invia a «{}»", &[name]),
-        (None, None) => tr("Invia").to_string(),
+        (Some(n), _) => fill("{} destinazioni", &[&n.to_string()]),
+        (None, Some(name)) => name.clone(),
+        (None, None) if pv.look.has_agents => tr("Scegli un agente").to_string(),
+        (None, None) => tr("Nessun agente aperto").to_string(),
+    }
+}
+
+/// Parti del selettore con le loro larghezze.
+struct Pick {
+    name: String,
+    name_w: f32,
+    /// Stato dell'agente, con il pallino (non con più destinazioni o senza agente).
+    state: Option<(String, f32)>,
+    icon: Option<Icon>,
+    map: Option<PaneMap>,
+}
+
+impl Pick {
+    fn new(pv: &PromptView, d: &Draw) -> Self {
+        let name = pick_name(pv);
+        let name_w = d.r.ui_text_width_sized(&name, style::FONT_BODY, false).min(PICK_NAME_MAX);
+        let one = pv.multi.chosen().is_none() && pv.destination.is_some();
+        let state = one.then(|| {
+            let s = tr(style::state_label(pv.look.state.as_deref()).unwrap_or("pronto")).to_string();
+            let w = d.r.ui_text_width_sized(&s, style::FONT_BODY, false);
+            (s, w)
+        });
+        let look = one.then_some(&pv.look);
+        Self { name, name_w, state, icon: look.and_then(|l| l.icon.clone()), map: look.and_then(|l| l.map.clone()) }
+    }
+
+    fn width(&self) -> f32 {
+        let icon = if self.icon.is_some() { PICK_ICON + PICK_GAP } else { 0.0 };
+        let map = if self.map.is_some() { MAP_W + PICK_GAP } else { 0.0 };
+        let state = self.state.as_ref().map_or(0.0, |(_, w)| PICK_GAP + PICK_DOT + PICK_GAP + w);
+        2.0 * PICK_PAD + map + icon + self.name_w + state + PICK_GAP + PICK_CHEVRON
+    }
+
+    fn draw(&self, d: &mut Draw, t: &Theme, r: Rect, hover: bool, dot: Color) {
+        let o = tones(t);
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.raised));
+        d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
+        d.outline_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.border_strong), 1.0);
+        // La freccia del menu resta sempre a destra; il resto si taglia prima.
+        let chev = Rect::new(r.x + r.w - PICK_PAD - PICK_CHEVRON, r.y, PICK_CHEVRON, r.h);
+        widgets::icon(d, glyph::CHEVRON_DOWN, chev, Size::Header, hex(if hover { t.fg } else { t.muted }));
+        d.push_clip(r.x, r.y, (chev.x - 2.0 - r.x).max(0.0), r.h);
+        let ty = style::center_y(r.y, r.h, 18.0);
+        let mut x = r.x + PICK_PAD;
+        if let Some(map) = &self.map {
+            let y = r.y + (r.h - MAP_H) / 2.0;
+            for (i, p) in map.rects.iter().enumerate() {
+                if i == map.chosen {
+                    d.fill(x + p.x, y + p.y, p.w, p.h, hex(t.accent));
+                } else {
+                    d.outline(x + p.x, y + p.y, p.w, p.h, hex(t.muted), 1.0);
+                }
+            }
+            x += MAP_W + PICK_GAP;
+        }
+        if let Some(icon) = &self.icon {
+            icon.draw(d, t, x, r.y + (r.h - PICK_ICON) / 2.0, PICK_ICON, 1.0);
+            x += PICK_ICON + PICK_GAP;
+        }
+        let fg = hex(if self.state.is_some() { t.fg } else { t.muted });
+        d.push_clip(x, r.y, self.name_w + 1.0, r.h);
+        d.ui_text_sized(&self.name, x, ty, 600.0, 20.0, fg, style::FONT_BODY, false);
+        d.pop_clip();
+        x += self.name_w + PICK_GAP;
+        if let Some((label, w)) = &self.state {
+            d.ellipse(x + PICK_DOT / 2.0, r.cy(), PICK_DOT / 2.0, PICK_DOT / 2.0, dot, None);
+            x += PICK_DOT + PICK_GAP;
+            d.ui_text_sized(label, x, ty, w + 4.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+        }
+        d.pop_clip();
     }
 }
 
@@ -328,7 +440,8 @@ impl PromptView {
             return;
         }
         let label = send_label(self);
-        let send_w = button_width(d, &label);
+        let send_w = button_width(d, label);
+        let pick = Pick::new(self, d);
         let status = self.status_label();
         let status_w = pill_width(d, &status);
         let file = self.file.as_ref();
@@ -337,25 +450,19 @@ impl PromptView {
             .map(|b| (b, button_width(d, tr(b.label()))))
             .collect();
         let info = info_parts(self, d);
-        let lay = layout(r, send_w, status_w, &specs, (info.full_w, info.compact_w));
+        let lay = layout(r, pick.width(), send_w, status_w, &specs, (info.full_w, info.compact_w));
         let sendable = self.sendable();
         let send_hov = hover.is_some_and(|(x, y)| lay.send.contains(x, y));
-        widgets::draw_button(d, t, lay.send, &label, Style::Primary, sendable, send_hov, false);
+        let queued = sendable && self.multi.chosen().is_none() && self.look.working();
+        widgets::draw_button(d, t, lay.send, label, if queued { Style::Queue } else { Style::Primary }, sendable, send_hov, false);
         if sendable {
             self.hits.push((Hit::Send, lay.send));
+            self.send_aim = send_hov.then_some(lay.send);
         }
-        let chev_hov = hover.is_some_and(|(x, y)| lay.chevron.contains(x, y));
-        widgets::icon_button(
-            d,
-            t,
-            lay.chevron,
-            glyph::CHEVRON_DOWN,
-            Size::Header,
-            Zone::Chrome,
-            chev_hov,
-            hex(if chev_hov { t.fg } else { t.muted }),
-        );
-        self.hits.push((Hit::Destination, lay.chevron));
+        let pick_hov = hover.is_some_and(|(x, y)| lay.pick.contains(x, y));
+        let dot = state_color(t, self.look.state.as_deref()).unwrap_or(hex(t.ok));
+        pick.draw(d, t, lay.pick, pick_hov, dot);
+        self.hits.push((Hit::Destination, lay.pick));
         if let Some(sr) = lay.status {
             self.draw_status_pill(d, t, sr, &status, self.analysis.decide_count() > 0, hover);
             self.hits.push((Hit::Status, sr));
@@ -468,7 +575,7 @@ mod tests {
     #[test]
     fn wide_bar_shows_every_button_and_the_full_info() {
         let specs = [(BarButton::Copy, 64.0), (BarButton::SplitSteps, 110.0), (BarButton::DiscardDraft, 104.0)];
-        let lay = layout(rect(1300.0), 150.0, 110.0, &specs, (300.0, 170.0));
+        let lay = layout(rect(1300.0), 122.0, 56.0, 110.0, &specs, (300.0, 170.0));
         assert_eq!(lay.buttons.len(), 3);
         assert!(lay.overflow.is_empty());
         assert!(lay.status.is_some());
@@ -487,14 +594,14 @@ mod tests {
     #[test]
     fn narrow_bar_puts_the_last_buttons_in_the_more_menu_and_keeps_the_rest() {
         let specs = [(BarButton::Copy, 64.0), (BarButton::SplitSteps, 110.0), (BarButton::DiscardDraft, 104.0)];
-        let lay = layout(rect(719.0), 150.0, 110.0, &specs, (240.0, 140.0));
+        let lay = layout(rect(719.0), 122.0, 56.0, 110.0, &specs, (240.0, 140.0));
         assert!(lay.buttons.iter().any(|(b, _)| *b == BarButton::Copy), "Copia resta nella barra");
         assert_eq!(lay.overflow.first(), Some(&BarButton::SplitSteps));
         assert!(lay.overflow.contains(&BarButton::DiscardDraft));
         assert!(lay.more.w > 0.0, "il menu ⋯ resta raggiungibile");
         assert!(lay.info.is_some());
         // Larghezza ancora minore: i pulsanti cedono il posto e l'informazione si accorcia.
-        let lay = layout(rect(420.0), 150.0, 110.0, &specs, (300.0, 170.0));
+        let lay = layout(rect(420.0), 122.0, 56.0, 110.0, &specs, (300.0, 170.0));
         assert!(lay.buttons.is_empty());
         assert_eq!(lay.overflow.len(), 3);
         assert!(lay.more.w > 0.0);
@@ -504,20 +611,20 @@ mod tests {
     #[test]
     fn very_narrow_bar_gives_up_the_cost_then_the_pill_and_keeps_more() {
         let specs = [(BarButton::Copy, 64.0)];
-        let lay = layout(rect(650.0), 150.0, 110.0, &specs, (400.0, 160.0));
+        let lay = layout(rect(650.0), 122.0, 56.0, 110.0, &specs, (400.0, 160.0));
         assert!(lay.info.is_some());
         assert_eq!(lay.info.unwrap().w, 160.0, "resta token e risparmio, senza costo");
-        let lay = layout(rect(700.0), 150.0, 110.0, &specs, (250.0, 120.0));
+        let lay = layout(rect(700.0), 122.0, 56.0, 110.0, &specs, (250.0, 120.0));
         assert_eq!(lay.info.unwrap().w, 250.0);
         // A 420 il costo non c'è ma token e risparmio possono restare; a 360 nemmeno quelli.
-        let lay = layout(rect(360.0), 150.0, 110.0, &specs, (250.0, 200.0));
+        let lay = layout(rect(360.0), 122.0, 56.0, 110.0, &specs, (250.0, 200.0));
         assert!(lay.info.is_none());
         assert!(lay.more.w > 0.0);
         // Sotto la soglia anche la pillola di stato si toglie; restano Invio e ⋯.
-        let narrow = layout(Rect::new(0.0, 600.0, 300.0, ACTIONS_H), 150.0, 110.0, &specs, (250.0, 200.0));
+        let narrow = layout(Rect::new(0.0, 600.0, 300.0, ACTIONS_H), 122.0, 56.0, 110.0, &specs, (250.0, 200.0));
         assert!(narrow.status.is_none());
         assert!(narrow.more.w > 0.0);
-        assert!(narrow.send.w > 0.0 && narrow.chevron.w > 0.0);
+        assert!(narrow.send.w > 0.0 && narrow.pick.w > 0.0);
     }
 
     #[test]

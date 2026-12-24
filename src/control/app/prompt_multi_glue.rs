@@ -43,6 +43,11 @@ impl MultiState {
         self.selection.is_multi()
     }
 
+    /// Pane scelti finora.
+    pub(super) fn selected(&self) -> Vec<PaneId> {
+        self.selection.selected()
+    }
+
     /// Quante destinazioni sono spuntate, mentre se ne scelgono più d'una.
     pub(super) fn chosen_count(&self) -> Option<usize> {
         self.selecting().then(|| self.selection.selected().len())
