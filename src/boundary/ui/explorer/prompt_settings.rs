@@ -11,6 +11,7 @@ use super::editor::{Editor, KeyOut};
 use super::prompt_view::{PromptOut, PromptView};
 use super::Explorer;
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::system::prose::models::{FILES, megabytes, total};
 use crate::boundary::ui::form::{EditKey, LineEdit, wrap};
 use crate::boundary::ui::widgets::{self, FieldLook, Style};
 use crate::entity::chrome;
@@ -198,18 +199,13 @@ fn row_height(row: &Row) -> f32 {
     }
 }
 
-/// Byte in megabyte, arrotondati.
-fn megabytes(bytes: u64) -> u64 {
-    (bytes + 500_000) / 1_000_000
-}
-
 /// Testo e pulsante della riga del modello secondo il suo stato.
 fn prose_status(state: &ModelState) -> RowKind {
     let button = |label: &'static str, action| Some((tr(label).to_string(), action));
     let (text, button) = match state {
         ModelState::Absent => (
             tr("Modello non scaricato: funzionano le sole regole").to_string(),
-            button("Scarica (88 MB)", ProseAction::Download),
+            Some((fill("Scarica ({} MB)", &[&megabytes(total(FILES)).to_string()]), ProseAction::Download)),
         ),
         ModelState::Downloading { done, total } => (
             fill("Scaricamento: {} di {} MB", &[&megabytes(*done).to_string(), &megabytes(*total).to_string()]),
@@ -264,7 +260,7 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
         },
     });
     section(&mut v, "Regole del lint");
-    for rule in RuleId::ALL {
+    for rule in RuleId::ALL.into_iter().filter(|r| !r.is_prose()) {
         v.push(toggle(rule.title(lang()).to_string(), PromptSetting::LintRule(rule)));
     }
     section(&mut v, "Limiti di costo");
@@ -320,6 +316,10 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
     v.push(toggle(tr("Analizza le frasi del «Prima»").to_string(), PromptSetting::Prose));
     if s.prose {
         v.push(Row { kind: prose_status(&s.prose_model) });
+        // Le sue regole si spengono e si riaccendono come quelle del lint.
+        for rule in RuleId::PROSE {
+            v.push(toggle(rule.title(lang()).to_string(), PromptSetting::LintRule(rule)));
+        }
     }
     v
 }
@@ -1101,7 +1101,12 @@ mod tests {
             assert!(keys.contains(&key), "manca {key:?}");
         }
         for rule in RuleId::ALL {
-            assert!(keys.contains(&PromptSetting::LintRule(rule)), "manca {rule:?}");
+            // Quelle dell'analisi della prosa compaiono quando è accesa.
+            assert_eq!(keys.contains(&PromptSetting::LintRule(rule)), !rule.is_prose(), "{rule:?}");
+        }
+        let on = field_keys_of(&build_rows(&prose_snapshot(ModelState::Absent)));
+        for rule in RuleId::ALL {
+            assert_eq!(on.iter().filter(|k| **k == PromptSetting::LintRule(rule)).count(), 1, "{rule:?}");
         }
         assert_eq!(value_of(&s, &PromptSetting::NewSessionTokens), "42000");
         assert_eq!(value_of(&s, &PromptSetting::ReduceMinTokens), "250");
@@ -1285,12 +1290,12 @@ mod tests {
         let button = |l: &str, a| Some((l.to_string(), a));
         let (text, b) = row(ModelState::Absent);
         assert_eq!(text, "Modello non scaricato: funzionano le sole regole");
-        assert_eq!(b, button("Scarica (88 MB)", ProseAction::Download));
-        let (text, b) = row(ModelState::Downloading { done: 31_000_000, total: 88_400_000 });
-        assert_eq!(text, "Scaricamento: 31 di 88 MB");
+        assert_eq!(b, button("Scarica (90 MB)", ProseAction::Download));
+        let (text, b) = row(ModelState::Downloading { done: 31 << 20, total: total(FILES) });
+        assert_eq!(text, "Scaricamento: 31 di 90 MB");
         assert_eq!(b, button("Annulla", ProseAction::Cancel));
-        let (text, b) = row(ModelState::Ready { bytes: 88_400_000 });
-        assert_eq!(text, "Modello pronto · 88 MB");
+        let (text, b) = row(ModelState::Ready { bytes: total(FILES) });
+        assert_eq!(text, "Modello pronto · 90 MB");
         assert_eq!(b, button("Elimina modello", ProseAction::Delete));
         let (text, b) = row(ModelState::Local("C:/modelli".into()));
         assert_eq!(text, "Modello locale: C:/modelli");
@@ -1318,7 +1323,7 @@ mod tests {
         // Da tastiera: stessa operazione; il fuoco resta sul pulsante quando lo stato cambia.
         let (_, ops) = v.key(0x0D, false, false, false).unwrap();
         assert_eq!(ops, [PromptOut::Settings(SettingsOp::Prose(ProseAction::Download))]);
-        assert!(v.sync(prose_snapshot(ModelState::Downloading { done: 0, total: 88_400_000 })));
+        assert!(v.sync(prose_snapshot(ModelState::Downloading { done: 0, total: total(FILES) })));
         assert_eq!(v.focus, Some(PromptSetting::ProseModel));
         let (_, ops) = v.key(0x20, false, false, false).unwrap();
         assert_eq!(ops, [PromptOut::Settings(SettingsOp::Prose(ProseAction::Cancel))]);

@@ -16,7 +16,7 @@ use math::View;
 
 use super::safetensors::Tensors;
 use super::{Quality, Scores};
-use crate::entity::i18n::fill;
+use crate::entity::i18n::{fill, tr_str};
 
 #[derive(Deserialize)]
 struct Config {
@@ -52,7 +52,7 @@ fn default_act() -> String {
 
 impl Config {
     fn parse(json: &str) -> Result<Self, String> {
-        let bad = |why: &str| fill("config.json non valido ({})", &[why]);
+        let bad = |why: &str| fill("config.json non valido ({})", &[tr_str(why)]);
         let c: Config = serde_json::from_str(json).map_err(|e| bad(&e.to_string()))?;
         if c.hidden_act != "gelu" {
             return Err(bad(&c.hidden_act));

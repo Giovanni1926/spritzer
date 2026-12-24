@@ -13,7 +13,9 @@
 //! fra destinazioni in `prompt_compare_glue.rs`.
 
 use super::copy_provenance;
-use super::prompt_applied_glue::{AppliedKind, AppliedNote, NoteMenuAction, applied_matches_note, common_prefix_len};
+use super::prompt_applied_glue::{
+    AppliedKind, AppliedNote, NoteMenuAction, applied_change, applied_matches_note, common_prefix_len,
+};
 use super::prompt_attach_glue::{self, PromptAttachState};
 use super::prompt_claims_glue::{ClaimNote, CorrectionRef};
 use super::prompt_compare_glue::{COMPARE_MENU_ID, CompareState};
@@ -24,6 +26,7 @@ use super::prompt_history_glue::HistoryState;
 use super::prompt_lint_glue::SessionContext;
 use super::prompt_multi_glue::{MULTI_MENU_ID, MultiState};
 use super::prompt_preview_glue::PreviewCache;
+use super::prompt_prose_notes;
 use super::prompt_risk_glue;
 use super::prompt_verify_glue;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
@@ -182,6 +185,8 @@ pub(super) enum NoteDo {
     Nothing,
     /// Correzione meccanica del lint.
     Fix(fix::Suggestion),
+    /// Sostituzione proposta dall'analisi della prosa: un'eccezione da scrivere, una frase da togliere.
+    Edit { range: std::ops::Range<usize>, replacement: String },
     /// Aggiunge la frase di verifica proposta («Verifica assente», #150).
     Verify(String),
     Reference(RefAction),
@@ -606,7 +611,7 @@ impl App {
             } else {
                 self.prompt.pending_version = None;
                 // Il cursore è uscito dalla frase in attesa: le note compaiono subito.
-                if self.prompt.hold.left(&snap.text, snap.cursor) {
+                if self.prompt.hold.left(&snap.text, snap.cursor) || self.prose.left(&snap.text, snap.cursor) {
                     self.prompt_analyze_now();
                 } else {
                     // Il focus può essere cambiato: la barra scrive la stima o il motivo per cui manca.
@@ -665,10 +670,10 @@ impl App {
             self.prompt.claims.disarm();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
             let mut actions = vec![NoteDo::Nothing; analysis.notes.len()];
-            self.prompt_hold_notes(&mut analysis.notes, &mut actions, &snap.text, snap.cursor, release);
+            self.prompt_hold_notes(&mut analysis, &mut actions, &snap.text, snap.cursor, release);
             reorder_notes(&mut analysis.notes, &mut actions);
             self.prompt.actions = actions;
-            self.prompt_checklist_apply(&mut analysis, &snap.text);
+            self.prompt_checklist_apply(&mut analysis, &snap.text, &KnownSecrets::new());
             self.prompt.tokens_after = analysis.tokens_after;
             self.prompt.cost_label = analysis.cost.clone();
             self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
@@ -737,6 +742,7 @@ impl App {
         let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
         let mut task_notes = self.prompt_task_notes(clean, &lint_ctx, has_verify_note);
         let conflict_notes = self.prompt_conflicts_notes(clean, &material, &lint_ctx, &secrets);
+        let prose = self.prompt_prose_found(clean, &material, &files, &lint_ctx, release);
         self.prompt.lint_context = Some(session);
         mask_notes(&mut task_notes, &secrets);
         for note in task_notes {
@@ -799,33 +805,15 @@ impl App {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
+        self.prompt_prose_add(&mut analysis, &mut actions, prose, &secrets);
         // Le note erano calcolate sul testo senza sezioni vuote: tornano sulle posizioni del «Prima».
-        for note in &mut analysis.notes {
-            note.range = crate::entity::prompt::templates::map_cleaned_range(note.range.clone(), removed);
-        }
-        for mention in &mut analysis.mentions {
-            mention.range = crate::entity::prompt::templates::map_cleaned_range(mention.range.clone(), removed);
-        }
-        for rule in &mut analysis.rules {
-            rule.range = crate::entity::prompt::templates::map_cleaned_range(rule.range.clone(), removed);
-        }
-        for action in &mut actions {
-            match action {
-                NoteDo::Fix(s) => {
-                    s.range = crate::entity::prompt::templates::map_cleaned_range(s.range.clone(), removed);
-                }
-                NoteDo::Spell { range, .. } => {
-                    *range = crate::entity::prompt::templates::map_cleaned_range(range.clone(), removed);
-                }
-                _ => {}
-            }
-        }
+        to_original(&mut analysis, &mut actions, removed);
         // Note nuove sulla frase in corso: restano in attesa finché il cursore non esce o passano
         // due secondi senza scrivere (#210).
-        self.prompt_hold_notes(&mut analysis.notes, &mut actions, &snap.text, snap.cursor, release);
+        self.prompt_hold_notes(&mut analysis, &mut actions, &snap.text, snap.cursor, release);
         // Elenco di oggi: nuovo ordine di gruppo, famiglia e posizione nel testo (#202).
         reorder_notes(&mut analysis.notes, &mut actions);
-        self.prompt_checklist_apply(&mut analysis, &snap.text);
+        self.prompt_checklist_apply(&mut analysis, &snap.text, &secrets);
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
         self.prompt.tokens_after = analysis.tokens_after;
@@ -844,28 +832,22 @@ impl App {
     /// Aggiorna lo stato e arma il timer di attesa solo se c'è almeno una nota trattenuta (#210).
     fn prompt_hold_notes(
         &mut self,
-        notes: &mut Vec<PromptNote>,
+        analysis: &mut PromptAnalysis,
         actions: &mut Vec<NoteDo>,
         text: &str,
         cursor: usize,
         release: bool,
     ) {
-        if notes.len() != actions.len() {
+        if analysis.notes.len() != actions.len() {
             return;
         }
-        let candidates: Vec<review::Candidate> = notes
-            .iter()
-            .map(|n| {
-                let meta = n.review_meta();
-                let excerpt = text.get(meta.range.clone()).unwrap_or_default().to_string();
-                review::Candidate::new(
-                    meta.range,
-                    review::NoteKey::new(meta.family, meta.severity, n.title.clone(), excerpt),
-                )
-            })
-            .collect();
+        let candidates = prompt_prose_notes::hold_candidates(analysis, text);
+        let notes = &mut analysis.notes;
         let hold = self.prompt.hold.apply(&candidates, text, cursor, release);
-        match self.prompt.hold.timer_delay(std::time::Instant::now()) {
+        let now = std::time::Instant::now();
+        // Un'analisi della prosa rimandata si rifà alla fine della stessa pausa.
+        let postponed = self.prose.wait(text, cursor).then(|| self.prompt.hold.pause_left(now));
+        match self.prompt.hold.timer_delay(now).or(postponed) {
             Some(ms) => self.win.set_timer(HOLD_TIMER, ms),
             None => self.win.kill_timer(HOLD_TIMER),
         }
@@ -982,31 +964,11 @@ impl App {
             self.prompt_analyze_now();
         }
         match pick_action(&self.prompt.actions, i, choice, fresh) {
-            Some(NoteDo::Fix(s)) => {
-                let mut before = snap.text.get(s.range.clone()).unwrap_or_default().to_string();
-                let mut after = s.replacement.clone();
-                let mut range = s.range.start..s.range.start + after.len();
-                // Una cancellazione non lascia testo da confrontare: si ancora a un carattere
-                // vicino, così «Ripristina» sparisce se anche quello cambia.
-                if after.is_empty() && !snap.text.is_empty() {
-                    if range.end < snap.text.len() {
-                        let end = range.end + snap.text[range.end..].chars().next().map_or(0, char::len_utf8);
-                        let neighbor = snap.text[range.end..end].to_string();
-                        before.push_str(&neighbor);
-                        after = neighbor;
-                        range.end = end;
-                    } else if range.start > 0 {
-                        let prev = snap.text[..range.start].chars().next_back().unwrap_or(' ');
-                        let start = range.start - prev.len_utf8();
-                        let neighbor = snap.text[start..range.start].to_string();
-                        before = format!("{neighbor}{before}");
-                        after = neighbor;
-                        range.start = start;
-                    }
-                }
+            Some(NoteDo::Fix(fix::Suggestion { range: old, replacement, .. }) | NoteDo::Edit { range: old, replacement }) => {
+                let (range, before, after) = applied_change(&snap.text, old.clone(), &replacement);
                 let note = self.explorer.prompt_note(i);
                 let mut text = snap.text;
-                text.replace_range(s.range, &s.replacement);
+                text.replace_range(old, &replacement);
                 if self.explorer.edit_prompt_text(snap.console, &text) {
                     if let Some(mut n) = note {
                         n.range = range.clone();
@@ -1179,7 +1141,7 @@ impl App {
     /// Mette nella vista e nello stato «Ignora»/«Ripristina» di ogni nota: applica i ricordi del
     /// workspace alle note del lint, lascia solo per il prompt corrente le altre note e aggiunge
     /// in coda le note applicate ancora valide.
-    fn prompt_checklist_apply(&mut self, analysis: &mut PromptAnalysis, text: &str) {
+    fn prompt_checklist_apply(&mut self, analysis: &mut PromptAnalysis, text: &str, secrets: &KnownSecrets) {
         let remembered = self.tabs.get(self.active).map(|t| t.settings.prompt_notes_ignored.clone()).unwrap_or_default();
         self.prompt.checklist.set_remembered(remembered);
         // Una correzione nel testo resta ripristinabile solo finché il testo scritto è identico.
@@ -1187,7 +1149,7 @@ impl App {
             AppliedKind::Text { range, after, .. } => text.get(range.clone()) == Some(after.as_str()),
             _ => true,
         });
-        let entries = checklist_entries(analysis, text);
+        let entries = checklist_entries(analysis, text, secrets);
         let lint_notes: Vec<ChecklistNote> =
             entries.iter().filter(|(_, _, remember)| *remember).map(|(_, n, _)| n.clone()).collect();
         self.prompt.checklist.sync(&lint_notes);
@@ -1508,9 +1470,27 @@ impl App {
     }
 }
 
+/// Riporta note, segni e correzioni dal testo senza le sezioni vuote `removed` a quello del «Prima».
+pub(super) fn to_original(analysis: &mut PromptAnalysis, actions: &mut [NoteDo], removed: &[std::ops::Range<usize>]) {
+    let back = |r: &mut std::ops::Range<usize>| *r = crate::entity::prompt::templates::map_cleaned_range(r.clone(), removed);
+    analysis.notes.iter_mut().chain(&mut analysis.mentions).for_each(|n| back(&mut n.range));
+    analysis.rules.iter_mut().for_each(|r| back(&mut r.range));
+    for pair in &mut analysis.contrasts {
+        back(&mut pair.range);
+        back(&mut pair.other);
+    }
+    for action in actions {
+        match action {
+            NoteDo::Fix(s) => back(&mut s.range),
+            NoteDo::Spell { range, .. } | NoteDo::Edit { range, .. } => back(range),
+            _ => {}
+        }
+    }
+}
+
 /// Riordina note e azioni nello stesso ordine (`entity::prompt::review`), così un click su una
 /// nota dell'elenco colpisce la sua azione anche dopo il riordino (#202).
-fn reorder_notes(notes: &mut Vec<PromptNote>, actions: &mut Vec<NoteDo>) {
+pub(super) fn reorder_notes(notes: &mut Vec<PromptNote>, actions: &mut Vec<NoteDo>) {
     if notes.len() != actions.len() {
         return;
     }
@@ -1543,6 +1523,10 @@ fn lint_family(rule: lint::RuleId) -> Family {
         lint::RuleId::MaterialeNonDelimitato => Family::MaterialeNonDelimitato,
         lint::RuleId::ContraddizioniRipetizioni => Family::Contraddizioni,
         lint::RuleId::FormuleAVuoto => Family::FormuleAVuoto,
+        lint::RuleId::ContrastoRichieste => Family::ContrastoRichieste,
+        lint::RuleId::RiferimentoOrfano => Family::RiferimentoOrfano,
+        lint::RuleId::RipetizioneRichieste => Family::RipetizioneRichieste,
+        lint::RuleId::FraseEstranea => Family::FraseEstranea,
     }
 }
 
@@ -1595,7 +1579,7 @@ pub(super) fn apply_verify_proposal(text: &str, command: &str, lang: crate::enti
 
 /// Dati della lista di controllo per ogni nota di `analysis.notes`: la regola stabile (del lint,
 /// se c'è), l'estratto segnalato nel testo e se il ricordo nel workspace vale (solo lint, #208).
-fn checklist_entries(analysis: &PromptAnalysis, text: &str) -> Vec<(usize, ChecklistNote, bool)> {
+pub(super) fn checklist_entries(analysis: &PromptAnalysis, text: &str, secrets: &KnownSecrets) -> Vec<(usize, ChecklistNote, bool)> {
     (0..analysis.notes.len())
         .filter_map(|i| {
             let note = analysis.notes.get(i)?;
@@ -1607,12 +1591,7 @@ fn checklist_entries(analysis: &PromptAnalysis, text: &str) -> Vec<(usize, Check
                 Some(r) => (r.rule.id().to_string(), true),
                 None => (format!("{:?}", note.family), false),
             };
-            let (start, end) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
-            let excerpt = if start < end && text.is_char_boundary(start) && text.is_char_boundary(end) {
-                &text[start..end]
-            } else {
-                ""
-            };
+            let excerpt = prompt_prose_notes::ignored_excerpt(analysis, i, text, &|s| secrets.obscure(s).text);
             Some((i, ChecklistNote::new(rule, note.title.clone(), excerpt), remember))
         })
         .collect()
@@ -1979,7 +1958,7 @@ mod tests {
             rules: vec![LintRef { range: 0..7, title: "Verbi vaghi", rule: lint::RuleId::Enfasi }],
             ..Default::default()
         };
-        let entries = checklist_entries(&analysis, text);
+        let entries = checklist_entries(&analysis, text, &KnownSecrets::new());
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].0, 0);
         assert_eq!(entries[0].1.key(), crate::entity::prompt::notes_checklist::NoteKey::new("enfasi", "sistema"));

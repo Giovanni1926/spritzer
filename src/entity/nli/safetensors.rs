@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use crate::entity::i18n::fill;
+use crate::entity::i18n::{fill, tr_str};
 
 /// Tensore: dove stanno i suoi valori in [`Tensors::values`].
 struct Tensor {
@@ -26,7 +26,7 @@ pub struct Tensors {
 }
 
 fn broken(why: &str) -> String {
-    fill("file dei pesi non valido ({})", &[why])
+    fill("file dei pesi non valido ({})", &[tr_str(why)])
 }
 
 impl Tensors {
