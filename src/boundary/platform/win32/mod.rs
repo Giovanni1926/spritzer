@@ -3,6 +3,7 @@
 pub mod browser;
 pub mod capture;
 pub mod clipboard;
+pub mod conn_registry;
 pub mod conpty;
 pub mod dpapi;
 mod confirm;

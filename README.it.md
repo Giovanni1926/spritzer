@@ -161,7 +161,7 @@ comandi `spritzer hook`, `statusline` e `mcp` usati da Claude Code e Codex), cre
 nel menu Start e la voce in «App installate». Per una versione precisa:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.2.1
+& ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.2.2
 ```
 
 **Requisiti**: Windows 10 1809 (build 17763) o successivo, x64; su ARM64 gira in emulazione.

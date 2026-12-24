@@ -5,8 +5,8 @@
 // Proprietà del file → Dettagli. Tenere allineata la versione con Cargo.toml (il workflow di
 // rilascio e scripts/package.ps1 controllano che coincidano).
 1 VERSIONINFO
-FILEVERSION 0,2,1,0
-PRODUCTVERSION 0,2,1,0
+FILEVERSION 0,2,2,0
+PRODUCTVERSION 0,2,2,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -19,12 +19,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Giovanni Balzano"
             VALUE "FileDescription", "Spritzer"
-            VALUE "FileVersion", "0.2.1"
+            VALUE "FileVersion", "0.2.2"
             VALUE "InternalName", "spritzer"
             VALUE "LegalCopyright", "\251 2026 Giovanni Balzano \226 Apache-2.0"
             VALUE "OriginalFilename", "spritzer.exe"
             VALUE "ProductName", "Spritzer"
-            VALUE "ProductVersion", "0.2.1"
+            VALUE "ProductVersion", "0.2.2"
         END
     END
     BLOCK "VarFileInfo"
