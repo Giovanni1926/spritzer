@@ -1,0 +1,210 @@
+# Note secondarie: riferimenti senza nome, frasi estranee, verbi vaghi, ripetizioni.
+# Blocchi separati da `---`. Prima riga: `@ id lingua muto|nota`. Poi il testo.
+# `=>` indica la nota attesa e il testo segnato (l'ultima volta che compare).
+@ m01 it muto
+Clona il repo e lancia i test. Se falliscono sistemali.
+---
+@ m02 it muto
+Il form di contatto manda due volte la stessa mail. Trova la causa e correggila. Non toccare il template della mail.
+---
+@ m03 it muto
+Scarica il CSV degli ordini, convertilo in JSON e salvalo in `data/`.
+---
+@ m04 it muto
+Sposta il parser e il lexer in un modulo nuovo e rinominali in inglese. Non fare commit, li faccio io.
+---
+@ m05 it muto
+Per ogni endpoint scrivi un test e poi lanciali tutti.
+---
+@ m06 it muto
+Fai una lista delle dipendenze non usate. Rimuovile solo se il build passa.
+---
+@ m07 it muto
+Sistema l'ordinamento della tabella clienti. Sistema anche i margini della sidebar su mobile.
+---
+@ m08 it muto
+Pulisci la cartella `dist` prima della build. Ripulisci gli import inutilizzati in `api.ts`.
+---
+@ m09 it muto
+La pagina ordini impiega 4 secondi. Ottimizzala.
+---
+@ m10 it muto
+Ottimizza la query dei report: deve restare sotto i 200 ms. Se serve aggiungi un indice.
+---
+@ m11 it muto
+Migliora il form di login: aggiungi la validazione dell'email e mostra l'errore sotto il campo.
+---
+@ m12 it muto
+Rendi il bottone più grande su mobile. Mettilo a destra del titolo.
+---
+@ m13 it muto
+Il login non va su Safari. Dai un'occhiata.
+---
+@ m14 it muto
+Dai un'occhiata a `auth.ts` e dimmi perché il token scade subito. Non modificarlo.
+---
+@ m15 it muto
+Ho aggiornato React alla 19. Sistema i warning che compaiono in console.
+---
+@ m16 it muto
+Leggi il README e aggiornalo con i comandi nuovi. Traduci i messaggi di errore e tienili nello stesso file.
+---
+@ m17 it muto
+Metti a posto l'indentazione dei file YAML. Aggiusta la larghezza della colonna note.
+---
+@ m18 it muto
+Ci sono tre funzioni che fanno la stessa cosa in `date.rs`. Uniscile e aggiorna chi le chiama.
+---
+@ m19 en muto
+Fix the typo in the footer and push it.
+---
+@ m20 en muto
+Read the logs, find the error and fix it. Do not restart the service.
+---
+@ m21 en muto
+Run the linter and fix the warnings. Commit them separately.
+---
+@ m22 en muto
+Look at the failing job and tell me what broke. Clean up the unused imports while you are there.
+---
+@ m23 en muto
+Get the list of the unused packages and remove them.
+---
+@ m24 en muto
+Tidy up the CSS of the navbar. Keep the same colors.
+---
+@ m25 en muto
+Improve the search by ranking exact matches first. Optimize the images in `public/` with sharp.
+---
+@ m26 en muto
+When a customer cancels, refund them and send them an email.
+---
+@ m27 en muto
+Upgrade axum to 0.8 and fix whatever breaks. Sort out the merge conflicts in `Cargo.lock`.
+---
+@ m28 en muto
+The sidebar flickers when I resize the window. Find out why and fix it.
+---
+@ m29 en muto
+Create a user and a role and link them. Make the header sticky.
+---
+@ m30 en muto
+Write a migration for the new column. Run it locally and paste the output.
+---
+@ m31 mix muto
+Fixa il flaky test del checkout e skippa quello del login.
+---
+@ m32 mix muto
+Deploya in staging e controlla i log per 10 minuti. Se ci sono errori fai rollback.
+---
+@ m33 mix muto
+Il build fallisce su Windows. Sistemalo senza toccare la pipeline Linux.
+---
+@ m34 mix muto
+Estrai il componente `Card`, spostalo in `ui/` e scrivi la story.
+---
+@ m35 mix muto
+Fai il rebase su main e risolvi i conflitti. Se sono troppi fermati e dimmelo.
+---
+@ m36 mix muto
+Aggiungi il field `status` alla response e documentalo nello swagger.
+---
+@ n01 it nota
+Migliora il codice e aggiungi un test per il parser.
+=> Vague Migliora
+---
+@ n02 it nota
+Sistema tutto. Poi apri una PR.
+=> Vague Sistema
+---
+@ n03 it nota
+Rendi l'app più veloce. Non cambiare le API.
+=> Vague più veloce
+---
+@ n04 it nota
+Aggiungi l'indice su `customer_id`. Ottimizza la query degli ordini.
+=> Vague Ottimizza
+---
+@ n05 it nota
+Dai un'occhiata al carrello.
+=> Vague Dai un'occhiata
+---
+@ n06 it nota
+Rendi la landing page più bella. Usa Tailwind.
+=> Vague più bella
+---
+@ n07 it nota
+Metti a posto il codice del backend.
+=> Vague Metti a posto
+---
+@ n08 it nota
+Aggiornale alla versione 3 e lancia i test.
+=> Orphan le
+---
+@ n09 it nota
+Leggi il parser. Riscrivila in Rust.
+=> Orphan la
+---
+@ n10 it nota
+Non toccare la cartella `vendor`. Aggiorna il README. Non modificare la cartella `vendor`.
+=> Repetition Non modificare la cartella `vendor`
+---
+@ n11 it nota
+Usa Postgres. Scrivi la migrazione degli ordini. Usa Postgres.
+=> Repetition Usa Postgres
+---
+@ n12 en nota
+Clean up the project. Add a README.
+=> Vague Clean up
+---
+@ n13 en nota
+Make it better. Run the tests.
+=> Vague Make it better
+---
+@ n14 en nota
+Fix everything and deploy to staging.
+=> Vague Fix
+---
+@ n15 en nota
+Improve the onboarding.
+=> Vague Improve
+---
+@ n16 en nota
+Improve performance.
+=> Vague Improve
+---
+@ n17 en nota
+Rename it and open a PR.
+=> Orphan it
+---
+@ n18 en nota
+Always run the tests. Update the changelog. Always run the tests.
+=> Repetition Always run the tests
+---
+@ n19 mix nota
+Velocizza il sito e fai il deploy.
+=> Vague Velocizza
+---
+@ n20 mix nota
+Fixa il codice e pusha su develop.
+=> Vague Fixa
+---
+@ n21 it nota
+Aggiorna le dipendenze. Aggiungi i test unitari al parser. Prepara la valigia con i vestiti estivi.
+=> Stray Prepara la valigia con i vestiti estivi
+---
+@ n22 it nota
+Potresti sistemare il codice?
+=> Vague sistemare
+---
+@ m37 it muto
+Refactora `orders.rs`. Aggiungi un indice su `email`. Disegna un logo minimale con una fenice arancione.
+---
+@ m38 it muto
+Il webhook di Stripe arriva due volte. Rendi l'handler idempotente e scrivi un test che lo dimostri.
+---
+@ m39 en muto
+The build takes 12 minutes. Speed it up by caching the dependencies.
+---
+@ m40 mix muto
+Il PR è troppo grosso. Splittalo in tre e linka le issue.

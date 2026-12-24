@@ -66,6 +66,19 @@
     dizionario personale;
   - `prompt_templates` (predefinito attivo): template del Prompt Cleaner richiamati per nome nel
     campo «Prima»; da spenti restano solo i termini della sessione e il completamento SQL;
+  - `prompt_prose` (predefinito spento; sezione «Analisi della prosa»): segnala nel testo le
+    frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni. La prima
+    accensione, se il modello non c'è, chiede conferma: «Scarica» (90 MB, MiniLMv2, licenza MIT,
+    da GitHub; circa 125 MB di memoria mentre lavora, liberata dopo un minuto; i testi restano sul
+    computer), «Solo regole» (accende senza scaricare) o «Annulla» (resta spento). Da acceso,
+    sotto l'interruttore compare lo stato del modello: non scaricato («Scarica (90 MB)»), in
+    scaricamento (MB scaricati e «Annulla»), pronto («Elimina modello»), non disponibile (motivo e
+    «Riprova») o locale. La chiave `prompt_nli_dir` in `config.toml` (nessuna riga nel pannello)
+    indica la cartella di un modello locale da provare; «Ripristina predefiniti» non la tocca.
+    «Elimina modello» chiede conferma. Un errore nel download resta scritto accanto a «Riprova».
+    Da acceso ci sono anche gli interruttori dei quattro tipi di nota (richieste in contrasto,
+    richiesta ripetuta, riferimento non chiaro, frase fuori tema), uno per workspace come le altre
+    regole. Cosa segnala è in [finestra-prompt.md](finestra-prompt.md#analisi-della-prosa);
   - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente: nel pannello
     gli interruttori sono accesi per le regole attive), `budget.max_prompt` e `budget.max_session`
     (limiti di costo nella moneta dell'agente; assenti = nessun limite), `spell_ignored` (parole

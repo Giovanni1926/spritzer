@@ -7,7 +7,8 @@
 //! toccare il resto di `config.toml` né tema, lingua e codifica del workspace.
 
 use super::App;
-use crate::boundary::ui::explorer::{PromptSetting, SettingsOp};
+use super::prompt_prose_glue::{ProseChoice, needs_confirm};
+use crate::boundary::ui::explorer::{ProseAction, PromptSetting, SettingsOp};
 use crate::entity::config::Config;
 use crate::entity::i18n::fill;
 use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
@@ -55,6 +56,8 @@ pub(super) fn apply_prompt_setting(
         },
         PromptSetting::SpellCheck => (config.set_prompt_spell_check(value == "1"), false),
         PromptSetting::Templates => (config.set_prompt_templates(value == "1"), false),
+        PromptSetting::Prose => (config.set_prompt_prose(value == "1"), false),
+        PromptSetting::ProseModel => (false, false),
         PromptSetting::LintRule(rule) => {
             (false, workspace.set_prompt_lint_rule_disabled(rule.id(), value != "1"))
         }
@@ -82,9 +85,11 @@ impl App {
     /// Allinea la vista alla fotografia effettiva delle impostazioni della finestra (config +
     /// workspace); true se è cambiato qualcosa.
     pub(super) fn prompt_settings_sync(&mut self) -> bool {
+        self.prompt_prose_align();
         let default = WorkspaceSettings::default();
         let ws = self.tabs.get(self.active).map(|t| &t.settings).unwrap_or(&default);
-        let snapshot: PromptWindowSettings = self.config.prompt_window_settings(ws);
+        let mut snapshot: PromptWindowSettings = self.config.prompt_window_settings(ws);
+        snapshot.prose_model = self.prompt_prose_model_state();
         self.explorer.set_prompt_settings(snapshot)
     }
 
@@ -95,11 +100,31 @@ impl App {
                 self.prompt_settings_sync();
             }
             SettingsOp::Set(key, value) => {
+                // Alla prima accensione, senza modello, si chiede conferma del download.
+                let mut download = false;
+                if key == PromptSetting::Prose {
+                    self.prompt_prose_look();
+                }
+                if needs_confirm(&key, &value, &self.prompt_prose_model_state()) {
+                    match self.prompt_prose_ask() {
+                        ProseChoice::Download => download = true,
+                        ProseChoice::RulesOnly => {}
+                        ProseChoice::Cancel => return,
+                    }
+                }
                 let Some(tab) = self.tabs.get_mut(self.active) else { return };
                 let (config_changed, ws_changed) =
                     apply_prompt_setting(&mut self.config, &mut tab.settings, &key, &value);
                 self.prompt_settings_saved(config_changed, ws_changed);
+                if download {
+                    self.prompt_prose_download();
+                }
             }
+            SettingsOp::Prose(action) => match action {
+                ProseAction::Download => self.prompt_prose_download(),
+                ProseAction::Cancel => self.prompt_prose_cancel(),
+                ProseAction::Delete => self.prompt_prose_delete(),
+            },
             SettingsOp::Reset => {
                 let Some(tab) = self.tabs.get_mut(self.active) else { return };
                 let (config_changed, ws_changed) = reset_prompt_settings(&mut self.config, &mut tab.settings);
@@ -121,6 +146,8 @@ impl App {
             self.save();
         }
         if config_changed || ws_changed {
+            // A funzione spenta non resta niente in memoria, neanche un download in corso.
+            self.prompt_prose_align();
             let max = self.config.effective_prompt_max_attachments();
             self.prompt.attach.list.set_limit(max);
             self.prompt_analyze_now();
@@ -170,6 +197,10 @@ mod tests {
         assert_eq!(set(&mut c, &mut w, PromptSetting::Templates, "0"), (true, false));
         assert!(!c.prompt_templates);
         assert_eq!(set(&mut c, &mut w, PromptSetting::Templates, "0"), (false, false));
+        assert_eq!(set(&mut c, &mut w, PromptSetting::Prose, "1"), (true, false));
+        assert!(c.prompt_prose);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::Prose, "1"), (false, false));
+        assert_eq!(set(&mut c, &mut w, PromptSetting::ProseModel, "1"), (false, false));
         assert_eq!(set(&mut c, &mut w, PromptSetting::MaxAttachments, "999"), (true, false));
         assert_eq!(c.effective_prompt_max_attachments(), 50);
 
@@ -194,6 +225,7 @@ mod tests {
             "max_parallel_agents = 4",
             "prompt_spell_check = false",
             "prompt_templates = false",
+            "prompt_prose = true",
             "spell_check = false",
         ] {
             assert!(toml.contains(key), "manca {key} in {toml}");
@@ -226,6 +258,7 @@ mod tests {
         assert_eq!(c.prompt_new_session_tokens, config.prompt_new_session_tokens);
         assert!(c.prompt_cache_timer && c.paste_proposal && c.prompt_spell_check && c.spell_check);
         assert!(c.prompt_templates);
+        assert!(!c.prompt_prose);
         assert_eq!(c.paste_proposal_lines, config.paste_proposal_lines);
         assert_eq!(c.prompt_reduce_min_tokens, config.prompt_reduce_min_tokens);
         assert_eq!(c.prompt_max_attachments, config.prompt_max_attachments);

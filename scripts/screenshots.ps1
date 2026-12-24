@@ -26,6 +26,11 @@ param(
     [string]$Exe,
     [ValidateRange(1, 100)]
     [int]$Quality = 80,
+    # Per provare una scena in altre condizioni: tema, misura della finestra (DIP) e cartella di uscita.
+    [string]$Theme = 'Catppuccin Mocha',
+    [int]$Width,
+    [int]$Height,
+    [string]$Out,
     # Lascia la cartella temporanea e i PNG (per capire una scena che non torna).
     [switch]$KeepTemp
 )
@@ -34,6 +39,7 @@ param(
 $AllScenes = @(
     'window',           # finestra intera: explorer, editor, pane divisi con agenti
     'prompt-review',    # Prompt Cleaner: scheda Revisione con gruppi, nota aperta e segni
+    'prompt-contrast',  # Prompt Cleaner: due frasi in contrasto evidenziate e la loro nota
     'prompt-after',     # Prompt Cleaner: scheda Dopo con modifiche, Annulla/Rifai e Affianca
     'prompt-narrow',    # Prompt Cleaner: finestra stretta (sotto 720 DIP), una colonna
     'prompt-template-list', # Prompt Cleaner: elenco dei template dal nome scritto
@@ -66,7 +72,7 @@ Set-StrictMode -Version 2
 
 $repo = Split-Path $PSScriptRoot -Parent
 $data = Join-Path $PSScriptRoot 'screenshots'
-$shotsDir = Join-Path $repo 'site\assets\shots'
+$shotsDir = if ($Out) { $Out } else { Join-Path $repo 'site\assets\shots' }
 $LogicalW = 1600
 $LogicalH = 1000
 $script:shotW = $LogicalW
@@ -276,7 +282,7 @@ function Write-Config([string]$lang, [string]$extra = '', [string]$tail = '') {
     $ps = 'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass'
     $sealed = Protect-Secret 'sk-demo-0000000000000000'
     $toml = @"
-theme = "Catppuccin Mocha"
+theme = "$Theme"
 language = "$lang"
 $extra
 font_size = 10.0
@@ -777,6 +783,26 @@ $SceneDefs = [ordered]@{
         Prepare    = { Use-Workspace (Leaf 1) @{} }
         Act        = { Open-DemoPrompt; Key 'Alt+Down'; Start-Sleep -Seconds 1 }
     }
+    'prompt-contrast' = @{
+        Config     = 'prompt_prose = true'
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            Type-Lines $(if ($script:lang -eq 'it') {
+                "Aggiungi la validazione al form degli ordini.`nNon aggiungere dipendenze.`nRinomina il campo ``total`` in ``amount``.`nInstalla zod per la validazione.`nScrivi i test in ``src/orders``."
+            } else {
+                "Add validation to the orders form.`nDo not add new dependencies.`nRename the ``total`` field to ``amount``.`nInstall zod for the validation.`nWrite the tests in ``src/orders``."
+            })
+            Start-Sleep -Seconds 4
+            Key 'Alt+Down'
+            Start-Sleep -Seconds 1
+        }
+    }
     'prompt-after' = @{
         Config     = ''
         ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
@@ -1108,6 +1134,8 @@ try {
                 Reset-LiveData
                 $script:shotW = if ($def.Contains('Width')) { $def.Width } else { $LogicalW }
                 $script:shotH = if ($def.Contains('Height')) { $def.Height } else { $LogicalH }
+                if ($Width) { $script:shotW = $Width }
+                if ($Height) { $script:shotH = $Height }
                 $extra = if ($def.Contains('Config')) { $def.Config } else { '' }
                 $tail = if ($def.Contains('ConfigTail')) { $def.ConfigTail } else { '' }
                 Write-Config $lang $extra $tail

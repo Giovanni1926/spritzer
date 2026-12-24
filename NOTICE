@@ -35,6 +35,18 @@ license text, is in THIRD-PARTY-NOTICES.md. In short:
   .aff and .dic files are their own source code, available in assets/spell/
   of the Spritzer repository and in the source archive of every release.
 
+- The Italian lexicon of the prose analysis, derived from Morph-it! 0.48,
+  Copyright (C) 2004-2007 Marco Baroni and Eros Zanchetta, dual licensed
+  under CC BY-SA 2.0 or LGPL (version 2 or later), embedded as compressed
+  data. These are separate data files aggregated with Spritzer and do not
+  change the license of Spritzer's own code. They are in assets/prose/ of
+  the Spritzer repository, with the script that generates them.
+
+The "prose analysis" of Prompt Cleaner can use an NLI model that is not part
+of spritzer.exe: it is downloaded only if the user asks for it. It is derived
+from MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli (MIT license), built on
+Microsoft's multilingual MiniLM.
+
 Spritzer uses, but does not redistribute, Microsoft components that are part
 of Windows or installed separately: Microsoft Edge WebView2 Runtime,
 Direct2D, DirectWrite and ConPTY.

@@ -46,7 +46,15 @@ pub(super) struct PromptConflictsState {
     inbox: Arc<Mutex<Option<(Option<PathBuf>, Vec<InstructionFile>)>>>,
 }
 
-fn is_disabled(disabled: &[String]) -> bool {
+impl PromptConflictsState {
+    /// File letti per il workspace dell'ultima analisi.
+    pub(super) fn files(&self) -> &[InstructionFile] {
+        &self.files
+    }
+}
+
+/// Le note sui conflitti con i file di istruzioni sono spente nel workspace.
+pub(super) fn is_disabled(disabled: &[String]) -> bool {
     disabled.iter().any(|d| {
         d == RULE_ID
             || d == RULE_ID_EN

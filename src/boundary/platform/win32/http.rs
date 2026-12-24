@@ -1,7 +1,7 @@
 //! Richieste HTTP(S) sincrone su WinHTTP: [`send`] generica (API explorer: metodo, header,
 //! corpo, header di risposta, qualunque codice di stato) e [`get`] per scaricare risorse (es.
-//! immagini dell'anteprima Markdown). Bloccanti: da chiamare fuori dal thread UI. Nessuna
-//! dipendenza esterna oltre alla crate `windows`.
+//! immagini dell'anteprima Markdown) e [`download`] per i file grandi, a pezzi. Bloccanti: da
+//! chiamare fuori dal thread UI. Nessuna dipendenza esterna oltre alla crate `windows`.
 
 use std::ffi::c_void;
 use std::time::Instant;
@@ -200,6 +200,53 @@ fn split_raw(raw: &str) -> (String, String, Vec<(String, String)>) {
 /// seguono solo con `follow_redirects`; i corpi gzip/deflate arrivano già decompressi.
 /// Da chiamare fuori dal thread UI.
 pub fn send(call: &Call) -> Result<Reply, String> {
+    let mut body = Vec::new();
+    let reply = exchange(call, &mut |_, chunk| {
+        if body.len() + chunk.len() > call.max_bytes {
+            return Err(format!("risposta troppo grande (oltre {} byte)", call.max_bytes));
+        }
+        body.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(Reply { body, ..reply })
+}
+
+/// Com'è finito uno scaricamento a pezzi ([`download`]) quando il server ha risposto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Download {
+    Done,
+    /// Fermato da chi riceve i pezzi.
+    Stopped,
+    /// Codice di stato diverso da 2xx: nessun pezzo consegnato.
+    Status(u32),
+}
+
+/// GET bloccante di un file grande, senza tenerlo in memoria: `chunk` riceve i byte man mano che
+/// arrivano e con `false` ferma lo scaricamento. Segue i redirect; `timeout_ms` vale per ogni
+/// attesa, non per tutto il file. `Err` se il server non risponde o la connessione cade. Da
+/// chiamare fuori dal thread UI.
+pub fn download(url: &str, timeout_ms: u32, chunk: &mut dyn FnMut(&[u8]) -> bool) -> Result<Download, String> {
+    let call = Call { method: "GET".into(), url: url.into(), headers: Vec::new(), body: Vec::new(), timeout_ms, follow_redirects: true, max_bytes: 0 };
+    let mut end = Download::Done;
+    let sent = exchange(&call, &mut |status, bytes| {
+        if !(200..300).contains(&status) {
+            end = Download::Status(status);
+        } else if !chunk(bytes) {
+            end = Download::Stopped;
+        }
+        if end == Download::Done { Ok(()) } else { Err(String::new()) }
+    });
+    match sent {
+        // Una risposta d'errore può non avere corpo.
+        Ok(r) if !(200..300).contains(&r.status) => Ok(Download::Status(r.status)),
+        Err(e) if end == Download::Done => Err(e),
+        _ => Ok(end),
+    }
+}
+
+/// Manda la richiesta e passa il corpo della risposta a `sink`, un pezzo alla volta con il codice
+/// di stato; un errore di `sink` ferma la lettura. La risposta torna senza corpo.
+fn exchange(call: &Call, sink: &mut dyn FnMut(u32, &[u8]) -> Result<(), String>) -> Result<Reply, String> {
     let started = Instant::now();
     let parts = split_url(&call.url)?;
     let host = wide(parts.host);
@@ -258,26 +305,22 @@ pub fn send(call: &Call) -> Result<Reply, String> {
         .map_err(|e| err_text("risposta non valida", &e))?;
         let (version, reason, headers) = split_raw(&raw_headers(request.0));
 
-        let mut body = Vec::new();
+        let mut chunk = Vec::new();
         loop {
             let mut avail = 0u32;
             WinHttpQueryDataAvailable(request.0, &mut avail).map_err(|e| err_text("lettura non riuscita", &e))?;
             if avail == 0 {
                 break;
             }
-            if body.len() + avail as usize > call.max_bytes {
-                return Err(format!("risposta troppo grande (oltre {} byte)", call.max_bytes));
-            }
-            let start = body.len();
-            body.resize(start + avail as usize, 0);
+            chunk.resize(avail as usize, 0);
             let mut read = 0u32;
-            WinHttpReadData(request.0, body[start..].as_mut_ptr().cast(), avail, &mut read).map_err(|e| err_text("lettura non riuscita", &e))?;
-            body.truncate(start + read as usize);
+            WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), avail, &mut read).map_err(|e| err_text("lettura non riuscita", &e))?;
             if read == 0 {
                 break;
             }
+            sink(status, &chunk[..read as usize])?;
         }
-        Ok(Reply { status, reason, version, headers, body, elapsed_ms: started.elapsed().as_millis() as u64 })
+        Ok(Reply { status, reason, version, headers, body: Vec::new(), elapsed_ms: started.elapsed().as_millis() as u64 })
     }
 }
 
@@ -376,6 +419,67 @@ mod tests {
         assert!(echo.contains("X-Test: ok") && echo.contains("User-Agent: prova") && echo.contains("Content-Length: 4"), "{echo}");
         assert!(echo.ends_with("ciao"));
         assert!(get(&format!("http://127.0.0.1:{port}/"), 10, 2_000).is_err(), "server chiuso");
+    }
+
+    /// Server che risponde a ogni connessione con la risposta data, poi chiude.
+    fn serve(responses: Vec<Vec<u8>>) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for response in responses {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut buf).unwrap();
+                    request.extend_from_slice(&buf[..n]);
+                }
+                let _ = sock.write_all(&response);
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn download_delivers_chunks_and_reports_how_it_ended() {
+        let body: Vec<u8> = (0..300_000u32).map(|i| i as u8).collect();
+        let answer = |status: &str, len: usize, body: &[u8]| {
+            let mut r = format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n").into_bytes();
+            r.extend_from_slice(body);
+            r
+        };
+        let port = serve(vec![
+            answer("200 OK", body.len(), &body),
+            answer("404 Not Found", 4, b"boh!"),
+            answer("404 Not Found", 0, b""),
+            answer("200 OK", body.len(), &body),
+            answer("200 OK", body.len(), &body[..1000]),
+        ]);
+        let url = format!("http://127.0.0.1:{port}/f");
+        let mut got = Vec::new();
+        let mut keep = |b: &[u8]| {
+            got.extend_from_slice(b);
+            true
+        };
+        assert_eq!(download(&url, 5_000, &mut keep), Ok(Download::Done));
+        assert_eq!(download(&url, 5_000, &mut keep), Ok(Download::Status(404)));
+        assert_eq!(download(&url, 5_000, &mut keep), Ok(Download::Status(404)));
+        assert!(got == body, "{} byte", got.len());
+        let mut calls = 0;
+        let stop = download(&url, 5_000, &mut |_| {
+            calls += 1;
+            false
+        });
+        assert_eq!((stop, calls), (Ok(Download::Stopped), 1));
+        // Connessione caduta a metà: errore, oppure meno byte del dichiarato.
+        let mut len = 0;
+        let cut = download(&url, 5_000, &mut |b| {
+            len += b.len();
+            true
+        });
+        assert!(cut.is_err() || len < body.len(), "{cut:?} {len}");
+        assert!(download(&url, 2_000, &mut |_| true).is_err(), "server chiuso");
     }
 
     #[test]
