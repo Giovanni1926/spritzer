@@ -4789,8 +4789,11 @@ mod tests {
         assert_eq!(ex.renaming.as_ref().unwrap().edit.text, "a");
         assert_eq!(ex.rename_key(0x41, true, false), Some(true), "Ctrl+A");
         assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (0, 1));
-        // Shift+Home estende fino all'inizio; i tasti senza carattere scartano il WM_CHAR.
-        assert_eq!(ex.rename_key(0x24, false, true), Some(true));
+        // Freccia destra toglie la selezione (cursore in fondo), poi Shift+Home seleziona fino
+        // all'inizio; i tasti senza carattere scartano il WM_CHAR.
+        assert_eq!(ex.rename_key(0x27, false, false), Some(true));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (1, 1));
+        assert_eq!(ex.rename_key(0x24, false, true), Some(true), "Shift+Home");
         assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (0, 1));
         assert_eq!(ex.key(0x09), Some(true), "Tab non scrive");
         // Esc annulla.
@@ -4821,10 +4824,10 @@ mod tests {
         assert_eq!(ex.mouse_move(text_x + 36.0, y), Some(false));
         ex.mouse_up();
         assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (2, 5));
-        // Oltre la fine: in fondo; prima dell'inizio: all'inizio.
-        assert!(ex.click(text_x + 500.0, y));
+        // Oltre la fine: in fondo; prima dell'inizio: all'inizio (restando dentro la riga).
+        assert!(ex.click(row.x + row.w - 4.0, y));
         assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 11);
-        assert!(ex.click(text_x - 50.0, y));
+        assert!(ex.click(row.x + 2.0, y));
         assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 0);
         // Doppio click: la parola; triplo: tutto il nome.
         let bar_x = text_x + 7.0 * 4.0 + 2.0; // dentro «bar»
