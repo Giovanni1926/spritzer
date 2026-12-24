@@ -148,7 +148,7 @@ const RESERVED: &str = "lo/la/li/le/l faccio/scrivo/gestisco/sistemo/preparo/seg
 fn is_reserved(prop: &Prop, words: &[Word]) -> bool {
     static TABLE: OnceLock<Phrases<()>> = OnceLock::new();
     let hits = TABLE.get_or_init(|| Phrases::new([(RESERVED, ())])).find(words, |_, _| true);
-    !hits.is_empty() && prop.clause.kind != ClauseKind::Question
+    (prop.clause.by_user || !hits.is_empty()) && prop.clause.kind != ClauseKind::Question
 }
 
 /// «Niente», «senza», «no»: dicono da sole che la cosa non ci deve essere.

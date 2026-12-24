@@ -5,11 +5,14 @@
 
 use std::ops::Range;
 
+pub use self::vague::{is_vague, vagues};
 use super::cards::{canon, find_phrase, words, Card, Claim, Fact, Mode, Policy, Word};
 use super::pairs::{Clash, Exception, Kind, Opposed, Verdict};
 use super::props::Prop;
-use super::{Action, Answer, ClauseKind, Finding, FindingKind, Judge, Sentence, WordFix};
+use super::{Action, ClauseKind, Finding, FindingKind, Sentence, WordFix};
 use crate::entity::i18n::{fill, Lang};
+
+mod vague;
 
 /// Un testo analizzato: frasi, proposizioni e schede.
 #[derive(Clone, Copy)]
@@ -278,7 +281,9 @@ pub fn orphans(text: &Text, material: bool) -> Vec<Finding> {
             continue;
         }
         let Some(sentence) = text.sentences.get(prop.clause.sentence) else { continue };
-        for pronoun in &prop.orphans {
+        // «Rendilo migliore» è già vago: la nota è quella.
+        let vague = vague::phrase(&prop.clause);
+        for pronoun in prop.orphans.iter().filter(|o| !vague.as_ref().is_some_and(|v| v.start <= o.range.start && o.range.end <= v.end)) {
             out.push(Finding {
                 kind: FindingKind::Orphan,
                 range: sentence.source_range(pronoun.range.clone()),
@@ -305,6 +310,14 @@ const META: &[&str] = &[
 const GREETINGS: &[&str] = &[
     "ciao", "salve", "buongiorno", "buonasera", "grazie", "scusa", "per favore", "hi", "hello", "hey", "thanks", "thank you",
     "please", "sorry",
+];
+
+/// Cose che si chiedono per un prodotto anche fra lavori sul codice: testi, disegni, messaggi.
+const PRODUCT: &[&str] = &[
+    "logo", "icona", "immagine", "foto", "illustrazione", "disegno", "grafico", "mappa", "animazione", "colore", "testo", "titolo", "annuncio",
+    "messaggio", "email", "mail", "presentazione", "slide", "riepilogo", "documento", "cliente", "utente", "icon", "image", "picture",
+    "photo", "illustration", "drawing", "chart", "map", "animation", "color", "colour", "text", "title", "announcement", "message",
+    "presentation", "summary", "document", "customer", "user",
 ];
 
 /// Frasi che non c'entrano col resto. Solo in un prompt chiaramente tecnico (tutte le altre
@@ -347,7 +360,8 @@ fn is_foreign(text: &Text, at: usize, known: &dyn Fn(&Card) -> bool) -> bool {
     }
     let tokens = words(&clause.text);
     let meta = card.verb.as_deref().is_none_or(|v| META.contains(&v)) || matches!(card.action, Action::Inspect | Action::Run | Action::Deliver | Action::Skip);
-    if meta || find_phrase(&tokens, GREETINGS).is_some() || tokens.iter().any(|w| META.contains(&w.text.as_str())) {
+    let product = card.targets.iter().any(|t| PRODUCT.contains(&t.key.as_str()));
+    if meta || product || find_phrase(&tokens, GREETINGS).is_some() || tokens.iter().any(|w| META.contains(&w.text.as_str())) {
         return false;
     }
     // Una parola in comune con qualunque altra frase, anche di contesto, la lega al resto.
@@ -362,135 +376,6 @@ fn is_foreign(text: &Text, at: usize, known: &dyn Fn(&Card) -> bool) -> bool {
     })
 }
 
-/// Verbi che da soli non dicono cosa fare. Comprende quelli della regola «Verbi vaghi» del lint.
-pub fn is_vague(verb: &str) -> bool {
-    matches!(
-        verb,
-        "migliorare" | "ottimizzare" | "sistemare" | "pulire" | "ripulire" | "aggiustare" | "perfezionare" | "rifinire" | "improve"
-            | "optimize" | "optimise" | "enhance" | "polish" | "tidy" | "clean" | "fix" | "refine"
-    )
-}
-
-const VAGUE_PHRASES: &[&str] = &[
-    "dai un occhiata", "date un occhiata", "dare un occhiata", "rendilo migliore", "rendila migliore", "rendi migliore",
-    "rendi più bello", "rendilo più bello", "rendila più bella", "metti a posto", "mettere a posto", "look at", "sort out",
-    "clean up", "make it better", "make it nicer", "make it nice", "make this better", "tidy up",
-];
-
-/// Verbi che riparano: basta che il difetto sia detto da qualche parte.
-fn repairs(verb: &str) -> bool {
-    matches!(verb, "sistemare" | "aggiustare" | "fix")
-}
-
-/// Aspetti da migliorare, in italiano e in inglese.
-const ASPECTS: &[&str] = &[
-    "leggibilità", "leggibile", "leggibili", "manutenibilità", "manutenibile", "performance", "prestazione", "prestazioni", "velocità",
-    "veloce", "veloci", "rapido", "rapida", "latenza", "memoria", "ram", "cpu", "efficienza", "efficiente", "efficienti", "sicurezza",
-    "sicuro", "sicura", "vulnerabilità", "validazione", "robustezza", "robusto", "robusta", "stabilità", "stabile", "affidabilità",
-    "affidabile", "struttura", "architettura", "modularità", "modulare", "modulari", "complessità", "duplicazione", "duplicazioni",
-    "duplicato", "duplicati", "ridondanza", "pulizia", "pulito", "pulita", "chiarezza", "chiaro", "chiara", "chiari", "chiare",
-    "concisione", "conciso", "concisa", "stile", "tono", "grammatica", "formattazione", "accessibilità", "accessibile", "scalabilità",
-    "tipizzazione", "gestione", "errore", "errori", "eccezione", "eccezioni", "bug", "copertura", "caching", "cache", "indice", "indici",
-    "log", "logging", "costo", "costi", "token", "bundle", "dimensione", "dimensioni", "tempo", "tempi", "esecuzione", "throughput",
-    "allocazione", "allocazioni", "refactoring", "refactor", "contrasto", "allineamento", "spaziatura", "naming", "crash", "warning",
-    "readability", "readable", "maintainability", "maintainable", "speed", "fast", "faster", "latency", "memory", "efficiency", "efficient",
-    "security", "secure", "vulnerability", "vulnerabilities", "validation", "robustness", "robust", "stability", "stable", "reliability",
-    "reliable", "structure", "architecture", "modularity", "modular", "complexity", "duplication", "duplicate", "duplicates", "redundancy",
-    "clarity", "clear", "clearer", "concise", "style", "tone", "grammar", "formatting", "accessibility", "accessible", "scalability",
-    "typing", "handling", "error", "errors", "exception", "exceptions", "coverage", "index", "indexes", "cost", "costs", "size", "time",
-    "allocation", "allocations", "contrast", "alignment", "spacing", "regression", "leak", "leaks",
-];
-
-/// Segni di una condizione che si può verificare: soglie, invarianti, prove.
-const CHECKS: &[&str] = &[
-    "senza cambiare", "senza modificare", "senza alterare", "senza rompere", "senza introdurre", "senza perdere", "senza regressioni",
-    "senza errori", "senza warning", "senza dipendenze", "mantenendo", "garantendo", "assicurando", "preservando", "rispettando",
-    "comportamento invariato", "comportamento esterno", "retrocompatibile", "retrocompatibili", "nessuna regressione", "zero regressioni",
-    "test unitari", "test di integrazione", "test e2e", "test verdi", "i test", "linter", "eslint", "clippy", "type check", "typecheck",
-    "type-check", "schema json", "wcag", "criteri di accettazione", "criterio di accettazione", "verificabile", "verificabili", "n + 1",
-    "p95", "p99", "dimezzando", "dimezza", "without changing", "without modifying", "without altering", "without breaking",
-    "without introducing", "without losing", "without regressions", "without errors", "keeping", "ensuring", "preserving", "respecting",
-    "same behavior", "same behaviour", "backward compatible", "backwards compatible", "no regressions", "zero regressions", "unit tests",
-    "integration tests", "the tests", "tests pass", "acceptance criteria", "verifiable", "json schema", "halving",
-];
-
-/// Verbi vaghi senza né un aspetto da migliorare né un modo di verificarlo. Se il modello sa
-/// giudicare la frase ([`Judge::quality`]) la nota aspetta la sua conferma; il secondo valore dice
-/// se manca ancora.
-pub fn vagues(text: &Text, material: bool, judge: &dyn Judge) -> (Vec<Finding>, bool) {
-    let (mut out, mut pending) = (Vec::new(), false);
-    for (at, (prop, card)) in text.props.iter().zip(text.cards).enumerate() {
-        let clause = &prop.clause;
-        if prop.pending || !card.request || card.ban || clause.negated {
-            continue;
-        }
-        let tokens = words(&clause.text);
-        let phrase = find_phrase(&tokens, VAGUE_PHRASES);
-        let verb = card.verb.as_deref().filter(|v| is_vague(v));
-        if verb.is_none() && phrase.is_none() {
-            continue;
-        }
-        let Some(sentence) = text.sentences.get(clause.sentence) else { continue };
-        let range = match (&clause.verb, phrase) {
-            (_, Some((start, len))) => clause.range.start + tokens[start].range.start..clause.range.start + tokens[start + len - 1].range.end,
-            (Some(verb), None) => verb.range.clone(),
-            (None, None) => continue,
-        };
-        // Il verbo stesso non è un aspetto («clean»), il resto della proposizione sì.
-        let rest: Vec<Word> = tokens
-            .iter()
-            .filter(|w| !(range.start < clause.range.start + w.range.end && clause.range.start + w.range.start < range.end))
-            .cloned()
-            .collect();
-        let near = |i: usize| {
-            let same_sentence = text.props[i].clause.sentence == clause.sentence;
-            let follows = i == at + 1 && text.cards[i].request && !is_vague(text.cards[i].verb.as_deref().unwrap_or(""));
-            i != at && (same_sentence || follows || text.props[i].links.iter().any(|l| l.to == at))
-        };
-        let explained = precise(&rest, card)
-            || (0..text.props.len()).filter(|i| near(*i)).any(|i| precise(&words(&text.props[i].clause.text), &text.cards[i]));
-        // «Sistema parse_date»: il difetto può stare nel contesto o in quello che è incollato.
-        let context = verb.is_some_and(repairs)
-            && (material || card.targets.iter().any(|t| t.technical) || text.props.iter().any(|p| p.clause.kind == ClauseKind::Statement));
-        if explained || context {
-            continue;
-        }
-        match judge.quality(&prop.resolved) {
-            Answer::Pending => {
-                pending = true;
-                continue;
-            }
-            Answer::Ready(q) if q.specific_aspect >= 0.5 || q.verifiable_condition >= 0.5 => continue,
-            _ => {}
-        }
-        let shown = sentence.text.get(range.clone()).unwrap_or(&clause.text).to_lowercase();
-        let reason = match card.direct().next().filter(|t| !t.text.is_empty()) {
-            Some(target) => fill(
-                "«{}» {}: manca quale aspetto (velocità, leggibilità, sicurezza…) e come si vede che è riuscito.",
-                &[&shown, &target.text],
-            ),
-            None => fill("«{}» non dice cosa cambiare: manca quale aspetto e come si vede che è riuscito.", &[&shown]),
-        };
-        out.push(Finding {
-            kind: FindingKind::Vague,
-            range: sentence.source_range(range.clone()),
-            other: None,
-            certain: false,
-            reason,
-            rewrite: None,
-            fixes: text.fixes(at, std::slice::from_ref(&range), false),
-        });
-    }
-    (out, pending)
-}
-
-/// Dice un aspetto, una soglia, un invariante o una prova.
-fn precise(tokens: &[Word], card: &Card) -> bool {
-    !card.facts.is_empty()
-        || tokens.iter().any(|w| ASPECTS.contains(&w.text.as_str()))
-        || find_phrase(tokens, CHECKS).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,10 +383,9 @@ mod tests {
 
     #[test]
     fn every_reason_has_an_english_text() {
-        let source = include_str!("findings.rs");
-        let code = &source[..source.find("#[cfg(test)]").unwrap()];
-        let texts: Vec<&str> = code
-            .lines()
+        let code = |source: &'static str| source.split("#[cfg(test)]").next().unwrap().lines();
+        let texts: Vec<&str> = code(include_str!("findings.rs"))
+            .chain(code(include_str!("findings/vague.rs")))
             .filter(|l| !l.trim_start().starts_with("//"))
             .flat_map(|l| l.split('"').skip(1).step_by(2))
             .filter(|s| s.contains("{}") && s.chars().filter(|c| c.is_alphabetic()).count() > 8)

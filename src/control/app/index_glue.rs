@@ -19,6 +19,7 @@ use crate::boundary::system::fswatch::Monitor;
 use crate::boundary::system::index::{IndexRegistry, IndexRow};
 use crate::control::input::Waker;
 use crate::control::workspace::basename;
+use crate::entity::config::IndexSpeed;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::index::IndexState;
 use crate::entity::layout::Rect;
@@ -43,9 +44,9 @@ pub(super) struct IndexUi {
 }
 
 impl IndexUi {
-    pub fn new(waker: Waker) -> Self {
+    pub fn new(waker: Waker, speed: IndexSpeed) -> Self {
         Self {
-            registry: IndexRegistry::new(waker.clone()),
+            registry: IndexRegistry::new(waker.clone(), speed),
             monitor: Monitor::new(waker),
             roots: Vec::new(),
             active: None,

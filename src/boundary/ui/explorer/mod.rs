@@ -20,6 +20,7 @@ mod api_form;
 mod diff;
 mod dock;
 mod editor;
+mod file_load;
 mod file_ops;
 pub mod git_section;
 mod image;
@@ -51,6 +52,8 @@ pub use symbol_link::SymbolClick;
 pub use prompt_attach::AttachRow;
 pub use prompt_view::{ContrastRef, FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
+#[cfg(test)]
+pub use prompt_view::filled_texts;
 pub use prompt_destination::BarShown;
 pub use prompt_compare::{CompareAction, CompareColumn, CompareShown};
 pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};
@@ -68,6 +71,7 @@ use crate::entity::layout::Rect;
 use crate::entity::style::glyph;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
+use crate::boundary::ui::form::{EditKey, LineEdit};
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use diff::DiffView;
@@ -174,7 +178,7 @@ impl Doc {
         match self {
             Doc::Editor(e) => editor_info(e),
             Doc::Image(v) => path_info(&v.path, TabIcon::Image),
-            Doc::Diff(v) => path_info(&v.path, TabIcon::Diff),
+            Doc::Diff(v) => diff_info(v),
         }
     }
 }
@@ -212,10 +216,11 @@ impl Group {
 /// Segno del tipo di documento sulla tab (`crate::boundary::ui::icons::DocGlyph`).
 type TabIcon = crate::boundary::ui::icons::DocGlyph;
 
-/// Cosa mostra una tab: titolo, modificato sì/no, segno del tipo.
+/// Cosa mostra una tab: titolo, modificato sì/no, caricamento in corso, segno del tipo.
 struct TabInfo {
     title: String,
     modified: bool,
+    loading: bool,
     icon: TabIcon,
 }
 
@@ -224,7 +229,11 @@ fn file_name(p: &Path) -> String {
 }
 
 fn path_info(p: &Path, icon: TabIcon) -> TabInfo {
-    TabInfo { title: file_name(p), modified: false, icon }
+    TabInfo { title: file_name(p), modified: false, loading: false, icon }
+}
+
+fn diff_info(v: &DiffView) -> TabInfo {
+    TabInfo { title: file_name(&v.path), modified: false, loading: v.is_loading(), icon: TabIcon::Diff }
 }
 
 fn editor_info(e: &Editor) -> TabInfo {
@@ -246,7 +255,7 @@ fn editor_info(e: &Editor) -> TabInfo {
             (file_name(&e.path), icon)
         }
     };
-    TabInfo { title, modified: e.modified(), icon }
+    TabInfo { title, modified: e.modified(), loading: e.is_loading(), icon }
 }
 
 /// Documento di un editor da ricordare (console comprese; `None` senza percorso).
@@ -384,6 +393,8 @@ enum Drag {
     SqlSessions,
     /// Pressione su una riga dell'albero: può diventare un trascinamento (`row_drag`).
     Row,
+    /// Trascinamento del mouse nel campo della rinomina in linea (selezione).
+    Rename,
     /// Selezione o pollice nell'anteprima Markdown (lo gestisce `preview`).
     Preview,
     /// Selezione nel popup della struttura di una tabella (`sql_table_popup`).
@@ -421,12 +432,51 @@ pub enum ContextTarget {
     Root,
 }
 
-/// Rinomina in linea nell'albero (nome da modificare, niente popup).
+/// Rinomina in linea nell'albero (nome da modificare, niente popup): un campo di testo a una
+/// riga completo, come quelli dei moduli ([`LineEdit`]).
 struct Renaming {
     path: PathBuf,
-    name: String,
-    /// Il nome attuale è selezionato: il primo carattere scritto lo sostituisce.
-    sel_all: bool,
+    edit: LineEdit,
+    /// Posizioni (byte, ascissa relativa) del testo misurate all'ultimo disegno.
+    carets: Vec<(usize, f32)>,
+    /// Ascissa della zona di testo del campo e sua larghezza visibile all'ultimo disegno.
+    text_x: f32,
+    view_w: f32,
+    /// Click consecutivi nel campo: 1 = click, 2 = doppio click (parola), 3+ = triplo (tutto).
+    click_count: u8,
+}
+
+impl Renaming {
+    fn new(path: PathBuf, name: &str) -> Self {
+        Renaming {
+            path,
+            edit: LineEdit::new(name, true),
+            carets: vec![(0, 0.0)],
+            text_x: 0.0,
+            view_w: 0.0,
+            click_count: 0,
+        }
+    }
+
+    /// Posizione nel testo sotto l'ascissa `x` secondo le misure dell'ultimo disegno.
+    fn caret_at(&self, x: f32) -> usize {
+        caret_at_measure(&self.carets, x - (self.text_x - self.edit.scroll))
+    }
+}
+
+/// Caret più vicino all'ascissa `x` (relativa all'inizio del testo) fra le posizioni misurate.
+fn caret_at_measure(carets: &[(usize, f32)], x: f32) -> usize {
+    if x <= 0.0 {
+        return carets.first().map_or(0, |c| c.0);
+    }
+    let mut prev = (0usize, 0.0f32);
+    for &(i, w) in carets.iter().skip(1) {
+        if w >= x {
+            return if x - prev.1 < w - x { prev.0 } else { i };
+        }
+        prev = (i, w);
+    }
+    carets.last().map_or(0, |c| c.0)
 }
 
 /// Creazione in linea nell'albero (riga da compilare, niente popup).
@@ -597,6 +647,10 @@ pub struct Explorer {
     dock_target: Option<crate::entity::doc_tabs::DropZone>,
     /// Operazioni sulle finestre staccate da far eseguire all'`App`.
     float_ops: Vec<FloatOp>,
+    /// Maniglia per svegliare la UI dai caricamenti in background (prima che ci sia `win`).
+    waker: crate::control::input::Waker,
+    /// Caricamenti in background della finestra di testo, dei diff e delle riaperture.
+    loads: file_load::Loader,
 }
 
 /// Porta il cursore dell'editor all'inizio del tratto `range` (testo in byte) e lo rende
@@ -719,7 +773,15 @@ impl Explorer {
             tear_req: false,
             dock_target: None,
             float_ops: Vec::new(),
+            waker: Default::default(),
+            loads: file_load::Loader::default(),
         }
+    }
+
+    /// Maniglia di risveglio della finestra principale (impostata all'avvio, prima del ripristino
+    /// dei documenti).
+    pub fn set_waker(&mut self, waker: crate::control::input::Waker) {
+        self.waker = waker;
     }
 
     /// Connessioni SQL e limiti correnti (all'avvio e dopo ogni modifica delle impostazioni).
@@ -1895,7 +1957,7 @@ impl Explorer {
                         return path_info(&v.path, TabIcon::Image);
                     }
                     if let Some(v) = &self.diff {
-                        return path_info(&v.path, TabIcon::Diff);
+                        return diff_info(v);
                     }
                 }
                 match self.parked.iter().find(|p| &p.key == k) {
@@ -1985,7 +2047,13 @@ impl Explorer {
                     .iter()
                     .enumerate()
                     .map(|(i, info)| {
-                        let label = if info.modified { format!("{} ●", info.title) } else { info.title.clone() };
+                        let label = if info.loading {
+                            format!("{} …", info.title)
+                        } else if info.modified {
+                            format!("{} ●", info.title)
+                        } else {
+                            info.title.clone()
+                        };
                         let it = MenuItem::new(TAB_MENU_ID + i as u32, &label);
                         if Some(i) == act { it.shortcut("attivo") } else { it }
                     })
@@ -2065,7 +2133,9 @@ impl Explorer {
             d.ui_text(&info.title, tx, r.y + (r.h - 18.0) / 2.0, (cr.x - tx).max(0.0), r.h, fg);
             d.pop_clip();
             let over = hover.is_some_and(|(x, y)| cr.contains(x, y));
-            if info.modified && !hov {
+            if info.loading && !hov {
+                d.ellipse(cr.x + cr.w / 2.0, r.y + r.h / 2.0, 4.0, 4.0, hex(t.accent), Some(1.5));
+            } else if info.modified && !hov {
                 d.fill(cr.x + cr.w / 2.0 - 3.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, hex(t.warn));
             } else if sel || hov {
                 if over {
@@ -2261,7 +2331,7 @@ impl Explorer {
     fn begin_rename_entry(&mut self, path: &Path) {
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
         self.creating = None;
-        self.renaming = Some(Renaming { path: path.to_path_buf(), name, sel_all: true });
+        self.renaming = Some(Renaming::new(path.to_path_buf(), &name));
         self.focus = true;
         if let Some(i) = self.tree.entries.iter().position(|e| e.path == path) {
             let rows = self.visible_rows();
@@ -2276,7 +2346,7 @@ impl Explorer {
     /// Applica la rinomina scritta nella riga in linea.
     fn commit_rename_entry(&mut self) {
         let Some(r) = self.renaming.take() else { return };
-        let name = r.name.trim().to_string();
+        let name = r.edit.text.trim().to_string();
         let old = r.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if name.is_empty() || name == old {
             return;
@@ -2400,6 +2470,33 @@ impl Explorer {
         let l = self.list_rect();
         let ry = l.y + (row - self.tree.scroll) as f32 * row_h();
         Some((Rect::new(c.x, ry, c.w, row_h()), e.name.clone()))
+    }
+
+    /// Ascissa del bordo sinistro del campo di rinomina e larghezza del campo (come in `draw`).
+    fn rename_field_metrics(&self) -> Option<(f32, f32)> {
+        let r = self.renaming.as_ref()?;
+        let row = self.tree.entries.iter().position(|e| e.path == r.path)?;
+        let c = self.tree_col();
+        let fx = c.x + name_offset(self.tree.entries[row].depth);
+        let fw = (c.x + c.w - 8.0 - fx).max(20.0);
+        Some((fx, fw))
+    }
+
+    /// Aggiorna le misure del testo della rinomina (scorrimento, posizioni dei caret) con lo
+    /// stesso metro del disegno; serve anche ai test con un metro finto.
+    fn layout_rename(&mut self, measure: &dyn Fn(&str) -> f32) {
+        let Some((fx, fw)) = self.rename_field_metrics() else { return };
+        let Some(r) = self.renaming.as_mut() else { return };
+        r.text_x = fx + 4.0;
+        r.view_w = (fw - 8.0).max(1.0);
+        r.edit.keep_visible(r.view_w, measure);
+        let mut carets = Vec::with_capacity(r.edit.text.len() + 1);
+        carets.push((0, 0.0));
+        for (i, ch) in r.edit.text.char_indices() {
+            let end = i + ch.len_utf8();
+            carets.push((end, measure(&r.edit.text[..end])));
+        }
+        r.carets = carets;
     }
 
     /// Rettangolo della riga in linea (creazione o rinomina), calcolato come in `draw`.
@@ -2781,14 +2878,24 @@ impl Explorer {
             return true;
         }
         // Un click sulla riga in linea la mantiene; fuori dalla riga la annulla (Invio conferma).
+        // Nella rinomina il click nel campo posiziona il cursore (Shift estende la selezione) e
+        // comincia il trascinamento.
         if self.inline_row_rect().is_some_and(|r| r.contains(x, y)) {
-            if let Some(r) = &mut self.renaming {
-                r.sel_all = false;
+            if let Some(r) = self.renaming.as_mut() {
+                let p = r.caret_at(x);
+                let shift = mods().shift;
+                r.edit.move_to(p, shift);
+                r.click_count = 1;
+                self.drag = Drag::Rename;
+                self.capture();
             }
             return true;
         }
         self.creating = None;
         self.renaming = None;
+        if self.drag == Drag::Rename {
+            self.drag = Drag::None;
+        }
         self.tree_focus = false;
         if let (Some(g), Some(er)) = (self.grip(), self.full_panel_rect()) && g.contains(x, y) {
             self.drag = Drag::Resize { x0: x, w0: er.w };
@@ -2929,6 +3036,14 @@ impl Explorer {
         }
         let ui = self.ui();
         let Some(e) = self.editor.as_mut() else { return true };
+        if e.is_loading() {
+            if e.button_at(er, x, y) == Some(Btn::Close) {
+                self.close();
+            } else {
+                self.focus = true;
+            }
+            return true;
+        }
         if let Some(p) = e.sql.as_deref_mut() {
             if p.contains(x, y) || p.over_divider(x, y) {
                 self.focus = true;
@@ -3056,12 +3171,29 @@ impl Explorer {
         if self.prompt_card_over(x, y) {
             return self.prompt_card_click(x, y);
         }
+        // Doppio click (parola) e triplo click (tutto il nome) nel campo della rinomina.
+        if self.renaming.is_some() && self.inline_row_rect().is_some_and(|r| r.contains(x, y)) {
+            if let Some(r) = self.renaming.as_mut() {
+                let p = r.caret_at(x);
+                r.click_count = r.click_count.saturating_add(1);
+                if r.click_count >= 3 {
+                    r.edit.select_all();
+                } else {
+                    r.edit.select_word(p);
+                }
+            }
+            return true;
+        }
         if self.in_other(x, y) {
             self.focus_other();
         }
         // Secondo click rapido sulla barra delle tab: ignorato (non chiude la tab che ha preso il
         // posto di quella chiusa col primo).
         if self.strip_hit(x, y).is_some() {
+            return true;
+        }
+        if self.editor.as_ref().is_some_and(Editor::is_loading) {
+            self.focus = true;
             return true;
         }
         if self.schema_double_click(x, y) {
@@ -3163,6 +3295,13 @@ impl Explorer {
                 Some(false)
             }
             Drag::Row => self.row_drag_move(x, y),
+            Drag::Rename => {
+                if let Some(r) = self.renaming.as_mut() {
+                    let p = r.caret_at(x);
+                    r.edit.move_to(p, true);
+                }
+                Some(false)
+            }
             Drag::Tab => {
                 self.tab_drag_move(x, y);
                 None
@@ -3372,31 +3511,11 @@ impl Explorer {
     /// `Some(true)` = gestito (scartare il `WM_CHAR`); `Some(false)` = il carattere arriverà
     /// con `WM_CHAR` e va passato a [`Explorer::char_unit`].
     pub fn key(&mut self, vk: u16) -> Option<bool> {
-        // Rinomina in linea: Invio conferma, Esc annulla, Backspace cancella (il nome iniziale
-        // è selezionato: il primo carattere lo sostituisce, frecce/Home/Fine tolgono la selezione).
+        // Rinomina in linea: un campo di testo completo. Invio conferma, Esc o click fuori
+        // annullano; gli altri tasti vanno al campo (selezione, frecce, appunti, cancellazione).
         if self.renaming.is_some() {
-            match vk {
-                0x0D => self.commit_rename_entry(),
-                0x1B => self.renaming = None,
-                0x08 => {
-                    if let Some(r) = &mut self.renaming {
-                        if r.sel_all {
-                            r.name.clear();
-                            r.sel_all = false;
-                        } else {
-                            r.name.pop();
-                        }
-                    }
-                }
-                0x23..=0x28 => {
-                    if let Some(r) = &mut self.renaming {
-                        r.sel_all = false;
-                    }
-                }
-                // Gli altri tasti producono un WM_CHAR: non va scartato.
-                _ => return Some(false),
-            }
-            return Some(true);
+            let m = mods();
+            return self.rename_key(vk, m.ctrl && !m.alt, m.shift);
         }
         // Filtro di una cartella dell'explorer del database in scrittura.
         if let Some(r) = self.schema_filter_key(vk) {
@@ -3431,6 +3550,26 @@ impl Explorer {
             return Some(r);
         }
         let m = mods();
+        // Editor in caricamento (apertura o riapertura con codifica): solo chiusura e uscita.
+        if self.image.is_none() && self.diff.is_none() && self.editor.as_ref().is_some_and(Editor::is_loading) {
+            let e = self.editor.as_mut()?;
+            return match e.key(vk, m.ctrl, m.shift, m.alt) {
+                KeyOut::Pass => None,
+                KeyOut::Char => Some(false),
+                KeyOut::Close => {
+                    self.close();
+                    Some(true)
+                }
+                KeyOut::Blur => {
+                    self.blur();
+                    Some(true)
+                }
+                _ => {
+                    self.completion_after_key(vk);
+                    Some(true)
+                }
+            };
+        }
         // Lista del completamento SQL aperta: frecce, Tab/Invio, Esc.
         if let Some(r) = self.completion_key(vk, m.ctrl || m.alt) {
             return r;
@@ -3524,18 +3663,33 @@ impl Explorer {
         }
     }
 
+    /// Tasto nel campo della rinomina in linea, con i modificatori espliciti (per i test e per
+    /// [`Explorer::key`]).
+    fn rename_key(&mut self, vk: u16, ctrl: bool, shift: bool) -> Option<bool> {
+        if self.renaming.is_none() {
+            return None;
+        }
+        if vk == 0x0D {
+            self.commit_rename_entry();
+            return Some(true);
+        }
+        if vk == 0x1B {
+            self.renaming = None;
+            return Some(true);
+        }
+        let r = self.renaming.as_mut()?;
+        let out = r.edit.key(vk, ctrl, shift);
+        Some(out != EditKey::Char)
+    }
+
     /// Unità UTF-16 di `WM_CHAR`. Restituisce true se l'ha presa l'editor.
     pub fn char_unit(&mut self, unit: u16) -> bool {
-        // Rinomina in linea: scrivere sostituisce il nome selezionato.
+        // Rinomina in linea: scrivere sostituisce la selezione.
         if let Some(r) = &mut self.renaming {
             if let Some(ch) = char::from_u32(unit as u32)
                 && !ch.is_control()
             {
-                if r.sel_all {
-                    r.name.clear();
-                    r.sel_all = false;
-                }
-                r.name.push(ch);
+                r.edit.char(ch);
             }
             return true;
         }
@@ -3603,6 +3757,13 @@ impl Explorer {
     /// Apre `path` in una tab (visualizzatore per le immagini): se è già aperto passa alla sua
     /// tab, altrimenti ne aggiunge una dopo quella a vista (le altre restano aperte).
     fn open(&mut self, path: &Path) {
+        self.open_start(path);
+        #[cfg(test)]
+        self.wait_loads();
+    }
+
+    /// Prima metà di [`Explorer::open`]: aggiunge la tab e avvia il caricamento in background.
+    pub(super) fn open_start(&mut self, path: &Path) {
         if self.reveal_tab(&TabKey::file(path)) {
             return;
         }
@@ -3610,31 +3771,54 @@ impl Explorer {
             self.push_tab(Doc::Image(ImageViewer::open(path)));
             return;
         }
-        match Editor::open_as(path, self.default_encoding, self.file_encoding(path)) {
-            Ok(mut e) => {
-                e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
-                self.push_tab(Doc::Editor(Box::new(e)));
-            }
-            Err(err) => {
-                message(self.win, self.theme, &err, MessageKind::Warning);
-            }
-        }
+        let id = self.loads.next_id();
+        let mut e = Editor::loading(path, self.default_encoding, id);
+        e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
+        let lang = e.lang;
+        let job = file_load::EditorJob {
+            id,
+            path: path.to_path_buf(),
+            default: self.default_encoding,
+            forced: self.file_encoding(path),
+            reopen: None,
+            lang,
+        };
+        self.push_tab(Doc::Editor(Box::new(e)));
+        self.spawn_editor_load(job);
     }
 
     /// Vista diff di un file toccato (click sulla sezione MODIFICHE): sola lettura, in una tab
     /// sua (se è già aperta si rilegge, alla stessa altezza). Un click sull'albero apre invece il
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
+        self.open_diff_start(path);
+        #[cfg(test)]
+        self.wait_loads();
+    }
+
+    /// Prima metà di [`Explorer::open_diff`]: la tab compare in caricamento, il diff si prepara
+    /// in background.
+    pub(super) fn open_diff_start(&mut self, path: &Path) {
         let (enc, forced) = (self.default_encoding(), self.file_encoding(path));
         if self.reveal_tab(&TabKey::diff(path)) {
+            let mut job = None;
             if let Some(d) = self.diff.as_mut().filter(|d| rules_same(&d.path, path)) {
                 let y = d.scroll();
-                *d = DiffView::open(path, enc, forced);
+                if !d.is_loading() {
+                    let id = self.loads.next_id();
+                    d.start_loading(id);
+                    job = Some(file_load::DiffJob { id, path: path.to_path_buf(), default: enc, forced });
+                }
                 d.set_scroll(y);
+            }
+            if let Some(job) = job {
+                self.spawn_diff_load(job);
             }
             return;
         }
-        self.push_tab(Doc::Diff(DiffView::open(path, enc, forced)));
+        let id = self.loads.next_id();
+        self.push_tab(Doc::Diff(DiffView::loading(path, id)));
+        self.spawn_diff_load(file_load::DiffJob { id, path: path.to_path_buf(), default: enc, forced });
     }
 
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
@@ -3669,6 +3853,9 @@ impl Explorer {
         }
         if e.console.is_some() {
             self.save_console();
+            return;
+        }
+        if e.is_loading() {
             return;
         }
         if let Err(err) = e.save()
@@ -3707,13 +3894,39 @@ impl Explorer {
         let (save, i) = (off >= ENC_SAVE, (off % ENC_SAVE) as usize);
         let Some(&enc) = Encoding::all().get(i) else { return true };
         let (win, theme) = (self.win, self.theme);
-        let Some(e) = self.editor.as_mut() else { return true };
-        if !e.encoding_menu_enabled() {
+        let default = self.default_encoding;
+        if save {
+            let saved = {
+                let Some(e) = self.editor.as_mut() else { return true };
+                if !e.encoding_menu_enabled() {
+                    return true;
+                }
+                let res = e.save_with_auto(enc, default);
+                (res, e.path.clone())
+            };
+            match saved {
+                (Ok(auto), path) => {
+                    let keep = (auto != Some(enc)).then_some(enc);
+                    let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+                    match keep {
+                        Some(k) => self.file_encodings.insert(key, k),
+                        None => self.file_encodings.remove(&key),
+                    };
+                    self.encoding_choice = Some((path, keep));
+                }
+                (Err(err), _) if !err.is_empty() => {
+                    message(win, theme, &err, MessageKind::Error);
+                }
+                (Err(_), _) => {}
+            }
+            self.focus = true;
             return true;
         }
-        let res = if save {
-            e.save_with(enc)
-        } else {
+        let (path, lang) = {
+            let Some(e) = self.editor.as_mut() else { return true };
+            if !e.encoding_menu_enabled() {
+                return true;
+            }
             e.commit_form();
             if e.modified() {
                 let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -3722,28 +3935,14 @@ impl Explorer {
                     return true;
                 }
             }
-            e.reopen_with(enc)
+            (e.path.clone(), e.lang)
         };
-        match res {
-            Ok(()) => {
-                // Si ricorda solo se diversa da quella che il rilevamento darebbe al file.
-                let path = e.path.clone();
-                let auto = std::fs::read(&path)
-                    .ok()
-                    .and_then(|b| crate::entity::text::encoding::detect_decode(&b, self.default_encoding).ok())
-                    .map(|(_, a)| a);
-                let keep = (auto != Some(enc)).then_some(enc);
-                let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
-                match keep {
-                    Some(k) => self.file_encodings.insert(key, k),
-                    None => self.file_encodings.remove(&key),
-                };
-                self.encoding_choice = Some((path, keep));
-            }
-            Err(err) if !err.is_empty() => {
-                message(win, theme, &err, MessageKind::Error);
-            }
-            Err(_) => {}
+        let id = self.loads.next_id();
+        let job = file_load::EditorJob { id, path, default, forced: None, reopen: Some(enc), lang };
+        if self.editor.as_mut().is_some_and(|e| e.start_reopen(id)) {
+            self.spawn_editor_load(job);
+            #[cfg(test)]
+            self.wait_loads();
         }
         self.focus = true;
         true
@@ -4482,6 +4681,9 @@ impl Explorer {
         crate::boundary::ui::widgets::icon_button(d, t, rb, glyph::SYNC, glyph::Size::Column, glyph::Zone::Chrome, over, hex(if over { t.fg } else { t.muted }));
         let l = self.list_rect();
         d.push_clip(l.x, l.y, l.w, l.h);
+        // Campo della rinomina: tiene il caret in vista e aggiorna le posizioni per i click.
+        let measure = |s: &str| d.r.etext_width(s);
+        self.layout_rename(&measure);
         if let Some(err) = &self.tree.error {
             d.etext(err, c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(t.muted));
         } else if self.tree.entries.is_empty() {
@@ -4503,7 +4705,7 @@ impl Explorer {
             if let Some(i) = ins && row >= i {
                 y += row_h();
             }
-            // Riga in rinomina: campo con il nome (selezionato all'apertura).
+            // Riga in rinomina: campo di testo completo con selezione e caret.
             if let Some(r) = ren && r.path == e.path {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
                 let x = c.x + 10.0 + e.depth as f32 * es(14.0);
@@ -4515,13 +4717,18 @@ impl Explorer {
                 d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
                 d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
                 d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
-                let tw = d.r.etext_width(&r.name);
-                if r.sel_all {
-                    d.fill(fx + 4.0, y + es(3.0), (tw + 3.0).min(fw - 8.0), row_h() - es(6.0), hex(t.accent).with_alpha(0.35));
-                } else {
-                    if crate::boundary::ui::blink::show(true) { d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent)); }
+                let x_of = |p: usize| r.carets.iter().find(|(i, _)| *i == p).map_or(0.0, |(_, w)| *w);
+                let tx = r.text_x - r.edit.scroll;
+                let (a, b) = r.edit.sel();
+                if a < b {
+                    let (xa, xb) = (x_of(a), x_of(b));
+                    d.fill(tx + xa, y + es(3.0), (xb - xa).max(1.0), row_h() - es(6.0), hex(t.accent).with_alpha(0.35));
                 }
-                d.etext(&r.name, fx + 4.0, y + es(3.0), fw - 8.0, row_h(), hex(t.fg));
+                d.etext(&r.edit.text, tx, y + es(3.0), (r.view_w + r.edit.scroll).max(4.0), row_h(), hex(t.fg));
+                if crate::boundary::ui::blink::show(true) {
+                    let cx = tx + x_of(r.edit.caret);
+                    d.fill(cx - 0.5, y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
+                }
                 d.pop_clip();
                 continue;
             }
@@ -4651,6 +4858,111 @@ mod tests {
         assert!(ex.creating.is_some());
         assert_eq!(ex.key(0x0D), Some(true));
         assert!(ex.creating.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rinomina_campo_di_testo_completo() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-ren-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ciao.txt"), "").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 0.0, bottom: 600.0, tree_top: 100.0, free_w: None };
+        ex.begin_rename_entry(&dir.join("ciao.txt"));
+        // All'apertura il nome è tutto selezionato.
+        {
+            let r = ex.renaming.as_ref().unwrap();
+            assert_eq!((r.edit.sel(), r.edit.text.as_str()), ((0, 8), "ciao.txt"));
+        }
+        // Il primo carattere sostituisce la selezione.
+        assert!(ex.char_unit('x' as u16));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.text, "x");
+        assert_eq!(ex.key(0x24), Some(true), "Home");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 0);
+        ex.char_unit('a' as u16); // "ax"
+        assert_eq!(ex.key(0x27), Some(true), "Freccia destra");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 2);
+        assert_eq!(ex.rename_key(0x25, false, true), Some(true), "Shift+sinistra");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (1, 2));
+        // Cancella la selezione e poi il carattere dopo il cursore.
+        assert_eq!(ex.rename_key(0x2E, false, false), Some(true), "Canc");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.text, "a");
+        assert_eq!(ex.rename_key(0x23, false, false), Some(true), "Fine");
+        ex.char_unit('b' as u16);
+        assert_eq!(ex.rename_key(0x08, false, false), Some(true), "Backspace");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.text, "a");
+        assert_eq!(ex.rename_key(0x41, true, false), Some(true), "Ctrl+A");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (0, 1));
+        // Freccia destra toglie la selezione (cursore in fondo), poi Shift+Home seleziona fino
+        // all'inizio; i tasti senza carattere scartano il WM_CHAR.
+        assert_eq!(ex.rename_key(0x27, false, false), Some(true));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (1, 1));
+        assert_eq!(ex.rename_key(0x24, false, true), Some(true), "Shift+Home");
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (0, 1));
+        assert_eq!(ex.key(0x09), Some(true), "Tab non scrive");
+        // Esc annulla.
+        assert_eq!(ex.key(0x1B), Some(true));
+        assert!(ex.renaming.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rinomina_click_doppio_triplo_e_trascinamento() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-ren-mouse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("foo bar.txt"), "").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 0.0, bottom: 600.0, tree_top: 100.0, free_w: None };
+        ex.begin_rename_entry(&dir.join("foo bar.txt"));
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        ex.layout_rename(&measure);
+        let row = ex.inline_row_rect().unwrap();
+        let (fx, _) = ex.rename_field_metrics().unwrap();
+        let text_x = fx + 4.0;
+        let y = row.y + 5.0;
+        // Click fra la seconda e la terza lettera: cursore lì, poi trascinamento.
+        assert!(ex.click(text_x + 15.0, y));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 2);
+        assert_eq!(ex.drag, Drag::Rename);
+        assert_eq!(ex.mouse_move(text_x + 36.0, y), Some(false));
+        ex.mouse_up();
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (2, 5));
+        // Oltre la fine: in fondo; prima dell'inizio: all'inizio (restando dentro la riga).
+        assert!(ex.click(row.x + row.w - 4.0, y));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 11);
+        assert!(ex.click(row.x + 2.0, y));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.caret, 0);
+        // Doppio click: la parola; triplo: tutto il nome.
+        let bar_x = text_x + 7.0 * 4.0 + 2.0; // dentro «bar»
+        assert!(ex.click(bar_x, y));
+        assert!(ex.double_click(bar_x, y));
+        assert_eq!(&ex.renaming.as_ref().unwrap().edit.text[ex.renaming.as_ref().unwrap().edit.sel().0..ex.renaming.as_ref().unwrap().edit.sel().1], "bar.txt");
+        assert!(ex.double_click(bar_x, y));
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.sel(), (0, 11));
+        // Click fuori dalla riga annulla la rinomina.
+        assert!(ex.click(1.0, row.y + row.h + 100.0));
+        assert!(ex.renaming.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rinomina_lunga_scorre_per_tenere_visibile_il_cursore() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-ren-scroll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = format!("{}.txt", "x".repeat(80));
+        std::fs::write(dir.join(&long), "").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.cols = Columns { left: 200.0, tree_w: 120.0, right: 0.0, top: 0.0, bottom: 600.0, tree_top: 100.0, free_w: None };
+        ex.begin_rename_entry(&dir.join(&long));
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        ex.layout_rename(&measure);
+        assert!(ex.renaming.as_ref().unwrap().edit.scroll > 0.0, "il cursore in fondo resta visibile");
+        assert_eq!(ex.rename_key(0x24, false, false), Some(true));
+        ex.layout_rename(&measure);
+        assert_eq!(ex.renaming.as_ref().unwrap().edit.scroll, 0.0, "a inizio nome niente scorrimento");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4962,7 +5274,7 @@ mod tests {
         ex.open(&dir.join("a.txt"));
         ex.open(&dir.join("b.md"));
         // Rinomina di un file in una tab non a vista.
-        ex.renaming = Some(Renaming { path: dir.join("a.txt"), name: "z.txt".into(), sel_all: false });
+        ex.renaming = Some(Renaming::new(dir.join("a.txt"), "z.txt"));
         ex.commit_rename_entry();
         assert_eq!(ex.tabs.items()[0].path, dir.join("z.txt"));
         assert_eq!(ex.tab_infos()[0].title, "z.txt");

@@ -590,7 +590,9 @@ pub fn cards(props: &[Prop]) -> Vec<Card> {
         let tokens = words(&clause.text);
         // «Niente emoji» e «Solo REST» sono richieste anche senza verbo.
         let told = card.ban && tokens.first().is_some_and(|w| presence::denies(&w.text)) || card.exclusive || clause.force == Force::Must || card.claims.iter().any(|f| f.only);
-        card.fragment = clause.verb.is_none() && !told && !(alone && tokens.len() <= FRAGMENT_WORDS);
+        // «Salva il file, senza finestra»: un dettaglio di quella frase, se non è una regola del mestiere.
+        let detail = !alone && clause.verb.is_none() && tokens.first().is_some_and(|w| matches!(w.text.as_str(), "senza" | "without")) && !card.claims.iter().any(|f| matches!(f.policy, Policy::Act | Policy::Work));
+        card.fragment = detail || clause.verb.is_none() && !told && !(alone && tokens.len() <= FRAGMENT_WORDS);
     }
     out
 }
@@ -677,6 +679,11 @@ pub fn card(prop: &Prop) -> Card {
     (card.banned, card.used) = (presence::banned(&card, prop, &tokens), presence::used(&card, prop.lang, &tokens));
     card.asked = presence::asked(&card, prop);
     card.paths = hands::touched(prop, &tokens, card.request);
+    // «Usa Postgres al posto di MySQL», «migra da Jest a Vitest»: quello che si lascia non è chiesto.
+    let left: Vec<Range<usize>> = clause.dropped().iter().map(|t| t.range.clone()).collect();
+    let kept = |r: &Range<usize>| !left.iter().any(|l| l.start < r.end && r.start < l.end);
+    card.claims.retain(|f| !matches!(f.policy, Policy::Single | Policy::Thing | Policy::Listed) || !matches!(f.claim, Claim::One(_)) || kept(&f.range));
+    card.used.retain(|i| i.range.is_empty() || kept(&i.range));
     card
 }
 
@@ -1095,7 +1102,7 @@ pub fn bounds(clause: &Clause) -> Vec<Fact> {
         return out;
     }
     let conditional = |w: &Word| clause.conditions.iter().any(|c| c.range.start <= base + w.range.start && base + w.range.end <= c.range.end);
-    let denied = clause.negated || clause.force == Force::Ban;
+    let denied = clause.negated || clause.force == Force::Ban || clause.is_cap();
     let mut fact = |axis: &str, min: f64, max: f64, cap: bool, from: usize, to: usize| {
         let range = tokens[from].range.start..tokens[to].range.end;
         out.push(Fact::new(axis, Claim::Span { min, max, cap }, base + range.start..base + range.end, &clause.text[range]));

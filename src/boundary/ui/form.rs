@@ -180,8 +180,8 @@ impl LineEdit {
         }
     }
 
-    /// Tasti di modifica: frecce, Home/Fine, Backspace/Canc, `Ctrl+A/C/X/V/Z`. `ctrl` è il Ctrl
-    /// di una scorciatoia (non quello di AltGr).
+    /// Tasti di modifica: frecce, Home/Fine, Backspace/Canc, `Ctrl+A/C/X/V/Z`, `Ctrl+Ins` e
+    /// `Maiusc+Ins`. `ctrl` è il Ctrl di una scorciatoia (non quello di AltGr).
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> EditKey {
         match vk {
             VK_LEFT => {
@@ -207,7 +207,8 @@ impl LineEdit {
                 self.insert("");
             }
             0x41 if ctrl => self.select_all(),
-            0x43 | 0x58 if ctrl => {
+            // Ctrl+C / Ctrl+X / Ctrl+Ins: copia (e taglia) la selezione.
+            0x43 | 0x58 | 0x2D if ctrl => {
                 let (a, b) = self.sel();
                 if a < b {
                     clipboard::set_text(&self.text[a..b]);
@@ -216,7 +217,8 @@ impl LineEdit {
                     }
                 }
             }
-            0x56 if ctrl => {
+            // Ctrl+V / Maiusc+Ins: incolla sulla riga, senza a capo finali.
+            0x56 | 0x2D if ctrl || shift => {
                 if let Some(t) = clipboard::get_text() {
                     self.insert(t.trim_end_matches(['\r', '\n']));
                 }

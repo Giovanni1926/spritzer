@@ -11,7 +11,6 @@ use super::prompt_prose_glue::{ProseChoice, needs_confirm};
 use crate::boundary::ui::explorer::{ProseAction, PromptSetting, SettingsOp};
 use crate::entity::config::Config;
 use crate::entity::i18n::fill;
-use crate::entity::nli::ModelState;
 use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
 
 fn parse_cost(value: &str) -> Option<Option<f64>> {
@@ -86,6 +85,7 @@ impl App {
     /// Allinea la vista alla fotografia effettiva delle impostazioni della finestra (config +
     /// workspace); true se è cambiato qualcosa.
     pub(super) fn prompt_settings_sync(&mut self) -> bool {
+        self.prompt_prose_align();
         let default = WorkspaceSettings::default();
         let ws = self.tabs.get(self.active).map(|t| &t.settings).unwrap_or(&default);
         let mut snapshot: PromptWindowSettings = self.config.prompt_window_settings(ws);
@@ -102,6 +102,9 @@ impl App {
             SettingsOp::Set(key, value) => {
                 // Alla prima accensione, senza modello, si chiede conferma del download.
                 let mut download = false;
+                if key == PromptSetting::Prose {
+                    self.prompt_prose_look();
+                }
                 if needs_confirm(&key, &value, &self.prompt_prose_model_state()) {
                     match self.prompt_prose_ask() {
                         ProseChoice::Download => download = true,
@@ -143,12 +146,8 @@ impl App {
             self.save();
         }
         if config_changed || ws_changed {
-            // A funzione spenta non resta un download in corso.
-            if !self.config.prompt_prose
-                && matches!(self.prompt_prose_model_state(), ModelState::Downloading { .. })
-            {
-                self.prompt_prose_cancel();
-            }
+            // A funzione spenta non resta niente in memoria, neanche un download in corso.
+            self.prompt_prose_align();
             let max = self.config.effective_prompt_max_attachments();
             self.prompt.attach.list.set_limit(max);
             self.prompt_analyze_now();

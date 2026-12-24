@@ -14,6 +14,16 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   pannello dell'editor attivo; azioni `close-file-tab`, `next-file-tab`, `prev-file-tab`).
 - Ogni tab ricorda il suo stato (testo, annulla, posizione, connessione e risultati SQL), anche
   cambiando workspace e tornando.
+- Si aprono file di qualunque dimensione: il limite è solo la memoria del computer. La tab
+  compare subito con l'indicatore di caricamento («Caricamento…» nel pannello e cerchietto sulla
+  tab) e il file si legge e si decodifica senza bloccare l'interfaccia; finché carica la tab si
+  può chiudere o cambiare. A fine caricamento il file si usa come sempre (evidenziazione,
+  ricerca, modifica, salvataggio, codifica). Se il file è sparito, non si legge o è binario
+  compare un avviso e la tab di caricamento si chiude. Chiudendo e riaprendo un file mentre
+  carica, resta valida solo la riapertura nuova.
+- «Riapri con codifica» rilegge il file senza bloccare l'interfaccia: finché non è pronto resta
+  il testo di prima, con l'indicatore di caricamento; se la rilettura fallisce il testo e la
+  codifica restano com'erano. Anche il diff si prepara in background con lo stesso indicatore.
 
 ## File di prompt `.prompt.md`
 
@@ -57,6 +67,8 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   nei file, filtro dei risultati SQL, `$env`, launcher, rinomina nell'albero). Senza focus
   l'editor mostra il cursore attenuato e fisso. Il cursore sta sempre sotto menu, popup e pannelli.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
+- Incollando testo con fine riga di Windows e poi unendo due righe (Backspace a inizio della
+  riga successiva o Canc a fine della precedente), l'intera riga unita resta visibile.
 - Se Prompt Cleaner cita un file con modifiche non salvate nell'editor, avvisa che l'agente
   leggerà la versione su disco e offre «Salva e invia», che salva e poi invia; i file non citati
   non danno avvisi.

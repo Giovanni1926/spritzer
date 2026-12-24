@@ -20,10 +20,11 @@
     l'app è aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti.
     Una ricerca che trova un'impostazione avanzata apre la sezione da sola;
   - Link e browser: dove si aprono i link;
-  - Sistema: controllo degli aggiornamenti; «Suggerimenti» (Sì/No) accende o spegne i riquadri
-    dei suggerimenti (spegnerlo chiude anche quello aperto); «Mostra di nuovo i suggerimenti»
-    (Invio o click) svuota l'elenco di quelli già visti, che ricompaiono alla prima occasione,
-    e accanto dice quanti ne risultano visti.
+  - Sistema: controllo degli aggiornamenti; «Velocità dell'indicizzazione» (Gentile, Normale,
+    Veloce; vedi [ricerca.md](ricerca.md#indice)); «Suggerimenti» (Sì/No) accende o spegne i
+    riquadri dei suggerimenti (spegnerlo chiude anche quello aperto); «Mostra di nuovo i
+    suggerimenti» (Invio o click) svuota l'elenco di quelli già visti, che ricompaiono alla
+    prima occasione, e accanto dice quanti ne risultano visti.
 - La categoria «Integrazioni» controlla il collegamento di Spritzer con gli agenti, con una
   sezione per Claude Code e una per Codex. Ogni riga mostra ✓ (a posto), ✕ (manca) o ⓘ
   (facoltativo non presente): comando dell'agente trovato (con la versione), `spritzer.exe` nel
@@ -67,13 +68,17 @@
     campo «Prima»; da spenti restano solo i termini della sessione e il completamento SQL;
   - `prompt_prose` (predefinito spento; sezione «Analisi della prosa»): segnala nel testo le
     frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni. La prima
-    accensione, se il modello non c'è, chiede conferma: «Scarica» (88 MB, MiniLMv2, licenza MIT,
+    accensione, se il modello non c'è, chiede conferma: «Scarica» (90 MB, MiniLMv2, licenza MIT,
     da GitHub; circa 125 MB di memoria mentre lavora, liberata dopo un minuto; i testi restano sul
     computer), «Solo regole» (accende senza scaricare) o «Annulla» (resta spento). Da acceso,
-    sotto l'interruttore compare lo stato del modello: non scaricato («Scarica (88 MB)»), in
+    sotto l'interruttore compare lo stato del modello: non scaricato («Scarica (90 MB)»), in
     scaricamento (MB scaricati e «Annulla»), pronto («Elimina modello»), non disponibile (motivo e
     «Riprova») o locale. La chiave `prompt_nli_dir` in `config.toml` (nessuna riga nel pannello)
-    indica la cartella di un modello locale da provare; «Ripristina predefiniti» non la tocca;
+    indica la cartella di un modello locale da provare; «Ripristina predefiniti» non la tocca.
+    «Elimina modello» chiede conferma. Un errore nel download resta scritto accanto a «Riprova».
+    Da acceso ci sono anche gli interruttori dei quattro tipi di nota (richieste in contrasto,
+    richiesta ripetuta, riferimento non chiaro, frase fuori tema), uno per workspace come le altre
+    regole. Cosa segnala è in [finestra-prompt.md](finestra-prompt.md#analisi-della-prosa);
   - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente: nel pannello
     gli interruttori sono accesi per le regole attive), `budget.max_prompt` e `budget.max_session`
     (limiti di costo nella moneta dell'agente; assenti = nessun limite), `spell_ignored` (parole

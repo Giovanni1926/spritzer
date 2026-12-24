@@ -220,11 +220,22 @@ fn exempt((pa, a): Side, (pb, b): Side) -> Option<Exempt> {
     if a.otherwise || b.otherwise {
         return Some(Exempt::Condition);
     }
-    if matches!((a.env, b.env), (Some(x), Some(y)) if x != y) {
+    let envs = |p: &Prop, c: &Card| if p.clause.scope.envs.is_empty() { c.env.into_iter().collect() } else { p.clause.scope.envs.clone() };
+    let (envs_a, envs_b) = (envs(pa, a), envs(pb, b));
+    if !envs_a.is_empty() && !envs_b.is_empty() && !envs_a.iter().any(|e| envs_b.contains(e)) {
         return Some(Exempt::Environment);
     }
     if matches!((&a.role, &b.role), (Some(x), Some(y)) if x != y) {
         return Some(Exempt::Role);
+    }
+    // «Per i file piccoli», «per i file grandi».
+    let size = |p: &Prop| cards::words(&p.clause.text).iter().take(4).find_map(|w| match w.text.as_str() {
+        "piccolo" | "piccola" | "piccoli" | "piccole" | "small" => Some(false),
+        "grande" | "grandi" | "grossi" | "grosse" | "large" | "big" => Some(true),
+        _ => None,
+    });
+    if matches!((size(pa), size(pb)), (Some(x), Some(y)) if x != y) {
+        return Some(Exempt::Condition);
     }
     if !a.places.is_empty() && !b.places.is_empty() && !places_meet(&a.places, &b.places) {
         return Some(Exempt::Place);
@@ -1193,6 +1204,7 @@ pub struct Outcome {
 /// Verdetto di ogni coppia. I contrasti certi delle regole non passano dal modello.
 pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]), judge: &dyn Judge, profile: &Profile) -> Outcome {
     let mut out = Outcome::default();
+    let same_text = std::ptr::eq(first.0, second.0);
     let mut ask: Vec<(&Pair, bool)> = Vec::new();
     for pair in pairs.list.iter() {
         if let Status::Exempt(why) = pair.status {
@@ -1223,12 +1235,15 @@ pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]
         match answer {
             Answer::Ready(scores) => {
                 out.asked += 1;
-                if contrasts(&scores, pair, a, b, profile) {
+                // «Leggi il file», «non modificarlo»: due passi, se le regole non dicono altro.
+                let steps = same_text && steps(pair, a.0, b.0);
+                let by_model = !matches!(pair.clash, Some((_, Strength::Advice)));
+                if !(steps && by_model) && contrasts(&scores, pair, a, b, profile) {
                     let kind = pair.clash.as_ref().map_or(Kind::Seen, |(c, _)| Kind::Contrast(c.clone()));
                     push(kind, profile.level == Level::Decide);
                 } else if let Some(clash) = advice {
                     push(Kind::Contrast(clash), false);
-                } else if repeats(&scores, a.1, b.1, profile) {
+                } else if repeats(&scores, a.1, b.1, profile) && !steps {
                     push(Kind::Repetition, false);
                 }
             }
@@ -1284,6 +1299,14 @@ fn opposite_wishes(a: &Card, b: &Card) -> bool {
     };
     let puts = |c: &Card| matches!(c.action, Action::Add | Action::Emit);
     against(a, b) || against(b, a) || ((a.exclusive || b.exclusive) && (puts(a) || puts(b)))
+}
+
+/// Due passi dello stesso lavoro, con verbi diversi: nella stessa frase o legati da un pronome
+/// («trova la causa e correggila»). Uno segue dall'altro: non lo ripete e non lo smentisce.
+fn steps(pair: &Pair, a: &Prop, b: &Prop) -> bool {
+    let verb = |p: &Prop| p.clause.verb.as_ref().map(|v| v.lemma.clone());
+    let linked = b.links.iter().any(|l| l.to == pair.a) || a.links.iter().any(|l| l.to == pair.b);
+    verb(a) != verb(b) && (linked || a.clause.sentence == b.clause.sentence)
 }
 
 fn repeats(s: &Judgement, a: &Card, b: &Card, profile: &Profile) -> bool {

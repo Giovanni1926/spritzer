@@ -47,6 +47,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             .map_err(|e| e.message())?;
         let waker = win.waker();
         let config_update_check = config.update_check;
+        let index_speed = config.index_speed;
         let mut app = App {
             win,
             renderer,
@@ -103,7 +104,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             git: git_glue::GitState::new(waker.clone()),
             sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
             fswatch: crate::boundary::system::fswatch::Monitor::new(waker.clone()),
-            idx: index_glue::IndexUi::new(waker.clone()),
+            idx: index_glue::IndexUi::new(waker.clone(), index_speed),
             ff: Default::default(),
             tf: Default::default(),
             sym: Default::default(),
@@ -144,6 +145,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
         app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
+        app.explorer.set_waker(waker.clone());
         app.start();
         // Comando da riga di comando: dopo il ripristino della sessione salvata.
         if let Some(l) = &launch {

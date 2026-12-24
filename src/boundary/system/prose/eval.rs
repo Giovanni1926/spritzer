@@ -3,8 +3,10 @@
 //!
 //! `cargo test --lib -- prose::eval::report --ignored --nocapture` stampa contrasti trovati,
 //! mancati e falsi, con e senza refusi. `SPRITZER_PROSE_CORPUS` indica un altro corpus,
-//! `SPRITZER_NLI_DIR` la cartella del modello (senza, valgono le sole regole).
+//! `SPRITZER_NLI_DIR` la cartella del modello (senza, valgono le sole regole),
+//! `SPRITZER_PROSE_TOTALS` stampa solo i totali (per un corpus da non guardare).
 
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -210,6 +212,7 @@ fn touch(a: &Range<usize>, b: &Range<usize>) -> bool {
 
 #[derive(Default)]
 struct Score {
+    cases: usize,
     clean: usize,
     planted: usize,
     /// Contrasti piantati trovati, e fra questi quelli sicuri.
@@ -219,13 +222,16 @@ struct Score {
     false_certain: usize,
     false_advice: usize,
     others: usize,
+    /// Prompt puliti con almeno un contrasto certo, e con almeno un contrasto qualsiasi.
+    clean_certain: usize,
+    clean_any: usize,
 }
 
 /// Esito per prompt: contrasti trovati e contrasti di troppo, per confrontare due versioni.
 type Outcome = (usize, usize);
 
-fn measure(bench: &mut Bench, cases: &[Case], print: bool) -> (Score, Vec<Outcome>) {
-    let mut s = Score::default();
+fn measure(bench: &mut Bench, cases: &[Case], log: &mut String, print: bool) -> (Score, Vec<Outcome>) {
+    let mut s = Score { cases: cases.len(), ..Score::default() };
     let mut outcomes = Vec::new();
     for case in cases {
         let analysis = bench.settled(&case.text);
@@ -237,6 +243,10 @@ fn measure(bench: &mut Bench, cases: &[Case], print: bool) -> (Score, Vec<Outcom
         let hits = |f: &&&crate::entity::prompt::prose::Finding, p: &(Range<usize>, Range<usize>)| {
             f.other.as_ref().is_some_and(|o| touch(o, &p.0) && touch(&f.range, &p.1))
         };
+        if case.pairs.is_empty() {
+            s.clean_any += usize::from(!contrasts.is_empty());
+            s.clean_certain += usize::from(contrasts.iter().any(|f| f.certain));
+        }
         let mut found = 0;
         for p in &case.pairs {
             s.planted += 1;
@@ -246,7 +256,9 @@ fn measure(bench: &mut Bench, cases: &[Case], print: bool) -> (Score, Vec<Outcom
                     s.found += 1;
                     s.found_certain += usize::from(f.certain);
                 }
-                None if print => println!("  {} MANCATO  «{}» / «{}»", case.id, cut(&p.0), cut(&p.1)),
+                None if print => {
+                    let _ = writeln!(log, "  {} MANCATO  «{}» / «{}»", case.id, cut(&p.0), cut(&p.1));
+                }
                 None => {}
             }
         }
@@ -260,13 +272,13 @@ fn measure(bench: &mut Bench, cases: &[Case], print: bool) -> (Score, Vec<Outcom
             if print {
                 let other = f.other.as_ref().map(cut).unwrap_or_default();
                 let weight = if f.certain { "FALSO CERTO" } else { "falso consiglio" };
-                println!("  {} {weight}  «{other}» / «{}» — {}", case.id, cut(&f.range), f.reason);
+                let _ = writeln!(log, "  {} {weight}  «{other}» / «{}» — {}", case.id, cut(&f.range), f.reason);
             }
         }
         for f in analysis.findings.iter().filter(|f| f.kind != FindingKind::Contrast) {
             s.others += 1;
             if print {
-                println!("  {} {:?}  «{}» — {}", case.id, f.kind, cut(&f.range), f.reason);
+                let _ = writeln!(log, "  {} {:?}  «{}» — {}", case.id, f.kind, cut(&f.range), f.reason);
             }
         }
         outcomes.push((found, extra));
@@ -275,42 +287,130 @@ fn measure(bench: &mut Bench, cases: &[Case], print: bool) -> (Score, Vec<Outcom
 }
 
 impl Score {
+    fn add(&mut self, o: &Score) {
+        self.cases += o.cases;
+        self.clean += o.clean;
+        self.planted += o.planted;
+        self.found += o.found;
+        self.found_certain += o.found_certain;
+        self.false_certain += o.false_certain;
+        self.false_advice += o.false_advice;
+        self.others += o.others;
+        self.clean_certain += o.clean_certain;
+        self.clean_any += o.clean_any;
+    }
+
     fn line(&self) -> String {
         format!(
-            "contrasti trovati {}/{} ({} certi) · falsi certi {} · falsi consigli {} · altre note {} · prompt puliti {}",
-            self.found, self.planted, self.found_certain, self.false_certain, self.false_advice, self.others, self.clean
+            "contrasti trovati {}/{} ({} certi) · falsi certi {} · falsi consigli {} · altre note {} · puliti segnalati {}/{} ({} con un certo)",
+            self.found, self.planted, self.found_certain, self.false_certain, self.false_advice, self.others, self.clean_any, self.clean, self.clean_certain
         )
     }
+}
+
+/// Giri con i refusi, ognuno con i suoi.
+const SEEDS: [u64; 2] = [1, 2];
+
+/// Esito di una parte del corpus.
+#[derive(Default)]
+struct Part {
+    log: String,
+    plain: Score,
+    time: Duration,
+    /// Per ogni giro con i refusi: i conti e i prompt con lo stesso esito della versione pulita.
+    typos: [(Score, usize); SEEDS.len()],
+}
+
+/// Misura una parte del corpus; `first` è la posizione del suo primo prompt.
+fn run(cases: &[Case], first: usize, print: bool) -> Part {
+    let mut bench = Bench::new();
+    let mut part = Part::default();
+    let (plain, base) = measure(&mut bench, cases, &mut part.log, print);
+    part.plain = plain;
+    // Tempo dell'analisi con tutte le risposte in memoria.
+    let start = Instant::now();
+    for case in cases {
+        std::hint::black_box(bench.once(&case.text));
+    }
+    part.time = start.elapsed();
+    for (k, seed) in SEEDS.into_iter().enumerate() {
+        let wrong: Vec<Case> =
+            cases.iter().enumerate().map(|(i, c)| with_typos(c, seed * 1000 + (first + i) as u64)).collect();
+        let (score, outcomes) = measure(&mut bench, &wrong, &mut part.log, false);
+        let mut same = 0;
+        for ((case, before), after) in wrong.iter().zip(&base).zip(&outcomes) {
+            if before == after {
+                same += 1;
+            } else if print {
+                let text = case.text.replace('\n', " ⏎ ");
+                let _ = writeln!(part.log, "  {} refusi {seed}: {before:?} → {after:?}  {text}", case.id);
+            }
+        }
+        part.typos[k] = (score, same);
+    }
+    part
 }
 
 #[test]
 #[ignore = "misura: usa dizionari e modello veri"]
 fn report() {
+    /// Parti misurate insieme: il tempo va quasi tutto nei suggerimenti dei dizionari.
+    const PARTS: usize = 3;
     let corpus = std::env::var_os("SPRITZER_PROSE_CORPUS").map(|p| std::fs::read_to_string(p).expect("corpus"));
+    let print = std::env::var_os("SPRITZER_PROSE_TOTALS").is_none();
     let cases = parse(corpus.as_deref().unwrap_or(DEV));
-    let mut bench = Bench::new();
-    println!("modello: {}", bench.model.as_ref().map_or("nessuno".into(), |m| m.profile().name));
-    let (plain, base) = measure(&mut bench, &cases, true);
-    println!("PULITI   {}", plain.line());
-    // Tempo dell'analisi con tutte le risposte in memoria.
-    let start = Instant::now();
-    for case in &cases {
-        std::hint::black_box(bench.once(&case.text));
-    }
-    println!("tempo medio per prompt: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / cases.len() as f64);
-    for seed in [1, 2] {
-        let wrong: Vec<Case> = cases.iter().enumerate().map(|(i, c)| with_typos(c, seed * 1000 + i as u64)).collect();
-        println!("— refusi, giro {seed}");
-        let (score, outcomes) = measure(&mut bench, &wrong, false);
-        let mut same = 0;
-        for ((case, before), after) in wrong.iter().zip(&base).zip(&outcomes) {
-            if before == after {
-                same += 1;
-            } else {
-                println!("  {} {before:?} → {after:?}  {}", case.id, case.text.replace('\n', " ⏎ "));
-            }
+    let size = cases.len().div_ceil(PARTS).max(1);
+    let parts: Vec<Part> = std::thread::scope(|s| {
+        let runs: Vec<_> =
+            cases.chunks(size).enumerate().map(|(i, part)| s.spawn(move || run(part, i * size, print))).collect();
+        runs.into_iter().map(|r| r.join().expect("parte del corpus")).collect()
+    });
+    let mut all = Part::default();
+    for part in &parts {
+        print!("{}", part.log);
+        all.plain.add(&part.plain);
+        all.time += part.time;
+        for (sum, (score, same)) in all.typos.iter_mut().zip(&part.typos) {
+            sum.0.add(score);
+            sum.1 += same;
         }
-        println!("REFUSI {seed} {} · stesso esito {same}/{}", score.line(), cases.len());
+    }
+    println!("modello: {}", if std::env::var_os("SPRITZER_NLI_DIR").is_some() { "sì" } else { "nessuno" });
+    println!("PULITI   {}", all.plain.line());
+    println!("tempo medio per prompt: {:.2} ms", all.time.as_secs_f64() * 1000.0 / cases.len().max(1) as f64);
+    for (seed, (score, same)) in SEEDS.into_iter().zip(&all.typos) {
+        println!("REFUSI {seed} {} · stesso esito {same}/{}", score.line(), score.cases);
+    }
+}
+
+/// Le proposizioni lette nel corpus, una frase per riga in JSON: serve a confrontarle con un altro
+/// analizzatore, fuori dal progetto.
+#[test]
+#[ignore = "misura: usa dizionari veri"]
+fn clauses_as_json() {
+    let corpus = std::env::var_os("SPRITZER_PROSE_CORPUS").map(|p| std::fs::read_to_string(p).expect("corpus"));
+    let mut bench = Bench { model: None, ..Bench::new() };
+    for case in parse(corpus.as_deref().unwrap_or(DEV)) {
+        let a = bench.settled(&case.text);
+        for (i, s) in a.sentences.iter().enumerate() {
+            let clauses: Vec<_> = a
+                .clauses
+                .iter()
+                .filter(|c| c.sentence == i)
+                .map(|c| {
+                    let names = |t: &[crate::entity::prompt::prose::Term]| t.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+                    serde_json::json!({
+                        "kind": format!("{:?}", c.kind),
+                        "verb": c.verb.as_ref().map(|v| s.text[v.range.clone()].to_string()),
+                        "lemma": c.verb.as_ref().map(|v| v.lemma.clone()),
+                        "negated": c.negated,
+                        "targets": names(&c.targets),
+                        "around": names(&c.around),
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::json!({"id": case.id, "lang": format!("{:?}", s.lang), "text": s.text, "clauses": clauses}));
+        }
     }
 }
 
@@ -320,10 +420,11 @@ fn report() {
 fn rules_alone_find_the_planted_contrasts() {
     let cases = parse(DEV);
     let mut bench = Bench { model: None, ..Bench::new() };
-    let (score, _) = measure(&mut bench, &cases, true);
-    assert_eq!(score.false_certain, 0, "{}", score.line());
-    assert!(score.false_advice <= 1, "{}", score.line());
-    assert!(score.found >= 18 && score.found_certain >= 15, "{}", score.line());
+    let mut log = String::new();
+    let (score, _) = measure(&mut bench, &cases, &mut log, true);
+    assert_eq!(score.false_certain, 0, "{}\n{log}", score.line());
+    assert!(score.false_advice <= 1, "{}\n{log}", score.line());
+    assert!(score.found >= 18 && score.found_certain >= 15, "{}\n{log}", score.line());
 }
 
 #[test]
@@ -342,4 +443,29 @@ fn typos_keep_the_pairs_on_their_sentences() {
             }
         }
     }
+}
+
+/// Prompt normali che restano muti, e prompt a cui manca davvero qualcosa. Con `SPRITZER_NLI_DIR`
+/// vale anche con il modello, che può vedere ripetizioni.
+#[test]
+fn secondary_notes_only_where_something_is_missing() {
+    let notes = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prose/note_dev.txt")).replace("\r\n", "\n");
+    let mut bench = Bench::new();
+    let (mut quiet, mut noted, mut wrong) = (0, 0, Vec::new());
+    for block in notes.split("\n---\n") {
+        let mut lines = block.lines().skip_while(|l| !l.starts_with("@ "));
+        let head = lines.next().expect("intestazione");
+        let (expected, text): (Vec<&str>, Vec<&str>) = lines.partition(|l| l.starts_with("=> "));
+        let expected: Vec<String> = expected.iter().map(|l| l[3..].to_string()).collect();
+        let text = text.join("\n").trim().to_string();
+        *(if expected.is_empty() { &mut quiet } else { &mut noted }) += 1;
+        let analysis = bench.settled(&text);
+        let secondary = analysis.findings.iter().filter(|f| f.kind != FindingKind::Contrast || f.certain);
+        let found: Vec<String> = secondary.map(|f| format!("{:?} {}", f.kind, &text[f.range.clone()])).collect();
+        if found != expected {
+            wrong.push(format!("{head}: {text}\n    attese {expected:?}, trovate {found:?}"));
+        }
+    }
+    assert!(quiet >= 30 && noted >= 15, "{quiet} muti, {noted} con una nota");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

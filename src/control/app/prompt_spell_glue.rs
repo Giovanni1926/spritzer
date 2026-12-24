@@ -31,6 +31,18 @@ pub(super) struct SpellingState {
     material: Vec<Range<usize>>,
 }
 
+impl SpellingState {
+    /// I dizionari, in comune con l'analisi della prosa: un thread solo.
+    pub(super) fn speller(&self) -> &Speller {
+        &self.speller
+    }
+
+    /// Libera dizionari e thread.
+    pub(super) fn reset(&mut self) {
+        self.speller = Speller::default();
+    }
+}
+
 /// Segnalazioni per `text` secondo accensione, dizionario personale e parole ignorate del
 /// workspace; la lingua dell'interfaccia vale solo per le frasi in cui non se ne riconosce una.
 fn found(config: &Config, workspace: &WorkspaceSettings, text: &str, skip: &[Range<usize>], lexicon: &dyn Lexicon) -> Vec<spell::Note> {
@@ -103,11 +115,16 @@ impl App {
     fn prompt_spell_found(&mut self, text: &str) -> Vec<spell::Note> {
         let none = WorkspaceSettings::default();
         let workspace = self.tabs.get(self.active).map_or(&none, |t| &t.settings);
-        let state = &mut self.prompt.spelling;
+        let state = &self.prompt.spelling;
         let notes = found(&self.config, workspace, text, &state.material, &state.speller);
-        let waker = self.win.waker();
-        state.speller.flush(move || waker.wake(Wake::Spelling));
+        self.prompt_spell_flush();
         notes
+    }
+
+    /// Chiede in sottofondo le parole che i dizionari non avevano ancora.
+    pub(super) fn prompt_spell_flush(&mut self) {
+        let waker = self.win.waker();
+        self.prompt.spelling.speller.flush(move || waker.wake(Wake::Spelling));
     }
 
     /// Risposte arrivate dai dizionari: si rifà l'analisi. Le note sulla frase che si sta
@@ -116,6 +133,7 @@ impl App {
         if !self.prompt.spelling.speller.take_news() {
             return;
         }
+        self.prose.words_arrived();
         self.prompt_analyze_data();
     }
 
