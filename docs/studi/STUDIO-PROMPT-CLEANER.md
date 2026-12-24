@@ -152,6 +152,9 @@ Ogni gruppo ha una forma e un colore; il simbolo è lo stesso nel pannello e nel
 | Da decidere | fondo al 17% e riga piena da 2 | `E7BA` Warning | `warn`; `err` per il rischio |
 | Consigli | riga a puntini da 2 | `E82F` Lightbulb | blu del tema (`ansi[4]`) |
 | Consigli di stile (verbi vaghi, requisiti attenuati, enfasi, negazioni, formule a vuoto, richieste sparse) | nessuno (contorno solo con la nota aperta) | nessuno | nessuno |
+| Frasi in contrasto da decidere | fondo al 17% e riga piena da 2, su tutte e due le frasi | `E7BA` Warning, sulle righe di entrambe | `warn` |
+| Frasi in contrasto fra i consigli | fondo al 17% e riga a puntini da 2, su tutte e due le frasi | `E82F` Lightbulb, sulle righe di entrambe | blu del tema (`ansi[4]`) |
+| Richiesta ripetuta | come i consigli, sulla seconda frase; la prima si contorna col mouse o a nota aperta | `E82F` Lightbulb | blu del tema (`ansi[4]`) |
 | Ortografia | onda da 1 | `E8D2` Font | `err` |
 | Riferimento risolto | puntini tenui da 1 | nessuno | `muted` |
 | Variabile | pillola `accentSoft` | nessuno | nessuno |
@@ -162,7 +165,11 @@ però il contorno come ogni nota aperta. Nel margine c'è un solo simbolo per ri
 più importante fra «Da decidere» e «Consigli» (i consigli di stile non lo mettono). I blocchi
 incollati hanno un fondo appena diverso, una riga verticale e una didascalia con la provenienza.
 
-**Contrasti.** Con i colori grezzi del tema i segni restano sotto 3:1 in 9 temi su 53: `warn` in 7
+**Frasi a coppie.** Il mouse su una delle due frasi, o sulla nota, le contorna entrambe; il click su
+una qualunque apre la nota, che le riporta una sotto l'altra. Una parola dentro la frase con una sua
+nota ha la precedenza. «Ignora» toglie il segno da entrambe.
+
+**Contrasti di colore.** Con i colori grezzi del tema i segni restano sotto 3:1 in 9 temi su 53: `warn` in 7
 (minimo 1,87 in Ayu Light), `err` in Darcula e Ayu Light, `ansi[4]` in Cobalt2. Il colore del segno si
 corregge con `mix(colore, fg, k)`, con k a passi di 0,05 finché il contrasto con `bg` arriva a 3: così
 passano tutti. Il fondo al 17% porta il testo sotto 4,5 in 6 temi (minimo 3,63 in Tokyo Night Day): si

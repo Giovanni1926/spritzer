@@ -8,6 +8,7 @@
 //! scorrimento, anteprime) resta lo stesso quando arriva una nuova analisi.
 
 use super::super::prompt_card::{self, CODE_LH, CODE_PAD};
+use super::contrast::{self, PhraseLayout};
 use super::layout::clip_areas;
 use super::{FileLink, Hit, PAD, PromptAnalysis, PromptNote, PromptView};
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -342,6 +343,8 @@ struct OpenLayout {
     note: usize,
     members: Vec<usize>,
     title: String,
+    /// Le due frasi di una nota su due frasi, nell'ordine del testo.
+    phrases: Vec<PhraseLayout>,
     message_lines: Vec<String>,
     correction: Option<(String, String)>,
     choices: Vec<ChoiceLayout>,
@@ -802,6 +805,7 @@ fn build_open(
             note,
             members: members.to_vec(),
             title: String::new(),
+            phrases: Vec::new(),
             message_lines: Vec::new(),
             correction: None,
             choices: Vec::new(),
@@ -818,6 +822,7 @@ fn build_open(
     if members.len() > 1 {
         title = format!("{title} ×{}", members.len());
     }
+    let phrases = contrast::layout(analysis, note, text, body_w, &|s| measure(s, style::FONT_BODY, false));
     let message_lines = if n.message.trim().is_empty() {
         Vec::new()
     } else {
@@ -858,7 +863,7 @@ fn build_open(
         0.0
     };
     let (buttons, buttons_rows) = layout_buttons(analysis, n, note, body_w, measure);
-    let mut height = OPEN_HEAD_H;
+    let mut height = OPEN_HEAD_H + contrast::height(&phrases);
     if !message_lines.is_empty() {
         height += message_lines.len() as f32 * BODY_LINE_H + SECTION_GAP;
     }
@@ -882,6 +887,7 @@ fn build_open(
         note,
         members: members.to_vec(),
         title,
+        phrases,
         message_lines,
         correction,
         choices,
@@ -1317,6 +1323,9 @@ fn draw_open(
     let body_x = card.x + CARD_INDENT;
     let body_w = (card.w - CARD_INDENT - CARD_RIGHT_PAD).max(20.0);
     let mut cy = card.y + OPEN_HEAD_H;
+    let area = Rect::new(body_x, cy, body_w, contrast::height(&open.phrases));
+    contrast::draw(pv, d, t, area, open.note, &open.phrases, st.color, hover);
+    cy += area.h;
     for line in &open.message_lines {
         d.ui_text_sized(line, body_x, cy, body_w + 4.0, BODY_LINE_H, hex(t.fg), style::FONT_BODY, false);
         cy += BODY_LINE_H;
@@ -1522,63 +1531,13 @@ impl PromptView {
     pub(super) fn review_scroll_by(&mut self, delta: f32) {
         self.review.scroll_by(delta);
     }
-
-    /// Note del pannello sotto la parola nel «Prima», dalla piu importante.
-    fn word_notes_at(&self, x: f32, y: f32) -> Vec<usize> {
-        let Some(spot) = super::super::prompt_card::spot_at(&self.note_words, x, y) else { return Vec::new() };
-        let panel = self.analysis.notes.len();
-        let mut notes: Vec<usize> = spot.notes.into_iter().filter(|&i| i < panel).collect();
-        notes.sort_by(|&a, &b| review::compare(&self.analysis.notes[a].review_meta(), &self.analysis.notes[b].review_meta()));
-        notes
-    }
-
-    /// Il punto del «Prima» e la parola di una nota del pannello (cursore a manina).
-    pub(crate) fn pointer_is_linked_word(&self, x: f32, y: f32) -> bool {
-        self.review_visible && !self.word_notes_at(x, y).is_empty()
-    }
-
-    /// Aggiorna la nota illuminata dal collegamento parola ↔ nota; true se e cambiata.
-    pub(crate) fn update_link_hover(&mut self, x: f32, y: f32) -> bool {
-        let linked = if self.review_visible && !self.card.contains(x, y) {
-            self.word_notes_at(x, y).into_iter().next().or_else(|| self.review.note_at(x, y))
-        } else {
-            None
-        };
-        self.review.set_hover_note(linked)
-    }
-
-    pub(crate) fn clear_link_hover(&mut self) -> bool {
-        self.review.set_hover_note(None)
-    }
-
-    /// Click su una parola con «Revisione» a vista: apre la nota piu importante fra quelle
-    /// sulla parola; ai click successivi passa alle altre. Restituisce l'intervallo della parola.
-    pub(crate) fn click_link_word(&mut self, x: f32, y: f32) -> Option<std::ops::Range<usize>> {
-        if !self.review_visible {
-            return None;
-        }
-        let notes = self.word_notes_at(x, y);
-        let target = match self.review.open().and_then(|cur| notes.iter().position(|&n| n == cur)) {
-            Some(pos) => notes[(pos + 1) % notes.len()],
-            None => *notes.first()?,
-        };
-        self.set_review_open(Some(target));
-        self.review.request_reveal(target);
-        self.review.set_hover_note(Some(target));
-        self.analysis.notes.get(target).map(|n| n.range.clone())
-    }
-
-    pub(crate) fn take_text_jump_range(&mut self) -> Option<std::ops::Range<usize>> {
-        let i = self.text_jump.take()?;
-        self.analysis.notes.get(i).map(|n| n.range.clone())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use super::super::layout::Tab;
-    use crate::boundary::ui::explorer::prompt_view::{LintRef, NoteSeverity, PromptClick, PromptOut, PromptTransform};
+    use crate::boundary::ui::explorer::prompt_view::{ContrastRef, LintRef, NoteSeverity, PromptClick, PromptOut, PromptTransform};
     use crate::entity::prompt::lint::RuleId;
 
     fn measure(s: &str, _size: f32, _bold: bool) -> f32 {
@@ -2265,11 +2224,11 @@ mod tests {
         // Mouse sulla parola: si illumina la sua nota nel pannello e la parola nel testo.
         assert!(pv.update_link_hover(20.0, 15.0));
         assert_eq!(pv.review.hover_note(), Some(0));
-        assert_eq!(super::super::marks::hover_word_range(&pv), Some(0..5));
+        assert_eq!(super::super::marks::hover_ranges(&pv), [0..5]);
         // Mouse sulla nota: si illumina la sua parola nel testo.
         assert!(pv.update_link_hover(350.0, 60.0));
         assert_eq!(pv.review.hover_note(), Some(1));
-        assert_eq!(super::super::marks::hover_word_range(&pv), Some(20..25));
+        assert_eq!(super::super::marks::hover_ranges(&pv), [20..25]);
         // Fuori da parole e note niente collegamento; senza Revisione a vista nemmeno sulla parola.
         assert!(pv.update_link_hover(500.0, 500.0));
         assert_eq!(pv.review.hover_note(), None);
@@ -2331,5 +2290,30 @@ mod tests {
         assert_eq!(pv.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
         assert_eq!(pv.review_open_index(), None);
         assert_eq!(pv.take_text_jump_range(), Some(30..35));
+    }
+
+    #[test]
+    fn an_open_contrast_shows_both_phrases_and_either_one_can_be_reached() {
+        let mut pv = PromptView::new();
+        pv.sync_text(&text(20));
+        let n = note("Contrasto", Family::ContrastoRichieste, NoteSeverity::Warning, 40);
+        let contrasts = vec![ContrastRef { range: n.range.clone(), message: n.message.clone(), other: 10..15 }];
+        pv.analysis = analysis_with(vec![n]);
+        let plain = {
+            pv.set_review_open(Some(0));
+            let layout = build(&pv, 360.0);
+            layout.entries.iter().find(|e| matches!(e.kind, EntryKind::Open(_))).unwrap().h
+        };
+        pv.analysis.contrasts = contrasts;
+        let layout = build(&pv, 360.0);
+        let entry = layout.entries.iter().find(|e| matches!(e.kind, EntryKind::Open(_))).unwrap();
+        let EntryKind::Open(open) = &entry.kind else { unreachable!() };
+        assert_eq!(open.phrases.iter().map(|p| p.other).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(entry.h, plain + contrast::height(&open.phrases));
+        for (other, range) in [(true, 10..15), (false, 40..45)] {
+            pv.hits = vec![(Hit::ContrastPhrase(0, other), word_rect(10.0, 10.0))];
+            pv.click(20.0, 15.0);
+            assert_eq!(pv.take_text_jump_range(), Some(range));
+        }
     }
 }
