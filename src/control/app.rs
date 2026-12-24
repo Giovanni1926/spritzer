@@ -392,7 +392,7 @@ impl App {
         // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
         let touch_docs = matches!(
             ev,
-            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files)
+            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files | Wake::Editor)
                 | Event::Timer(FS_TIMER)
                 | Event::KeyDown { .. }
                 | Event::Char { .. }
@@ -500,6 +500,14 @@ impl App {
             Wake::GitRemovals => self.on_git(true),
             Wake::Sessions => self.on_sessions(),
             Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
+            // File caricati in background (editor o diff): si applicano e si ridisegna.
+            Wake::Editor => {
+                self.explorer.on_file_loads();
+                for w in self.explorer.floating_windows() {
+                    w.invalidate();
+                }
+                self.invalidate();
+            }
             // File cambiati sul disco: si raggruppano le notifiche per FS_DELAY_MS.
             Wake::Fs => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
         }

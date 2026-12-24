@@ -20,6 +20,7 @@ mod api_form;
 mod diff;
 mod dock;
 mod editor;
+mod file_load;
 mod file_ops;
 pub mod git_section;
 mod image;
@@ -174,7 +175,7 @@ impl Doc {
         match self {
             Doc::Editor(e) => editor_info(e),
             Doc::Image(v) => path_info(&v.path, TabIcon::Image),
-            Doc::Diff(v) => path_info(&v.path, TabIcon::Diff),
+            Doc::Diff(v) => diff_info(v),
         }
     }
 }
@@ -212,10 +213,11 @@ impl Group {
 /// Segno del tipo di documento sulla tab (`crate::boundary::ui::icons::DocGlyph`).
 type TabIcon = crate::boundary::ui::icons::DocGlyph;
 
-/// Cosa mostra una tab: titolo, modificato sì/no, segno del tipo.
+/// Cosa mostra una tab: titolo, modificato sì/no, caricamento in corso, segno del tipo.
 struct TabInfo {
     title: String,
     modified: bool,
+    loading: bool,
     icon: TabIcon,
 }
 
@@ -224,7 +226,11 @@ fn file_name(p: &Path) -> String {
 }
 
 fn path_info(p: &Path, icon: TabIcon) -> TabInfo {
-    TabInfo { title: file_name(p), modified: false, icon }
+    TabInfo { title: file_name(p), modified: false, loading: false, icon }
+}
+
+fn diff_info(v: &DiffView) -> TabInfo {
+    TabInfo { title: file_name(&v.path), modified: false, loading: v.is_loading(), icon: TabIcon::Diff }
 }
 
 fn editor_info(e: &Editor) -> TabInfo {
@@ -246,7 +252,7 @@ fn editor_info(e: &Editor) -> TabInfo {
             (file_name(&e.path), icon)
         }
     };
-    TabInfo { title, modified: e.modified(), icon }
+    TabInfo { title, modified: e.modified(), loading: e.is_loading(), icon }
 }
 
 /// Documento di un editor da ricordare (console comprese; `None` senza percorso).
@@ -597,6 +603,10 @@ pub struct Explorer {
     dock_target: Option<crate::entity::doc_tabs::DropZone>,
     /// Operazioni sulle finestre staccate da far eseguire all'`App`.
     float_ops: Vec<FloatOp>,
+    /// Maniglia per svegliare la UI dai caricamenti in background (prima che ci sia `win`).
+    waker: crate::control::input::Waker,
+    /// Caricamenti in background della finestra di testo, dei diff e delle riaperture.
+    loads: file_load::Loader,
 }
 
 /// Porta il cursore dell'editor all'inizio del tratto `range` (testo in byte) e lo rende
@@ -719,7 +729,15 @@ impl Explorer {
             tear_req: false,
             dock_target: None,
             float_ops: Vec::new(),
+            waker: Default::default(),
+            loads: file_load::Loader::default(),
         }
+    }
+
+    /// Maniglia di risveglio della finestra principale (impostata all'avvio, prima del ripristino
+    /// dei documenti).
+    pub fn set_waker(&mut self, waker: crate::control::input::Waker) {
+        self.waker = waker;
     }
 
     /// Connessioni SQL e limiti correnti (all'avvio e dopo ogni modifica delle impostazioni).
@@ -1895,7 +1913,7 @@ impl Explorer {
                         return path_info(&v.path, TabIcon::Image);
                     }
                     if let Some(v) = &self.diff {
-                        return path_info(&v.path, TabIcon::Diff);
+                        return diff_info(v);
                     }
                 }
                 match self.parked.iter().find(|p| &p.key == k) {
@@ -1985,7 +2003,13 @@ impl Explorer {
                     .iter()
                     .enumerate()
                     .map(|(i, info)| {
-                        let label = if info.modified { format!("{} ●", info.title) } else { info.title.clone() };
+                        let label = if info.loading {
+                            format!("{} …", info.title)
+                        } else if info.modified {
+                            format!("{} ●", info.title)
+                        } else {
+                            info.title.clone()
+                        };
                         let it = MenuItem::new(TAB_MENU_ID + i as u32, &label);
                         if Some(i) == act { it.shortcut("attivo") } else { it }
                     })
@@ -2065,7 +2089,9 @@ impl Explorer {
             d.ui_text(&info.title, tx, r.y + (r.h - 18.0) / 2.0, (cr.x - tx).max(0.0), r.h, fg);
             d.pop_clip();
             let over = hover.is_some_and(|(x, y)| cr.contains(x, y));
-            if info.modified && !hov {
+            if info.loading && !hov {
+                d.ellipse(cr.x + cr.w / 2.0, r.y + r.h / 2.0, 4.0, 4.0, hex(t.accent), Some(1.5));
+            } else if info.modified && !hov {
                 d.fill(cr.x + cr.w / 2.0 - 3.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, hex(t.warn));
             } else if sel || hov {
                 if over {
@@ -2929,6 +2955,14 @@ impl Explorer {
         }
         let ui = self.ui();
         let Some(e) = self.editor.as_mut() else { return true };
+        if e.is_loading() {
+            if e.button_at(er, x, y) == Some(Btn::Close) {
+                self.close();
+            } else {
+                self.focus = true;
+            }
+            return true;
+        }
         if let Some(p) = e.sql.as_deref_mut() {
             if p.contains(x, y) || p.over_divider(x, y) {
                 self.focus = true;
@@ -3062,6 +3096,10 @@ impl Explorer {
         // Secondo click rapido sulla barra delle tab: ignorato (non chiude la tab che ha preso il
         // posto di quella chiusa col primo).
         if self.strip_hit(x, y).is_some() {
+            return true;
+        }
+        if self.editor.as_ref().is_some_and(Editor::is_loading) {
+            self.focus = true;
             return true;
         }
         if self.schema_double_click(x, y) {
@@ -3431,6 +3469,26 @@ impl Explorer {
             return Some(r);
         }
         let m = mods();
+        // Editor in caricamento (apertura o riapertura con codifica): solo chiusura e uscita.
+        if self.image.is_none() && self.diff.is_none() && self.editor.as_ref().is_some_and(Editor::is_loading) {
+            let e = self.editor.as_mut()?;
+            return match e.key(vk, m.ctrl, m.shift, m.alt) {
+                KeyOut::Pass => None,
+                KeyOut::Char => Some(false),
+                KeyOut::Close => {
+                    self.close();
+                    Some(true)
+                }
+                KeyOut::Blur => {
+                    self.blur();
+                    Some(true)
+                }
+                _ => {
+                    self.completion_after_key(vk);
+                    Some(true)
+                }
+            };
+        }
         // Lista del completamento SQL aperta: frecce, Tab/Invio, Esc.
         if let Some(r) = self.completion_key(vk, m.ctrl || m.alt) {
             return r;
@@ -3603,6 +3661,13 @@ impl Explorer {
     /// Apre `path` in una tab (visualizzatore per le immagini): se è già aperto passa alla sua
     /// tab, altrimenti ne aggiunge una dopo quella a vista (le altre restano aperte).
     fn open(&mut self, path: &Path) {
+        self.open_start(path);
+        #[cfg(test)]
+        self.wait_loads();
+    }
+
+    /// Prima metà di [`Explorer::open`]: aggiunge la tab e avvia il caricamento in background.
+    pub(super) fn open_start(&mut self, path: &Path) {
         if self.reveal_tab(&TabKey::file(path)) {
             return;
         }
@@ -3610,31 +3675,54 @@ impl Explorer {
             self.push_tab(Doc::Image(ImageViewer::open(path)));
             return;
         }
-        match Editor::open_as(path, self.default_encoding, self.file_encoding(path)) {
-            Ok(mut e) => {
-                e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
-                self.push_tab(Doc::Editor(Box::new(e)));
-            }
-            Err(err) => {
-                message(self.win, self.theme, &err, MessageKind::Warning);
-            }
-        }
+        let id = self.loads.next_id();
+        let mut e = Editor::loading(path, self.default_encoding, id);
+        e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
+        let lang = e.lang;
+        let job = file_load::EditorJob {
+            id,
+            path: path.to_path_buf(),
+            default: self.default_encoding,
+            forced: self.file_encoding(path),
+            reopen: None,
+            lang,
+        };
+        self.push_tab(Doc::Editor(Box::new(e)));
+        self.spawn_editor_load(job);
     }
 
     /// Vista diff di un file toccato (click sulla sezione MODIFICHE): sola lettura, in una tab
     /// sua (se è già aperta si rilegge, alla stessa altezza). Un click sull'albero apre invece il
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
+        self.open_diff_start(path);
+        #[cfg(test)]
+        self.wait_loads();
+    }
+
+    /// Prima metà di [`Explorer::open_diff`]: la tab compare in caricamento, il diff si prepara
+    /// in background.
+    pub(super) fn open_diff_start(&mut self, path: &Path) {
         let (enc, forced) = (self.default_encoding(), self.file_encoding(path));
         if self.reveal_tab(&TabKey::diff(path)) {
+            let mut job = None;
             if let Some(d) = self.diff.as_mut().filter(|d| rules_same(&d.path, path)) {
                 let y = d.scroll();
-                *d = DiffView::open(path, enc, forced);
+                if !d.is_loading() {
+                    let id = self.loads.next_id();
+                    d.start_loading(id);
+                    job = Some(file_load::DiffJob { id, path: path.to_path_buf(), default: enc, forced });
+                }
                 d.set_scroll(y);
+            }
+            if let Some(job) = job {
+                self.spawn_diff_load(job);
             }
             return;
         }
-        self.push_tab(Doc::Diff(DiffView::open(path, enc, forced)));
+        let id = self.loads.next_id();
+        self.push_tab(Doc::Diff(DiffView::loading(path, id)));
+        self.spawn_diff_load(file_load::DiffJob { id, path: path.to_path_buf(), default: enc, forced });
     }
 
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
@@ -3669,6 +3757,9 @@ impl Explorer {
         }
         if e.console.is_some() {
             self.save_console();
+            return;
+        }
+        if e.is_loading() {
             return;
         }
         if let Err(err) = e.save()
@@ -3707,13 +3798,39 @@ impl Explorer {
         let (save, i) = (off >= ENC_SAVE, (off % ENC_SAVE) as usize);
         let Some(&enc) = Encoding::all().get(i) else { return true };
         let (win, theme) = (self.win, self.theme);
-        let Some(e) = self.editor.as_mut() else { return true };
-        if !e.encoding_menu_enabled() {
+        let default = self.default_encoding;
+        if save {
+            let saved = {
+                let Some(e) = self.editor.as_mut() else { return true };
+                if !e.encoding_menu_enabled() {
+                    return true;
+                }
+                let res = e.save_with_auto(enc, default);
+                (res, e.path.clone())
+            };
+            match saved {
+                (Ok(auto), path) => {
+                    let keep = (auto != Some(enc)).then_some(enc);
+                    let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+                    match keep {
+                        Some(k) => self.file_encodings.insert(key, k),
+                        None => self.file_encodings.remove(&key),
+                    };
+                    self.encoding_choice = Some((path, keep));
+                }
+                (Err(err), _) if !err.is_empty() => {
+                    message(win, theme, &err, MessageKind::Error);
+                }
+                (Err(_), _) => {}
+            }
+            self.focus = true;
             return true;
         }
-        let res = if save {
-            e.save_with(enc)
-        } else {
+        let (path, lang) = {
+            let Some(e) = self.editor.as_mut() else { return true };
+            if !e.encoding_menu_enabled() {
+                return true;
+            }
             e.commit_form();
             if e.modified() {
                 let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -3722,28 +3839,14 @@ impl Explorer {
                     return true;
                 }
             }
-            e.reopen_with(enc)
+            (e.path.clone(), e.lang)
         };
-        match res {
-            Ok(()) => {
-                // Si ricorda solo se diversa da quella che il rilevamento darebbe al file.
-                let path = e.path.clone();
-                let auto = std::fs::read(&path)
-                    .ok()
-                    .and_then(|b| crate::entity::text::encoding::detect_decode(&b, self.default_encoding).ok())
-                    .map(|(_, a)| a);
-                let keep = (auto != Some(enc)).then_some(enc);
-                let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
-                match keep {
-                    Some(k) => self.file_encodings.insert(key, k),
-                    None => self.file_encodings.remove(&key),
-                };
-                self.encoding_choice = Some((path, keep));
-            }
-            Err(err) if !err.is_empty() => {
-                message(win, theme, &err, MessageKind::Error);
-            }
-            Err(_) => {}
+        let id = self.loads.next_id();
+        let job = file_load::EditorJob { id, path, default, forced: None, reopen: Some(enc), lang };
+        if self.editor.as_mut().is_some_and(|e| e.start_reopen(id)) {
+            self.spawn_editor_load(job);
+            #[cfg(test)]
+            self.wait_loads();
         }
         self.focus = true;
         true
