@@ -77,6 +77,8 @@ pub struct SessionFacts {
     pub compactions: Vec<Compaction>,
     /// Token del contesto dell'ultimo messaggio dell'agente, se noti.
     pub context_tokens: Option<u64>,
+    /// Finestra di contesto del modello, quando nota.
+    pub context_window: Option<u64>,
     /// Ora dell'ultima risposta dell'agente, secondi Unix.
     pub last_response_at: Option<i64>,
     /// Comandi di shell con il loro esito (solo Claude Code), esclusa la sola esplorazione.
@@ -95,6 +97,7 @@ impl SessionFacts {
             && self.modified.is_empty()
             && self.compactions.is_empty()
             && self.context_tokens.is_none()
+            && self.context_window.is_none()
             && self.last_response_at.is_none()
             && self.commands.is_empty()
             && self.commits.is_empty()

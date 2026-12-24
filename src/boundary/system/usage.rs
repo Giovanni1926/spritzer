@@ -25,6 +25,14 @@
 //! [`POLL`] e solo se c'è un pane agente con il focus e la barra è attiva; quando i dati
 //! cambiano il thread sveglia la UI (`Wake::Usage`).
 //!
+//! ## Contesto della sessione (modello condiviso)
+//! Per ogni agente `Snapshot::context_tokens` sono i token dell'ultima chiamata della sessione e
+//! `Snapshot::context_window` è la finestra del modello quando è nota (`None` altrimenti). La
+//! barra mostra «contesto usato / finestra» con barretta e percentuale solo se la finestra è
+//! nota; senza finestra mostra solo i token usati, senza barretta né percentuale. La barra
+//! riconosce l'agente anche quando è avviato dentro una shell, guardando i processi discendenti
+//! del pane (`opencode`, `copilot`, `claude`, `codex`) oltre a OSC 7501, programma e titolo.
+//!
 //! ## Piani (fonti consultate il 2026-12-11)
 //! - Claude: <https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work>,
 //!   <https://support.claude.com/en/articles/11049741-what-is-the-max-plan>,
@@ -59,12 +67,13 @@ use crate::entity::tokens::{self, ModelFamily, TextKind};
 use crate::entity::layout::Rect;
 use crate::boundary::cli::statusline::{Spend, StatusLine};
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::platform::os::{self, ProcessInfo};
 use crate::entity::theme::Theme;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::control::input::{Wake, Waker};
 
@@ -72,7 +81,7 @@ pub use super::session_facts::transcript::encode_project_dir;
 pub(crate) use super::session_facts::tail::Tail;
 pub(crate) use super::session_facts::transcript::{
     PaneSession, claude_home, claude_projects_dir, claude_transcript, codex_sessions_dir, copilot_home, copilot_sessions_dir, mtime,
-    opencode_db_path, same_dir, session_transcript, subdirs_desc,
+    opencode_db_path, same_dir, session_transcript, session_transcript_in, subdirs_desc,
 };
 
 /// Messaggio con cui il thread di lettura chiede alla finestra di ridisegnare la barra.
@@ -87,6 +96,16 @@ pub enum Agent {
     Codex,
     OpenCode,
     Copilot,
+}
+
+/// Nome dell'app per [`Agent`], come in `PaneState::app`.
+pub fn app_name(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "claude-code",
+        Agent::Codex => "codex",
+        Agent::OpenCode => "opencode",
+        Agent::Copilot => "copilot",
+    }
 }
 
 /// Riconosce l'agente dal campo `app` (OSC 7501 o programma avviato) o, in mancanza, dal titolo VT.
@@ -122,6 +141,73 @@ pub fn detect(app: Option<&str>, title: &str) -> Option<Agent> {
     }
 }
 
+/// Riconosce l'agente fra i processi discendenti del pane (nome dell'eseguibile, poi riga di
+/// comando: copre gli agenti avviati dentro una shell o via `node`).
+pub fn detect_processes(processes: &[ProcessInfo]) -> Option<Agent> {
+    let find = |s: &str| {
+        let s = s.to_ascii_lowercase();
+        if s.contains("opencode") {
+            Some(Agent::OpenCode)
+        } else if s.contains("copilot") {
+            Some(Agent::Copilot)
+        } else if s.contains("claude") {
+            Some(Agent::Claude)
+        } else if s.contains("codex") {
+            Some(Agent::Codex)
+        } else {
+            None
+        }
+    };
+    // Prima i discendenti (il processo radice è la shell o l'agente stesso).
+    for p in processes.iter().skip(1) {
+        if let Some(a) = find(&p.name) {
+            return Some(a);
+        }
+    }
+    for p in processes.iter().skip(1) {
+        if let Some(a) = find(&p.cmdline) {
+            return Some(a);
+        }
+    }
+    // Il processo radice conta solo per nome: la riga di comando di una shell può citare un
+    // comando senza che l'agente stia girando.
+    processes.first().and_then(|p| find(&p.name))
+}
+
+/// Processi del pane (radice e discendenti) con cache breve per pid: il disegno chiama questa
+/// funzione più volte per fotogramma.
+pub fn pane_processes(pid: Option<u32>) -> Vec<ProcessInfo> {
+    let Some(pid) = pid else { return Vec::new() };
+    type ProcCache = Mutex<HashMap<u32, (Instant, Vec<ProcessInfo>)>>;
+    static CACHE: OnceLock<ProcCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    {
+        let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(30));
+        if let Some((t, list)) = g.get(&pid)
+            && now.duration_since(*t) < Duration::from_millis(500)
+        {
+            return list.clone();
+        }
+    }
+    let list = os::process_tree_info(pid);
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, (now, list.clone()));
+    list
+}
+
+/// Agente del pane: prima OSC 7501 / programma / titolo, poi i processi discendenti.
+pub fn detect_pane(app: Option<&str>, title: &str, pid: Option<u32>) -> Option<Agent> {
+    detect(app, title).or_else(|| detect_processes(&pane_processes(pid)))
+}
+
+/// Come [`detect_pane`], restituendo anche i processi del pane (per legare la sessione giusta).
+pub fn detect_pane_agent(app: Option<&str>, title: &str, pid: Option<u32>) -> Option<(Agent, Vec<ProcessInfo>)> {
+    let processes = pane_processes(pid);
+    let agent = detect(app, title).or_else(|| detect_processes(&processes))?;
+    Some((agent, processes))
+}
+
 /// Cosa osservare: agente e cartella di lavoro del pane con il focus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -134,6 +220,9 @@ pub struct Target {
     /// Processo radice del pane (la shell o l'agente avviato nella ConPTY): la sessione di
     /// Claude Code si trova fra i suoi discendenti ([`session_transcript`]).
     pub pid: Option<u32>,
+    /// Processi del pane (radice e discendenti, con nome e riga di comando): servono a legare
+    /// la sessione giusta anche per gli agenti avviati dentro una shell.
+    pub processes: Vec<ProcessInfo>,
 }
 
 /// Limite di utilizzo (finestra 5h o settimanale).
@@ -155,7 +244,8 @@ pub struct Snapshot {
     pub cache_write: u64,
     /// Token dell'ultima chiamata (contesto attuale).
     pub context_tokens: u64,
-    pub context_window: u64,
+    /// Finestra del modello, quando nota (`None` = sconosciuta: niente valori inventati).
+    pub context_window: Option<u64>,
     pub cost_usd: Option<f64>,
     pub primary: Option<Limit>,
     pub secondary: Option<Limit>,
@@ -181,6 +271,16 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn total(&self) -> u64 {
         self.input + self.output + self.cache_read + self.cache_write
+    }
+
+    /// Token dell'ultima chiamata della sessione, se noti.
+    pub fn used_context(&self) -> Option<u64> {
+        (self.context_tokens > 0).then_some(self.context_tokens)
+    }
+
+    /// Finestra del contesto, se nota.
+    pub fn window(&self) -> Option<u64> {
+        self.context_window.filter(|w| *w > 0)
     }
 }
 
@@ -365,7 +465,7 @@ impl ClaudeSession {
         if let Some(u) = self.last {
             s.context_tokens = u.prompt() + u.output;
         }
-        s.context_window = claude_price(&self.last_model).map_or(200_000, |p| p.context);
+        s.context_window = Some(claude_price(&self.last_model).map_or(200_000, |p| p.context));
         s.base_tokens = self.base.unwrap_or(0);
         s.first_msg_tokens = estimate_tokens(self.first_msg_chars);
         s.requests = self.by_id.len() as u64;
@@ -418,8 +518,8 @@ impl CodexSession {
                 // Prima richiesta: istruzioni, tool, AGENTS.md e primo messaggio.
                 self.snap.base_tokens = n(last, "input_tokens", "inputTokens");
             }
-            if let Some(w) = field(info, "model_context_window", "modelContextWindow").as_u64() {
-                self.snap.context_window = w;
+            if let Some(w) = field(info, "model_context_window", "modelContextWindow").as_u64().filter(|w| *w > 0) {
+                self.snap.context_window = Some(w);
             }
         }
         let rl = field(p, "rate_limits", "rateLimits");
@@ -485,10 +585,15 @@ struct ClaudeTracker {
 }
 
 impl ClaudeTracker {
-    fn poll(&mut self, cwd: &str, pid: Option<u32>, pane_session: Option<&Path>) -> Option<Snapshot> {
+    fn poll(&mut self, cwd: &str, pid: Option<u32>, processes: &[ProcessInfo], pane_session: Option<&Path>) -> Option<Snapshot> {
         // Prima la sessione che gira fra i processi del pane, poi quella legata al pane da
         // hook/statusLine, infine la più recente della cartella.
-        let path = match pid.and_then(session_transcript) {
+        let pids: Vec<u32> = if processes.is_empty() {
+            pid.map(os::process_tree).unwrap_or_default()
+        } else {
+            processes.iter().map(|p| p.pid).collect()
+        };
+        let path = match session_transcript_in(&pids) {
             Some(PaneSession::Transcript(p)) => p,
             Some(PaneSession::Pending) => {
                 self.tail = None;
@@ -588,7 +693,7 @@ pub(crate) fn unix_now() -> i64 {
 pub fn apply_statusline(s: &mut Snapshot, own: Option<(&StatusLine, i64)>, newest: Option<(&StatusLine, i64)>, now: i64) {
     if let Some((sl, at)) = own {
         if let Some(size) = sl.ctx_size.filter(|n| *n > 0) {
-            s.context_window = size;
+            s.context_window = Some(size);
         }
         if let Some(w) = sl.autocompact_window() {
             s.autocompact_window = Some(w);
@@ -628,6 +733,17 @@ fn configured_autocompact() -> Option<u64> {
     let p = crate::boundary::cli::statusline::claude_settings_path()?;
     let v: Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
     v["autoCompactWindow"].as_u64()
+}
+
+/// Finestra del contesto di Claude Code (modello): dalla statusLine della sessione, altrimenti
+/// dal listino del modello. `None` se il modello non è noto.
+pub(crate) fn claude_context_window(model: &str, session_id: &str) -> Option<u64> {
+    let from_statusline = || {
+        let dir = crate::boundary::cli::statusline::cc_dir()?;
+        let bytes = std::fs::read(crate::boundary::cli::statusline::session_file(&dir, session_id)).ok()?;
+        StatusLine::parse(&serde_json::from_slice::<Value>(&bytes).ok()?).ctx_size
+    };
+    from_statusline().or_else(|| claude_price(model).map(|p| p.context))
 }
 
 /// Finestra di autocompact della sessione `session_id`: dalla statusLine, dalle impostazioni
@@ -825,7 +941,7 @@ impl CopilotSession {
                 s.cache_read += read;
                 s.cache_write += write;
                 s.context_tokens = prompt + out;
-                s.context_window = u["maxPromptTokens"].as_u64().filter(|w| *w > 0).unwrap_or(COPILOT_DEFAULT_WINDOW);
+                s.context_window = Some(u["maxPromptTokens"].as_u64().filter(|w| *w > 0).unwrap_or(COPILOT_DEFAULT_WINDOW));
                 if s.base_tokens == 0 {
                     s.base_tokens = prompt;
                 }
@@ -1036,7 +1152,7 @@ fn worker(shared: Shared, waker: Waker) {
             s.target.clone().unwrap()
         };
         let snap = match target.agent {
-            Agent::Claude => claude.poll(&target.cwd, target.pid, target.pane_session.as_deref()),
+            Agent::Claude => claude.poll(&target.cwd, target.pid, &target.processes, target.pane_session.as_deref()),
             Agent::Codex => codex.poll(&target.cwd),
             Agent::OpenCode => opencode.poll(&target.cwd),
             Agent::Copilot => copilot.poll(&target.cwd),
@@ -1191,13 +1307,26 @@ pub struct Segment {
 pub const AUTOCOMPACT_BUFFER: u64 = 33_000;
 
 /// Ripartizione della finestra di contesto; la somma dei segmenti è `context_window`.
+/// Senza finestra nota (non Claude) si mostrano solo istruzioni/tool e messaggi, senza "libero".
 pub fn breakdown(agent: Agent, s: &Snapshot) -> Vec<Segment> {
-    let window = s.context_window;
-    if window == 0 {
-        return Vec::new();
-    }
-    let used = s.context_tokens.min(window);
     let seg = |kind, label, tokens, estimated| Segment { kind, label, tokens, estimated };
+    let Some(window) = s.window() else {
+        if agent == Agent::Claude {
+            return Vec::new();
+        }
+        let used = s.context_tokens;
+        let base = s.base_tokens.min(used);
+        let mut v = Vec::new();
+        if base > 0 {
+            v.push(seg(SegKind::System, "Istruzioni + tool + 1° messaggio", base, true));
+            v.push(seg(SegKind::Messages, "Messaggi", used - base, true));
+        } else if used > 0 {
+            v.push(seg(SegKind::Messages, "Usato", used, false));
+        }
+        v.retain(|g| g.tokens > 0);
+        return v;
+    };
+    let used = s.context_tokens.min(window);
     let base = s.base_tokens.min(used);
     let mut v = Vec::new();
     match agent {
@@ -1225,7 +1354,7 @@ pub fn breakdown(agent: Agent, s: &Snapshot) -> Vec<Segment> {
             } else {
                 v.push(seg(SegKind::Messages, "Usato", used, false));
             }
-            v.push(seg(SegKind::Free, "Libero", window - used, false));
+            v.push(seg(SegKind::Free, "Libero", window.saturating_sub(used), false));
         }
     }
     v.retain(|s| s.tokens > 0 || s.kind == SegKind::Free);
@@ -1254,6 +1383,8 @@ fn seg_color(t: &Theme, k: SegKind) -> crate::entity::geom::Color {
 pub struct Meter {
     pub label: String,
     pub frac: f32,
+    /// Barra e percentuale: false quando la finestra non è nota (solo token usati).
+    pub bar: bool,
     pub text: String,
     pub segs: Vec<(SegKind, f32)>,
 }
@@ -1297,14 +1428,28 @@ pub fn summary(agent: Agent, s: &Snapshot, plan: &str) -> String {
 
 pub fn meters(agent: Agent, s: &Snapshot, now: i64) -> Vec<Meter> {
     let mut v = Vec::new();
-    if s.context_window > 0 {
-        let w = s.context_window as f32;
-        v.push(Meter {
-            label: crate::entity::i18n::tr("contesto").into(),
-            frac: (s.context_tokens as f32 / w).clamp(0.0, 1.0),
-            text: format!("{}/{}", fmt_tokens(s.context_tokens), fmt_tokens(s.context_window)),
-            segs: breakdown(agent, s).iter().map(|g| (g.kind, g.tokens as f32 / w)).collect(),
-        });
+    match s.window() {
+        Some(window) => {
+            let w = window as f32;
+            let pct = s.context_tokens as f64 * 100.0 / window as f64;
+            v.push(Meter {
+                label: crate::entity::i18n::tr("contesto").into(),
+                frac: (s.context_tokens as f32 / w).clamp(0.0, 1.0),
+                bar: true,
+                text: format!("{}/{} {:.0}%", fmt_tokens(s.context_tokens), fmt_tokens(window), pct),
+                segs: breakdown(agent, s).iter().map(|g| (g.kind, g.tokens as f32 / w)).collect(),
+            });
+        }
+        None if s.context_tokens > 0 => {
+            v.push(Meter {
+                label: crate::entity::i18n::tr("contesto").into(),
+                frac: 0.0,
+                bar: false,
+                text: format!("{} tok", fmt_tokens(s.context_tokens)),
+                segs: Vec::new(),
+            });
+        }
+        None => {}
     }
     for (lim, fallback) in [(&s.primary, "5h"), (&s.secondary, "sett.")] {
         let Some(l) = lim else { continue };
@@ -1312,14 +1457,26 @@ pub fn meters(agent: Agent, s: &Snapshot, now: i64) -> Vec<Meter> {
         if let Some(at) = l.resets_at {
             text.push_str(&format!(" ↻{}", fmt_reset(at, now)));
         }
-        v.push(Meter { label: fmt_window(l.window_minutes, fallback), frac: (l.used_percent as f32 / 100.0).clamp(0.0, 1.0), text, segs: Vec::new() });
+        v.push(Meter {
+            label: fmt_window(l.window_minutes, fallback),
+            frac: (l.used_percent as f32 / 100.0).clamp(0.0, 1.0),
+            bar: true,
+            text,
+            segs: Vec::new(),
+        });
     }
     if let Some(sp) = &s.spend {
         let text = match (sp.used_usd, sp.limit_usd) {
             (Some(u), Some(l)) => format!("${u:.0}/${l:.0}"),
             _ => format!("{:.0}%", sp.used_percent),
         };
-        v.push(Meter { label: "spesa".into(), frac: (sp.used_percent as f32 / 100.0).clamp(0.0, 1.0), text, segs: Vec::new() });
+        v.push(Meter {
+            label: "spesa".into(),
+            frac: (sp.used_percent as f32 / 100.0).clamp(0.0, 1.0),
+            bar: true,
+            text,
+            segs: Vec::new(),
+        });
     }
     v
 }
@@ -1368,14 +1525,19 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
             for m in shown {
                 d.ui_text(&m.label, x, r.y + 3.0, 52.0, r.h, hex(t.muted));
                 let (bx, by, bw, bh) = (x + 54.0, r.y + r.h / 2.0 - 3.0, 54.0, 6.0);
-                d.fill(bx, by, bw, bh, hex(t.surface));
-                if m.segs.is_empty() {
-                    d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
+                let (text_x, text_w) = if m.bar {
+                    d.fill(bx, by, bw, bh, hex(t.surface));
+                    if m.segs.is_empty() {
+                        d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
+                    } else {
+                        seg_bar(d, t, bx, by, bw, bh, &m.segs);
+                    }
+                    (bx + bw + 6.0, METER_W - 54.0 - bw - 10.0)
                 } else {
-                    seg_bar(d, t, bx, by, bw, bh, &m.segs);
-                }
-                let tc = if m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
-                d.ui_text(&m.text, bx + bw + 6.0, r.y + 3.0, METER_W - 54.0 - bw - 10.0, r.h, hex(tc));
+                    (bx, METER_W - 54.0 - 6.0)
+                };
+                let tc = if m.bar && m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
+                d.ui_text(&m.text, text_x, r.y + 3.0, text_w, r.h, hex(tc));
                 x += METER_W;
             }
         }
@@ -1405,7 +1567,7 @@ pub enum Line {
     Bar { label: String, frac: f32, text: String },
     Kv(String, String),
     CtxBar(Vec<(SegKind, f32)>),
-    Seg { seg: Segment, pct: f64 },
+    Seg { seg: Segment, pct: Option<f64> },
     Note(String),
 }
 
@@ -1509,25 +1671,35 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
             &[&fmt_tokens(s.total()), &fmt_tokens(s.input), &fmt_tokens(s.output), &fmt_tokens(s.cache_read + s.cache_write)],
         ),
     ));
-    if s.context_window > 0 {
-        let w = s.context_window as f64;
+    if let Some(window) = s.window() {
+        let w = window as f64;
         let pct = format!("{:.1}", s.context_tokens as f64 * 100.0 / w).replace(
             '.',
             if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It { "," } else { "." },
         );
         v.push(Line::Header(crate::entity::i18n::fill(
             "Contesto {} / {} ({}%)",
-            &[&fmt_tokens(s.context_tokens), &fmt_tokens(s.context_window), &pct],
+            &[&fmt_tokens(s.context_tokens), &fmt_tokens(window), &pct],
         )));
         let segs = breakdown(agent, s);
         v.push(Line::CtxBar(segs.iter().map(|g| (g.kind, (g.tokens as f64 / w) as f32)).collect()));
         let estimated = segs.iter().any(|g| g.estimated);
         for seg in segs {
             let pct = seg.tokens as f64 * 100.0 / w;
-            v.push(Line::Seg { seg, pct });
+            v.push(Line::Seg { seg, pct: Some(pct) });
         }
         if agent == Agent::Claude && s.base_tokens > 0 {
             v.push(Line::Note("MCP incluso in sistema + tool: non separabile dai file locali".into()));
+        }
+        if estimated {
+            v.push(Line::Note("~ = stima (prima risposta, dimensione dei file, soglie documentate)".into()));
+        }
+    } else if s.context_tokens > 0 {
+        let segs = breakdown(agent, s);
+        v.push(Line::Header(crate::entity::i18n::fill("Contesto {} tok", &[&fmt_tokens(s.context_tokens)])));
+        let estimated = segs.iter().any(|g| g.estimated);
+        for seg in segs {
+            v.push(Line::Seg { seg, pct: None });
         }
         if estimated {
             v.push(Line::Note("~ = stima (prima risposta, dimensione dei file, soglie documentate)".into()));
@@ -1601,9 +1773,11 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
                 let tok = format!("{}{}", if seg.estimated { "~" } else { "" }, fmt_tokens(seg.tokens));
                 let tw = d.r.ui_text_width(&tok);
                 d.ui_text(&tok, x + 310.0 - tw, y, tw + 2.0, lh, hex(t.fg));
-                let p = format!("{}%", format!("{pct:.1}").replace('.', ","));
-                let pw = d.r.ui_text_width(&p);
-                d.ui_text(&p, x + w - pw, y, pw + 2.0, lh, hex(t.muted));
+                if let Some(pct) = pct {
+                    let p = format!("{}%", format!("{pct:.1}").replace('.', ","));
+                    let pw = d.r.ui_text_width(&p);
+                    d.ui_text(&p, x + w - pw, y, pw + 2.0, lh, hex(t.muted));
+                }
             }
             Line::Note(s) => d.ui_text(s, x, y, w, lh, hex(t.muted)),
         }
@@ -1652,7 +1826,7 @@ mod tests {
         assert_eq!((snap.input, snap.output, snap.cache_read, snap.cache_write), (30, 150, 1000, 1000));
         assert_eq!(snap.requests, 2, "msg_1 e msg_2 deduplicati; <synthetic> ignorato");
         assert_eq!(snap.context_tokens, 20 + 1000 + 100);
-        assert_eq!(snap.context_window, 1_000_000);
+        assert_eq!(snap.context_window, Some(1_000_000));
         // 30*4 + 150*20 + 1000*0.20 + 1000*4*2 = 120 + 3000 + 200 + 8000 = 11320 / 1e6
         assert!((snap.cost_usd.unwrap() - 0.01132).abs() < 1e-9);
     }
@@ -1681,7 +1855,7 @@ mod tests {
         let s = tr.poll_in(&root, "c:/work/app/").unwrap();
         assert_eq!(s.model, "Claude Sonnet 4.5");
         assert_eq!((s.input, s.output, s.cache_read, s.cache_write), (100 + 500, 150, 1900, 500));
-        assert_eq!((s.context_tokens, s.context_window), (2100, 200_000));
+        assert_eq!((s.context_tokens, s.context_window), (2100, Some(200_000)));
         assert_eq!(s.cost_usd, None);
         assert_eq!(s.requests, 2, "u1 duplicato deduplicato, u2 seconda richiesta premium");
         assert!(tr.poll_in(&root, r"C:\Mai").is_none());
@@ -1704,7 +1878,7 @@ mod tests {
         let snap = s.snapshot();
         assert_eq!(snap.model, "gpt-5-codex");
         assert_eq!((snap.input, snap.cache_read, snap.output), (2000, 3000, 700));
-        assert_eq!((snap.context_tokens, snap.context_window), (2800, 272000));
+        assert_eq!((snap.context_tokens, snap.context_window), (2800, Some(272_000)));
         assert_eq!(snap.requests, 1, "solo il token_count con info");
         let p = snap.primary.unwrap();
         assert_eq!(p.window_minutes, Some(300));
@@ -1762,7 +1936,7 @@ mod tests {
     #[test]
     fn claude_breakdown_sums_to_window() {
         let s = Snapshot {
-            context_window: 1_000_000,
+            context_window: Some(1_000_000),
             context_tokens: 100_000,
             base_tokens: 30_000,
             first_msg_tokens: 1_000,
@@ -1780,25 +1954,85 @@ mod tests {
         assert_eq!(get(SegKind::Buffer), AUTOCOMPACT_BUFFER);
         assert_eq!(get(SegKind::Reserved), 600_000);
         // Finestra di autocompact nota (dalla statusLine) e contesto oltre la soglia.
-        let s2 = Snapshot { context_window: 200_000, context_tokens: 180_000, base_tokens: 20_000, autocompact_window: Some(200_000), ..Default::default() };
+        let s2 = Snapshot { context_window: Some(200_000), context_tokens: 180_000, base_tokens: 20_000, autocompact_window: Some(200_000), ..Default::default() };
         let b2 = breakdown(Agent::Claude, &s2);
         assert_eq!(sum(&b2), 200_000);
         assert!(b2.iter().all(|g| g.kind != SegKind::Reserved));
         assert_eq!(b2.iter().find(|g| g.kind == SegKind::Free).unwrap().tokens, 0);
         // Senza prima risposta: tutto "Usato".
-        let s3 = Snapshot { context_window: 200_000, context_tokens: 5_000, ..Default::default() };
+        let s3 = Snapshot { context_window: Some(200_000), context_tokens: 5_000, ..Default::default() };
         assert_eq!(breakdown(Agent::Claude, &s3)[0].label, "Usato");
         assert!(breakdown(Agent::Claude, &Snapshot::default()).is_empty());
     }
 
     #[test]
     fn codex_breakdown() {
-        let s = Snapshot { context_window: 272_000, context_tokens: 30_000, base_tokens: 12_000, ..Default::default() };
+        let s = Snapshot { context_window: Some(272_000), context_tokens: 30_000, base_tokens: 12_000, ..Default::default() };
         let b = breakdown(Agent::Codex, &s);
         assert_eq!(sum(&b), 272_000);
         assert_eq!(b.iter().map(|g| g.tokens).collect::<Vec<_>>(), [12_000, 18_000, 242_000]);
         let ms = meters(Agent::Codex, &s, 0);
         assert_eq!(ms[0].segs.len(), 3);
+        assert!(ms[0].bar);
+        assert!(ms[0].text.ends_with('%'));
+    }
+
+    #[test]
+    fn context_without_window_shows_only_tokens() {
+        let s = Snapshot { context_tokens: 12_345, base_tokens: 4_000, ..Default::default() };
+        let ms = meters(Agent::OpenCode, &s, 0);
+        assert_eq!(ms.len(), 1);
+        assert_eq!(ms[0].label, "contesto");
+        assert!(!ms[0].bar, "niente barretta senza finestra");
+        assert_eq!(ms[0].text, "12k tok");
+        assert!(!ms[0].text.contains('%'));
+        let b = breakdown(Agent::OpenCode, &s);
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0].kind, SegKind::System);
+        assert_eq!(b[0].tokens, 4_000);
+        assert_eq!(b[1].kind, SegKind::Messages);
+        assert_eq!(b[1].tokens, 8_345);
+        assert!(b.iter().all(|g| g.kind != SegKind::Free), "niente libero senza finestra");
+        // Senza contesto né finestra non si mostra nulla (niente valori inventati).
+        assert!(meters(Agent::OpenCode, &Snapshot::default(), 0).is_empty());
+        // Claude senza finestra non cambia: nessuna ripartizione.
+        assert!(breakdown(Agent::Claude, &s).is_empty());
+    }
+
+    #[test]
+    fn popup_context_without_window_has_no_percentage() {
+        let s = Snapshot { model: "gpt-4.1".into(), context_tokens: 12_000, base_tokens: 3_000, ..Default::default() };
+        let lines = popup_lines(Agent::Copilot, Some(&s), "", 0);
+        assert!(lines.iter().any(|l| matches!(l, Line::Header(h) if h == "Contesto 12k tok")));
+        assert!(!lines.iter().any(|l| matches!(l, Line::Header(h) if h.contains('%'))));
+        assert!(!lines.iter().any(|l| matches!(l, Line::CtxBar(_))));
+        assert!(lines.iter().all(|l| !matches!(l, Line::Seg { pct: Some(_), .. })));
+        assert!(lines.iter().any(|l| matches!(l, Line::Seg { seg, pct: None } if seg.label == "Messaggi" && seg.tokens == 9_000)));
+    }
+
+    #[test]
+    fn detects_agents_from_descendant_processes() {
+        let proc = |pid: u32, parent: u32, name: &str, cmdline: &str| ProcessInfo {
+            pid,
+            parent,
+            name: name.into(),
+            cmdline: cmdline.into(),
+        };
+        let pwsh = proc(10, 1, "pwsh.exe", "pwsh.exe");
+        assert_eq!(detect_processes(&[pwsh.clone()]), None);
+        let opencode = proc(11, 10, "opencode.exe", r"C:\bin\opencode.exe");
+        assert_eq!(detect_processes(&[pwsh.clone(), opencode]), Some(Agent::OpenCode));
+        let copilot = proc(12, 10, "node.exe", r"node C:\npm\@github\copilot\index.js");
+        assert_eq!(detect_processes(&[pwsh.clone(), copilot]), Some(Agent::Copilot));
+        let claude = proc(13, 10, "claude.exe", "claude.exe --resume");
+        assert_eq!(detect_processes(&[pwsh.clone(), claude]), Some(Agent::Claude));
+        let codex = proc(14, 10, "codex.exe", "codex.exe");
+        assert_eq!(detect_processes(&[pwsh.clone(), codex]), Some(Agent::Codex));
+        // Agente avviato direttamente come processo radice del pane.
+        assert_eq!(detect_processes(&[proc(20, 1, "opencode.exe", "")]), Some(Agent::OpenCode));
+        // Il testo di un comando nella riga di comando della shell non basta.
+        let shell = proc(30, 1, "pwsh.exe", "pwsh.exe -c echo opencode");
+        assert_eq!(detect_processes(&[shell]), None);
     }
 
     #[test]
@@ -1817,9 +2051,9 @@ mod tests {
             seven_day: Some(Limit { used_percent: 50.0, window_minutes: Some(10_080), resets_at: Some(500) }),
             ..Default::default()
         };
-        let mut s = Snapshot { context_window: 200_000, ..Default::default() };
+        let mut s = Snapshot { context_window: Some(200_000), ..Default::default() };
         apply_statusline(&mut s, Some((&own, 100)), Some((&other, 200)), 1_000);
-        assert_eq!(s.context_window, 1_000_000);
+        assert_eq!(s.context_window, Some(1_000_000));
         assert_eq!(s.autocompact_window, Some(400_000));
         assert_eq!(s.cost_cc, Some(1.5));
         assert_eq!(s.statusline_at, Some(100));
@@ -1848,7 +2082,7 @@ mod tests {
     fn popup_shows_budget_and_breakdown() {
         let s = Snapshot {
             model: "claude-opus-5-5".into(),
-            context_window: 1_000_000,
+            context_window: Some(1_000_000),
             context_tokens: 50_000,
             base_tokens: 20_000,
             cost_usd: Some(2.0),

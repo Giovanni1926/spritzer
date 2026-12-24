@@ -903,15 +903,21 @@ pub(super) struct PaneState {
 }
 
 impl PaneState {
-    /// App in esecuzione: dichiarata via OSC 7501, altrimenti dal programma avviato o dal titolo.
+    /// Processo radice del pane (la ConPTY); `None` in una sandbox.
+    pub(super) fn pid(&self) -> Option<u32> {
+        match &self.pty {
+            PaneIo::Pty(pty) => Some(pty.pid),
+            PaneIo::Sandbox(_) => None,
+        }
+    }
+
+    /// App in esecuzione: dichiarata via OSC 7501, altrimenti dal programma avviato, dal titolo
+    /// o dai processi discendenti del pane (agente avviato dentro una shell).
     pub(super) fn app(&self) -> Option<&str> {
-        self.reported_app.as_deref().or(self.program.app()).or_else(|| match usage::detect(None, &self.vt.title) {
-            Some(usage::Agent::Claude) => Some("claude-code"),
-            Some(usage::Agent::Codex) => Some("codex"),
-            Some(usage::Agent::OpenCode) => Some("opencode"),
-            Some(usage::Agent::Copilot) => Some("copilot"),
-            None => None,
-        })
+        self.reported_app
+            .as_deref()
+            .or(self.program.app())
+            .or_else(|| usage::detect_pane(None, &self.vt.title, self.pid()).map(usage::app_name))
     }
 
     /// Una shell in cui l'agente è uscito, anche se il suo ultimo stato è rimasto: il comando è
