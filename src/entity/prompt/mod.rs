@@ -12,6 +12,7 @@ pub mod claims;
 pub mod compare;
 pub mod compress;
 pub mod constraints;
+pub mod contrast_threads;
 pub mod describe;
 pub mod destination;
 pub mod draft;

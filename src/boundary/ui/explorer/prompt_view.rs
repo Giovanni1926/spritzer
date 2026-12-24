@@ -41,11 +41,12 @@ mod keys;
 mod links;
 mod tabs;
 mod marks;
+mod threads;
 mod review_panel;
 
 pub use actions::{HeaderAction, TargetLook};
 #[cfg(test)]
-pub use marks::filled_texts;
+pub use marks::marked_texts;
 use layout::Tab;
 use review_panel::{PanelGroup, ReviewPanel};
 
@@ -1367,6 +1368,7 @@ impl PromptView {
             if left_body.w > 0.0 && left_body.h > 0.0 {
                 let (gutter_marks, show_numbers, pasted) = marks::decor_for_editor(self, t, editor.buf.text().as_str());
                 editor.set_prompt_decor(gutter_marks, show_numbers, pasted.lines, pasted.captions);
+                editor.set_thread_room(threads::room(self));
                 // Prima passata: i fondi stanno sotto il testo, li disegna l'editor.
                 editor.set_underlays(marks::underlays(self, t, editor.buf.text().as_str()));
                 let metrics = template_sections::Metrics::for_editor(d, left_body, editor, zoom);

@@ -2571,6 +2571,7 @@ static EN: &[(&str, &str)] = &[
     ("Stessa richiesta: «{}»", "Same request: “{}”"),
     ("Altra frase: «{}»", "Other sentence: “{}”"),
     ("Porta alla frase", "Go to sentence"),
+    ("riga {} · {}", "line {} · {}"),
     // Finestra del prompt: motivi dell'analisi della prosa (src/entity/prompt/prose/findings.rs).
     ("Prima chiedi {}, qui {}: quale vale?", "First you ask for {}, here {}: which one applies?"),
     ("Prima «{}», qui «{}»: non possono valere insieme.", "First “{}”, here “{}”: they cannot both hold."),

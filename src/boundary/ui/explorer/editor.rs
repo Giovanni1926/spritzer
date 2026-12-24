@@ -346,6 +346,9 @@ pub struct Editor {
     wrap_cols: usize,
     /// Simboli delle note nel margine sinistro (solo finestra del prompt, #205).
     gutter_marks: Vec<MarginMark>,
+    /// Posto che serve ai fili dei contrasti a sinistra dei simboli (#240); 0 se non ce ne sono e
+    /// negli altri editor.
+    thread_room: f32,
     /// Numeri di riga nel margine: spenti nel «Prima» senza file collegato, accesi altrove.
     show_numbers: bool,
     /// Righe di testo dentro un blocco incollato: fondo lievemente diverso e riga verticale.
@@ -567,6 +570,7 @@ impl Editor {
             wrap_map: Wrap::new(),
             wrap_cols: 0,
             gutter_marks: Vec::new(),
+            thread_room: 0.0,
             show_numbers: true,
             pasted_lines: Vec::new(),
             pasted_captions: Vec::new(),
@@ -823,6 +827,7 @@ impl Editor {
             wrap_map: Wrap::new(),
             wrap_cols: 0,
             gutter_marks: Vec::new(),
+            thread_room: 0.0,
             show_numbers: true,
             pasted_lines: Vec::new(),
             pasted_captions: Vec::new(),
@@ -854,6 +859,38 @@ impl Editor {
         self.show_numbers = show_numbers;
         self.pasted_lines = pasted_lines;
         self.pasted_captions = captions;
+    }
+
+    /// Posto per i fili dei contrasti a sinistra dei simboli del margine (#240).
+    pub(super) fn set_thread_room(&mut self, room: f32) {
+        self.thread_room = room;
+    }
+
+    /// Margine senza fili: cifre del numero di riga (almeno tre) e posto del simbolo.
+    fn base_gutter(&self, cw: f32) -> f32 {
+        let digits = self.buf.lines.len().to_string().len().max(3);
+        digits as f32 * cw + 30.0
+    }
+
+    /// Posto del simbolo nel margine senza fili, dal bordo sinistro.
+    fn base_mark_x(&self, cw: f32) -> f32 {
+        if self.show_numbers { 1.0 } else { ((self.base_gutter(cw) - 20.0) / 2.0).max(0.0) }
+    }
+
+    /// Quanto simbolo e testo si spostano perché i fili stiano a sinistra del simbolo.
+    fn thread_extra(&self, cw: f32) -> f32 {
+        (self.thread_room - self.base_mark_x(cw)).max(0.0)
+    }
+
+    /// Larghezza del margine per celle larghe `cw`: la usano disegno, a capo, mouse e sezioni
+    /// dei template.
+    pub(super) fn gutter_width(&self, cw: f32) -> f32 {
+        self.base_gutter(cw) + self.thread_extra(cw)
+    }
+
+    /// Posto del simbolo dal bordo sinistro dell'area di testo.
+    pub(super) fn mark_x(&self, cw: f32) -> f32 {
+        self.base_mark_x(cw) + self.thread_extra(cw)
     }
 
     /// Fondi sotto il testo; a parità di riga resta l'ordine dato (il primo sta più in basso).
@@ -1484,8 +1521,7 @@ impl Editor {
     /// schermo sono quelle della mappa e non c'è scorrimento orizzontale.
     fn scroll_limits(&mut self, area: Rect, cw: f32, lh: f32) -> (f32, f32, f32, f32) {
         let n = self.buf.lines.len();
-        let digits = n.to_string().len().max(3);
-        let gutter = digits as f32 * cw + 30.0;
+        let gutter = self.gutter_width(cw);
         let text_w = (area.w - gutter - BAR).max(cw);
         if self.wrap {
             let cols = ((text_w / cw).floor() as usize).max(1);
@@ -2633,11 +2669,7 @@ impl Editor {
                 if let Ok(k) = self.gutter_marks.binary_search_by_key(&i, |m| m.line) {
                     let m = self.gutter_marks[k];
                     let size = GlyphSize::Column.dip();
-                    let gx = if self.show_numbers {
-                        area.x + 1.0
-                    } else {
-                        area.x + ((gutter - 20.0) / 2.0).max(0.0)
-                    };
+                    let gx = area.x + self.mark_x(cw);
                     d.glyph(m.glyph, gx, y, 20.0, lh, size, hex(m.color));
                 }
                 if self.show_numbers {

@@ -53,7 +53,7 @@ pub use prompt_attach::AttachRow;
 pub use prompt_view::{ContrastRef, FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform, TargetLook};
 pub use prompt_view::FileTag as PromptFileTag;
 #[cfg(test)]
-pub use prompt_view::filled_texts;
+pub use prompt_view::marked_texts;
 pub use prompt_destination::BarShown;
 pub use prompt_compare::{CompareAction, CompareColumn, CompareShown};
 pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};

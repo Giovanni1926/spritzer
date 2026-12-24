@@ -25,6 +25,8 @@ pub const DIAGNOSTIC: char = '\u{E9D9}';
 pub const ADD: char = '\u{E710}';
 /// Menu dei terminali, elenchi a discesa.
 pub const CHEVRON_DOWN: char = '\u{E70D}';
+/// Freccia in su: il riquadro della frase fuori vista in cima al «Prima» (#240).
+pub const CHEVRON_UP: char = '\u{E70E}';
 /// Terminale (tab).
 pub const COMMAND_PROMPT: char = '\u{E756}';
 /// Chiudi (tab, pane, popup, modali).
@@ -239,6 +241,7 @@ mod tests {
             (DIAGNOSTIC, 0xE9D9),
             (ADD, 0xE710),
             (CHEVRON_DOWN, 0xE70D),
+            (CHEVRON_UP, 0xE70E),
             (COMMAND_PROMPT, 0xE756),
             (CANCEL, 0xE711),
             (CLOSE_PANE, 0xE89F),

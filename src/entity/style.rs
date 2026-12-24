@@ -758,8 +758,6 @@ pub struct MarkTone {
     pub risk_fill: u32,
     /// Puntini di «Consigli» (blu ANSI del tema).
     pub advice: u32,
-    /// Fondo di un contrasto fra i «Consigli».
-    pub advice_fill: u32,
     /// Onda di «Ortografia».
     pub spelling: u32,
     /// Puntini dei riferimenti risolti.
@@ -788,7 +786,6 @@ impl MarkTone {
             risk,
             risk_fill: decide_fill(bg, risk, fg),
             advice,
-            advice_fill: decide_fill(bg, advice, fg),
             spelling,
             mention,
             outline,
@@ -810,13 +807,12 @@ impl MarkTone {
         }
     }
 
-    /// Fondo del segno `kind` («Da decidere», contrasti e variabile); `None` per gli altri.
+    /// Fondo del segno `kind` («Da decidere» e variabile); `None` per gli altri: i contrasti hanno
+    /// solo la riga sotto le frasi e il filo nel margine (#240).
     pub fn fill(self, kind: MarkKind) -> Option<u32> {
         match kind {
             MarkKind::Decide { risk: false } => Some(self.decide_fill),
             MarkKind::Decide { risk: true } => Some(self.risk_fill),
-            MarkKind::Contrast { decide: true } => Some(self.decide_fill),
-            MarkKind::Contrast { decide: false } => Some(self.advice_fill),
             MarkKind::Variable => Some(self.variable_fill),
             _ => None,
         }
@@ -993,12 +989,11 @@ mod tests {
             }
             check(t.name, "decide fill/fg", contrast(ui.fg, m.decide_fill), MIN_DECIDE_TEXT_CONTRAST);
             check(t.name, "risk fill/fg", contrast(ui.fg, m.risk_fill), MIN_DECIDE_TEXT_CONTRAST);
-            check(t.name, "advice fill/fg", contrast(ui.fg, m.advice_fill), MIN_DECIDE_TEXT_CONTRAST);
             for decide in [true, false] {
                 let kind = MarkKind::Contrast { decide };
-                let (line, fill) = (m.color(kind).expect("riga"), m.fill(kind).expect("fondo"));
+                let line = m.color(kind).expect("riga");
                 check(t.name, "contrast line", contrast(line, ui.bg), MIN_MARK_CONTRAST);
-                check(t.name, "contrast fill/fg", contrast(ui.fg, fill), MIN_DECIDE_TEXT_CONTRAST);
+                assert_eq!(m.fill(kind), None);
             }
             assert_eq!(MarkTone::of(t), m);
         }
