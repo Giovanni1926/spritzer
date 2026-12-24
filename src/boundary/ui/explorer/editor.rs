@@ -251,10 +251,8 @@ fn line_draw_pieces(line: &str, runs: &[syntax::Span], seg: Segment, base: usize
         let mut col = vcol(line, a);
         let mut chunk_col = col;
         let flush = |chunk: &mut String, at: usize, pieces: &mut Vec<DrawPiece>| {
-            if !chunk.trim().is_empty() {
+            if !chunk.is_empty() {
                 pieces.push(DrawPiece { col: at.saturating_sub(base), text: std::mem::take(chunk), tok });
-            } else {
-                chunk.clear();
             }
         };
         for c in line[a..b].chars() {
