@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use super::super::cards::{canon, Claim, Fact, Policy};
-use super::super::{Action, ClauseKind, Force};
+use super::super::{Action, Force};
 use super::pattern::Phrases;
 use super::Reading;
 use crate::entity::i18n::fill;

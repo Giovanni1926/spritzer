@@ -492,6 +492,12 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   stata letta («nn» è letto come «non»). Vale anche con il controllo ortografico spento; le parole
   del dizionario personale, quelle ignorate nel workspace e i nomi dei file e delle cartelle del
   progetto non si correggono.
+- Le regole riconoscono i contrasti su: git e consegna, test, ambienti, versioni e numeri, scelte che
+  si escludono («Postgres» e «SQLite»), dipendenze, parti pubbliche da non cambiare, struttura e
+  quantità, file e cartelle, modo di lavorare («solo suggerimenti» e «riscrivi il file»), cose da
+  fare e disfare. Non segnalano due frasi che valgono in casi, momenti, luoghi o ruoli diversi.
+  Riconoscono solo le formulazioni e gli argomenti che conoscono: molti contrasti detti con altre
+  parole restano senza nota.
 - Senza il modello lavorano le sole regole, che riconoscono i contrasti più netti. Con il modello si
   aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante.
 - Le note aspettano la fine della frase come le altre, e una coppia aspetta anche quando si sta
