@@ -12,7 +12,8 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 - La scelta è raggruppata per tipo, con un'icona per voce:
   - **Shell**: PowerShell, Git Bash (se c'è Git for Windows), WSL con la scelta della
     distribuzione (se WSL è installato);
-  - **Agenti**: Claude Code, Codex, opencode, GitHub Copilot CLI;
+  - **Agenti**: Claude Code, Codex, opencode, GitHub Copilot CLI, ognuno con il segno del suo
+    marchio (raggiera di Claude, fiore di OpenAI, cornice di opencode, visore di Copilot);
   - **SSH**: le connessioni salvate, per gruppo (vedi [ssh.md](ssh.md));
   - **Linux sandbox** (sotto).
 - All'avvio Spritzer controlla quali CLI degli agenti sono installate: quelle mancanti restano
