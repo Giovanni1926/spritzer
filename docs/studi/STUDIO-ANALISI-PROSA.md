@@ -198,7 +198,11 @@ riaddestrato arriva quindi a chi usa l'app con la versione successiva.
 
    ```powershell
    .\scripts\publish-model.ps1 CARTELLA -Publish
+   cargo test --release --lib -- prose::worker::tests::published --ignored --nocapture
    ```
+
+   Il test scarica il modello pubblicato con il codice dell'app e gli fa giudicare una coppia. Non
+   provare gli indirizzi prima di pubblicare: GitHub ricorda per qualche minuto che il file non c'era.
 
 La release del modello non diventa mai `latest`, perché `install.ps1` e il controllo degli
 aggiornamenti leggono `releases/latest`. Il download controlla dimensione e SHA-256 di ogni file e
@@ -316,6 +320,6 @@ Con uno o due refusi per frase il v6 perde quasi metà dei contrasti. Succede an
   prompt vero è più lungo.
 - Con il modello compaiono consigli sbagliati (8 sui 60 prompt con MiniLMv2-L6).
 - Con `breadth: wide` non è misurato quanti avvisi sbagliati danno i file di istruzioni.
-- Il download da GitHub non è provato: la release `smallmonk-nli-v6` è una bozza. Finché non è
-  pubblica il modello si usa con `prompt_nli_dir`.
+- Il download da GitHub è provato su un solo computer (2026-12-25): non si sa come si comportano altri
+  antivirus o le reti aziendali.
 - Il confronto con UDPipe riguarda solo l'italiano.

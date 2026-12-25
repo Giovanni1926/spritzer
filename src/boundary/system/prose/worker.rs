@@ -1034,6 +1034,31 @@ mod tests {
         assert_eq!(m.state(), ModelState::Absent);
     }
 
+    /// Il modello pubblicato si scarica e giudica, come dopo «Scarica». Da rifare per ogni modello:
+    /// `cargo test --release --lib -- prose::worker::tests::published --ignored --nocapture`
+    #[test]
+    #[ignore = "scarica 90 MB da GitHub"]
+    fn published_model_downloads_and_answers() {
+        let tmp = TempDir::new("w-github");
+        let place = Place { dir: Some(tmp.0.join(models::NAME)), base_url: models::BASE_URL.into(), files: models::FILES.to_vec(), previous: Vec::new() };
+        let mut m = ProseModel::at(place, IDLE);
+        m.set_source(None);
+        assert_eq!(m.state(), ModelState::Absent);
+        let started = Instant::now();
+        m.download(|| {});
+        while matches!(m.state(), ModelState::Downloading { .. }) {
+            assert!(started.elapsed() < Duration::from_secs(600), "download troppo lento");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(m.state(), ModelState::Ready { bytes: models::total(models::FILES) });
+        assert_eq!(m.profile().name, models::NAME);
+        println!("scaricato in {:.1} s", started.elapsed().as_secs_f32());
+        let (a, b) = ("Indenta la query con i tab", "Indenta la query con quattro spazi");
+        let judged = settle(&mut m, |m| m.compare(a, b)).ready().expect("il modello risponde");
+        println!("contraddizione: {:.3} e {:.3}", judged.forward.contradiction, judged.backward.contradiction);
+        assert!(judged.forward.contradiction.max(judged.backward.contradiction) > 0.5);
+    }
+
     /// Tempi e memoria con i pesi veri, dalla richiesta alla risposta:
     /// `cargo test --release --lib -- prose::worker --ignored --nocapture`
     #[test]
