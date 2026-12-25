@@ -573,10 +573,11 @@ li genera è `scripts/build-prose-data.py`.
 ### Modello dell'analisi della prosa (non nell'eseguibile)
 
 Il modello che confronta due frasi non fa parte di `spritzer.exe`: si scarica solo se l'utente lo
-chiede. Deriva da
-[MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli](https://huggingface.co/MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli),
-la cui scheda dichiara la licenza MIT, costruito sul modello MiniLM multilingue di Microsoft e
-ridotto al vocabolario italiano e inglese.
+chiede. Deriva da mDeBERTa v3 base di Microsoft, nella versione
+[MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7),
+tutti e due dichiarati con licenza MIT. È solo per uso non commerciale, come chiedono alcuni dei dati
+di addestramento (XNLI e ANLI, CC BY-NC 4.0). Dati e licenze sono nella pagina della sua release e in
+[docs/legal/modelli](https://github.com/Giovanni1926/spritzer/tree/main/docs/legal/modelli).
 
 ### unkernel (Linux sandbox)
 

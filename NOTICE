@@ -44,8 +44,11 @@ license text, is in THIRD-PARTY-NOTICES.md. In short:
 
 The "prose analysis" of Prompt Cleaner can use an NLI model that is not part
 of spritzer.exe: it is downloaded only if the user asks for it. It is derived
-from MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli (MIT license), built on
-Microsoft's multilingual MiniLM.
+from Microsoft's mDeBERTa v3 base through
+MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7 (both declared under
+the MIT license) and is for non-commercial use only, because of its training
+data. Sources and licenses are in docs/legal/modelli/ of the Spritzer
+repository and on the release page of the model.
 
 Spritzer uses, but does not redistribute, Microsoft components that are part
 of Windows or installed separately: Microsoft Edge WebView2 Runtime,

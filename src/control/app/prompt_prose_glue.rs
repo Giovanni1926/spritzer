@@ -35,7 +35,7 @@ use crate::entity::prompt::review;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::spell::{Lexicon, Spell};
 
-const CONFIRM_TEXT: &str = "Per trovare le frasi in contrasto si scarica un modello di {} MB (MiniLMv2, licenza MIT, da GitHub).\n\nMentre lavora usa circa 125 MB di memoria e la libera dopo un minuto. I testi restano sul computer.\n\nSenza il modello funzionano le sole regole.";
+const CONFIRM_TEXT: &str = "Per trovare le frasi in contrasto si scarica da GitHub il modello SmallMonk, {} MB. Deriva da mDeBERTa di Microsoft ed è solo per uso non commerciale.\n\nMentre lavora usa circa 105 MB di memoria e la libera dopo un minuto. I testi restano sul computer.\n\nSenza il modello funzionano le sole regole.";
 
 /// Un'analisi più lenta di così non si rifà a ogni pausa nella scrittura, ma alla fine di quella
 /// delle note trattenute.
@@ -908,6 +908,7 @@ mod tests {
         for state in [
             ModelState::Downloading { done: 0, total: 1 },
             ModelState::Ready { bytes: 1 },
+            ModelState::Outdated,
             ModelState::Local("x".into()),
             ModelState::Failed("x".into()),
         ] {
@@ -929,7 +930,7 @@ mod tests {
         let en = t_str(Lang::En, CONFIRM_TEXT);
         assert_ne!(en, CONFIRM_TEXT);
         for text in [CONFIRM_TEXT, en] {
-            assert!(text.contains("{} MB") && text.contains("MIT") && text.contains("125 MB"), "{text}");
+            assert!(text.contains("{} MB") && text.contains("mDeBERTa") && text.contains("105 MB") && !text.contains("MIT"), "{text}");
         }
     }
 

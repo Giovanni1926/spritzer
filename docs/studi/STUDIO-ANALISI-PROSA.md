@@ -171,16 +171,47 @@ Per provare un modello:
 2. indica la cartella di uscita con `prompt_nli_dir` in `config.toml`. Il pannello delle
    impostazioni la mostra come modello locale.
 
-Per pubblicarlo: carica i quattro file (`model.safetensors`, `config.json`, `tokenizer.json`,
-`model.json`) in una release GitHub nuova creata con `--latest=false`, perché `install.ps1` usa
-`releases/latest`. Poi aggiorna `NAME`, `BASE_URL` e `FILES` (byte e SHA-256 stampati dallo script)
-in `models.rs`. Il download controlla dimensione e SHA-256 di ogni file e scrive `.ready` per
-ultimo. Le risposte in memoria si buttano quando cambiano i file.
+### Distribuire un modello nuovo
 
-I modelli distillati v5 e v6 si usano per ora solo in locale, con `prompt_nli_dir`: i loro pesi non si
-pubblicano finché non sono chiarite le licenze dei dati di addestramento. Restano tutti e due su
-`level: advise`; il v5 vuole `breadth: filtered`, il v6 `breadth: wide` (vedi
-[Modelli distillati](#modelli-distillati)). Per passare a `level: decide`
+Ogni versione di Spritzer scarica un modello preciso, scritto in `models.rs` con dimensioni e
+SHA-256: una versione vecchia non sa leggere un modello che usa un formato nuovo. Un modello
+riaddestrato arriva quindi a chi usa l'app con la versione successiva.
+
+1. Dagli un nome nuovo nel `name` di `model.json`, per esempio `smallmonk-nli-v7`. È anche il tag
+   della release, e una release pubblica non si modifica: le versioni in giro ne controllano gli
+   SHA-256.
+2. Misuralo (vedi [Come si misura](#come-si-misura)) e confrontalo con la tabella di
+   [Modelli distillati](#modelli-distillati).
+3. Scrivi la scheda `docs/legal/modelli/<nome>.md` con origine, dati e licenze: diventa il testo della
+   release.
+4. Crea la bozza. Lo script carica i quattro file, li riscarica per controllarli e stampa le righe di
+   `models.rs`:
+
+   ```powershell
+   .\scripts\publish-model.ps1 CARTELLA -Draft
+   ```
+
+5. Riporta le righe in `src/boundary/system/prose/models.rs` e aggiungi il nome di prima in testa a
+   `PREVIOUS`. Chi ha già quel modello continua a usarlo e trova «Aggiorna» nelle impostazioni; finito
+   il download il vecchio si elimina.
+6. Pubblica il modello, poi la versione dell'app che lo usa:
+
+   ```powershell
+   .\scripts\publish-model.ps1 CARTELLA -Publish
+   cargo test --release --lib -- prose::worker::tests::published --ignored --nocapture
+   ```
+
+   Il test scarica il modello pubblicato con il codice dell'app e gli fa giudicare una coppia. Non
+   provare gli indirizzi prima di pubblicare: GitHub ricorda per qualche minuto che il file non c'era.
+
+La release del modello non diventa mai `latest`, perché `install.ps1` e il controllo degli
+aggiornamenti leggono `releases/latest`. Il download controlla dimensione e SHA-256 di ogni file e
+scrive `.ready` per ultimo.
+
+Il modello da scaricare è il v6, con il nome `smallmonk-nli-v6`. È solo per uso non commerciale: il
+modello da cui deriva ha studiato XNLI e ANLI, che hanno licenza CC BY-NC 4.0. Il v5 si usa solo in
+locale. Restano tutti e due su `level: advise`; il v5 vuole `breadth: filtered`, il v6
+`breadth: wide`. Per passare a `level: decide`
 il piano chiede: almeno l'85% nel confronto fra modelli, zero falsi sulle frasi neutre, meno di 5
 punti persi con i refusi, oltre l'80% di precisione sulle coppie filtrate e nessun falso sui prompt
 puliti del corpus.
@@ -289,6 +320,6 @@ Con uno o due refusi per frase il v6 perde quasi metà dei contrasti. Succede an
   prompt vero è più lungo.
 - Con il modello compaiono consigli sbagliati (8 sui 60 prompt con MiniLMv2-L6).
 - Con `breadth: wide` non è misurato quanti avvisi sbagliati danno i file di istruzioni.
-- Il download da GitHub non è provato: la release dei pesi (`prose-model-1`) non esiste ancora. Fino
-  ad allora il modello si usa con `prompt_nli_dir`.
+- Il download da GitHub è provato su un solo computer (2026-12-25): non si sa come si comportano altri
+  antivirus o le reti aziendali.
 - Il confronto con UDPipe riguarda solo l'italiano.

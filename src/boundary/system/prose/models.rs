@@ -4,8 +4,9 @@
 //! (`.part`), si controlla e poi prende il suo nome; `.ready`, scritto per ultimo, dice che ci sono
 //! tutti e sono quelli attesi. Solo pesi e testo: niente archivi, exe o DLL.
 //!
-//! Per cambiare modello: `scripts/convert-nli.py`, pubblicare i quattro file in una release nuova,
-//! poi aggiornare [`NAME`], [`BASE_URL`] e [`FILES`] con i byte e gli SHA-256 stampati dallo script.
+//! Ogni versione di Spritzer scarica un modello preciso: uno nuovo arriva con la versione che lo sa
+//! leggere. Per cambiarlo: `scripts/publish-model.ps1` crea la release con i quattro file e stampa
+//! [`NAME`], [`BASE_URL`] e [`FILES`]; il nome di prima passa in [`PREVIOUS`].
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -19,9 +20,12 @@ use crate::boundary::platform::http;
 use crate::entity::i18n::{fill, tr};
 
 /// Nome del modello e della sua cartella.
-pub const NAME: &str = "minilmv2-l6-nli-it-en";
-/// Release GitHub con i file del modello (stesso repository di `update.rs`).
-pub const BASE_URL: &str = "https://github.com/Giovanni1926/spritzer/releases/download/prose-model-1";
+pub const NAME: &str = "smallmonk-nli-v6";
+/// Release GitHub con i file del modello (stesso repository di `update.rs`), con il nome del modello.
+pub const BASE_URL: &str = "https://github.com/Giovanni1926/spritzer/releases/download/smallmonk-nli-v6";
+/// Modelli delle versioni di prima, dal più recente. Se ce n'è uno su disco si usa finché non si
+/// scarica quello nuovo, poi si elimina. Un nome che non è qui (una versione dopo) non si tocca.
+pub const PREVIOUS: &[&str] = &[];
 /// Attesa massima di ogni passo della rete.
 const TIMEOUT_MS: u32 = 30_000;
 const READY: &str = ".ready";
@@ -43,10 +47,10 @@ pub struct Item {
 
 /// I piccoli prima: se la release non c'è lo si scopre subito.
 pub const FILES: &[Item] = &[
-    Item { name: PROFILE, bytes: 162, sha256: "e90441db7a6b2671fe2fb039d4de0b21c1e6273aa015534607563e5040be127d" },
-    Item { name: CONFIG, bytes: 1_078, sha256: "9f65f39a3fd00c7e95d085386b121f918eec0ae13ef8603db867e770da3ecb41" },
-    Item { name: TOKENIZER, bytes: 1_388_965, sha256: "f8bf75c5706d807d73963b48541c1b3d9fd2ab8f72845eb67903f4977ff57e06" },
-    Item { name: WEIGHTS, bytes: 92_582_412, sha256: "da9979f21fed0c9715c468a8f5a03bf9a726809b0af9631a8e41eae7a417cacc" },
+    Item { name: PROFILE, bytes: 153, sha256: "2ae6fb498d4924cda1abe98db5973be2e6317358dc05dbc1014e2cb812c214f9" },
+    Item { name: CONFIG, bytes: 1_142, sha256: "f044092ba88cf7401feab65c3e4d50911bb83c6b3b715caca584a965e39ec574" },
+    Item { name: TOKENIZER, bytes: 1_372_713, sha256: "42bc0f94030f42ded2eaebb53b7450d30e7fd78a026a36f87150202fbe7d3fbd" },
+    Item { name: WEIGHTS, bytes: 93_378_808, sha256: "97afa982a0a2c5f0d4de70e441f61f45ab76b799921cda02d27b727cc27b3c4b" },
 ];
 
 /// Byte da scaricare in tutto.
@@ -59,10 +63,15 @@ pub fn megabytes(bytes: u64) -> u64 {
     (bytes + (1 << 19)) >> 20
 }
 
-/// Cartella del modello scaricato; `None` se `%LOCALAPPDATA%` non c'è. Non la crea.
-pub fn dir() -> Option<PathBuf> {
+/// Cartella del modello `name` scaricato; `None` se `%LOCALAPPDATA%` non c'è. Non la crea.
+pub fn dir(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(base).join("spritzer").join("prose").join(NAME))
+    Some(PathBuf::from(base).join("spritzer").join("prose").join(name))
+}
+
+/// `true` se in `dir` c'è per intero un modello di [`PREVIOUS`]: i nomi dei file sono sempre quelli.
+pub fn complete(dir: &Path) -> bool {
+    dir.join(READY).is_file() && FILES.iter().all(|f| dir.join(f.name).is_file())
 }
 
 /// Contenuto di `.ready`: gli SHA-256 dei file, uno per riga.
@@ -315,10 +324,12 @@ mod tests {
     #[test]
     fn list_matches_the_folder_layout() {
         assert_eq!(FILES.len(), 4);
-        assert_eq!(total(FILES), 93_972_617);
+        assert_eq!(total(FILES), 94_752_816);
         assert!(FILES.iter().all(|f| f.sha256.len() == 64 && f.bytes > 0));
-        assert!(BASE_URL.starts_with("https://"));
-        if let Some(dir) = dir() {
+        assert!(BASE_URL.starts_with("https://") && BASE_URL.ends_with(&format!("/{NAME}")));
+        // Un tag che comincia per «v» farebbe partire la pipeline di rilascio dell'app.
+        assert!(!NAME.starts_with('v') && !PREVIOUS.contains(&NAME));
+        if let Some(dir) = dir(NAME) {
             assert!(dir.ends_with(format!("spritzer/prose/{NAME}")));
         }
     }
