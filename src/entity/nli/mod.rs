@@ -85,6 +85,8 @@ pub enum ModelState {
     Downloading { done: u64, total: u64 },
     /// Pronto su disco, con i byte occupati.
     Ready { bytes: u64 },
+    /// In uso c'è quello di una versione di prima: si può scaricare quello nuovo.
+    Outdated,
     /// Cartella indicata con `prompt_nli_dir`.
     Local(String),
     /// Download o lettura non riusciti, con il motivo.

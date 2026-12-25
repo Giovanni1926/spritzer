@@ -215,6 +215,10 @@ fn prose_status(state: &ModelState) -> RowKind {
             fill("Modello pronto · {} MB", &[&megabytes(*bytes).to_string()]),
             button("Elimina modello", ProseAction::Delete),
         ),
+        ModelState::Outdated => (
+            tr("Modello pronto, ma ce n'è uno più recente").to_string(),
+            Some((fill("Aggiorna ({} MB)", &[&megabytes(total(FILES)).to_string()]), ProseAction::Download)),
+        ),
         ModelState::Local(dir) => (fill("Modello locale: {}", &[dir]), None),
         ModelState::Failed(reason) => {
             (fill("Modello non disponibile: {}", &[tr_str(reason)]), button("Riprova", ProseAction::Download))
@@ -1297,6 +1301,9 @@ mod tests {
         let (text, b) = row(ModelState::Ready { bytes: total(FILES) });
         assert_eq!(text, "Modello pronto · 90 MB");
         assert_eq!(b, button("Elimina modello", ProseAction::Delete));
+        let (text, b) = row(ModelState::Outdated);
+        assert_eq!(text, "Modello pronto, ma ce n'è uno più recente");
+        assert_eq!(b, button("Aggiorna (90 MB)", ProseAction::Download));
         let (text, b) = row(ModelState::Local("C:/modelli".into()));
         assert_eq!(text, "Modello locale: C:/modelli");
         assert_eq!(b, None);

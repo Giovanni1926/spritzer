@@ -238,10 +238,31 @@ impl Hub {
 }
 
 /// Dove sta e da dove arriva il modello scaricato.
+#[derive(Clone)]
 struct Place {
     dir: Option<PathBuf>,
     base_url: String,
     files: Vec<Item>,
+    /// Cartelle dei modelli delle versioni di prima.
+    previous: Vec<PathBuf>,
+}
+
+impl Place {
+    /// Il modello scaricato, se c'è per intero; altrimenti quello di una versione di prima.
+    fn open(&self) -> Option<Result<Source, String>> {
+        let dir = self.dir.as_deref()?;
+        if models::installed(dir, &self.files).is_some() {
+            return Some(Source::open(dir));
+        }
+        self.previous.iter().filter(|d| models::complete(d)).find_map(|d| Source::open(d).ok()).map(Ok)
+    }
+
+    /// Toglie i modelli delle versioni di prima. Se uno non si riesce, pazienza: non si usa più.
+    fn drop_previous(&self) {
+        for dir in &self.previous {
+            let _ = models::delete(dir, models::FILES);
+        }
+    }
 }
 
 /// Richieste senza risposta dell'analisi in corso.
@@ -262,7 +283,8 @@ pub struct ProseModel {
 
 impl Default for ProseModel {
     fn default() -> Self {
-        Self::at(Place { dir: models::dir(), base_url: models::BASE_URL.into(), files: models::FILES.to_vec() }, IDLE)
+        let previous = models::PREVIOUS.iter().filter_map(|name| models::dir(name)).collect();
+        Self::at(Place { dir: models::dir(models::NAME), base_url: models::BASE_URL.into(), files: models::FILES.to_vec(), previous }, IDLE)
     }
 }
 
@@ -289,7 +311,7 @@ impl ProseModel {
         let local = dir.filter(|d| !d.as_os_str().is_empty());
         let opened = match &local {
             Some(dir) => Some(Source::open(dir)),
-            None => self.downloaded(),
+            None => self.place.open(),
         };
         let mut shared = self.hub.lock();
         if local.is_some() {
@@ -298,10 +320,6 @@ impl ProseModel {
         shared.set(opened, local.is_some());
         drop(shared);
         self.hub.ring.notify_all();
-    }
-
-    fn downloaded(&self) -> Option<Result<Source, String>> {
-        open_downloaded(self.place.dir.as_deref()?, &self.place.files)
     }
 
     /// Stato da mostrare nelle impostazioni.
@@ -315,6 +333,7 @@ impl ProseModel {
         }
         match &s.source {
             Some(source) if s.local => ModelState::Local(source.dir.display().to_string()),
+            Some(source) if self.place.previous.contains(&source.dir) => ModelState::Outdated,
             Some(source) => ModelState::Ready { bytes: source.bytes },
             None => ModelState::Absent,
         }
@@ -381,10 +400,10 @@ impl ProseModel {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        let (hub, base_url, files) = (self.hub.clone(), self.place.base_url.clone(), self.place.files.clone());
-        let total = models::total(&files);
+        let (hub, place) = (self.hub.clone(), self.place.clone());
+        let total = models::total(&place.files);
         let token = cancel.clone();
-        let started = std::thread::Builder::new().name("prose-download".into()).spawn(move || download(&hub, &dir, &base_url, &files, &token, &wake));
+        let started = std::thread::Builder::new().name("prose-download".into()).spawn(move || download(&hub, &dir, &place, &token, &wake));
         match started {
             Ok(_) => {
                 shared.download_failed = None;
@@ -406,6 +425,7 @@ impl ProseModel {
     pub fn delete(&mut self) -> Result<(), String> {
         self.cancel_download();
         let Some(dir) = &self.place.dir else { return Ok(()) };
+        self.place.drop_previous();
         let deleted = models::delete(dir, &self.place.files).map_err(|e| fill("Non riesco a eliminare il modello ({})", &[&e.to_string()]));
         let mut shared = self.hub.lock();
         shared.download_failed = None;
@@ -459,18 +479,13 @@ impl Judge for ProseModel {
     }
 }
 
-/// Il modello scaricato, se c'è per intero.
-fn open_downloaded(dir: &Path, files: &[Item]) -> Option<Result<Source, String>> {
-    models::installed(dir, files).map(|_| Source::open(dir))
-}
-
 /// Thread del download.
-fn download(hub: &Hub, dir: &Path, base_url: &str, files: &[Item], cancel: &Arc<AtomicBool>, wake: &dyn Fn()) {
+fn download(hub: &Hub, dir: &Path, place: &Place, cancel: &Arc<AtomicBool>, wake: &dyn Fn()) {
     let _ = set_low_priority(true);
     // Un download annullato può finire quando ne è già cominciato un altro.
     let mine = |s: &Shared| s.download.as_ref().is_some_and(|d| Arc::ptr_eq(&d.cancel, cancel));
     let mut reported = Instant::now();
-    let end = models::fetch(dir, base_url, files, &models::get, cancel, &mut |done| {
+    let end = models::fetch(dir, &place.base_url, &place.files, &models::get, cancel, &mut |done| {
         let mut shared = hub.lock();
         if mine(&shared)
             && let Some(d) = &mut shared.download
@@ -483,7 +498,8 @@ fn download(hub: &Hub, dir: &Path, base_url: &str, files: &[Item], cancel: &Arc<
             wake();
         }
     });
-    let opened = end.is_ok().then(|| open_downloaded(dir, files)).flatten();
+    let fetched = end.is_ok();
+    let opened = if fetched { place.open() } else { None };
     let mut shared = hub.lock();
     if !mine(&shared) {
         return;
@@ -496,6 +512,9 @@ fn download(hub: &Hub, dir: &Path, base_url: &str, files: &[Item], cancel: &Arc<
     }
     drop(shared);
     hub.ring.notify_all();
+    if fetched {
+        place.drop_previous();
+    }
     wake();
 }
 
@@ -671,7 +690,7 @@ mod tests {
 
     /// Modello senza niente di scaricato, con la cartella del download in `dir`.
     fn at(dir: &Path, idle: Duration) -> ProseModel {
-        ProseModel::at(Place { dir: Some(dir.join("scaricato")), base_url: "http://127.0.0.1:9".into(), files: models::sample(&mini_files(false)) }, idle)
+        ProseModel::at(Place { dir: Some(dir.join("scaricato")), base_url: "http://127.0.0.1:9".into(), files: models::sample(&mini_files(false)), previous: Vec::new() }, idle)
     }
 
     fn ring(m: &mut ProseModel) -> Receiver<()> {
@@ -976,6 +995,43 @@ mod tests {
         assert!(matches!(m.state(), ModelState::Downloading { .. }), "l'errore di prima sparisce");
         wait("errore", || matches!(m.state(), ModelState::Failed(_)));
         assert!(matches!(m.state(), ModelState::Failed(why) if why.contains("Rete assente")));
+    }
+
+    #[test]
+    fn a_previous_model_works_until_the_new_one_arrives() {
+        let tmp = TempDir::new("w-vecchio");
+        let (old, half) = (tmp.0.join("vecchio"), tmp.0.join("a-meta"));
+        for dir in [&old, &half] {
+            fs::create_dir(dir).unwrap();
+            write_mini(dir, false);
+        }
+        fs::write(old.join(models::PROFILE), r#"{"name": "vecchio", "frame": "usare {}"}"#).unwrap();
+        fs::write(old.join(".ready"), "").unwrap();
+        fs::write(old.join("mio.txt"), "x").unwrap();
+        let mut m = at(&tmp.0, IDLE);
+        // Senza `.ready` il download di allora non era finito.
+        m.place.previous = vec![half.clone(), old.clone()];
+        m.set_source(None);
+        assert_eq!((m.state(), m.profile().name.as_str()), (ModelState::Outdated, "vecchio"));
+        assert!(settle(&mut m, |m| m.compare("non", "zod")).ready().is_some());
+        // Se l'aggiornamento non riesce resta in uso quello di prima.
+        m.download(|| {});
+        wait("errore", || matches!(m.state(), ModelState::Failed(_)));
+        assert!(m.compare("non", "zod").ready().is_some() && old.join(models::WEIGHTS).exists());
+        m.place.base_url = serve_files(mini_files(false), None);
+        let (tx, rx) = channel();
+        m.download(move || {
+            let _ = tx.send(());
+        });
+        wait("fine", || matches!(m.state(), ModelState::Ready { .. }));
+        wait("il vecchio sparisce", || !old.join(models::WEIGHTS).exists() && !half.exists());
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(m.profile().name, "mini");
+        assert!(settle(&mut m, |m| m.compare("non", "zod")).ready().is_some());
+        // Di una cartella di prima si tolgono solo i file del modello.
+        assert!(old.join("mio.txt").exists());
+        m.delete().unwrap();
+        assert_eq!(m.state(), ModelState::Absent);
     }
 
     /// Tempi e memoria con i pesi veri, dalla richiesta alla risposta:
