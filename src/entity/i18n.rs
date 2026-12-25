@@ -2697,7 +2697,7 @@ static EN: &[(&str, &str)] = &[
     ("il tokenizer ha {} voci, i pesi {}", "the tokenizer has {} entries, the weights {}"),
     ("nei pesi manca {}", "the weights lack {}"),
     ("nei pesi {} ha forma {}, serve {}", "in the weights {} has shape {}, expected {}"),
-    ("nei pesi {} è {}, serve F32", "in the weights {} is {}, expected F32"),
+    ("nei pesi {} è {}, serve {}", "in the weights {} is {}, expected {}"),
 ];
 
 #[cfg(test)]

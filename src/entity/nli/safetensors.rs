@@ -1,6 +1,6 @@
 //! Lettura dei pesi in formato safetensors: 8 byte con la lunghezza dell'intestazione, JSON con
-//! tipo, forma e posizione di ogni tensore, poi i valori. Si legge solo `F32`, l'unico formato
-//! scritto da `scripts/convert-nli.py`.
+//! tipo, forma e posizione di ogni tensore, poi i valori. Si leggono `F32` e, per i pesi compressi,
+//! `U8` e `I8`, che restano byte.
 //!
 //! I valori restano nel buffer ricevuto, senza una seconda copia in memoria.
 
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::entity::i18n::{fill, tr_str};
 
-/// Tensore: dove stanno i suoi valori in [`Tensors::values`].
+/// Tensore: dove stanno i suoi byte in [`Tensors::bytes`].
 struct Tensor {
     dtype: String,
     shape: Vec<usize>,
@@ -64,9 +64,24 @@ impl Tensors {
 
     /// Intervallo in [`Tensors::values`] di un tensore con la forma attesa.
     pub fn range(&self, name: &str, shape: &[usize]) -> Result<Range<usize>, String> {
+        let bytes = self.find(name, "F32", shape)?;
+        Ok(bytes.start / 4..bytes.end / 4)
+    }
+
+    /// Intervallo in [`Tensors::bytes`] di un tensore `U8` con la forma attesa.
+    pub fn byte_range(&self, name: &str, shape: &[usize]) -> Result<Range<usize>, String> {
+        self.find(name, "U8", shape)
+    }
+
+    /// Intervallo in [`Tensors::signed`] di un tensore `I8` con la forma attesa.
+    pub fn signed_range(&self, name: &str, shape: &[usize]) -> Result<Range<usize>, String> {
+        self.find(name, "I8", shape)
+    }
+
+    fn find(&self, name: &str, dtype: &str, shape: &[usize]) -> Result<Range<usize>, String> {
         let t = self.index.get(name).ok_or_else(|| fill("nei pesi manca {}", &[name]))?;
-        if t.dtype != "F32" {
-            return Err(fill("nei pesi {} è {}, serve F32", &[name, &t.dtype]));
+        if t.dtype != dtype {
+            return Err(fill("nei pesi {} è {}, serve {}", &[name, &t.dtype, dtype]));
         }
         if t.shape != shape {
             return Err(fill("nei pesi {} ha forma {}, serve {}", &[name, &format!("{:?}", t.shape), &format!("{shape:?}")]));
@@ -74,9 +89,22 @@ impl Tensors {
         Ok(t.range.clone())
     }
 
-    /// Tutti i valori del file.
+    /// Tutti i byte dei valori.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes[self.base..]
+    }
+
+    /// Gli stessi byte, con il segno.
+    pub fn signed(&self) -> &[i8] {
+        let data = self.bytes();
+        // SAFETY: `u8` e `i8` hanno la stessa misura e ogni byte è valido per tutti e due.
+        unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), data.len()) }
+    }
+
+    /// Tutti i valori del file letti come `f32`: hanno senso solo negli intervalli di
+    /// [`Tensors::range`].
     pub fn values(&self) -> &[f32] {
-        let data = &self.bytes[self.base..];
+        let data = self.bytes();
         // SAFETY: ogni sequenza di 4 byte è un `f32` valido; `align_to` pensa all'allineamento.
         let (head, values, _) = unsafe { data.align_to::<f32>() };
         debug_assert!(head.is_empty());
@@ -115,24 +143,35 @@ fn read_info(info: &Value, data_len: usize) -> Option<Tensor> {
     if from > to || to > data_len {
         return None;
     }
-    if dtype == "F32" {
-        let size = shape.iter().try_fold(4usize, |n, d| n.checked_mul(*d))?;
-        if size != to - from || from % 4 != 0 {
+    let width = match dtype.as_str() {
+        "F32" => Some(4),
+        "U8" | "I8" => Some(1),
+        _ => None,
+    };
+    if let Some(width) = width {
+        let size = shape.iter().try_fold(width, |n: usize, d| n.checked_mul(*d))?;
+        if size != to - from || from % width != 0 {
             return None;
         }
     }
-    Some(Tensor { dtype, shape, range: from / 4..to / 4 })
+    Some(Tensor { dtype, shape, range: from..to })
 }
 
-/// File safetensors costruito a mano, per i test.
+/// File safetensors `F32` costruito a mano, per i test.
 #[cfg(test)]
 pub fn build(tensors: &[(&str, &[usize], Vec<f32>)]) -> Vec<u8> {
+    let all: Vec<_> = tensors.iter().map(|(n, s, v)| (*n, "F32", *s, v.iter().flat_map(|v| v.to_le_bytes()).collect())).collect();
+    build_typed(&all)
+}
+
+/// Come [`build`], con tipo e byte di ogni tensore.
+#[cfg(test)]
+pub fn build_typed(tensors: &[(&str, &str, &[usize], Vec<u8>)]) -> Vec<u8> {
     let (mut header, mut data) = (serde_json::Map::new(), Vec::new());
-    for (name, shape, values) in tensors {
-        assert_eq!(shape.iter().product::<usize>(), values.len(), "{name}");
+    for (name, dtype, shape, bytes) in tensors {
         let from = data.len();
-        data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
-        header.insert(name.to_string(), serde_json::json!({"dtype": "F32", "shape": shape, "data_offsets": [from, data.len()]}));
+        data.extend_from_slice(bytes);
+        header.insert(name.to_string(), serde_json::json!({"dtype": dtype, "shape": shape, "data_offsets": [from, data.len()]}));
     }
     raw(&Value::Object(header).to_string(), &data)
 }
@@ -175,6 +214,24 @@ mod tests {
         assert!(t.range("a", &[3]).unwrap_err().contains("[2]"));
         assert!(t.range("h", &[2]).unwrap_err().contains("F16"));
         assert!(t.has("h") && !t.has("z"));
+    }
+
+    #[test]
+    fn bytes_stay_bytes_next_to_the_floats() {
+        for pad in 0..4 {
+            let header = format!(
+                r#"{{"f":{{"dtype":"F32","shape":[1],"data_offsets":[0,4]}},"u":{{"dtype":"U8","shape":[3],"data_offsets":[4,7]}},"i":{{"dtype":"I8","shape":[1,2],"data_offsets":[7,9]}}}}{}"#,
+                " ".repeat(pad)
+            );
+            let mut data = 2.5f32.to_le_bytes().to_vec();
+            data.extend([1, 2, 255, 255, 7]);
+            let t = Tensors::parse(raw(&header, &data)).unwrap();
+            assert_eq!(&t.values()[t.range("f", &[1]).unwrap()], [2.5]);
+            assert_eq!(&t.bytes()[t.byte_range("u", &[3]).unwrap()], [1, 2, 255]);
+            assert_eq!(&t.signed()[t.signed_range("i", &[1, 2]).unwrap()], [-1, 7]);
+            assert!(t.range("u", &[3]).is_err() && t.byte_range("i", &[1, 2]).is_err() && t.byte_range("u", &[4]).is_err());
+        }
+        assert!(Tensors::parse(raw(r#"{"u":{"dtype":"U8","shape":[3],"data_offsets":[0,2]}}"#, &[0; 2])).is_err());
     }
 
     #[test]

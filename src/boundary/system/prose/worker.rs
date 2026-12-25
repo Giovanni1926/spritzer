@@ -25,7 +25,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::nli::encoder::Scratch;
 use crate::entity::nli::model::Model;
 use crate::entity::nli::profile::Profile;
-use crate::entity::nli::{Judgement, ModelState, Quality, Scores};
+use crate::entity::nli::{Judgement, ModelState, Quality};
 use crate::entity::prompt::prose::{Answer, Judge};
 
 /// Dopo questo tempo senza richieste il modello si libera.
@@ -609,30 +609,38 @@ fn work(hub: &Hub, job: &Job, engine: &mut Option<Engine>) -> Result<Outcome, St
     let Some(engine) = engine else { return Ok(Outcome::NoQuality) };
     if !job.pairs.is_empty() {
         let framed = job.pairs.iter().map(|(a, b)| (job.profile.framed(a), job.profile.framed(b)));
-        let (forward, backward): (Vec<_>, Vec<_>) = framed.map(|(a, b)| engine.model.both_ways(&a, &b).into()).unzip();
-        let (forward, backward) = side_by_side(&engine.model, &forward, &backward, &mut engine.scratch);
-        return Ok(Outcome::Pairs(forward.into_iter().zip(backward).map(|(forward, backward)| Judgement { forward, backward }).collect()));
+        let pairs: Vec<_> = framed.map(|(a, b)| engine.model.both_ways(&a, &b)).collect();
+        return Ok(Outcome::Pairs(side_by_side(&engine.model, &pairs, &mut engine.scratch)));
     }
-    let judged = job.texts.iter().map(|t| engine.model.quality(&job.profile.framed(t), &mut engine.scratch[0]));
+    // Senza la cornice delle coppie: la seconda testa è addestrata sulle frasi così come sono.
+    let judged = job.texts.iter().map(|t| engine.model.quality(t, &mut engine.scratch[0]));
     Ok(judged.collect::<Option<Vec<_>>>().map_or(Outcome::NoQuality, Outcome::Texts))
 }
 
-/// Calcola un verso qui e l'altro in un secondo thread: i due versi di una coppia sono lunghi uguali,
-/// quindi il lavoro si divide a metà.
-fn side_by_side(model: &Model, forward: &[Vec<u32>], backward: &[Vec<u32>], scratch: &mut [Scratch; 2]) -> (Vec<Scores>, Vec<Scores>) {
+/// Divide le coppie fra questo thread e un secondo, alternandole dalla più lunga.
+fn side_by_side(model: &Model, pairs: &[[Vec<u32>; 2]], scratch: &mut [Scratch; 2]) -> Vec<Judgement> {
     let [here, there] = scratch;
+    let mut order: Vec<usize> = (0..pairs.len()).collect();
     // Con pochi core il secondo thread toglierebbe tempo alla finestra.
-    if std::thread::available_parallelism().map_or(1, |n| n.get()) < 4 {
-        return (model.scores(forward, here), model.scores(backward, here));
+    if pairs.len() < 2 || std::thread::available_parallelism().map_or(1, |n| n.get()) < 4 {
+        return model.judge(&pairs.iter().collect::<Vec<_>>(), here);
     }
-    std::thread::scope(|scope| {
+    order.sort_by_key(|i| std::cmp::Reverse(pairs[*i][0].len()));
+    let half = |rest: usize| order.iter().skip(rest).step_by(2).map(|i| &pairs[*i]).collect::<Vec<_>>();
+    let (mine, theirs) = (half(0), half(1));
+    let (mine, theirs) = std::thread::scope(|scope| {
         let other = scope.spawn(|| {
             let _ = set_low_priority(true);
-            model.scores(backward, there)
+            model.judge(&theirs, there)
         });
-        let forward = model.scores(forward, here);
-        (forward, other.join().unwrap_or_else(|panic| resume_unwind(panic)))
-    })
+        let mine = model.judge(&mine, here);
+        (mine, other.join().unwrap_or_else(|panic| resume_unwind(panic)))
+    });
+    let mut out = vec![Judgement::default(); pairs.len()];
+    for (rank, i) in order.iter().enumerate() {
+        out[*i] = if rank % 2 == 0 { mine[rank / 2] } else { theirs[rank / 2] };
+    }
+    out
 }
 
 #[cfg(test)]

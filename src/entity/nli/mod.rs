@@ -1,4 +1,4 @@
-//! Calcolo del modello NLI (MiniLMv2 prunato per italiano e inglese): legge due frasi e dice se si
+//! Calcolo del modello NLI (XLM-RoBERTa o DeBERTa-v2, per italiano e inglese): legge due frasi e dice se si
 //! contraddicono, se una implica l'altra o se non c'entrano.
 //!
 //! Solo calcolo, senza file né rete: pesi, tokenizer e profilo arrivano come byte da
@@ -20,7 +20,17 @@ pub struct Scores {
     pub contradiction: f32,
 }
 
-/// Confronto di due frasi nei due versi.
+impl Scores {
+    /// `true` se per decidere serve anche il verso opposto. Con una contraddizione quasi certa o
+    /// quasi esclusa, e senza un'implicazione, il secondo verso non sposta la decisione: misurato
+    /// su 5.888 coppie, vedi `docs/studi/STUDIO-ANALISI-PROSA.md`.
+    pub fn needs_other_way(&self) -> bool {
+        (0.10..=0.90).contains(&self.contradiction) || self.entailment >= 0.50
+    }
+}
+
+/// Confronto di due frasi nei due versi. Il secondo ripete il primo quando non serve calcolarlo
+/// ([`Scores::needs_other_way`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Judgement {
     pub forward: Scores,
@@ -42,6 +52,18 @@ impl Judgement {
 
     pub fn max_entailment(&self) -> f32 {
         self.forward.entailment.max(self.backward.entailment)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_other_way_is_read_only_in_doubt() {
+        let needs = |contradiction, entailment| Scores { entailment, neutral: 0.0, contradiction }.needs_other_way();
+        assert!(needs(0.10, 0.0) && needs(0.5, 0.0) && needs(0.90, 0.0) && needs(0.01, 0.50));
+        assert!(!needs(0.09, 0.49) && !needs(0.91, 0.05));
     }
 }
 
