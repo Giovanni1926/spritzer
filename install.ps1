@@ -3,7 +3,7 @@
 #   irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex
 #
 # Con parametri:
-#   & ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.2.2
+#   & ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.2.3
 # Oppure con variabili d'ambiente: SPRITZER_VERSION, SPRITZER_BASE_URL (cartella con zip e
 # SHA256SUMS.txt, per le prove in locale), SPRITZER_NO_SHORTCUT=1, SPRITZER_NO_PATH=1,
 # SPRITZER_NO_UNINSTALL_ENTRY=1 (solo per le prove: non tocca il registro di Windows).
