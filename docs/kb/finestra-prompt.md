@@ -509,10 +509,16 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   quantità, file e cartelle, modo di lavorare («solo suggerimenti» e «riscrivi il file»), cose da
   fare e disfare. Non segnalano due frasi che valgono in casi, momenti, luoghi o ruoli diversi.
   Riconoscono solo le formulazioni e gli argomenti che conoscono: molti contrasti detti con altre
-  parole restano senza nota. Con il modello qualche
-  consiglio può essere sbagliato.
+  parole restano senza nota. Con il modello qualche consiglio può essere sbagliato, e un refuso può
+  nascondere un contrasto.
 - Senza il modello lavorano le sole regole, che riconoscono i contrasti più netti. Con il modello si
-  aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante.
+  aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante, o
+  qualche secondo se il prompt è lungo e il modello grande.
+- Quante coppie di frasi legge il modello dipende dal modello stesso (`breadth` in `model.json`): solo
+  quelle che hanno qualcosa in comune, o tutte, fino a 40 per prompt. Un modello che sa giudicare una
+  frase sola conferma anche la nota «Verbo vago»: se dice che la frase è precisa, la nota non compare.
+- `prompt_nli_dir` in `config.toml` indica la cartella di un modello locale; le impostazioni della
+  finestra ne mostrano il percorso.
 - Le note aspettano la fine della frase come le altre, e una coppia aspetta anche quando si sta
   scrivendo nell'altra frase. In un testo lungo l'analisi si rifà alla fine della pausa (2 secondi);
   si leggono i primi 24.000 caratteri circa e le prime 200 richieste.

@@ -1,5 +1,7 @@
 """Converte un modello NLI XLM-RoBERTa nei quattro file letti da Spritzer (analisi della prosa).
 
+Spritzer legge anche `deberta-v2` con i pesi a 4 bit, come il v6, ma questo script non lo scrive.
+
 Da una cartella con ONNX (`onnx/model.onnx` o `model.onnx`) o da una cartella Hugging Face
 (`model.safetensors` o `pytorch_model.bin`), sempre con `config.json` e `tokenizer.json`, a:
 

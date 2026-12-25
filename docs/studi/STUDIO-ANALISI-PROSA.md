@@ -57,15 +57,20 @@ cinque note informative, legge al più 300 proposizioni dei file e manda al mode
 
 ### Il modello
 
-MiniLMv2 legge due frasi e restituisce, nei due versi, la probabilità che una implichi l'altra, che
+Il modello legge due frasi e restituisce, nei due versi, la probabilità che una implichi l'altra, che
 la contraddica o che non c'entri. Ogni frase sta dentro la cornice di `model.json` («Il sistema deve
 rispettare questa regola: …»), con il riferimento al posto del pronome. Le soglie sono quelle del
 prototipo.
 
 - Il modello si carica alla prima richiesta e si libera dopo 60 secondi senza lavoro. Le risposte
   restano in memoria (al più 2.000).
-- Lavora su un thread a priorità bassa, a gruppi di 4 coppie; con almeno 4 core un secondo thread
-  calcola l'altro verso.
+- Lavora su un thread a priorità bassa, a gruppi di 4 coppie; con almeno 4 core un secondo thread ne
+  prende la metà.
+- Il secondo verso si calcola solo se nel primo la contraddizione è fra 0,10 e 0,90 o l'implicazione
+  è almeno 0,50; negli altri casi valgono i punteggi del primo. Su 5.888 coppie non cambia nessuna
+  decisione del v6 e al più 8 del v5.
+- La seconda testa riceve la frase senza cornice: con la cornice il v6 riconosce 82 frasi vaghe su
+  187, senza ne riconosce 131.
 - La finestra non lo aspetta: l'analisi usa le risposte che ci sono e si rifà quando ne arrivano
   altre. Senza modello, o se il modello non si legge, lavorano le sole regole.
 - Un'analisi più lenta di 25 ms si rimanda alla fine della pausa di scrittura.
@@ -131,7 +136,20 @@ Quanto pesa il giudizio del modello sta in `model.json`, accanto ai pesi.
 I campi che mancano hanno il valore predefinito, e senza `model.json` valgono tutti. Un
 `model.json` scritto male dà un errore.
 
-L'encoder è XLM-RoBERTa con le dimensioni lette da `config.json`. La testa si riconosce dai tensori:
+L'architettura viene da `model_type` in `config.json`, le dimensioni dallo stesso file:
+
+| | XLM-RoBERTa (MiniLMv2, v5) | `deberta-v2` (v6) |
+|---|---|---|
+| Posizioni | assolute, sommate alle parole | distanze fra i token, due tabelle per livello (`pos_key`, `pos_query`) |
+| Pesi densi | a 32 bit | a 4 bit, in gruppi di 32 con scala e zero; restano compressi in memoria e si aprono un blocco di 768 KB alla volta |
+| Parole e distanze | a 32 bit | a 8 bit, una scala per riga |
+| Testa delle coppie | vedi sotto | `pooler.dense`, GELU, `classifier` |
+
+I segni attorno alle frasi (`<s> a </s></s> b </s>` o `[CLS] a [SEP] b [SEP]`) vengono da
+`post_processor` in `tokenizer.json`. Le varianti di `deberta-v2` che il calcolo non prevede danno un
+errore. `convert-nli.py` converte solo XLM-RoBERTa: la cartella del v6 è già nel formato di Spritzer.
+
+In XLM-RoBERTa la testa si riconosce dai tensori:
 quella attuale (`classifier.dense`, tanh e `classifier.out_proj`) oppure `head_nli` lineare, con
 `head_prompt` facoltativa. La seconda giudica una frase sola e alimenta la nota sui verbi vaghi.
 
@@ -159,9 +177,10 @@ Per pubblicarlo: carica i quattro file (`model.safetensors`, `config.json`, `tok
 in `models.rs`. Il download controlla dimensione e SHA-256 di ogni file e scrive `.ready` per
 ultimo. Le risposte in memoria si buttano quando cambiano i file.
 
-Il modello distillato v5 si usa per ora solo in locale, con `prompt_nli_dir`: i suoi pesi non si
-pubblicano finché non sono chiarite le licenze dei dati di addestramento. Resta su `level: advise` e
-`breadth: filtered` (vedi [Modello distillato v5](#modello-distillato-v5)). Per passare a `level: decide`
+I modelli distillati v5 e v6 si usano per ora solo in locale, con `prompt_nli_dir`: i loro pesi non si
+pubblicano finché non sono chiarite le licenze dei dati di addestramento. Restano tutti e due su
+`level: advise`; il v5 vuole `breadth: filtered`, il v6 `breadth: wide` (vedi
+[Modelli distillati](#modelli-distillati)). Per passare a `level: decide`
 il piano chiede: almeno l'85% nel confronto fra modelli, zero falsi sulle frasi neutre, meno di 5
 punti persi con i refusi, oltre l'80% di precisione sulle coppie filtrate e nessun falso sui prompt
 puliti del corpus.
@@ -239,27 +258,37 @@ stato confrontato.
 | Memoria dopo lo scarico | 4,8 MB |
 | File da scaricare | 94 milioni di byte (la finestra dice 90 MB) |
 
-### Modello distillato v5
+### Modelli distillati
 
-MiniLMv2 a 12 strati invece di 6, stesso tokenizer. 340 prompt di due frasi: 136 con un contrasto,
-204 puliti.
+Il v5 è un MiniLMv2 a 12 strati invece di 6, con lo stesso tokenizer. Il v6 è un mDeBERTa a 12 strati
+con i pesi a 4 bit (93 MB). 340 prompt di due frasi: 136 con un contrasto, 204 puliti. Di questi si
+guardano solo i totali.
 
-| | MiniLMv2-L6 | v5, `filtered` |
-|---|---|---|
-| Contrasti trovati | 46 su 136 | 45 su 136 |
-| Prompt puliti segnalati | 28 su 204 | 7 su 204 |
-| Tempo per direzione | circa 6 ms | circa 11 ms |
-| Memoria dopo il lavoro | 105 MB | 147 MB |
+| | MiniLMv2-L6, `filtered` | v5, `filtered` | v5, `wide` | v6, `wide` |
+|---|---|---|---|---|
+| Contrasti trovati | 45 su 136 | 45 su 136 | 91 su 136 | 107 su 136 |
+| Prompt puliti segnalati | 28 su 204 | 7 su 204 | 13 su 204 | 16 su 204 |
+| Prompt puliti segnalati, corpus di sviluppo | 0 su 20 | 0 su 20 | 5 su 20 | 3 su 20 |
+| Contrasti trovati con i refusi, due giri | 25 e 23 su 136 | 25 e 24 su 136 | – | 56 e 65 su 136 |
+| Tempo per coppia | circa 10 ms | circa 19 ms | circa 19 ms | circa 100 ms |
+| Memoria dopo il lavoro | 98 MB | 140 MB | 140 MB | 104 MB |
+| Scarto massimo dalle uscite di riferimento | 4,3e-6 | 1,5e-6 | 1,5e-6 | 3,7e-6 |
 
-Il numero di contrasti trovati è quasi uguale, i prompt puliti segnalati sono un quarto. Con `breadth: wide` ne trova 91 su
-136, ma segnala 5 prompt puliti su 20 del corpus di sviluppo, e alzare le soglie non risolve: non va
-attivato. Il v5 non ha superato tutti i criteri per `level: decide`.
+Con `filtered` anche un modello perfetto si fermerebbe a 49 contrasti: il v6 rende solo con `wide`. Per
+usarlo si erano fissati prima almeno 100 contrasti su 136 e al massimo 18 prompt puliti segnalati su
+204 e 3 su 20: li rispetta, l'ultimo senza margine. Il v5 resta la riserva e non va usato con `wide`:
+alzare le soglie non riduce abbastanza gli avvisi sbagliati. Nessuno dei due ha superato i criteri per
+`level: decide`.
+
+Con uno o due refusi per frase il v6 perde quasi metà dei contrasti. Succede anche al v5.
 
 ## Limiti noti
 
-- Trova una parte dei contrasti: poco più di uno su tre con il modello, uno su sei con le sole regole,
-  sui prompt della misura.
-- Con il modello compaiono consigli sbagliati (8 sui 60 prompt).
+- Trova una parte dei contrasti: sui 60 prompt alla cieca poco più di uno su tre con MiniLMv2-L6 e uno
+  su sei con le sole regole. Sui 340 prompt di due frasi il v6 ne trova quasi quattro su cinque, ma un
+  prompt vero è più lungo.
+- Con il modello compaiono consigli sbagliati (8 sui 60 prompt con MiniLMv2-L6).
+- Con `breadth: wide` non è misurato quanti avvisi sbagliati danno i file di istruzioni.
 - Il download da GitHub non è provato: la release dei pesi (`prose-model-1`) non esiste ancora. Fino
   ad allora il modello si usa con `prompt_nli_dir`.
 - Il confronto con UDPipe riguarda solo l'italiano.
