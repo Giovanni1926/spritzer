@@ -2,7 +2,10 @@
 //! modello, parole con `▁` davanti, poi la divisione in pezzi di punteggio più alto (Viterbi).
 //! Dà gli stessi numeri della libreria `tokenizers` di Hugging Face.
 //!
-//! Una differenza voluta: `<s>`, `</s>`, `<mask>` scritti nel testo restano testo. Lì sono HTML o
+//! I segni speciali attorno alle frasi (`<s> a </s></s> b </s>`, `[CLS] a [SEP] b [SEP]`) vengono
+//! da `post_processor`.
+//!
+//! Una differenza voluta: `</s>`, `<mask>` o `[SEP]` scritti nel testo restano testo. Lì sono HTML o
 //! esempi di chi scrive, e come segni speciali romperebbero la coppia.
 
 use base64::Engine;
@@ -29,6 +32,8 @@ struct File {
     normalizer: Value,
     #[serde(default)]
     pre_tokenizer: Value,
+    #[serde(default)]
+    post_processor: Value,
     model: ModelPart,
 }
 
@@ -67,8 +72,10 @@ pub struct Unigram {
     scores: Vec<f64>,
     charsmap: Option<Charsmap>,
     vocab: usize,
-    bos: u32,
-    eos: u32,
+    /// Segni prima, fra e dopo le frasi di una coppia.
+    around_pair: [Vec<u32>; 3],
+    /// Segni prima e dopo una frase sola.
+    around_single: [Vec<u32>; 2],
     unk: u32,
     unk_score: f64,
     max_length: usize,
@@ -93,8 +100,18 @@ impl Unigram {
             let added = file.added_tokens.iter().find(|a| a.content == name).map(|a| a.id);
             added.or_else(|| vocab.iter().position(|(t, _)| t == name).map(|i| i as u32)).ok_or_else(|| bad(name))
         };
-        let (bos, eos, unk) = (special("<s>")?, special("</s>")?, file.model.unk_id);
-        if [bos, eos, unk].iter().any(|id| *id as usize >= vocab.len()) || vocab.iter().any(|(_, s)| !s.is_finite()) {
+        let unk = file.model.unk_id;
+        // Senza `post_processor` valgono i segni di XLM-RoBERTa.
+        let (around_pair, around_single) = if file.post_processor.is_null() {
+            let (bos, eos) = (special("<s>")?, special("</s>")?);
+            ([vec![bos], vec![eos, eos], vec![eos]], [vec![bos], vec![eos]])
+        } else {
+            let read = |kind: &str, names: &[&str]| template(&file.post_processor, kind, names).ok_or_else(|| bad("post_processor"));
+            let (pair, single) = (read("pair", &["A", "B"])?, read("single", &["A"])?);
+            (pair.try_into().map_err(|_| bad("post_processor"))?, single.try_into().map_err(|_| bad("post_processor"))?)
+        };
+        let marks = around_pair.iter().chain(&around_single).flatten();
+        if marks.chain([&unk]).any(|id| *id as usize >= vocab.len()) || vocab.iter().any(|(_, s)| !s.is_finite()) {
             return Err(bad("vocab"));
         }
         let unk_score = vocab.iter().map(|(_, s)| *s).fold(f64::INFINITY, f64::min) - UNKNOWN_PENALTY;
@@ -114,8 +131,8 @@ impl Unigram {
             ids: order,
             charsmap,
             vocab: vocab.len(),
-            bos,
-            eos,
+            around_pair,
+            around_single,
             unk,
             unk_score,
             max_length: file.truncation.map_or(MAX_LENGTH, |t| t.max_length).max(8),
@@ -132,30 +149,27 @@ impl Unigram {
         self.max_length = self.max_length.min(positions);
     }
 
-    /// `<s> testo </s>`
+    /// La frase fra i suoi segni speciali.
     pub fn single(&self, text: &str) -> Vec<u32> {
         let mut words = self.pieces_of(text);
-        words.truncate(self.max_length - 2);
-        let mut out = Vec::with_capacity(words.len() + 2);
-        out.push(self.bos);
-        out.extend_from_slice(&words);
-        out.push(self.eos);
-        out
+        let [open, close] = &self.around_single;
+        words.truncate(self.max_length.saturating_sub(open.len() + close.len()));
+        [open, &words, close].into_iter().flatten().copied().collect()
     }
 
-    /// `<s> a </s></s> b </s>`; se è troppo lunga si accorcia per prima la frase più lunga.
+    /// Le due frasi con i segni speciali; se la sequenza è troppo lunga si accorcia per prima la frase più lunga.
     pub fn pair(&self, a: &str, b: &str) -> Vec<u32> {
         let (mut a, mut b) = (self.pieces_of(a), self.pieces_of(b));
-        let (keep_a, keep_b) = longest_first(a.len(), b.len(), self.max_length - 4);
+        let reserved: usize = self.around_pair.iter().map(Vec::len).sum();
+        let (keep_a, keep_b) = longest_first(a.len(), b.len(), self.max_length.saturating_sub(reserved));
         a.truncate(keep_a);
         b.truncate(keep_b);
-        let mut out = Vec::with_capacity(a.len() + b.len() + 4);
-        out.push(self.bos);
-        out.extend_from_slice(&a);
-        out.extend_from_slice(&[self.eos, self.eos]);
-        out.extend_from_slice(&b);
-        out.push(self.eos);
-        out
+        self.join(&a, &b)
+    }
+
+    fn join(&self, a: &[u32], b: &[u32]) -> Vec<u32> {
+        let [open, middle, close] = &self.around_pair;
+        [open.as_slice(), a, middle, b, close].concat()
     }
 
     /// La coppia tagliata in fondo come fa `transformers.js`, che non segue `longest_first`: oltre
@@ -163,11 +177,7 @@ impl Unigram {
     /// confrontare i numeri con i suoi.
     #[cfg(test)]
     pub fn pair_cut(&self, a: &str, b: &str) -> Vec<u32> {
-        let mut out = vec![self.bos];
-        out.extend(self.pieces_of(a));
-        out.extend([self.eos, self.eos]);
-        out.extend(self.pieces_of(b));
-        out.push(self.eos);
+        let mut out = self.join(&self.pieces_of(a), &self.pieces_of(b));
         out.truncate(self.max_length);
         out
     }
@@ -262,6 +272,26 @@ fn longest_first(a: usize, b: usize, max: usize) -> (usize, usize) {
     let short = a.min(b);
     let (short, long) = if short * 2 > max { (max / 2, max / 2 + max % 2) } else { (short, max - short) };
     if a > b { (long, short) } else { (short, long) }
+}
+
+/// Segni speciali di `TemplateProcessing` divisi dalle frasi `names`, che devono esserci tutte e in
+/// ordine: prima della prima, fra una e l'altra, dopo l'ultima.
+fn template(post: &Value, kind: &str, names: &[&str]) -> Option<Vec<Vec<u32>>> {
+    let mut out = vec![Vec::new()];
+    for part in post[kind].as_array()? {
+        if let Some(name) = part["Sequence"]["id"].as_str() {
+            if names.get(out.len() - 1) != Some(&name) {
+                return None;
+            }
+            out.push(Vec::new());
+        } else {
+            let ids = post["special_tokens"][part["SpecialToken"]["id"].as_str()?]["ids"].as_array()?;
+            for id in ids {
+                out.last_mut()?.push(u32::try_from(id.as_u64()?).ok()?);
+            }
+        }
+    }
+    (out.len() == names.len() + 1).then_some(out)
 }
 
 /// `true` se le parole prendono `▁` davanti (`Metaspace`), da solo o in una sequenza.
@@ -383,6 +413,22 @@ pub fn mini(pieces: &[(&str, f64)], max_length: usize) -> String {
     .to_string()
 }
 
+/// [`mini`] con i segni di DeBERTa-v2: `[PAD] [CLS] [SEP] [UNK]`, un solo `[SEP]` fra le frasi.
+#[cfg(test)]
+pub fn mini_deberta(pieces: &[(&str, f64)], max_length: usize) -> String {
+    let old = mini(pieces, max_length);
+    let mut json: Value = serde_json::from_str(&old.replace("\"<s>\"", "\"[PAD]\"").replace("\"<pad>\"", "\"[CLS]\"").replace("\"</s>\"", "\"[SEP]\"").replace("\"<unk>\"", "\"[UNK]\"")).unwrap();
+    let mark = |id: &str| serde_json::json!({"SpecialToken": {"id": id, "type_id": 0}});
+    let text = |id: &str| serde_json::json!({"Sequence": {"id": id, "type_id": 0}});
+    json["post_processor"] = serde_json::json!({
+        "type": "TemplateProcessing",
+        "single": [mark("[CLS]"), text("A"), mark("[SEP]")],
+        "pair": [mark("[CLS]"), text("A"), mark("[SEP]"), text("B"), mark("[SEP]")],
+        "special_tokens": {"[CLS]": {"id": "[CLS]", "ids": [1], "tokens": ["[CLS]"]}, "[SEP]": {"id": "[SEP]", "ids": [2], "tokens": ["[SEP]"]}},
+    });
+    json.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +466,24 @@ mod tests {
         assert_eq!(t.single(&"non ".repeat(20)).len(), 12);
         for (a, b, max, want) in [(3, 4, 7, (3, 4)), (10, 2, 8, (6, 2)), (2, 10, 8, (2, 6)), (10, 10, 9, (4, 5)), (11, 10, 9, (5, 4)), (0, 9, 8, (0, 8))] {
             assert_eq!(longest_first(a, b, max), want, "{a} {b} {max}");
+        }
+    }
+
+    #[test]
+    fn marks_come_from_the_post_processor() {
+        let pieces = [("▁", -4.0), ("▁non", -3.0), ("▁tocca", -3.0)];
+        let good = mini_deberta(&pieces, 12);
+        let t = Unigram::parse(&good).unwrap();
+        assert_eq!(t.pair("non", "tocca"), [1, 5, 2, 6, 2]);
+        assert_eq!(t.single("non"), [1, 5, 2]);
+        // 12 in tutto, 3 speciali: restano 9 pezzi.
+        assert_eq!(t.pair("non non", &"tocca ".repeat(20)), [1, 5, 5, 2, 6, 6, 6, 6, 6, 6, 6, 2]);
+        // Scritti nel testo restano testo.
+        assert_eq!(t.pieces_of("[SEP] [CLS]"), [4, 3, 4, 3]);
+        for (from, to) in [("\"id\":\"B\"", "\"id\":\"A\""), ("\"ids\":[2]", "\"ids\":[99]"), ("\"pair\"", "\"altro\""), ("\"ids\":[1]", "\"ids\":[-1]")] {
+            let bad = good.replace(from, to);
+            assert_ne!(bad, good, "{from}");
+            assert!(Unigram::parse(&bad).is_err(), "{to}");
         }
     }
 
