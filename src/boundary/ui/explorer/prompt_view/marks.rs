@@ -4,9 +4,10 @@
 //!
 //! I colori vengono da [`crate::entity::style::MarkTone`], già corretti per il contrasto.
 //! Il disegno ha due passate: i fondi ([`underlays`]) li disegna l'editor sotto il testo, i segni
-//! (righe, puntini, onde, contorni) li disegna [`draw_marks`] sopra.
+//! (righe, puntini, onde, contorni) li disegna [`draw_marks`] sopra. Le frasi in contrasto non hanno
+//! fondo: le unisce il filo nel margine ([`super::threads`], #240).
 
-use super::{PromptView, byte_line_col, line_starts};
+use super::{PromptAnalysis, PromptView, byte_line_col, line_starts, threads};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::explorer::editor::{Editor, FillStyle, MarginMark, Underlay};
 use crate::control::app::copy_provenance::Origin;
@@ -87,6 +88,18 @@ pub(super) fn range_spans(editor: &Editor, text: &str, starts: &[usize], range: 
     out
 }
 
+/// Intervalli di una nota nel «Prima»: il suo e, per le note su due frasi, quello dell'altra.
+pub(super) fn note_ranges(analysis: &PromptAnalysis, i: usize) -> impl Iterator<Item = Range<usize>> + use<> {
+    [analysis.notes.get(i).map(|n| n.range.clone()), analysis.other_range(i)].into_iter().flatten()
+}
+
+/// Intervalli col segno `kind`: tutte e due le frasi di un contrasto, altrimenti solo quello della
+/// nota (la prima frase di una ripetizione si contorna soltanto, con il mouse o a nota aperta).
+pub(super) fn marked_ranges(analysis: &PromptAnalysis, i: usize, kind: MarkKind) -> impl Iterator<Item = Range<usize>> + use<> {
+    let count = if matches!(kind, MarkKind::Contrast { .. }) { 2 } else { 1 };
+    note_ranges(analysis, i).take(count)
+}
+
 /// Note con un segno (indice e tipo), nell'ordine dell'analisi: ignorate e informazioni restano
 /// fuori.
 pub(super) fn note_marks(view: &PromptView) -> Vec<(usize, MarkKind)> {
@@ -112,8 +125,8 @@ pub(super) fn note_marks(view: &PromptView) -> Vec<(usize, MarkKind)> {
 fn margin_glyph(kind: MarkKind) -> Option<(char, u8)> {
     match kind {
         MarkKind::Decide { risk: true } => Some((glyph::WARNING, 3)),
-        MarkKind::Decide { risk: false } => Some((glyph::WARNING, 2)),
-        MarkKind::Advice => Some((glyph::LIGHTBULB, 1)),
+        MarkKind::Decide { risk: false } | MarkKind::Contrast { decide: true } => Some((glyph::WARNING, 2)),
+        MarkKind::Advice | MarkKind::Contrast { decide: false } => Some((glyph::LIGHTBULB, 1)),
         _ => None,
     }
 }
@@ -128,14 +141,15 @@ pub(super) fn margin_marks(view: &PromptView, t: &Theme, text: &str) -> Vec<Marg
     for (i, kind) in note_marks(view) {
         let Some((code, priority)) = margin_glyph(kind) else { continue };
         let color = tone.color(kind).unwrap_or(t.ui.warn);
-        let Some(note) = view.analysis.notes.get(i) else { continue };
-        let Some((rs, re)) = clamped(text, &note.range) else { continue };
-        let (l0, _) = byte_line_col(&starts, text, rs);
-        let (l1, _) = byte_line_col(&starts, text, re);
-        for line in l0..=l1.min(lines.saturating_sub(1)) {
-            let slot = &mut best[line];
-            if slot.is_none_or(|(p, _)| priority > p) {
-                *slot = Some((priority, MarginMark { line, glyph: code, color }));
+        for range in marked_ranges(&view.analysis, i, kind) {
+            let Some((rs, re)) = clamped(text, &range) else { continue };
+            let (l0, _) = byte_line_col(&starts, text, rs);
+            let (l1, _) = byte_line_col(&starts, text, re);
+            for line in l0..=l1.min(lines.saturating_sub(1)) {
+                let slot = &mut best[line];
+                if slot.is_none_or(|(p, _)| priority > p) {
+                    *slot = Some((priority, MarginMark { line, glyph: code, color }));
+                }
             }
         }
     }
@@ -241,15 +255,14 @@ fn draw_wavy(d: &mut Draw, x: f32, y: f32, w: f32, color: u32) {
     d.polyline(&pts, hex(color), Some(1.0));
 }
 
-/// Intervallo della parola illuminata dal collegamento parola ↔ nota (mouse su una nota del
-/// pannello, o sulla parola di una nota).
-pub(super) fn hover_word_range(view: &PromptView) -> Option<Range<usize>> {
-    let i = view.review.hover_note()?;
-    let range = view.analysis.notes.get(i)?.range.clone();
-    (range.start < range.end).then_some(range)
+/// Intervalli illuminati dal collegamento parola ↔ nota (mouse su una nota del pannello, o sulla
+/// parola di una nota): la parola, oppure tutte e due le frasi.
+pub(super) fn hover_ranges(view: &PromptView) -> Vec<Range<usize>> {
+    let Some(i) = view.review.hover_note() else { return Vec::new() };
+    note_ranges(&view.analysis, i).filter(|r| r.start < r.end).collect()
 }
 
-/// Fondo di un segno: solo «Da decidere» e variabile; gli altri gruppi non ne hanno.
+/// Fondo di un segno: «Da decidere» e variabile; gli altri gruppi non ne hanno.
 fn mark_fill(kind: MarkKind, tone: MarkTone) -> Option<FillStyle> {
     let color = tone.fill(kind)?;
     let (pad_x, inset_y) = if kind == MarkKind::Variable { (1.0, 2.0) } else { (0.0, 1.0) };
@@ -285,16 +298,31 @@ pub(super) fn underlays(view: &PromptView, t: &Theme, text: &str) -> Vec<Underla
             }
         }
     }
-    if let Some(range) = hover_word_range(view) {
+    for range in hover_ranges(view) {
         let fill = FillStyle { color: t.accent, alpha: 0.14, pad_x: 1.5, inset_y: 1.0 };
         push_underlays(&mut out, text, &starts, &range, fill);
     }
     for (i, kind) in note_marks(view) {
-        if let (Some(fill), Some(n)) = (mark_fill(kind, tone), view.analysis.notes.get(i)) {
-            push_underlays(&mut out, text, &starts, &n.range, fill);
+        if let Some(fill) = mark_fill(kind, tone) {
+            for range in marked_ranges(&view.analysis, i, kind) {
+                push_underlays(&mut out, text, &starts, &range, fill);
+            }
         }
     }
     out
+}
+
+/// Pezzi di `text` con il segno delle note di `analysis`, per i test di chi le scrive.
+#[cfg(test)]
+pub fn marked_texts(analysis: &PromptAnalysis, text: &str) -> Vec<String> {
+    let mut v = PromptView::new();
+    v.sync_text(text);
+    v.analysis = analysis.clone();
+    note_marks(&v)
+        .into_iter()
+        .flat_map(|(i, kind)| marked_ranges(&v.analysis, i, kind))
+        .filter_map(|r| text.get(r).map(str::to_string))
+        .collect()
 }
 
 /// Segni sopra il testo delle note e delle menzioni nel «Prima», con il contorno della nota aperta.
@@ -313,113 +341,118 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
         return;
     }
     let tone = MarkTone::of(t);
-    let mut open: Vec<usize> = view.card.open_indices().to_vec();
-    if let Some(i) = view.review_open_index()
-        && !open.contains(&i)
-    {
-        open.push(i);
-    }
+    let open = threads::open_notes(view);
     d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
-    if let Some(range) = hover_word_range(view) {
+    for range in hover_ranges(view) {
         for s in range_spans(editor, &text, &starts, &range) {
             d.outline_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(t.accent), 1.0);
         }
     }
 
-    // Indici: prima le menzioni (dopo le note), poi le note.
-    let count = view.analysis.notes.len();
-    let mention_ranges: Vec<(usize, Range<usize>)> = view
-        .analysis
-        .mentions
-        .iter()
-        .enumerate()
-        .map(|(k, m)| (count + k, m.range.clone()))
-        .collect();
-    let marks = note_marks(view);
-    let mut items: Vec<(usize, MarkKind, Range<usize>)> =
-        mention_ranges.into_iter().map(|(i, r)| (i, MarkKind::Mention, r)).collect();
-    for (i, kind) in marks {
-        if let Some(n) = view.analysis.notes.get(i) {
-            items.push((i, kind, n.range.clone()));
-        }
-    }
-    let all_notes: Vec<(usize, Range<usize>)> = view
-        .analysis
-        .notes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (i, n.range.clone()))
-        .collect();
-
-    for (i, kind, range) in items {
-        let spans = range_spans(editor, &text, &starts, &range);
-        let color = tone.color(kind);
-        let is_open = open.contains(&i);
-        for s in &spans {
+    // Prima le frasi intere: le righe e le onde delle parole che contengono restano sopra.
+    let mut items = draw_items(view);
+    items.sort_by_key(|item| (!item.sentence, item.kind.is_none()));
+    for item in items {
+        let color = item.kind.and_then(|k| tone.color(k));
+        let is_open = open.contains(&item.note);
+        for s in range_spans(editor, &text, &starts, &item.range) {
             let uy = (s.y + s.h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
-            match kind {
-                MarkKind::Decide { .. } => {
-                    if let Some(c) = color {
-                        d.fill(s.x, s.y + s.h - 2.0, s.w, 2.0, hex(c));
-                    }
+            if let (Some(kind), Some(c)) = (item.kind, color) {
+                match kind {
+                    MarkKind::Decide { .. } => d.fill(s.x, s.y + s.h - 2.0, s.w, 2.0, hex(c)),
+                    MarkKind::Contrast { decide: true } => d.fill(s.x, s.y + s.h - 2.0, s.w, 1.0, hex(c)),
+                    MarkKind::Advice => draw_dotted(d, s.x, uy - 1.0, s.w, 2.0, 2.0, 2.0, c),
+                    MarkKind::Contrast { decide: false } => draw_dotted(d, s.x, uy, s.w, 1.0, 2.0, 2.0, c),
+                    MarkKind::Spelling => draw_wavy(d, s.x, uy + 0.5, s.w, c),
+                    MarkKind::Mention => draw_dotted(d, s.x, uy - 1.0, s.w, 1.0, 1.0, 2.0, c),
+                    // La variabile ha solo il fondo.
+                    MarkKind::Variable | MarkKind::Outline | MarkKind::None => {}
                 }
-                MarkKind::Advice => {
-                    if let Some(c) = color {
-                        draw_dotted(d, s.x, uy - 1.0, s.w, 2.0, 2.0, 2.0, c);
-                    }
-                }
-                MarkKind::Spelling => {
-                    if let Some(c) = color {
-                        draw_wavy(d, s.x, uy + 0.5, s.w, c);
-                    }
-                }
-                MarkKind::Mention => {
-                    if let Some(c) = color {
-                        draw_dotted(d, s.x, uy - 1.0, s.w, 1.0, 1.0, 2.0, c);
-                    }
-                }
-                // La variabile ha solo il fondo.
-                MarkKind::Variable | MarkKind::Outline | MarkKind::None => {}
             }
+            // Le note senza segno (informazioni, ignorate, consigli di stile) hanno il contorno
+            // come ogni nota aperta.
             if is_open {
                 let c = tone.outline;
                 d.outline_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(c), 1.5);
             }
+        }
+    }
+    register_words(view, editor, &text, &starts);
+    d.pop_clip();
+    threads::draw(view, d, t, editor, &text, &starts);
+}
+
+/// Registra le zone del mouse di note e menzioni: le parole prima delle frasi che le contengono.
+fn register_words(view: &mut PromptView, editor: &Editor, text: &str, starts: &[usize]) {
+    let g = editor.geo;
+    let area = g.text;
+    let mut items = draw_items(view);
+    items.sort_by_key(|item| (item.sentence, item.kind.is_none()));
+    for item in items {
+        // Le frasi di una nota ignorata non rubano il click al testo.
+        if item.sentence && view.analysis.note_check(item.note).is_done() {
+            continue;
+        }
+        for s in range_spans(editor, text, starts, &item.range) {
             // Solo la parte a vista risponde al mouse.
             let (x0, x1) = (s.x.max(area.x + g.gutter), (s.x + s.w).min(area.x + area.w));
             let (y0, y1) = (s.y.max(area.y), (s.y + s.h).min(area.y + area.h));
             if x1 > x0 && y1 > y0 {
-                view.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
+                let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+                view.note_words.push((item.note, rect));
+                if item.other {
+                    view.other_words.push((item.note, rect));
+                }
             }
         }
     }
+}
 
-    // Note senza segno (informazioni, ignorate, consigli di stile): restano cliccabili come
-    // prima e, quando sono aperte, hanno il contorno come ogni nota aperta.
-    for (i, range) in all_notes {
-        if view.note_words.iter().any(|(k, _)| *k == i) {
-            continue;
-        }
-        let is_open = open.contains(&i);
-        for s in range_spans(editor, &text, &starts, &range) {
-            if is_open {
-                let c = tone.outline;
-                d.outline_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(c), 1.5);
-            }
-            let (x0, x1) = (s.x.max(area.x + g.gutter), (s.x + s.w).min(area.x + area.w));
-            let (y0, y1) = (s.y.max(area.y), (s.y + s.h).min(area.y + area.h));
-            if x1 > x0 && y1 > y0 {
-                view.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
-            }
+/// Un intervallo del «Prima» che riguarda una nota o una menzione.
+#[derive(Clone, Debug, PartialEq)]
+struct DrawItem {
+    note: usize,
+    /// Segno da disegnare; `None` se l'intervallo ha solo contorno e click.
+    kind: Option<MarkKind>,
+    range: Range<usize>,
+    /// Nota su due frasi.
+    sentence: bool,
+    /// È la frase dell'altro capo, non quella della nota.
+    other: bool,
+}
+
+/// Menzioni (indici dopo le note) e intervalli di tutte le note.
+fn draw_items(view: &PromptView) -> Vec<DrawItem> {
+    let analysis = &view.analysis;
+    let count = analysis.notes.len();
+    let mut items: Vec<DrawItem> = analysis
+        .mentions
+        .iter()
+        .enumerate()
+        .map(|(k, m)| DrawItem {
+            note: count + k,
+            kind: Some(MarkKind::Mention),
+            range: m.range.clone(),
+            sentence: false,
+            other: false,
+        })
+        .collect();
+    let marks = note_marks(view);
+    for i in 0..count {
+        let kind = marks.iter().find(|(k, _)| *k == i).map(|(_, kind)| *kind);
+        let sentence = analysis.other_range(i).is_some();
+        for (n, range) in note_ranges(analysis, i).enumerate() {
+            let kind = kind.filter(|k| n == 0 || matches!(k, MarkKind::Contrast { .. }));
+            items.push(DrawItem { note: i, kind, range, sentence, other: n > 0 });
         }
     }
-    d.pop_clip();
+    items
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boundary::ui::explorer::prompt_view::{NoteCheck, NoteSeverity, PromptAnalysis, PromptNote};
+    use crate::boundary::ui::explorer::prompt_view::{ContrastRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote};
     use crate::entity::prompt::review::Family;
     use crate::entity::style::glyph;
     use crate::entity::text::syntax::Lang as SyntaxLang;
@@ -573,6 +606,9 @@ mod tests {
     fn only_decide_and_variable_have_a_fill_under_the_text() {
         for t in THEMES.iter() {
             let tone = MarkTone::of(t);
+            for decide in [true, false] {
+                assert_eq!(mark_fill(MarkKind::Contrast { decide }, tone), None);
+            }
             for kind in [MarkKind::Decide { risk: false }, MarkKind::Decide { risk: true }, MarkKind::Variable] {
                 let fill = mark_fill(kind, tone).expect("fondo");
                 assert_eq!((Some(fill.color), fill.alpha), (tone.fill(kind), 1.0));
@@ -664,5 +700,187 @@ mod tests {
         assert!(caption(&Origin::SqlGrid { connection: "db".into(), query: "select 1".into() }).contains("db"));
         assert!(caption(&Origin::HttpResponse { request: "GET /x".into(), status: Some(200) }).contains("200"));
         assert!(caption(&Origin::BrowserError { page: "http://x".into() }).contains("http://x"));
+    }
+
+    const FIRST: &str = "Non aggiungere dipendenze.";
+    const SECOND: &str = "Perciò installa zod però.";
+
+    fn at(text: &str, part: &str) -> Range<usize> {
+        let start = text.find(part).expect("frase nel testo");
+        start..start + part.len()
+    }
+
+    /// Vista con una nota sulla frase `second`, legata alla frase `first`.
+    fn pair(text: &str, family: Family, severity: NoteSeverity, first: &str, second: &str) -> PromptView {
+        let mut v = PromptView::new();
+        v.sync_text(text);
+        v.analysis = PromptAnalysis {
+            notes: vec![note(family, severity, at(text, second))],
+            contrasts: vec![ContrastRef { range: at(text, second), message: "motivo".into(), other: at(text, first) }],
+            ..Default::default()
+        };
+        v
+    }
+
+    fn contrast_on(text: &str, severity: NoteSeverity) -> PromptView {
+        pair(text, Family::ContrastoRichieste, severity, FIRST, SECOND)
+    }
+
+    #[test]
+    fn a_contrast_marks_both_sentences_in_text_and_margin() {
+        let t = &THEMES[0];
+        let tone = MarkTone::of(t);
+        // Stessa riga, righe diverse, con accenti.
+        let same = format!("{FIRST} {SECOND}");
+        let apart = format!("{FIRST}\nRinomina il campo.\n{SECOND}");
+        for (text, lines) in [(&same, [0usize, 0]), (&apart, [0, 2])] {
+            for (severity, decide, color, symbol) in [
+                (NoteSeverity::Warning, true, tone.decide, glyph::WARNING),
+                (NoteSeverity::Suggestion, false, tone.advice, glyph::LIGHTBULB),
+            ] {
+                let v = contrast_on(text, severity);
+                assert_eq!(note_marks(&v), vec![(0, MarkKind::Contrast { decide })]);
+                // Niente fondo: le frasi hanno solo la riga, e le unisce il filo nel margine.
+                assert!(underlays(&v, t, text).is_empty());
+                assert_eq!(marked_texts(&v.analysis, text), [SECOND, FIRST]);
+                let mut margin: Vec<usize> = lines.to_vec();
+                margin.dedup();
+                assert_eq!(
+                    margin_marks(&v, t, text),
+                    margin.into_iter().map(|line| MarginMark { line, glyph: symbol, color }).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_repetition_marks_only_the_second_sentence_and_outlines_both_on_hover() {
+        let text = format!("{FIRST}\n{SECOND}");
+        let t = &THEMES[0];
+        let mut v = pair(&text, Family::RipetizioneRichieste, NoteSeverity::Suggestion, FIRST, SECOND);
+        assert_eq!(note_marks(&v), vec![(0, MarkKind::Advice)]);
+        assert_eq!(margin_marks(&v, t, &text).iter().map(|m| m.line).collect::<Vec<_>>(), [1]);
+        assert!(underlays(&v, t, &text).is_empty());
+        let items = draw_items(&v);
+        assert_eq!(items.iter().map(|i| (i.kind, i.other)).collect::<Vec<_>>(), [(Some(MarkKind::Advice), false), (None, true)]);
+        assert!(hover_ranges(&v).is_empty());
+        v.review.set_hover_note(Some(0));
+        assert_eq!(hover_ranges(&v), [at(&text, SECOND), at(&text, FIRST)]);
+    }
+
+    #[test]
+    fn ignored_contrast_loses_both_marks() {
+        let text = format!("{FIRST}\n{SECOND}");
+        let t = &THEMES[0];
+        let mut v = contrast_on(&text, NoteSeverity::Warning);
+        v.analysis.checks = vec![NoteCheck::Checked];
+        assert!(note_marks(&v).is_empty());
+        assert!(margin_marks(&v, t, &text).is_empty());
+        assert!(underlays(&v, t, &text).is_empty());
+        assert!(draw_items(&v).iter().all(|i| i.kind.is_none()));
+        // Le due frasi tornano testo normale: il click non apre la nota ignorata.
+        draw_words(&mut v, &text);
+        assert!(v.note_words.is_empty());
+    }
+
+    #[test]
+    fn a_new_analysis_moves_or_drops_both_marks() {
+        let text = format!("{FIRST}\n{SECOND}");
+        let t = &THEMES[0];
+        let mut v = contrast_on(&text, NoteSeverity::Warning);
+        v.apply_analysis(PromptAnalysis::default(), 2);
+        assert!(underlays(&v, t, &text).is_empty() && margin_marks(&v, t, &text).is_empty());
+        // Intervalli oltre il testo nuovo (analisi non ancora rifatta): niente fuori posto.
+        let v = contrast_on(&text, NoteSeverity::Warning);
+        assert!(underlays(&v, t, "").is_empty() && margin_marks(&v, t, "").is_empty());
+    }
+
+    #[test]
+    fn wrapped_accented_sentences_have_one_span_per_screen_row() {
+        let text = format!("{FIRST} {SECOND}");
+        let e = wrapped_editor(&text, 10);
+        let starts = line_starts(&text);
+        let v = contrast_on(&text, NoteSeverity::Warning);
+        let spans: Vec<Vec<MarkSpan>> = note_ranges(&v.analysis, 0).map(|r| range_spans(&e, &text, &starts, &r)).collect();
+        assert_eq!(spans.len(), 2);
+        // Ogni frase va a capo più volte e sta tutta nelle 10 colonne; la seconda comincia sotto.
+        for s in &spans {
+            assert!(s.len() > 1);
+            assert!(s.iter().all(|s| s.x >= 20.0 && s.x + s.w <= 120.0 && s.w > 0.0), "{s:?}");
+        }
+        assert!(spans[0][0].y > spans[1].last().unwrap().y - 1.0);
+    }
+
+    /// Le zone del mouse come le registra il disegno.
+    fn draw_words(v: &mut PromptView, text: &str) {
+        v.note_words.clear();
+        v.other_words.clear();
+        register_words(v, &wrapped_editor(text, 80), text, &line_starts(text));
+    }
+
+    /// Punto in mezzo al primo riquadro di `part`.
+    fn point(text: &str, part: &str) -> (f32, f32) {
+        let e = wrapped_editor(text, 80);
+        let s = range_spans(&e, text, &line_starts(text), &at(text, part))[0];
+        (s.x + s.w / 2.0, s.y + s.h / 2.0)
+    }
+
+    #[test]
+    fn hover_and_click_work_from_either_sentence() {
+        let text = format!("{FIRST}\n{SECOND}");
+        let mut v = contrast_on(&text, NoteSeverity::Warning);
+        v.review_visible = true;
+        draw_words(&mut v, &text);
+        for part in [FIRST, SECOND] {
+            let (x, y) = point(&text, part);
+            v.review.set_hover_note(None);
+            assert!(v.update_link_hover(x, y));
+            assert_eq!(hover_ranges(&v), [at(&text, SECOND), at(&text, FIRST)]);
+            assert_eq!(v.click_link_word(x, y), None, "il cursore va dove si è cliccato");
+            assert!(!v.pointer_is_linked_word(x, y), "{part}");
+            assert_eq!(v.review_open_index(), Some(0));
+        }
+    }
+
+    #[test]
+    fn a_word_inside_a_sentence_comes_before_the_contrast() {
+        let text = format!("{FIRST}\n{SECOND}");
+        let mut v = contrast_on(&text, NoteSeverity::Warning);
+        v.analysis.notes.push(note(Family::ParolaSconosciuta, NoteSeverity::Suggestion, at(&text, "zod")));
+        v.review_visible = true;
+        draw_words(&mut v, &text);
+        let (x, y) = point(&text, "zod");
+        v.update_link_hover(x, y);
+        assert_eq!(hover_ranges(&v), [at(&text, "zod")]);
+        assert_eq!(v.click_link_word(x, y), Some(at(&text, "zod")));
+        assert_eq!(v.review_open_index(), Some(1));
+        // Il secondo click passa alla frase in contrasto, il terzo torna alla parola.
+        assert_eq!(v.click_link_word(x, y), None);
+        assert_eq!(v.click_link_word(x, y), Some(at(&text, "zod")));
+        // Fuori dalla parola risponde la frase.
+        let (x, y) = point(&text, "installa");
+        v.update_link_hover(x, y);
+        assert_eq!(hover_ranges(&v).len(), 2);
+    }
+
+    #[test]
+    fn two_contrasts_on_one_sentence_alternate_on_click() {
+        let third = "Aggiungi pure ciò che serve.";
+        let text = format!("{FIRST}\n{SECOND}\n{third}");
+        let mut v = contrast_on(&text, NoteSeverity::Warning);
+        v.analysis.notes.push(note(Family::ContrastoRichieste, NoteSeverity::Warning, at(&text, third)));
+        v.analysis.contrasts.push(ContrastRef { range: at(&text, third), message: "motivo".into(), other: at(&text, FIRST) });
+        v.review_visible = true;
+        draw_words(&mut v, &text);
+        let (x, y) = point(&text, FIRST);
+        let mut opened = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(v.click_link_word(x, y), None);
+            opened.push(v.review_open_index().unwrap());
+            // Il mouse fermo illumina la coppia della nota aperta.
+            v.update_link_hover(x, y);
+            assert_eq!(v.review.hover_note(), v.review_open_index());
+        }
+        assert_eq!(opened, [0, 1, 0]);
     }
 }

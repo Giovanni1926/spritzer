@@ -36,12 +36,17 @@ pub(super) mod template_sections;
 pub(super) mod template_tip;
 mod actions;
 mod after_panel;
+mod contrast;
 mod keys;
+mod links;
 mod tabs;
 mod marks;
+mod threads;
 mod review_panel;
 
 pub use actions::{HeaderAction, TargetLook};
+#[cfg(test)]
+pub use marks::marked_texts;
 use layout::Tab;
 use review_panel::{PanelGroup, ReviewPanel};
 
@@ -184,6 +189,8 @@ pub struct PromptAnalysis {
     pub cost: Option<String>,
     /// Note di `notes` che vengono dal lint: la loro scheda offre «Spegni regola».
     pub rules: Vec<LintRef>,
+    /// Coppie di frasi di `notes`: l'altro intervallo da segnare insieme a quello della nota.
+    pub contrasts: Vec<ContrastRef>,
     /// Stato di «Ignora» / «Ripristina» di ogni nota di `notes`, nello stesso ordine (#190, #208).
     pub checks: Vec<NoteCheck>,
 }
@@ -192,6 +199,12 @@ impl PromptAnalysis {
     /// Stato della nota `i`; una nota senza stato esplicito è aperta.
     pub fn note_check(&self, i: usize) -> NoteCheck {
         self.checks.get(i).copied().unwrap_or_default()
+    }
+
+    /// L'altra frase della nota `i`, se la nota riguarda due frasi.
+    pub fn other_range(&self, i: usize) -> Option<Range<usize>> {
+        let note = self.notes.get(i)?;
+        self.contrasts.iter().find(|c| c.range == note.range && c.message == note.message).map(|c| c.other.clone())
     }
 
     /// Ogni nota ha «Ignora» (o «Ripristina»).
@@ -245,6 +258,17 @@ pub struct LintRef {
     pub range: Range<usize>,
     pub title: &'static str,
     pub rule: RuleId,
+}
+
+/// L'altra frase di una nota che riguarda due frasi (contrasto o ripetizione), riconosciuta da
+/// intervallo e motivo: gli indici cambiano quando altre note si aggiungono davanti, e la stessa
+/// frase può contrastare con più di una.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContrastRef {
+    pub range: Range<usize>,
+    pub message: String,
+    /// Intervallo dell'altra frase nel «Prima».
+    pub other: Range<usize>,
 }
 
 /// Azione chiesta dalla vista al control.
@@ -388,6 +412,8 @@ enum Hit {
     ReviewGroup(PanelGroup),
     /// Riga di una nota chiusa: apre (o chiude) la nota.
     ReviewOpen(usize),
+    /// Frase citata nella nota aperta `.0` (`.1`: quella dell'altro capo): la porta in vista.
+    ContrastPhrase(usize, bool),
     /// «Mostra altri N» dei consigli.
     ReviewMore,
     /// «Usa» sul candidato `.1` della nota `.0` nella nota aperta.
@@ -439,7 +465,7 @@ pub struct PromptView {
     /// La scheda Revisione e a vista nell'ultimo disegno (parola e nota collegate).
     pub(super) review_visible: bool,
     /// Nota di cui portare il cursore sulla parola dopo un click sulla riga del pannello.
-    text_jump: Option<usize>,
+    text_jump: Option<(usize, bool)>,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
     /// Righe dell'elenco che spiegano una nota (indice in [`PromptAnalysis::notes`]) con un
@@ -447,6 +473,8 @@ pub struct PromptView {
     note_tips: Vec<(usize, Rect)>,
     /// Parole sottolineate dell'ultimo disegno, con la loro nota: aprono la scheda.
     pub(super) note_words: Vec<(usize, Rect)>,
+    /// Fra le `note_words`, quelle sulla frase dell'altro capo di una nota su due frasi.
+    pub(super) other_words: Vec<(usize, Rect)>,
     pub(super) card: Card,
     /// Elenco degli allegati sotto il «Prima» (#182).
     pub(super) attach: AttachView,
@@ -520,6 +548,7 @@ impl PromptView {
             hits: Vec::new(),
             note_tips: Vec::new(),
             note_words: Vec::new(),
+            other_words: Vec::new(),
             card: Card::default(),
             attach: AttachView::default(),
             queue: QueuePanel::default(),
@@ -582,6 +611,7 @@ impl PromptView {
         self.text_jump = None;
         self.hits.clear();
         self.note_words.clear();
+        self.other_words.clear();
         self.note_cursor = None;
         self.card.leave();
         self.clear_templates();
@@ -632,8 +662,11 @@ impl PromptView {
         let end = range.end.min(len);
         if start < end {
             // La provenienza si cerca adesso: il registro tiene solo le ultime copie.
+            // Un pezzo copiato da un prompt resta un prompt, non codice da citare per riga.
+            let from_prompt = |o: &Origin| matches!(o, Origin::Editor { path, .. } if crate::entity::prompt::file::is_prompt_path(std::path::Path::new(path)));
             if let Some(slice) = self.last_text.get(start..end)
                 && let Some(entry) = provenance::lookup(slice)
+                && !from_prompt(&entry.origin)
             {
                 let text = slice.trim_matches(['\n', '\r']).to_string();
                 self.add_copy(text, entry.origin);
@@ -1021,8 +1054,9 @@ impl PromptView {
                 Hit::ReviewGroup(group) => self.toggle_review_group(group),
                 Hit::ReviewOpen(i) => {
                     self.open_review_row(i);
-                    self.text_jump = Some(self.review.open().unwrap_or(i));
+                    self.text_jump = Some((self.review.open().unwrap_or(i), false));
                 }
+                Hit::ContrastPhrase(i, other) => self.text_jump = Some((i, other)),
                 Hit::ReviewMore => self.review.show_all_advice(),
                 Hit::SpellFix(i, k) => {
                     let notes = review_panel::spelling_members(&self.analysis, i, &self.last_text);
@@ -1159,6 +1193,7 @@ impl PromptView {
             }
             Hit::Transform(_) => "Annulla",
             Hit::TransformBlock(_) => "Porta al blocco",
+            Hit::ContrastPhrase(..) => "Porta alla frase",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
             Hit::NoteCheck(i) if self.analysis.note_check(*i).is_done() => "Ripristina la nota",
@@ -1252,6 +1287,7 @@ impl PromptView {
         self.send_aim = None;
         self.note_tips.clear();
         self.note_words.clear();
+        self.other_words.clear();
         self.sections.clear();
         let o = tones(t);
         let body = r;
@@ -1332,6 +1368,7 @@ impl PromptView {
             if left_body.w > 0.0 && left_body.h > 0.0 {
                 let (gutter_marks, show_numbers, pasted) = marks::decor_for_editor(self, t, editor.buf.text().as_str());
                 editor.set_prompt_decor(gutter_marks, show_numbers, pasted.lines, pasted.captions);
+                editor.set_thread_room(threads::room(self));
                 // Prima passata: i fondi stanno sotto il testo, li disegna l'editor.
                 editor.set_underlays(marks::underlays(self, t, editor.buf.text().as_str()));
                 let metrics = template_sections::Metrics::for_editor(d, left_body, editor, zoom);
@@ -1419,6 +1456,7 @@ impl PromptView {
         self.layout = Layout { left_body, right_body, list: list_rect, drop: plan.drop };
         if self.settings.is_open() {
             self.note_words.clear();
+            self.other_words.clear();
             self.note_tips.clear();
             self.settings.draw(d, t, body, hover);
         } else {
@@ -1691,6 +1729,7 @@ mod tests {
             }],
             cost: None,
             rules: Vec::new(),
+            contrasts: Vec::new(),
             checks: Vec::new(),
         };
         pv.apply_analysis(a.clone(), 5);

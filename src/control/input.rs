@@ -82,6 +82,8 @@ pub enum Wake {
     Integrations,
     /// Risposte nuove dei dizionari del controllo ortografico (src/boundary/system/spell.rs).
     Spelling,
+    /// Risposte o stato nuovi del modello dell'analisi della prosa (src/boundary/system/prose).
+    Prose,
     /// File di testo o diff finito di caricare in background (src/boundary/ui/explorer/file_load.rs).
     Editor,
 }

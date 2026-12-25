@@ -58,6 +58,27 @@
   lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
   I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
   nota, una didascalia che la riporta.
+- Due frasi in contrasto sono segnate tutte e due, anche con «Revisione» chiusa: sottolineatura
+  sottile piena `warn` se il contrasto è da decidere, a puntini blu se è un consiglio, senza fondo,
+  con il simbolo nel margine sulle righe di entrambe. Nel margine, a sinistra dei simboli, un filo
+  unisce le righe delle due frasi, con un aggancio verso la prima riga di ognuna (pieno o a puntini
+  come la sottolineatura). I contrasti che hanno una frase in comune stanno sullo stesso filo, e ogni
+  tratto prende il colore del più grave che ci passa. A riposo si vedono al più due fili: prima quelli
+  da decidere, poi nell'ordine del testo; gli altri compaiono con il mouse sulla frase o sulla nota,
+  o a nota aperta, al posto del secondo (se mouse e nota aperta ne chiedono due diversi, vince il
+  mouse). La coppia accesa ha il filo più spesso e gli altri si attenuano. Il testo si sposta a
+  destra solo se accanto ai simboli non c'è posto per i fili (numeri di riga con un file collegato,
+  zoom piccolo), e solo finché c'è un contrasto. A nota aperta, se una sola delle due frasi è fuori
+  vista, un riquadro in cima al «Prima» (in fondo, se la frase è più in basso) la cita con il numero
+  di riga, e il click la porta in vista. Con una richiesta ripetuta ha il segno la seconda frase; la prima
+  si contorna solo col mouse o a nota aperta. Il mouse su una delle due frasi, o sulla nota, le
+  contorna entrambe, e il contorno resta a nota aperta. Il click su una qualunque apre la nota; se la
+  frase è in più contrasti, i click passano dall'uno all'altro. Una parola dentro la frase con una sua
+  nota (ortografia, file) risponde per prima al mouse e al primo click.
+- La nota di due frasi le riporta una sotto l'altra, nell'ordine del testo, su al più due righe
+  ciascuna: il click su una la porta in vista nel «Prima». La scheda sulla parola, quando «Revisione»
+  non è a vista, cita l'altra frase. «Ignora» toglie il filo e il segno da entrambe, che tornano testo normale.
+  Come per le altre note, fra una modifica e la nuova analisi i segni restano sulle posizioni di prima.
   La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
   inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
   i gruppi richiudibili con il numero: «Da decidere» aperto, «Consigli» chiuso con il solo numero
@@ -461,6 +482,66 @@
   entrambi; limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
   I dettagli sono in [agenti.md](agenti.md).
 
+## Analisi della prosa
+
+Spenta all'inizio: si accende nelle impostazioni della finestra, sezione «Analisi della prosa»
+(`prompt_prose`, vedi [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)). Legge le frasi
+scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge queste note:
+
+| Nota | Quando | Pulsante |
+|---|---|---|
+| Richieste in contrasto | due frasi non possono valere insieme («Non aggiungere dipendenze … Installa zod»); da decidere se è certo, altrimenti un consiglio | «Aggiungi «tranne …»» dove basta scrivere l'eccezione |
+| Richiesta ripetuta | due frasi chiedono la stessa cosa | «Togli questa frase», che toglie la seconda con il suo segno d'elenco e le righe vuote in più |
+| Riferimento non chiaro | un pronome («mantienila») senza niente a cui riferirsi | nessuno |
+| Frase fuori tema | una frase che non c'entra con le altre richieste | nessuno |
+| Verbo vago | «ottimizza», «migliora» senza dire quale aspetto; il motivo è più preciso di quello del lint, il resto della nota è lo stesso | «Applica», se c'è una correzione |
+
+- I contrasti sono segnati su tutte e due le frasi, unite da un filo nel margine (vedi
+  [Prima e Dopo](#prima-e-dopo)), e quelli da
+  decidere contano in «N da decidere». Le correzioni fatte con i pulsanti si annullano con
+  `Ctrl+Z` come le altre.
+- I refusi non impediscono di riconoscere una frase: il testo non cambia, ma la nota dice come è
+  stata letta («nn» è letto come «non»). Vale anche con il controllo ortografico spento; le parole
+  del dizionario personale, quelle ignorate nel workspace e i nomi dei file e delle cartelle del
+  progetto non si correggono.
+- Le regole riconoscono i contrasti su: git e consegna, test, ambienti, versioni e numeri, scelte che
+  si escludono («Postgres» e «SQLite»), dipendenze, parti pubbliche da non cambiare, struttura e
+  quantità, file e cartelle, modo di lavorare («solo suggerimenti» e «riscrivi il file»), cose da
+  fare e disfare. Non segnalano due frasi che valgono in casi, momenti, luoghi o ruoli diversi.
+  Riconoscono solo le formulazioni e gli argomenti che conoscono: molti contrasti detti con altre
+  parole restano senza nota. Con il modello qualche consiglio può essere sbagliato, e un refuso può
+  nascondere un contrasto.
+- Senza il modello lavorano le sole regole, che riconoscono i contrasti più netti. Con il modello si
+  aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante, o
+  qualche secondo se il prompt è lungo e il modello grande.
+- Quante coppie di frasi legge il modello dipende dal modello stesso (`breadth` in `model.json`): solo
+  quelle che hanno qualcosa in comune, o tutte, fino a 40 per prompt. Un modello che sa giudicare una
+  frase sola conferma anche la nota «Verbo vago»: se dice che la frase è precisa, la nota non compare.
+- `prompt_nli_dir` in `config.toml` indica la cartella di un modello locale; le impostazioni della
+  finestra ne mostrano il percorso.
+- Le note aspettano la fine della frase come le altre, e una coppia aspetta anche quando si sta
+  scrivendo nell'altra frase. In un testo lungo l'analisi si rifà alla fine della pausa (2 secondi);
+  si leggono i primi 24.000 caratteri circa e le prime 200 richieste.
+  L'invio non la aspetta mai.
+- Sullo stesso punto resta una nota sola: quella dell'analisi della prosa prende il posto di
+  «Contraddizioni e ripetizioni», del riferimento non risolto e del requisito attenuato del lint.
+  «Operazione rischiosa» e le note sui file restano sempre. «Riferimento non chiaro» non compare se
+  l'agente ha già risposto o se c'è un allegato.
+- Una richiesta contraria a una regola dei file di istruzioni attivi (gli stessi di «Conflitto con le
+  istruzioni») dà una nota informativa sulla frase del prompt, con la regola e un collegamento alla
+  riga del file (`CLAUDE.md:12`). Sono al più cinque, non bloccano niente e si spengono insieme a
+  «Contraddizioni e ripetizioni». Si guardano le prime 300 richieste dei file.
+- «Ignora» si ricorda nel workspace: di un contrasto conta la coppia di frasi, quindi cambiandone una
+  la nota torna. «Spegni regola» spegne un tipo di nota nel workspace; si riaccende dalle
+  impostazioni della finestra, sotto «Analisi della prosa», o da quelle del workspace, voce «Note del
+  prompt» (`prompt_lint_disabled`: `contrasto_richieste`, `ripetizione_richieste`,
+  `riferimento_orfano`, `frase_estranea`).
+- Un prompt incollato si legge come uno scritto a mano, fino a circa 4.000 caratteri di prosa
+  incollata; oltre è trattato come un documento e resta fuori. Restano fuori anche codice, log e dati
+  incollati, i testi copiati da Spritzer con la loro provenienza, i blocchi di codice e i file di
+  istruzioni aperti nella finestra.
+  Spenta la funzione, modello e risposte escono subito dalla memoria.
+
 ## Affermazioni sul progetto verificate
 
 - Prima che il prompt parta, le affermazioni sul progetto scritte nel «Prima» vengono controllate
@@ -773,7 +854,8 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   `budget.max_session`), allegati massimi (`prompt_max_attachments`), agenti paralleli massimi
   della divisione del lavoro (`max_parallel_agents`), controllo ortografico (`prompt_spell_check`,
   insieme a `spell_check`), template del Prompt Cleaner (`prompt_templates`) e parole ignorate in
-  questo workspace (`spell_ignored`). Nei campi
+  questo workspace (`spell_ignored`), analisi della prosa con il suo modello e le sue regole
+  (`prompt_prose`). Nei campi
   numerici e di costo `Invio` conferma (vuoto nei costi = nessun limite); un valore fuori
   intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
   Ogni modifica si applica subito all'anteprima e si salva nella chiave giusta, in `config.toml` o

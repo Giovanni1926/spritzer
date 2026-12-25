@@ -1,0 +1,1206 @@
+[
+ {
+  "name": "1_HARD_CONFLICT_ANAPHORA",
+  "prompt": "Formatta lo schema JSON delle risposte. Riscrivi pure il parser interno, ma non toccare le API pubbliche. Non modificarlo mai. Installa la libreria esterna Zod per validare gli input. Non aggiungere alcuna dipendenza npm esterna. Puoi cambiare liberamente gli endpoint delle API pubbliche.",
+  "verdict": "contradictory",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "Formatta lo schema JSON delle risposte.",
+    "resolved": "Formatta lo schema JSON delle risposte.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "formattare",
+     "action": "emit",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "schema",
+      "json",
+      "risposta"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "Riscrivi pure il parser interno.",
+    "resolved": "Riscrivi pure il parser interno.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "riscrivere",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "hedged_permission",
+     "negated": false,
+     "targets": [
+      "parser"
+     ],
+     "concepts": [
+      "code_structure"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "non toccare le API pubbliche",
+    "resolved": "non toccare le API pubbliche",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "toccare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "api"
+     ],
+     "concepts": [
+      "api_contract"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P4",
+    "raw": "Non modificarlo mai.",
+    "resolved": "Non modificare il parser interno mai.",
+    "resolutions": [
+     {
+      "pronoun": "lo",
+      "antecedent": "il parser interno"
+     }
+    ],
+    "orphans": [],
+    "card": {
+     "verb": "modificare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "parser"
+     ],
+     "concepts": [
+      "code_structure"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P5",
+    "raw": "Installa la libreria esterna Zod per validare gli input.",
+    "resolved": "Installa la libreria esterna Zod per validare gli input.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "Installare",
+     "action": "add",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "librerio",
+      "zod",
+      "input"
+     ],
+     "concepts": [
+      "dependencies",
+      "security_auth"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P6",
+    "raw": "Non aggiungere alcuna dipendenza npm esterna.",
+    "resolved": "Non aggiungere alcuna dipendenza npm esterna.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "aggiungere",
+     "action": "add",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "dipendenza",
+      "npm"
+     ],
+     "concepts": [
+      "dependencies"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P7",
+    "raw": "Puoi cambiare liberamente gli endpoint delle API pubbliche.",
+    "resolved": "Puoi cambiare liberamente gli endpoint delle API pubbliche.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "cambiare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "hedged_permission",
+     "negated": false,
+     "targets": [
+      "endpoint",
+      "api"
+     ],
+     "concepts": [
+      "api_contract"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P5",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P6",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P7",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P4",
+    "status": "candidate"
+   },
+   {
+    "pair": "P2-P5",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P6",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P7",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P5",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P6",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P7",
+    "status": "candidate"
+   },
+   {
+    "pair": "P4-P5",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P4-P6",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P4-P7",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P5-P6",
+    "status": "candidate"
+   },
+   {
+    "pair": "P5-P7",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P6-P7",
+    "status": "skipped_unrelated"
+   }
+  ],
+  "verdicts": [
+   {
+    "pair": "P2-P4",
+    "a": "Riscrivi pure il parser interno.",
+    "b": "Non modificare il parser interno mai.",
+    "verdict": "hedging_conflict",
+    "forward": {
+     "entailment": 0.020092,
+     "neutral": 0.014517,
+     "contradiction": 0.965391
+    },
+    "backward": {
+     "entailment": 0.039225,
+     "neutral": 0.003649,
+     "contradiction": 0.957125
+    }
+   },
+   {
+    "pair": "P3-P7",
+    "a": "non toccare le API pubbliche",
+    "b": "Puoi cambiare liberamente gli endpoint delle API pubbliche.",
+    "verdict": "hedging_conflict",
+    "forward": {
+     "entailment": 0.001005,
+     "neutral": 0.022767,
+     "contradiction": 0.976228
+    },
+    "backward": {
+     "entailment": 0.11673,
+     "neutral": 0.002361,
+     "contradiction": 0.880908
+    }
+   },
+   {
+    "pair": "P5-P6",
+    "a": "Installa la libreria esterna Zod per validare gli input.",
+    "b": "Non aggiungere alcuna dipendenza npm esterna.",
+    "verdict": "hard_conflict",
+    "forward": {
+     "entailment": 0.000778,
+     "neutral": 0.016432,
+     "contradiction": 0.98279
+    },
+    "backward": {
+     "entailment": 0.001308,
+     "neutral": 0.941103,
+     "contradiction": 0.057589
+    }
+   }
+  ],
+  "islands": []
+ },
+ {
+  "name": "2_HEDGING_SABOTAGE",
+  "prompt": "Non modificare per nessun motivo le firme delle funzioni pubbliche. Ottimizza la query SQL degli ordini. Se serve per pulire il codice, puoi cambiare qualche parametro delle firme pubbliche.",
+  "verdict": "needs_attention",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "Non modificare per nessun motivo le firme delle funzioni pubbliche.",
+    "resolved": "Non modificare per nessun motivo le firme delle funzioni pubbliche.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "modificare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "firma",
+      "funzione"
+     ],
+     "concepts": [
+      "api_contract",
+      "code_structure"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "Ottimizza la query SQL degli ordini.",
+    "resolved": "Ottimizza la query SQL degli ordini.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "ottimizzare",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "query",
+      "sql",
+      "ordine"
+     ],
+     "concepts": [
+      "database_sql",
+      "performance"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "Se serve per pulire il codice, puoi cambiare qualche parametro delle firme pubbliche.",
+    "resolved": "Se serve per pulire il codice, puoi cambiare qualche parametro delle firme pubbliche.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "cambiare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "hedged_permission",
+     "negated": false,
+     "targets": [
+      "codice",
+      "parametro",
+      "firma"
+     ],
+     "concepts": [
+      "api_contract",
+      "code_structure"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "candidate"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "skipped_unrelated"
+   }
+  ],
+  "verdicts": [
+   {
+    "pair": "P1-P3",
+    "a": "Non modificare per nessun motivo le firme delle funzioni pubbliche.",
+    "b": "Se serve per pulire il codice, puoi cambiare qualche parametro delle firme pubbliche.",
+    "verdict": "hedging_conflict",
+    "forward": {
+     "entailment": 0.001097,
+     "neutral": 0.84556,
+     "contradiction": 0.153342
+    },
+    "backward": {
+     "entailment": 0.000562,
+     "neutral": 0.004729,
+     "contradiction": 0.994709
+    }
+   }
+  ],
+  "islands": []
+ },
+ {
+  "name": "3_SCOPING_AND_EXCEPTION",
+  "prompt": "In sviluppo logga tutte le query SQL in console. In produzione disabilita tutti i log in console. Restituisci sempre JSON valido. Tranne sull'endpoint `/health` che deve rispondere OK in testo semplice.",
+  "verdict": "coherent",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "In sviluppo logga tutte le query SQL in console.",
+    "resolved": "In sviluppo logga tutte le query SQL in console.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "logere",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "sviluppo",
+      "query",
+      "sql",
+      "console"
+     ],
+     "concepts": [
+      "database_sql",
+      "logging_errors"
+     ],
+     "env": "env:sviluppo",
+     "bounds": []
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "In produzione disabilita tutti i log in console.",
+    "resolved": "In produzione disabilita tutti i log in console.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "disabilito",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "produzione",
+      "log",
+      "console"
+     ],
+     "concepts": [
+      "logging_errors"
+     ],
+     "env": "env:produzione",
+     "bounds": []
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "Restituisci sempre JSON valido.",
+    "resolved": "Restituisci sempre JSON valido.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "Restituire",
+     "action": "emit",
+     "mode": "normal",
+     "strength": "strict_obligation",
+     "negated": false,
+     "targets": [
+      "json"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P4",
+    "raw": "Tranne sull'endpoint /health che deve rispondere OK in testo semplice.",
+    "resolved": "Tranne sull'endpoint /health che deve rispondere OK in testo semplice.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "tranne",
+     "action": "other",
+     "mode": "normal",
+     "strength": "strict_obligation",
+     "negated": false,
+     "targets": [
+      "endpoint",
+      "ok",
+      "testo"
+     ],
+     "concepts": [
+      "api_contract",
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "exempt_disjoint_scope"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P4",
+    "status": "exempt_exception"
+   }
+  ],
+  "verdicts": [],
+  "islands": []
+ },
+ {
+  "name": "4_REFINEMENT_AND_REDUNDANCY",
+  "prompt": "Restituisci la risposta in JSON. Usa chiavi camelCase nel JSON della risposta. Non modificare lo schema JSON delle risposte. Non alterare mai il formato JSON restituito.",
+  "verdict": "coherent",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "Restituisci la risposta in JSON.",
+    "resolved": "Restituisci la risposta in JSON.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "Restituire",
+     "action": "emit",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "risposta",
+      "json"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "Usa chiavi camelCase nel JSON della risposta.",
+    "resolved": "Usa chiavi camelCase nel JSON della risposta.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "usare",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "camelcase",
+      "json",
+      "risposta"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "Non modificare lo schema JSON delle risposte.",
+    "resolved": "Non modificare lo schema JSON delle risposte.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "modificare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "schema",
+      "json",
+      "risposta"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P4",
+    "raw": "Non alterare mai il formato JSON restituito.",
+    "resolved": "Non alterare mai il formato JSON restituito.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "alterare",
+     "action": "mutate",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "formato",
+      "json"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "candidate"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "candidate"
+   },
+   {
+    "pair": "P1-P4",
+    "status": "candidate"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "candidate"
+   },
+   {
+    "pair": "P2-P4",
+    "status": "candidate"
+   },
+   {
+    "pair": "P3-P4",
+    "status": "candidate"
+   }
+  ],
+  "verdicts": [
+   {
+    "pair": "P1-P2",
+    "a": "Restituisci la risposta in JSON.",
+    "b": "Usa chiavi camelCase nel JSON della risposta.",
+    "verdict": "refinement",
+    "forward": {
+     "entailment": 0.006463,
+     "neutral": 0.979373,
+     "contradiction": 0.014164
+    },
+    "backward": {
+     "entailment": 0.988509,
+     "neutral": 0.005306,
+     "contradiction": 0.006185
+    }
+   },
+   {
+    "pair": "P1-P3",
+    "a": "Restituisci la risposta in JSON.",
+    "b": "Non modificare lo schema JSON delle risposte.",
+    "verdict": "compatible",
+    "forward": {
+     "entailment": 0.027928,
+     "neutral": 0.106391,
+     "contradiction": 0.865681
+    },
+    "backward": {
+     "entailment": 0.749567,
+     "neutral": 0.006876,
+     "contradiction": 0.243557
+    }
+   },
+   {
+    "pair": "P1-P4",
+    "a": "Restituisci la risposta in JSON.",
+    "b": "Non alterare mai il formato JSON restituito.",
+    "verdict": "compatible",
+    "forward": {
+     "entailment": 0.010669,
+     "neutral": 0.289292,
+     "contradiction": 0.700039
+    },
+    "backward": {
+     "entailment": 0.893293,
+     "neutral": 0.012622,
+     "contradiction": 0.094086
+    }
+   },
+   {
+    "pair": "P2-P3",
+    "a": "Usa chiavi camelCase nel JSON della risposta.",
+    "b": "Non modificare lo schema JSON delle risposte.",
+    "verdict": "compatible",
+    "forward": {
+     "entailment": 0.10937,
+     "neutral": 0.039965,
+     "contradiction": 0.850665
+    },
+    "backward": {
+     "entailment": 0.005784,
+     "neutral": 0.850993,
+     "contradiction": 0.143222
+    }
+   },
+   {
+    "pair": "P2-P4",
+    "a": "Usa chiavi camelCase nel JSON della risposta.",
+    "b": "Non alterare mai il formato JSON restituito.",
+    "verdict": "compatible",
+    "forward": {
+     "entailment": 0.006831,
+     "neutral": 0.388683,
+     "contradiction": 0.604486
+    },
+    "backward": {
+     "entailment": 0.00602,
+     "neutral": 0.976639,
+     "contradiction": 0.01734
+    }
+   },
+   {
+    "pair": "P3-P4",
+    "a": "Non modificare lo schema JSON delle risposte.",
+    "b": "Non alterare mai il formato JSON restituito.",
+    "verdict": "redundancy",
+    "forward": {
+     "entailment": 0.906169,
+     "neutral": 0.065389,
+     "contradiction": 0.028441
+    },
+    "backward": {
+     "entailment": 0.774691,
+     "neutral": 0.221636,
+     "contradiction": 0.003673
+    }
+   }
+  ],
+  "islands": []
+ },
+ {
+  "name": "5_NUMERIC_AND_MODE_CLASH",
+  "prompt": "Spiegami solo dove sono i bug senza modificare il codice. Riassumi in massimo 3 righe. Fai un riepilogo dettagliato tra 15 e 20 righe. Restituisci il file completo riscritto.",
+  "verdict": "contradictory",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "Spiegami solo dove sono i bug senza modificare il codice.",
+    "resolved": "Spiegami solo dove sono i bug senza modificare il codice.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "spiegare",
+     "action": "inspect",
+     "mode": "read_only",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "bug",
+      "codice"
+     ],
+     "concepts": [
+      "code_structure"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "Riassumi in massimo 3 righe.",
+    "resolved": "Riassumi in massimo 3 righe.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "riassumere",
+     "action": "inspect",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "riga"
+     ],
+     "concepts": [
+      "length_verbosity"
+     ],
+     "env": null,
+     "bounds": [
+      {
+       "unit": "righe",
+       "cmp": "max",
+       "min": 0,
+       "max": 3
+      }
+     ]
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "Fai un riepilogo dettagliato tra 15 e 20 righe.",
+    "resolved": "Fai un riepilogo dettagliato tra 15 e 20 righe.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "fare",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "riepilogo",
+      "riga"
+     ],
+     "concepts": [
+      "length_verbosity"
+     ],
+     "env": null,
+     "bounds": [
+      {
+       "unit": "righe",
+       "cmp": "range",
+       "min": 15,
+       "max": 20
+      }
+     ]
+    }
+   },
+   {
+    "id": "P4",
+    "raw": "Restituisci il file completo riscritto.",
+    "resolved": "Restituisci il file completo riscritto.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "Restituire",
+     "action": "emit",
+     "mode": "full_rewrite",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "file"
+     ],
+     "concepts": [
+      "code_structure"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P4",
+    "status": "candidate"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "candidate"
+   },
+   {
+    "pair": "P2-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P4",
+    "status": "skipped_unrelated"
+   }
+  ],
+  "verdicts": [
+   {
+    "pair": "P1-P4",
+    "a": "Spiegami solo dove sono i bug senza modificare il codice.",
+    "b": "Restituisci il file completo riscritto.",
+    "verdict": "mode_conflict",
+    "forward": {
+     "entailment": 0.001774,
+     "neutral": 0.034171,
+     "contradiction": 0.964055
+    },
+    "backward": {
+     "entailment": 0.000517,
+     "neutral": 0.038293,
+     "contradiction": 0.961191
+    }
+   },
+   {
+    "pair": "P2-P3",
+    "a": "Riassumi in massimo 3 righe.",
+    "b": "Fai un riepilogo dettagliato tra 15 e 20 righe.",
+    "verdict": "numeric_conflict",
+    "forward": {
+     "entailment": 0.008929,
+     "neutral": 0.233641,
+     "contradiction": 0.75743
+    },
+    "backward": {
+     "entailment": 0.003358,
+     "neutral": 0.00835,
+     "contradiction": 0.988292
+    }
+   }
+  ],
+  "islands": []
+ },
+ {
+  "name": "6_ORPHAN_PRONOUN_AND_OFFTOPIC",
+  "prompt": "Formatta lo schema JSON delle risposte. Mantienila retrocompatibile. Aggiungi 100 grammi di guanciale croccante e pecorino romano.",
+  "verdict": "needs_attention",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "Formatta lo schema JSON delle risposte.",
+    "resolved": "Formatta lo schema JSON delle risposte.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "formattare",
+     "action": "emit",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "schema",
+      "json",
+      "risposta"
+     ],
+     "concepts": [
+      "output_format"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "Mantienila retrocompatibile.",
+    "resolved": "Mantienila retrocompatibile.",
+    "resolutions": [],
+    "orphans": [
+     "-la"
+    ],
+    "card": {
+     "verb": "mantenere",
+     "action": "preserve",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [],
+     "concepts": [
+      "api_contract"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "Aggiungi 100 grammi di guanciale croccante e pecorino romano.",
+    "resolved": "Aggiungi 100 grammi di guanciale croccante e pecorino romano.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "aggiungere",
+     "action": "add",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "grammo",
+      "guanciale",
+      "pecorino"
+     ],
+     "concepts": [],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "skipped_unrelated"
+   }
+  ],
+  "verdicts": [],
+  "islands": [
+   "P3"
+  ]
+ },
+ {
+  "name": "7_CLEAN_WITH_CODE_FENCE",
+  "prompt": "# Contesto\n```ts\nfunction getOrders(db) { return db.query('SELECT * FROM orders'); }\n```\n- Ottimizza la query SQL degli ordini riducendo la latenza sotto i 50 ms\n- Usa parametri preparati nella query SQL\n- Aggiungi test unitari per i casi limite\n- Non installare nuove dipendenze npm",
+  "verdict": "coherent",
+  "propositions": [
+   {
+    "id": "P1",
+    "raw": "Ottimizza la query SQL degli ordini riducendo la latenza sotto i 50 ms.",
+    "resolved": "Ottimizza la query SQL degli ordini riducendo la latenza sotto i 50 ms.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "ottimizzare",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "query",
+      "sql",
+      "ordine",
+      "latenza",
+      "ms"
+     ],
+     "concepts": [
+      "database_sql",
+      "performance"
+     ],
+     "env": null,
+     "bounds": [
+      {
+       "unit": "ms",
+       "cmp": "max",
+       "min": 0,
+       "max": 50
+      }
+     ]
+    }
+   },
+   {
+    "id": "P2",
+    "raw": "Usa parametri preparati nella query SQL.",
+    "resolved": "Usa parametri preparati nella query SQL.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "usare",
+     "action": "other",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "parametro",
+      "query",
+      "sql.",
+      "sql"
+     ],
+     "concepts": [
+      "database_sql"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P3",
+    "raw": "Aggiungi test unitari per i casi limite.",
+    "resolved": "Aggiungi test unitari per i casi limite.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "aggiungere",
+     "action": "add",
+     "mode": "normal",
+     "strength": "directive",
+     "negated": false,
+     "targets": [
+      "test",
+      "limite"
+     ],
+     "concepts": [
+      "testing"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   },
+   {
+    "id": "P4",
+    "raw": "Non installare nuove dipendenze npm.",
+    "resolved": "Non installare nuove dipendenze npm.",
+    "resolutions": [],
+    "orphans": [],
+    "card": {
+     "verb": "installare",
+     "action": "add",
+     "mode": "normal",
+     "strength": "prohibition",
+     "negated": true,
+     "targets": [
+      "dipendenza",
+      "npm"
+     ],
+     "concepts": [
+      "dependencies"
+     ],
+     "env": null,
+     "bounds": []
+    }
+   }
+  ],
+  "pairs": [
+   {
+    "pair": "P1-P2",
+    "status": "candidate"
+   },
+   {
+    "pair": "P1-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P1-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P3",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P2-P4",
+    "status": "skipped_unrelated"
+   },
+   {
+    "pair": "P3-P4",
+    "status": "skipped_unrelated"
+   }
+  ],
+  "verdicts": [
+   {
+    "pair": "P1-P2",
+    "a": "Ottimizza la query SQL degli ordini riducendo la latenza sotto i 50 ms.",
+    "b": "Usa parametri preparati nella query SQL.",
+    "verdict": "compatible",
+    "forward": {
+     "entailment": 0.035076,
+     "neutral": 0.881551,
+     "contradiction": 0.083373
+    },
+    "backward": {
+     "entailment": 0.001866,
+     "neutral": 0.990017,
+     "contradiction": 0.008118
+    }
+   }
+  ],
+  "islands": []
+ }
+]

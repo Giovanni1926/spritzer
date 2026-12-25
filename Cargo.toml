@@ -65,6 +65,9 @@ regex-lite = "0.1"
 # Controllo ortografico (src/boundary/system/spell.rs): Hunspell in Rust puro, senza altre
 # dipendenze di peso; legge i dizionari italiano e inglese di assets/spell/.
 spellbook = "0.4.2"
+# Prodotti di matrici del modello NLI (src/entity/nli/encoder.rs): Rust puro, con AVX2/FMA scelti
+# all'avvio. Niente ONNX Runtime: sarebbe una DLL da scaricare.
+matrixmultiply = "0.3.11"
 # Codifiche dei file di testo (src/entity/text/encoding.rs): tabelle Windows-125x e ISO-8859-x
 # dell'editor (UTF-8 e UTF-16 sono gestiti a mano).
 encoding_rs = "0.8"

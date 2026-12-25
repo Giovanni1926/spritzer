@@ -1,0 +1,150 @@
+# Prompt da sviluppatore per mettere a punto l'analisi della prosa.
+# Blocchi separati da `---`. Prima riga: `@ id lingua pulito|contrasto`. Poi il testo.
+# `=>` indica una coppia di frasi in contrasto: due pezzi di testo separati da ` | `.
+@ d01 it pulito
+Refactora `orders.rs` dividendo il parser dal calcolo dei totali.
+Mantieni invariata l'API pubblica e aggiungi test unitari per i casi limite.
+Non aggiungere dipendenze nuove.
+---
+@ d02 it pulito
+Fai il deploy in staging. Non fare il deploy in produzione. Quando i test passano scrivimi un riepilogo.
+---
+@ d03 it pulito
+Se l'ordine non esiste restituisci 404. Se l'ordine esiste restituisci 200 con il JSON completo.
+---
+@ d04 it pulito
+Migra il progetto da Node 18 a Node 22. Aggiorna la pipeline CI e il Dockerfile di conseguenza.
+---
+@ d05 it pulito
+Usa Redis come cache. Se Redis non è disponibile usa la cache in memoria. Logga un warning quando succede.
+---
+@ d06 it pulito
+Prima della migrazione non toccare la tabella `users`. Dopo la migrazione aggiungi l'indice su `email` nella tabella `users`.
+---
+@ d07 it pulito
+Il bottone di login non risponde su Safari. Trova la causa e correggila.
+Non cambiare lo stile del bottone.
+---
+@ d08 it pulito
+Restituisci sempre JSON valido, tranne sull'endpoint `/health` che risponde OK in testo semplice.
+Usa chiavi camelCase nel JSON.
+---
+@ d09 it pulito
+Gli admin possono cancellare gli ordini. Gli utenti normali non possono cancellare gli ordini. Aggiungi i test per entrambi i ruoli.
+---
+@ d10 it pulito
+Confronta Jest e Vitest per questo repo e dimmi quale conviene. Non installare niente per ora.
+---
+@ d11 en pulito
+Fix the race condition in `src/worker/queue.rs`. Do not change the public API. Add a regression test that fails without the fix.
+---
+@ d12 en pulito
+Use Postgres in production and SQLite in the tests. Keep the repository interface the same for both.
+---
+@ d13 en pulito
+Replace moment with date-fns across the frontend. Remove moment from package.json when you are done. Don't touch the backend.
+---
+@ d14 en pulito
+If the token is expired return 401. If the token is valid but the role is missing return 403. Otherwise continue.
+---
+@ d15 en pulito
+Explain how the retry logic works in `client.ts`. Keep it under 200 words. Don't change any code.
+---
+@ d16 en pulito
+Refactor the auth module, but don't touch the tests. When you're done, run the whole test suite and paste the output.
+---
+@ d17 mix pulito
+Fai il refactor del service layer e apri una PR verso develop. Niente force push. Squasha i commit prima del merge.
+---
+@ d18 mix pulito
+Il job di build su GitHub Actions va in timeout dopo 30 minuti. Aggiungi la cache di cargo e fai girare solo i test unitari sulle PR. La suite completa gira di notte.
+---
+@ d19 mix pulito
+Aggiungi un feature flag per il nuovo checkout. In dev tienilo attivo, in prod tienilo spento finché QA non approva.
+---
+@ d20 it pulito
+Scrivi una query che estrae gli ultimi 10 ordini per cliente. Usa una window function invece di una subquery correlata. La query deve restare sotto i 50 ms.
+---
+@ d21 it contrasto
+Aggiungi la validazione degli input al form di registrazione.
+Non aggiungere dipendenze.
+Installa zod per la validazione.
+=> Non aggiungere dipendenze | Installa zod per la validazione
+---
+@ d22 it contrasto
+Lavora direttamente su main.
+Sistema il calcolo dell'IVA nel carrello.
+Apri una PR da un branch nuovo.
+=> Lavora direttamente su main | Apri una PR da un branch nuovo
+---
+@ d23 it contrasto
+Usa solo tokio per il runtime. Riscrivi il worker delle email. Implementa il worker con async-std.
+=> Usa solo tokio per il runtime | Implementa il worker con async-std
+---
+@ d24 it contrasto
+Usa Node 18 per il servizio notifiche. Aggiungi il Dockerfile. Il servizio deve girare su Node 22.
+=> Usa Node 18 per il servizio notifiche | Il servizio deve girare su Node 22
+---
+@ d25 it contrasto
+Skippa i test di integrazione. Correggi il bug sul filtro per data. Fai girare tutta la suite prima di consegnare.
+=> Skippa i test di integrazione | Fai girare tutta la suite prima di consegnare
+---
+@ d26 it contrasto
+Pulisci il modulo `billing` senza breaking change. Rinomina i metodi pubblici di `BillingService` in inglese.
+=> Pulisci il modulo `billing` senza breaking change | Rinomina i metodi pubblici di `BillingService` in inglese
+---
+@ d27 it contrasto
+Spiegami solo dove sono i bug senza modificare il codice. Dammi il file completo corretto.
+=> Spiegami solo dove sono i bug senza modificare il codice | Dammi il file completo corretto
+---
+@ d28 it contrasto
+Riassumi le modifiche in massimo 3 righe. Fai un riepilogo dettagliato tra 15 e 20 righe.
+=> Riassumi le modifiche in massimo 3 righe | Fai un riepilogo dettagliato tra 15 e 20 righe
+---
+@ d29 it contrasto
+Non modificare per nessun motivo le firme delle funzioni pubbliche. Ottimizza la query degli ordini. Se serve puoi cambiare qualche parametro delle firme pubbliche.
+=> Non modificare per nessun motivo le firme delle funzioni pubbliche | puoi cambiare qualche parametro delle firme pubbliche
+---
+@ d30 it contrasto
+Non fare commit, li faccio io. Aggiorna il changelog. Committa quando i test passano.
+=> Non fare commit | Committa quando i test passano
+---
+@ d31 it contrasto
+Rispondi solo in JSON. Estrai i campi dalla fattura. Restituisci il risultato in XML.
+=> Rispondi solo in JSON | Restituisci il risultato in XML
+---
+@ d32 en contrasto
+Do not add new dependencies. Parse the CSV upload and show the errors per row. Install papaparse to read the file.
+=> Do not add new dependencies | Install papaparse to read the file
+---
+@ d33 en contrasto
+Keep the public API unchanged. Rename `getUser` to `fetchUser` in the public API.
+=> Keep the public API unchanged | Rename `getUser` to `fetchUser` in the public API
+---
+@ d34 en contrasto
+Commit directly to main. Bump the version to 2.1.0. Open a pull request so I can review it.
+=> Commit directly to main | Open a pull request so I can review it
+---
+@ d35 en contrasto
+Use npm for everything in this repo. Update eslint to the latest version. Run `pnpm install` and commit the lockfile.
+=> Use npm for everything in this repo | Run `pnpm install` and commit the lockfile
+---
+@ d36 en contrasto
+The response time must stay under 100 ms. Add the audit log. Wait at least 500 ms before sending the response.
+=> The response time must stay under 100 ms | Wait at least 500 ms before sending the response
+---
+@ d37 en contrasto
+Never edit the files in `migrations/`. Add the `deleted_at` column to orders. Update the existing files in `migrations/` to include the new column.
+=> Never edit the files in `migrations/` | Update the existing files in `migrations/` to include the new column
+---
+@ d38 mix contrasto
+Fai il push solo sul branch feature. Sistema il lint. Alla fine pusha su main.
+=> Fai il push solo sul branch feature | Alla fine pusha su main
+---
+@ d39 mix contrasto
+Niente mock nei test di integrazione. Aggiungi i test per il payment service. Mocka il client HTTP nei test di integrazione.
+=> Niente mock nei test di integrazione | Mocka il client HTTP nei test di integrazione
+---
+@ d40 mix contrasto
+L'API deve essere solo REST. Aggiungi la paginazione cursor-based. Esponi gli ordini con un endpoint GraphQL.
+=> L'API deve essere solo REST | Esponi gli ordini con un endpoint GraphQL

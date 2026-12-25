@@ -162,6 +162,14 @@ pub fn wrong_accent(lower: &str) -> Option<&'static str> {
     })
 }
 
+/// Forma giusta di una parola che in `lang` si scrive sempre in un altro modo.
+pub fn slip(lower: &str, lang: Lang) -> Option<&'static str> {
+    match lang {
+        Lang::It => wrong_accent(lower).or_else(|| known_slip(lower)),
+        Lang::En => english_slip(lower),
+    }
+}
+
 /// Parola accentata per una scritta con l'apostrofo in coda (`sara'` → `sarà`): `None` per i
 /// troncamenti giusti (`po'`, `va'`). Chi chiama verifica che la forma esista.
 pub fn accent_for_apostrophe(base: &str) -> Option<String> {
@@ -317,6 +325,8 @@ mod tests {
         assert_eq!(known_slip("casa"), None);
         assert_eq!(wrong_accent("perchè"), Some("perché"));
         assert_eq!(wrong_accent("è"), None);
+        assert_eq!((slip("perchè", Lang::It), slip("carello", Lang::It)), (Some("perché"), Some("carrello")));
+        assert_eq!((slip("carello", Lang::En), slip("casa", Lang::It)), (None, None));
         assert_eq!(accent_for_apostrophe("sara").as_deref(), Some("sarà"));
         assert_eq!(accent_for_apostrophe("bonta").as_deref(), Some("bontà"));
         assert_eq!(accent_for_apostrophe("anziche").as_deref(), Some("anziché"));

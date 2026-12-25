@@ -50,8 +50,10 @@ mod symbol_link;
 mod unsaved;
 pub use symbol_link::SymbolClick;
 pub use prompt_attach::AttachRow;
-pub use prompt_view::{FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform, TargetLook};
+pub use prompt_view::{ContrastRef, FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform, TargetLook};
 pub use prompt_view::FileTag as PromptFileTag;
+#[cfg(test)]
+pub use prompt_view::marked_texts;
 pub use prompt_destination::BarShown;
 pub use prompt_compare::{CompareAction, CompareColumn, CompareShown};
 pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};
@@ -59,7 +61,7 @@ pub use prompt_queue::{QueueAction, QueueShown};
 pub use prompt_library::LibraryOp;
 pub use prompt_microplan::{MicroAction, MicroPhase, MicroShown};
 pub use prompt_stats::{StatsAction, StatsShown};
-pub use prompt_settings::{PromptSetting, SettingsOp};
+pub use prompt_settings::{ProseAction, PromptSetting, SettingsOp};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;

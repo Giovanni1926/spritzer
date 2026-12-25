@@ -37,7 +37,7 @@ const ENCODING_ID: Id = 101;
 /// Id del primo interruttore delle regole; gli altri seguono l'ordine di [`RuleId::ALL`].
 const RULE_ID: Id = 110;
 
-const RULES: [WsSetting; 12] = [
+const RULES: [WsSetting; 16] = [
     WsSetting::Rule(RuleId::VerificaAssente),
     WsSetting::Rule(RuleId::FormaRispostaAssente),
     WsSetting::Rule(RuleId::OperazioneRischiosa),
@@ -50,6 +50,10 @@ const RULES: [WsSetting; 12] = [
     WsSetting::Rule(RuleId::MaterialeNonDelimitato),
     WsSetting::Rule(RuleId::ContraddizioniRipetizioni),
     WsSetting::Rule(RuleId::FormuleAVuoto),
+    WsSetting::Rule(RuleId::ContrastoRichieste),
+    WsSetting::Rule(RuleId::RiferimentoOrfano),
+    WsSetting::Rule(RuleId::RipetizioneRichieste),
+    WsSetting::Rule(RuleId::FraseEstranea),
 ];
 
 impl WsSetting {

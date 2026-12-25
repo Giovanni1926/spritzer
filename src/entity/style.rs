@@ -673,6 +673,9 @@ pub enum MarkKind {
     Decide { risk: bool },
     /// «Consigli»: riga a puntini blu.
     Advice,
+    /// Frasi in contrasto, segnate tutte e due: fondo e riga, piena `warn` se è da decidere, a
+    /// puntini blu se è un consiglio.
+    Contrast { decide: bool },
     /// «Ortografia»: onda `err`.
     Spelling,
     /// Riferimento già risolto: puntini tenui.
@@ -698,6 +701,7 @@ impl MarkKind {
         let group = family.group(severity);
         match group {
             Group::Info => MarkKind::None,
+            _ if matches!(family, Family::ContrastoRichieste) => MarkKind::Contrast { decide: group == Group::Decide },
             Group::Decide if matches!(family, Family::OperazioneRischiosa) => MarkKind::Decide { risk: true },
             Group::Decide if matches!(family, Family::Variabile) => MarkKind::Variable,
             Group::Decide => MarkKind::Decide { risk: false },
@@ -794,7 +798,8 @@ impl MarkTone {
         match kind {
             MarkKind::Decide { risk: false } => Some(self.decide),
             MarkKind::Decide { risk: true } => Some(self.risk),
-            MarkKind::Advice => Some(self.advice),
+            MarkKind::Contrast { decide: true } => Some(self.decide),
+            MarkKind::Advice | MarkKind::Contrast { decide: false } => Some(self.advice),
             MarkKind::Spelling => Some(self.spelling),
             MarkKind::Mention => Some(self.mention),
             MarkKind::Outline => Some(self.outline),
@@ -802,7 +807,8 @@ impl MarkTone {
         }
     }
 
-    /// Fondo del segno `kind` (solo «Da decidere» e variabile); `None` per gli altri.
+    /// Fondo del segno `kind` («Da decidere» e variabile); `None` per gli altri: i contrasti hanno
+    /// solo la riga sotto le frasi e il filo nel margine (#240).
     pub fn fill(self, kind: MarkKind) -> Option<u32> {
         match kind {
             MarkKind::Decide { risk: false } => Some(self.decide_fill),
@@ -983,6 +989,12 @@ mod tests {
             }
             check(t.name, "decide fill/fg", contrast(ui.fg, m.decide_fill), MIN_DECIDE_TEXT_CONTRAST);
             check(t.name, "risk fill/fg", contrast(ui.fg, m.risk_fill), MIN_DECIDE_TEXT_CONTRAST);
+            for decide in [true, false] {
+                let kind = MarkKind::Contrast { decide };
+                let line = m.color(kind).expect("riga");
+                check(t.name, "contrast line", contrast(line, ui.bg), MIN_MARK_CONTRAST);
+                assert_eq!(m.fill(kind), None);
+            }
             assert_eq!(MarkTone::of(t), m);
         }
         // I colori grezzi non bastavano in più temi: Ayu Light per warn/err, Darcula e Cobalt2.
@@ -1020,6 +1032,11 @@ mod tests {
         // Gli altri consigli tengono i puntini e la lampadina nel margine.
         assert_eq!(MarkKind::for_note(Family::Contraddizioni, Severity::Suggestion, false), Advice);
         assert_eq!(MarkKind::for_note(Family::Link, Severity::Warning, false), Advice);
+        assert_eq!(MarkKind::for_note(Family::ContrastoRichieste, Severity::Warning, false), Contrast { decide: true });
+        assert_eq!(MarkKind::for_note(Family::ContrastoRichieste, Severity::Suggestion, false), Contrast { decide: false });
+        assert_eq!(MarkKind::for_note(Family::ContrastoRichieste, Severity::Info, false), None);
+        assert_eq!(MarkKind::for_note(Family::ContrastoRichieste, Severity::Warning, true), None);
+        assert_eq!(MarkKind::for_note(Family::RipetizioneRichieste, Severity::Suggestion, false), Advice);
         assert_eq!(MarkKind::for_note(Family::OperazioneRischiosa, Severity::Suggestion, false), Advice);
         assert_eq!(MarkKind::for_note(Family::ParolaSconosciuta, Severity::Suggestion, false), Spelling);
         assert_eq!(MarkKind::for_note(Family::Menzione, Severity::Info, false), Mention);

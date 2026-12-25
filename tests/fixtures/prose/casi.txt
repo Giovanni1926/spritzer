@@ -1,0 +1,188 @@
+# Coppie di frasi per i contrasti trovati con le sole regole.
+# `+` contrasto certo, `?` almeno un consiglio, `-` niente. Le due frasi sono divise da ` || `.
+
+[git e consegna]
+? Lavora direttamente su main. || Apri una PR quando hai finito.
++ Non fare push. || Alla fine fai push del branch.
++ Do not commit anything. || Commit after every step.
+? Never force push. || Force push the branch when the rebase is done.
+? Il merge lo faccio io. || Fai il merge appena la CI è verde.
+? Non fare il merge finché non approvo. || Appena la CI è verde fai il merge.
++ Squash everything into a single commit. || Keep one commit per change.
++ Messaggi di commit in inglese. || Scrivi i messaggi di commit in italiano.
+- Non fare commit finché i test non passano. || Committa quando i test passano.
+- Crea un branch per la modifica. || Apri una PR quando hai finito.
+- Commit after every step. || Do not push.
+- Never force push to main. || Push the branch when the tests pass.
+- Messaggi di commit in inglese. || Scrivi la documentazione in italiano.
+- Fai commit solo se la build passa. || Non fare push.
+- Open a pull request against develop. || Squash the commits before merging.
+
+[test]
++ Non eseguire i test. || Lancia tutti i test alla fine.
++ Skip the tests, there is no time. || Run the whole test suite before you finish.
++ Non scrivere test. || Aggiungi i test unitari per il parser.
++ Do not write any tests. || Add unit tests for the new service.
++ Non usare mock. || Mocka il client HTTP nei test.
++ No mocks in the tests. || Mock the database layer in the unit tests.
+- Lancia i test unitari dopo ogni modifica. || Gli e2e solo alla fine.
+- Scrivi i test per il parser. || Non modificare i test esistenti.
+- Mock the payment gateway. || Use the real database in the integration tests.
+- Non lanciare i test e2e. || Lancia i test unitari.
+- Write tests for the new endpoint. || Run them before you commit.
+- Esegui solo i test del modulo ordini. || Se falliscono, correggi il codice.
+
+[ambienti]
+- In locale usa SQLite. || In produzione usa PostgreSQL.
+- In staging il log è a debug. || In production set the log level to warn.
+- In CI usa Node 20. || In locale usa Node 22.
+- On staging deploy automatically on every merge. || In production deploy only after approval.
+- In sviluppo disattiva la cache. || In produzione attiva la cache.
+- In test use a fake mail server. || In production send the emails with SES.
++ In produzione usa PostgreSQL. || In produzione usa MySQL.
++ In staging set the timeout to 10 seconds. || In staging set the timeout to 30 seconds.
++ In production the log level must be warn. || In production set the log level to debug.
++ In CI usa Node 18. || In CI usa Node 20.
+? In produzione attiva la cache. || In produzione disattiva la cache.
+- Usa SQLite. || In produzione usa PostgreSQL.
+? In locale il server ascolta sulla porta 3000. || In locale il server deve ascoltare sulla porta 8080.
+
+[versioni]
++ Usa Node 18. || Il progetto deve girare su Node 20.
++ Target Java 11. || Use Java 17 records for the DTOs.
++ The script must run on Python 3.8 only. || Use the match statement from Python 3.10.
++ Compila per ES2017. || Usa ES2022 per il bundle.
++ Use React 17. || Use React 19 server components.
++ Usa la v1 dell'API di Stripe. || Chiama la v2 dell'API di Stripe.
+- Usa React 18. || La versione installata è React 18.2.
+- Migra il progetto da Java 11 a Java 17. || Alla fine il progetto deve girare su Java 17.
+- Replace Python 3.8 with Python 3.12. || Use Python 3.12 in the Dockerfile.
+- Usa Node >= 18. || In CI usa Node 20.
+- Supporta sia Python 3.10 sia Python 3.12. || Prova tutto con Python 3.12.
+- Use Go 1.22. || Use Node 20 for the build scripts.
+
+[alternative]
++ Usa solo npm. || Installa i pacchetti con yarn.
++ Usa PostgreSQL come database. || Salva i dati in MySQL.
++ Scrivi il servizio in Go. || Il servizio va scritto in Rust.
++ Use tabs for indentation. || Indent with 2 spaces.
++ Rispondi in inglese. || Rispondi in italiano.
++ Use fetch for every HTTP call. || Call the API with axios.
++ Styling only with Tailwind. || Style the cards with styled-components.
++ Restituisci la risposta in JSON. || La risposta deve essere in XML.
+- Usa Redis per la cache. || Salva gli ordini in PostgreSQL.
+- Scrivi il backend in Go. || Scrivi il frontend in TypeScript.
+- Usa npm invece di yarn. || Installa le dipendenze con npm.
+- Rispondi in italiano. || Scrivi i nomi delle variabili in inglese.
+- Read the config from YAML. || Return the result as JSON.
+- Usa PostgreSQL. || Se PostgreSQL non è disponibile usa SQLite.
+- Compare MySQL and PostgreSQL. || Use PostgreSQL for the new service.
+
+[dipendenze]
++ Non aggiungere dipendenze. || Installa lodash.
++ No new dependencies. || Run `npm install date-fns` and use it for the dates.
++ Senza librerie esterne. || Usa pandas per leggere il CSV.
++ Do not add new packages. || Add the serde crate for the parsing.
++ Usa solo la libreria standard. || Aggiungi la libreria requests per le chiamate.
++ Niente nuove librerie. || Esegui `cargo add tokio`.
+- Non aggiungere dipendenze. || Installa le dipendenze con npm install.
+- No new dependencies. || Update the existing dependencies.
+- Non aggiungere librerie. || Rimuovi moment dal progetto.
+- Do not add new packages. || Use the date-fns helpers that are already there.
+- Niente dipendenze nuove. || Aggiungi una funzione per le date.
+- Non aggiungere dipendenze. || Aggiorna React alla versione 18.
+
+[superficie pubblica]
++ Non introdurre breaking change. || Cambia la firma dei metodi pubblici.
+? The public API must not change. || Rename the public method `getUser` to `fetchUser`.
+? Resta retrocompatibile. || Rimuovi l'endpoint /v1/orders.
+? Keep the API backward compatible. || Remove the `status` field from the response.
+? Non rompere i client esistenti. || Togli il parametro `page` dall'API.
+? Existing clients must keep working. || Drop the v1 endpoints.
+- Non introdurre breaking change. || Rinomina la variabile privata `tmp`.
+- The public API must not change. || Rename the internal helper `foo`.
+- Resta retrocompatibile. || Aggiungi un campo `note` alla risposta.
+- Keep the API backward compatible. || Add a new endpoint for the exports.
+- Non rompere i client esistenti. || Riscrivi la query interna.
+- No breaking changes. || Refactor the private methods of the class.
+
+[struttura e quantità]
++ Metti tutto in un solo file. || Dividi il codice in più moduli.
++ Keep everything in a single file. || Split the code into separate modules.
++ La risposta deve stare in 100 parole. || Scrivi almeno 300 parole.
++ Return at most 20 items per page. || Show 50 items per page.
++ Imposta il timeout a 5 secondi. || Il timeout deve essere di 30 secondi.
+? La risposta deve arrivare in meno di 100 ms. || Aspetta almeno 500 ms prima di rispondere.
+? Riprova 3 volte. || Il client deve riprovare 5 volte.
+- Imposta il timeout a 30 secondi. || Le query devono restare sotto i 50 ms.
+- Il riassunto deve stare in 100 parole. || L'articolo completo ha almeno 800 parole.
+- Return at most 20 items per page. || Show at most 20 items on each page.
+- Funzioni sotto le 40 righe. || File sotto le 500 righe.
+- Set the connection timeout to 5 seconds. || Set the read timeout to 30 seconds.
+- Scrivi almeno 3 esempi. || Ogni esempio al massimo di 10 righe.
+
+[file e cartelle]
++ Non toccare `src/auth`. || Modifica `src/auth/login.ts` per il nuovo flusso.
++ Do not modify package.json. || Update the version in package.json.
+? Non modificare lo schema del database. || Aggiungi una colonna alla tabella utenti.
+? Leave the CSS alone. || Change the stylesheet of the header.
++ Non toccare i file in `docs/`. || Aggiorna `docs/guida.md`.
++ Do not touch the migrations folder. || Edit `migrations/0004_users.sql`.
+- Non toccare `src/auth`. || Modifica `src/orders/list.ts`.
+- Do not modify package.json. || Read the version from package.json.
+- Usa il componente Button senza modificarlo. || Aggiungi un Button alla pagina.
+- Non modificare lo schema del database. || Ottimizza la query degli ordini.
+- Non toccare lo schema degli ordini. || Aggiungi una colonna alla tabella utenti.
+- Do not touch the migrations folder. || Edit the files in `src/models`.
+- Non toccare i file in `docs/`. || Aggiorna i commenti in `src/lib.rs`.
+
+[modo di lavorare]
++ Fai solo un'analisi, non scrivere codice. || Implementa la correzione.
+? Do not write any code. || Implement the fix in the parser.
+? Don't fix anything yet, only report. || Fix the bugs you find.
+? Chiedi prima di cancellare i file. || Cancella pure i file senza chiedere.
+? Ask me before running any command. || Run the commands without asking.
+? Non modificare il codice. || Correggi il bug nel parser.
+- Per ora non scrivere codice. || Poi implementa la soluzione scelta.
+- Fai prima un'analisi. || Dopo la mia conferma implementa la correzione.
+- Ask me before deleting files. || Rename the files without asking.
+- Explain the approach first. || Then implement it.
+- Chiedi se qualcosa non è chiaro. || Implementa la funzione.
+- Do not change anything yet. || Once I confirm, prepare the fix.
+
+[fare e disfare]
+? Rimuovi il logger. || Aggiungi il logger a tutte le funzioni.
+? Remove the sidebar. || Add a search box to the sidebar.
+? Togli i commenti dal codice. || Commenta ogni funzione.
+? Attiva la cache. || Disattiva la cache.
+? Niente emoji. || Chiudi con un'emoji.
+? Hide the toolbar. || Show the toolbar at the top.
+- Rimuovi il logger vecchio. || Aggiungi il nuovo logger.
+- Remove the old button. || Add the new button in its place.
+- Rimuovi moment. || Aggiungi una funzione per formattare le date.
+- Togli il banner dalla home. || Aggiungi il banner alla pagina dei prezzi.
+- Disable the cache for the login page. || Enable the cache for the images.
+- Rimuovi i log di debug. || Aggiungi un log per gli errori.
+
+[parti del progetto e cose che restano uguali]
+? Modifica solo il frontend. || Aggiungi un endpoint per gli ordini.
+? Do not touch the backend. || Add an endpoint to the orders service.
+? L'interfaccia deve restare identica. || Sposta il pulsante di accesso in alto.
+? Keep the config format unchanged. || Convert the config to YAML.
++ Tocca solo tax.py. || Aggiorna anche checkout.py.
+? All subnets must be private. || Put the web servers in a public subnet.
+- Modifica solo il frontend. || Allinea i bottoni della pagina.
+- Do not change the design. || Inline the critical CSS.
+- Non cambiare il comportamento delle funzioni. || Rinomina il pacchetto utils in common.
+- Tocca solo tax.py. || Aggiungi un test che riproduce il problema.
+- Leave the old server running for a week. || Move the traffic to the new one.
+- Le sottoreti dei database devono essere private. || Metti i server web nella sottorete pubblica.
+
+[condizioni, eccezioni, ruoli]
+- Non usare any, tranne nei test. || Nei test puoi usare any.
+- Gli admin possono cancellare gli ordini. || Gli utenti non possono cancellare gli ordini.
+- Se il file esiste aggiornalo. || Se il file non esiste crealo.
+- Prima dei test non fare commit. || Dopo i test fai commit.
+- On mobile hide the sidebar. || On desktop show the sidebar.
+- For small files read everything in memory. || For large files read in chunks.
+? Se i test passano fai commit. || Non fare commit.

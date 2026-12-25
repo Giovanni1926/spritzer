@@ -66,7 +66,15 @@ pub enum Family {
     TabellaInesistente,
     MaterialeTagliato,
     VincoloProgetto,
+    /// Due richieste che non possono valere insieme (analisi della prosa).
+    ContrastoRichieste,
     // Consigli.
+    /// Pronome senza niente a cui riferirsi (analisi della prosa).
+    RiferimentoOrfano,
+    /// Due richieste che dicono la stessa cosa (analisi della prosa).
+    RipetizioneRichieste,
+    /// Frase che non c'entra col resto (analisi della prosa).
+    FraseEstranea,
     VerificaAssente,
     SessioneNuova,
     NotaPassaggio,
@@ -123,6 +131,10 @@ impl Family {
         Family::TabellaInesistente,
         Family::MaterialeTagliato,
         Family::VincoloProgetto,
+        Family::ContrastoRichieste,
+        Family::RiferimentoOrfano,
+        Family::RipetizioneRichieste,
+        Family::FraseEstranea,
         Family::VerificaAssente,
         Family::SessioneNuova,
         Family::NotaPassaggio,
@@ -181,7 +193,7 @@ impl Family {
                 Severity::Info => Group::Info,
                 Severity::Suggestion | Severity::Warning => Group::Decide,
             },
-            Family::OperazioneRischiosa => match severity {
+            Family::OperazioneRischiosa | Family::ContrastoRichieste => match severity {
                 Severity::Info => Group::Info,
                 Severity::Suggestion => Group::Advice,
                 Severity::Warning => Group::Decide,
@@ -213,7 +225,10 @@ impl Family {
             | Family::TabelleNonCollegate
             | Family::Link
             | Family::BudgetProgetto
-            | Family::VincoliNonValidi => Group::Advice,
+            | Family::VincoliNonValidi
+            | Family::RiferimentoOrfano
+            | Family::RipetizioneRichieste
+            | Family::FraseEstranea => Group::Advice,
             Family::ParolaSconosciuta
             | Family::DoppieMaiuscole
             | Family::SpazioPunteggiatura
@@ -297,6 +312,13 @@ impl Family {
                 Group::Advice => 26,
                 _ => 11,
             },
+            Family::ContrastoRichieste => match self.group(severity) {
+                Group::Decide => 14,
+                _ => 9,
+            },
+            Family::RiferimentoOrfano => 9,
+            Family::RipetizioneRichieste => 27,
+            Family::FraseEstranea => 28,
             Family::VerificaAssente => 0,
             Family::SessioneNuova => 1,
             Family::NotaPassaggio => 2,
@@ -371,15 +393,17 @@ pub fn order_indices(metas: &[Meta]) -> Vec<usize> {
 }
 
 /// Vero se il consiglio `index` cade tutto dentro una cosa da decidere sulla stessa parola: in
-/// quel caso resta nascosto finché la cosa da decidere non è risolta.
+/// quel caso resta nascosto finché la cosa da decidere non è risolta. Un contrasto copre una frase
+/// intera, non una parola: non nasconde e non si nasconde.
 pub fn hidden_by_decision(metas: &[Meta], index: usize) -> bool {
     let Some(meta) = metas.get(index) else { return false };
-    if meta.group() != Group::Advice || meta.range.start >= meta.range.end {
+    if meta.group() != Group::Advice || meta.range.start >= meta.range.end || meta.family == Family::ContrastoRichieste {
         return false;
     }
     metas.iter().enumerate().any(|(j, other)| {
         j != index
             && other.group() == Group::Decide
+            && other.family != Family::ContrastoRichieste
             && other.range.start <= meta.range.start
             && meta.range.end <= other.range.end
     })
@@ -646,12 +670,23 @@ impl NoteKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub range: Range<usize>,
+    /// L'altra frase di una nota che ne riguarda due.
+    pub other: Option<Range<usize>>,
     pub key: NoteKey,
 }
 
 impl Candidate {
     pub fn new(range: Range<usize>, key: NoteKey) -> Self {
-        Self { range, key }
+        Self { range, other: None, key }
+    }
+
+    /// La nota riguarda anche la frase `other`: aspetta mentre si scrive in una delle due.
+    pub fn with_other(self, other: Option<Range<usize>>) -> Self {
+        Self { other, ..self }
+    }
+
+    fn touches(&self, sentence: &Range<usize>) -> bool {
+        touches_sentence(&self.range, sentence) || self.other.as_ref().is_some_and(|o| touches_sentence(o, sentence))
     }
 }
 
@@ -674,7 +709,7 @@ pub fn hold_on_sentence(
     let mut shown = Vec::new();
     let mut held = Vec::new();
     for (i, candidate) in candidates.iter().enumerate() {
-        if release || !touches_sentence(&candidate.range, sentence) || visible.contains(&candidate.key) {
+        if release || !candidate.touches(sentence) || visible.contains(&candidate.key) {
             shown.push(i);
         } else {
             held.push(i);
@@ -782,6 +817,12 @@ impl HoldState {
     /// Ritardo del timer di attesa da armare, se c'è una nota in attesa.
     pub fn timer_delay(&self, now: Instant) -> Option<u32> {
         hold_timer_delay(self.pending.as_ref(), self.since_edit(now))
+    }
+
+    /// Quello che resta della pausa dall'ultima modifica, per chi aspetta senza una nota sua.
+    pub fn pause_left(&self, now: Instant) -> u32 {
+        let since = u32::try_from(self.since_edit(now).as_millis()).unwrap_or(u32::MAX);
+        HOLD_MS.saturating_sub(since).max(1)
     }
 
     /// Vero se il cursore è uscito dalla frase delle note in attesa.
@@ -1215,6 +1256,35 @@ mod tests {
         assert!(again.shown.is_empty());
         assert_eq!(again.held, vec![0]);
         assert_eq!(visible_state.timer_delay(Instant::now()), Some(HOLD_MS));
+    }
+
+    #[test]
+    fn a_note_on_two_sentences_waits_while_either_is_being_written() {
+        let text = "Non toccare il parser. Parla di altro. Riscrivi il parser";
+        let (first, second) = (0..21, 39..57);
+        let key = NoteKey::new(Family::ContrastoRichieste, Severity::Warning, "Contrasto", "a / b");
+        let pair = Candidate::new(second.clone(), key.clone()).with_other(Some(first.clone()));
+        for (cursor, waits) in [(5, true), (30, false), (text.len(), true)] {
+            let hold = HoldState::default().apply(std::slice::from_ref(&pair), text, cursor, false);
+            assert_eq!(hold.held.len(), usize::from(waits), "cursore a {cursor}");
+        }
+        // Senza l'altra frase la nota aspetta solo sulla sua.
+        let alone = Candidate::new(second, key);
+        assert_eq!(HoldState::default().apply(&[alone], text, 5, false).shown, vec![0]);
+        // Già a vista: resta, anche scrivendo altrove nella prima frase.
+        let mut state = HoldState::default();
+        state.apply(std::slice::from_ref(&pair), text, 5, true);
+        assert_eq!(state.apply(std::slice::from_ref(&pair), text, 5, false).shown, vec![0]);
+    }
+
+    #[test]
+    fn the_rest_of_the_pause_counts_from_the_last_edit() {
+        let now = Instant::now();
+        let mut state = HoldState::default();
+        state.edited(1, now);
+        assert_eq!(state.pause_left(now), HOLD_MS);
+        assert_eq!(state.pause_left(now + Duration::from_millis(500)), HOLD_MS - 500);
+        assert_eq!(state.pause_left(now + Duration::from_secs(9)), 1);
     }
 
     #[test]
