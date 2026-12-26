@@ -44,6 +44,14 @@ impl DescribeState {
         self.proposals.clear();
     }
 
+    /// Il testo è cambiato: la ricerca in corso si ferma. I risultati trovati restano finché non
+    /// arrivano quelli nuovi.
+    pub(super) fn interrupt(&mut self) {
+        if self.handle.take().is_some() {
+            self.key = None;
+        }
+    }
+
     /// Segnala che lo storico dei prompt è cambiato: alla prossima analisi si riesegue la ricerca.
     pub(super) fn bump_history(&mut self) {
         self.history_rev = self.history_rev.wrapping_add(1);
@@ -76,7 +84,12 @@ impl App {
             return;
         }
         let key = (root.to_string(), written.clone(), self.prompt.describe.history_rev);
-        if self.prompt.describe.key.as_ref() != Some(&key) {
+        let stale = self.prompt.describe.key.as_ref() != Some(&key);
+        if stale && self.prompt.writing {
+            // La ricerca legge tutto il progetto: parte quando ci si ferma. Intanto restano a vista
+            // i file già trovati per le parole che ci sono ancora.
+            self.prompt.postponed = true;
+        } else if stale {
             let history = self.prompt_describe_history(root);
             let handle = self.idx.registry.describe(DescribeRequest {
                 root: PathBuf::from(root),
@@ -84,14 +97,10 @@ impl App {
                 history,
             });
             self.prompt.describe.key = Some(key);
-            self.prompt.describe.proposals.clear();
             self.prompt.describe.handle = Some(handle);
-            return;
         }
-        if self.prompt.describe.handle.is_some() {
-            return;
-        }
-        let proposals = self.prompt.describe.proposals.clone();
+        let written = mask_pasted_bytes(text, pasted);
+        let proposals = still_cited(&self.prompt.describe.proposals, &written);
         if proposals.is_empty() {
             return;
         }
@@ -117,6 +126,16 @@ impl App {
             })
             .collect()
     }
+}
+
+/// Le proposte di una ricerca precedente che valgono ancora: quelle nate da parole citate alla
+/// lettera solo se le parole ci sono ancora.
+fn still_cited(proposals: &[Proposal], written: &str) -> Vec<Proposal> {
+    let cited = |p: &&Proposal| match p.provenance {
+        Provenance::Label | Provenance::Translation => find_ci_phrase(written, &p.term).is_some(),
+        Provenance::Documentation | Provenance::History => true,
+    };
+    proposals.iter().filter(cited).cloned().collect()
 }
 
 /// Maschera i tratti incollati con spazi mantenendo identici gli offset in byte del testo scritto.
@@ -453,6 +472,18 @@ mod tests {
             origin: origin.map(str::to_string),
             score,
         }
+    }
+
+    #[test]
+    fn while_writing_only_proposals_still_in_the_text_stay() {
+        let old = [
+            proposal("src/a.tsx", None, Provenance::Label, "Salva bozza", None, 90),
+            proposal("src/b.tsx", None, Provenance::Translation, "Esporta", None, 80),
+            proposal("docs/c.md", None, Provenance::Documentation, "bozze", None, 70),
+        ];
+        let paths = |text: &str| still_cited(&old, text).into_iter().map(|p| p.path).collect::<Vec<_>>();
+        assert_eq!(paths("il pulsante salva bozza e poi esporta"), ["src/a.tsx", "src/b.tsx", "docs/c.md"]);
+        assert_eq!(paths("il pulsante salva"), ["docs/c.md"], "le parole citate non ci sono più");
     }
 
     #[test]

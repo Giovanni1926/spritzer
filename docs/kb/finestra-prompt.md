@@ -19,13 +19,14 @@
   utili, mentre il tooltip li mostra tutti per intero), la scadenza della cache della destinazione
   (vale per Claude Code, «cache: scade fra 20 min» e poi «cache scaduta da 10 min»; si spegne con
   `prompt_cache_timer`), il nome del file `.prompt.md` o di istruzioni collegato con ● quando ha
-  modifiche non salvate (e l'avviso se è cambiato anche nel file) e l'ingranaggio delle
-  impostazioni della finestra. Un click sulla destinazione apre l'elenco dei pane agente della tab
-  corrente per cambiare destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a
-  mano si ricorda solo in memoria per le finestre aperte dopo nello stesso workspace. Durante la
-  scelta a più destinazioni la barra ne indica il conteggio. Senza pane agente nella tab compare un
-  avviso e la scelta sulla barra resta disabilitata. Sotto una certa altezza la barra si nasconde
-  per lasciare posto al testo.
+  modifiche non salvate (e l'avviso se è cambiato anche nel file) e l'ingranaggio delle impostazioni
+  della finestra. Un click sulla destinazione apre l'elenco dei pane con un agente aperto nel
+  workspace selezionato (mai quelli di altri workspace o tornati alla shell) per cambiare
+  destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a mano si ricorda solo in
+  memoria per le finestre aperte dopo nello stesso workspace. Durante la scelta a più destinazioni
+  la barra ne indica il conteggio. Senza pane agente nella tab compare un avviso e la scelta sulla
+  barra resta disabilitata. Sotto una certa altezza la barra si nasconde per lasciare posto al
+  testo.
 - Il corpo della finestra, sopra la barra delle azioni, ha il testo a sinistra (58% della
   larghezza, senza intestazione) e a destra un pannello largo fra 330 e 520 DIP con le schede
   «Revisione», «Dopo» e «Libreria». Sotto 720 DIP la finestra è una colonna sola con la scheda
@@ -84,9 +85,11 @@
   i gruppi richiudibili con il numero: «Da decidere» aperto, «Consigli» chiuso con il solo numero
   (aperto mostra i primi cinque consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e
   «Fatte e ignorate» chiusi; un gruppo vuoto non si disegna. Lo stato aperto o chiuso si ricorda
-  finché la finestra resta aperta. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
-  del testo, e il loro pulsante compare al passaggio del mouse; una sola nota alla volta è aperta,
-  con il motivo su più righe, la correzione «prima → dopo», i candidati con nome del file, cartella
+  finché la finestra resta aperta. Una nota chiusa ha simbolo, titolo ed estratto del testo (o, se non
+  riguarda una parola precisa, che cosa dice) e sotto, in grigio e per esteso, perché c'è: che cosa
+  succede all'agente se il testo resta così. Il suo pulsante compare al passaggio del mouse. Una sola
+  nota alla volta è aperta, con che cosa è stato trovato e come sistemarlo, il motivo sotto «Perché»,
+  la correzione «prima → dopo», i candidati con nome del file, cartella
   e «Usa», l'anteprima del codice del file collegato (#197), i pulsanti e il menu «⋯» della nota
   («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica», «Usa» o «Ignora» si apre la nota
   successiva, prima fra le cose da decidere e poi fra i consigli, solo se il suo gruppo è già
@@ -94,7 +97,9 @@
   chiuso non si apre niente e il pannello dice «Pronto da inviare», mentre il click su una parola
   segnata apre ancora il suo gruppo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
-  aperta, i gruppi né lo scorrimento. Mentre scrivi, le note nuove che toccano la frase in corso
+  aperta, i gruppi né lo scorrimento. L'analisi parte quando ti fermi (circa 0,3 secondi), mai fra un
+  tasto e l'altro; la ricerca dei file descritti a parole e il modello della prosa, più pesanti,
+  aspettano 0,7 secondi senza modifiche. Mentre scrivi, le note nuove che toccano la frase in corso
   (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi
   come `sql.rs`, versioni e abbreviazioni come `es.` non contano) aspettano: compaiono quando il
   cursore esce dalla frase o dopo 2 secondi senza scrivere (i dati che arrivano in sottofondo,
@@ -388,8 +393,8 @@
   file di istruzioni con sezioni pesanti o riferimenti rotti, chi usa i simboli cambiati e i test
   coinvolti, stima del compito dallo storico e proposta di dividere richieste indipendenti in
   workspace su worktree completano le note.
-- Il mouse fermo su una parola sottolineata apre una scheda attaccata alla parola, con titolo e
-  motivo della nota e il suo pulsante («Applica», «Usa»); un click sulla parola la apre subito e
+- Il mouse fermo su una parola sottolineata apre una scheda attaccata alla parola, con titolo,
+  testo e motivo della nota («Perché: …», non per l'ortografia) e il suo pulsante («Applica», «Usa»); un click sulla parola la apre subito e
   sposta anche il cursore. Per «Scegli» la scheda elenca i candidati, ognuno con «Usa». Più note
   sulla stessa parola stanno nella stessa scheda, e se il contenuto è lungo la rotella lo scorre.
   La scheda si chiude uscendo con il mouse, scrivendo, scorrendo il testo, cliccando fuori o con
@@ -703,16 +708,19 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 ## Invio, coda e più destinazioni
 
 - Il selettore accanto a «Invia» mostra logo, nome e stato dell'agente che riceverà il prompt; un
-  click (come sulla barra in cima) elenca i pane agente della tab corrente con il loro stato. Se
-  l'agente sta lavorando il pulsante diventa «Metti in coda», in giallo; senza agenti il selettore
-  dice «Nessun agente aperto» e «Invia» è spento.
+  click (come sulla barra in cima) elenca gli agenti aperti nel workspace selezionato con il loro
+  stato. Se l'agente sta lavorando il pulsante diventa «Metti in coda», in giallo; senza agenti il
+  selettore dice «Nessun agente aperto» e «Invia» è spento.
 - Con il mouse su «Invia» una freccia curva tratteggiata va dal pulsante alla riga del terminale
   dove arriverà il testo, e il terminale si accende (in giallo se il prompt andrà in coda; con più
   destinazioni una freccia per ognuna). Tolto il mouse sparisce. Con gli «Effetti di animazione» di
   Windows spenti il tratteggio resta fermo.
-- Se la finestra del prompt è staccata la freccia non c'è: si accende solo il terminale nella
-  finestra principale. Quando il terminale non è a vista (finestra staccata, un altro pane
-  ingrandito) il selettore mostra una piantina dei pane con quello scelto pieno.
+- Con la finestra del prompt staccata la freccia passa sopra le due finestre, anche su schermi
+  diversi, fino al terminale nella finestra principale. Se la riga dove arriverebbe è coperta da
+  un'altra finestra, o la principale è ridotta a icona, la freccia non c'è. Per questo, e quando un
+  altro pane è ingrandito, il selettore mostra una piantina dei pane con quello scelto pieno.
+- Il menu del selettore, «⋯», «Scegli» e gli altri menu della finestra del prompt si aprono dov'è lei,
+  anche staccata.
 - «Incolla senza inviare» e «Copia» fanno il resto. Un testo su più righe arriva come un solo messaggio. Prima di
   inviare la destinazione deve essere un pane agente con il bracketed paste attivo (se l'agente è
   uscito il pane è tornato alla shell e la finestra lo spiega) e sullo schermo non deve esserci un
@@ -728,7 +736,7 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 - Nel pannello ogni voce ha le frecce per spostarla, «Invia ora» (scrive subito, anche con l'agente
   al lavoro) e la `×` per toglierla; passandoci sopra si legge il testo. Si vedono quattro righe,
   poi si scorre con la rotella. Il pannello mostra la coda della destinazione; se è vuota, quella di
-  un altro pane che ha prompt in attesa.
+  un altro pane dello stesso workspace che ha prompt in attesa.
 - Se l'agente esce o la sessione finisce (anche con `/clear`) la coda si ferma con un avviso e le
   voci restano: «Riprendi» le manda all'agente che c'è in quel momento nel pane. Finché è ferma non
   accetta altri prompt. Chiudendo il terminale o il workspace la coda si svuota e la barra di stato

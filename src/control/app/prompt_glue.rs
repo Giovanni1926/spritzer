@@ -61,10 +61,13 @@ use libghostty_vt::terminal::Mode;
 
 /// Timer del ricalcolo del «Dopo» dopo una pausa nella scrittura.
 pub(super) const ANALYSIS_TIMER: usize = 0x5054;
-/// Pausa prima di rifare l'analisi (ms).
-pub(super) const DEBOUNCE_MS: u32 = 120;
+/// Pausa prima di rifare l'analisi (ms): più lunga del tempo fra due tasti, così mentre si scrive il
+/// thread dell'interfaccia fa solo il disegno.
+pub(super) const DEBOUNCE_MS: u32 = 300;
 /// Timer dell'attesa delle note nuove sulla frase in corso (#210).
 pub(super) const HOLD_TIMER: usize = 0x5057;
+/// Timer delle ricerche pesanti rimandate finché si scrive (indice del progetto, modello).
+pub(super) const SETTLE_TIMER: usize = 0x5058;
 
 /// Da dove si è aperta la finestra del prompt.
 #[allow(dead_code)]
@@ -90,6 +93,10 @@ pub(super) struct PromptState {
     pub(super) pending_version: Option<u64>,
     /// Note a vista e note trattenute sulla frase in corso (#210).
     pub(super) hold: review::HoldState,
+    /// Si sta scrivendo: le ricerche pesanti aspettano [`SETTLE_TIMER`].
+    pub(super) writing: bool,
+    /// Una ricerca pesante è stata rimandata in quest'analisi.
+    pub(super) postponed: bool,
     /// Lunghezza totale degli intervalli incollati all'ultima analisi (#210).
     pasted_len: usize,
     /// Trasformazioni annullate dall'utente (id), passate alla prossima rianalisi.
@@ -140,8 +147,6 @@ pub(super) struct PromptState {
     pub(super) library: super::prompt_library_glue::PromptLibraryState,
     /// Punto della sessione usato per la gravità delle note mostrate (#148).
     pub(super) lint_context: Option<SessionContext>,
-    /// Il mouse è su «Invia» in una finestra del prompt staccata: il terminale si accende qui.
-    pub(super) aim_float: bool,
     /// Più destinazioni (#181).
     pub(super) multi: MultiState,
     /// Confronto del «Dopo» fra destinazioni (#194).
@@ -444,7 +449,7 @@ impl App {
         if items.is_empty() {
             return;
         }
-        self.open_menu(Menu { items }, MenuCtx::PromptActions, x, y);
+        self.open_prompt_menu(Menu { items }, MenuCtx::PromptActions, x, y);
     }
 
     /// Voce del menu «⋯» per l'azione `a`, spenta quando in questo momento non ha effetto.
@@ -499,7 +504,7 @@ impl App {
         if self.prompt_compare_available() {
             items.push(MenuItem::new(COMPARE_MENU_ID, tr("Confronta destinazioni")));
         }
-        self.open_menu(Menu { items }, MenuCtx::PromptDest(panes), x, y);
+        self.open_prompt_menu(Menu { items }, MenuCtx::PromptDest(panes), x, y);
     }
 
     /// Dopo ogni evento: aggiorna la destinazione, esegue le azioni chieste dalla vista e arma
@@ -600,6 +605,7 @@ impl App {
             self.prompt_draft_flush();
             self.prompt.hold.clear();
             self.win.kill_timer(HOLD_TIMER);
+            self.win.kill_timer(SETTLE_TIMER);
         }
         if let Some(snap) = snap {
             self.prompt_draft_track(&snap.text);
@@ -611,6 +617,10 @@ impl App {
                     // La pausa di due secondi delle note trattenute riparte dall'ultima modifica.
                     self.prompt.hold.edited(snap.version, std::time::Instant::now());
                     self.win.kill_timer(HOLD_TIMER);
+                    // Le ricerche sul testo di prima non servono più: si fermano subito.
+                    self.win.kill_timer(SETTLE_TIMER);
+                    self.prompt.describe.interrupt();
+                    self.prose.pause();
                 }
             } else {
                 self.prompt.pending_version = None;
@@ -638,6 +648,12 @@ impl App {
         self.prompt_analyze_now();
     }
 
+    /// Chi scriveva si è fermato: partono le ricerche rimandate.
+    pub(super) fn prompt_settle_timer(&mut self) {
+        self.win.kill_timer(SETTLE_TIMER);
+        self.prompt_analyze_data();
+    }
+
     /// Calcola subito l'analisi della finestra del prompt e la scrive nella vista, mostrando
     /// tutte le note. Solo per i gesti espliciti (apertura, invio, pesi, azione su una nota,
     /// cambio destinazione): per i dati arrivati c'è [`Self::prompt_analyze_data`].
@@ -649,6 +665,10 @@ impl App {
     /// dizionari…): «Dopo», pesi, conteggi e note a vista si aggiornano, le note trattenute sulla
     /// frase in corso continuano ad aspettare la loro pausa (#210).
     pub(super) fn prompt_analyze_data(&mut self) {
+        // Il testo è cambiato e la sua analisi è già in arrivo: userà anche questi dati.
+        if self.prompt.pending_version.is_some() {
+            return;
+        }
         self.prompt_analyze_inner(false);
     }
 
@@ -664,7 +684,11 @@ impl App {
         };
         let (forced, pasted_len) = review::release_for_analysis(force_release, self.prompt.pasted_len, &snap.pasted);
         self.prompt.pasted_len = pasted_len;
-        let release = self.prompt.hold.release_for(snap.version, forced, std::time::Instant::now());
+        let now = std::time::Instant::now();
+        let settle = self.prompt.hold.settle_left(now).filter(|_| !forced);
+        self.prompt.writing = settle.is_some();
+        self.prompt.postponed = false;
+        let release = self.prompt.hold.release_for(snap.version, forced, now);
         self.prompt_attach_check();
         self.prompt_terms_begin();
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
@@ -747,6 +771,10 @@ impl App {
         let mut task_notes = self.prompt_task_notes(clean, &lint_ctx, has_verify_note);
         let conflict_notes = self.prompt_conflicts_notes(clean, &material, &lint_ctx, &secrets);
         let prose = self.prompt_prose_found(clean, &prompt_prose_notes::unread(clean, pasted, known, &material), &files, &lint_ctx, release);
+        match settle {
+            Some(ms) if self.prompt.postponed => self.win.set_timer(SETTLE_TIMER, ms),
+            _ => self.win.kill_timer(SETTLE_TIMER),
+        }
         self.prompt.lint_context = Some(session);
         mask_notes(&mut task_notes, &secrets);
         for note in task_notes {
@@ -1093,7 +1121,7 @@ impl App {
                 MenuItem::new(k as u32 + 1, label)
             })
             .collect();
-        self.open_menu(Menu { items }, MenuCtx::PromptNote(actions), x, y);
+        self.open_prompt_menu(Menu { items }, MenuCtx::PromptNote(actions), x, y);
     }
 
     /// «Ripristina» di una nota applicata: toglie la correzione dal testo, dimentica la scelta (e

@@ -517,6 +517,9 @@ pub fn step_visible(metas: &[Meta], from: Option<usize>, forward: bool) -> Optio
 
 /// Quanto aspettano le note nuove sulla frase in corso senza scrivere (ms).
 pub const HOLD_MS: u32 = 2000;
+/// Dopo quanto dall'ultima modifica chi scrive si considera fermo, e partono le ricerche che leggono
+/// tutto il progetto o usano il modello (ms).
+pub const SETTLE_MS: u32 = 700;
 
 /// Caratteri che chiudono una frase.
 fn is_terminator(c: char) -> bool {
@@ -796,6 +799,14 @@ impl HoldState {
         release
     }
 
+    /// Quello che manca perché chi scrive si sia fermato davvero ([`SETTLE_MS`] dall'ultima modifica);
+    /// `None` se è già fermo. Una pausa fra due parole non basta.
+    pub fn settle_left(&self, now: Instant) -> Option<u32> {
+        self.edit?;
+        let since = u32::try_from(self.since_edit(now).as_millis()).unwrap_or(u32::MAX);
+        (since < SETTLE_MS).then(|| SETTLE_MS - since)
+    }
+
     fn since_edit(&self, now: Instant) -> Duration {
         self.edit.map_or(Duration::ZERO, |(_, at)| now.saturating_duration_since(at))
     }
@@ -842,6 +853,22 @@ mod tests {
 
     fn meta(family: Family, severity: Severity, range: Range<usize>) -> Meta {
         Meta::new(family, severity, range)
+    }
+
+    #[test]
+    fn settling_counts_from_the_last_edit() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut hold = HoldState::default();
+        assert_eq!(hold.settle_left(start), None, "nessuna modifica: niente da aspettare");
+        hold.edited(1, at(0));
+        assert_eq!(hold.settle_left(at(300)), Some(SETTLE_MS - 300));
+        // Un tasto nuovo ricomincia la pausa, la stessa versione no.
+        hold.edited(1, at(400));
+        assert_eq!(hold.settle_left(at(400)), Some(SETTLE_MS - 400));
+        hold.edited(2, at(500));
+        assert_eq!(hold.settle_left(at(600)), Some(SETTLE_MS - 100));
+        assert_eq!(hold.settle_left(at(500 + u64::from(SETTLE_MS))), None);
     }
 
     #[test]

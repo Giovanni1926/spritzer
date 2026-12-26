@@ -156,6 +156,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         crate::boundary::system::md_assets::init(waker.clone());
         crate::boundary::system::api_client::init(waker.clone());
         crate::boundary::system::sql::init(waker.clone());
+        // Processi dei pane: thread che riconosce gli agenti avviati dentro una shell.
+        crate::boundary::system::pane_processes::init(waker.clone());
         // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
         crate::boundary::system::subagents::init(waker.clone());
         // Fatti della sessione di destinazione: thread che legge i transcript dei pane con un agente.

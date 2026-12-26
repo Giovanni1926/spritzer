@@ -27,8 +27,8 @@ pub(super) struct CompareState {
     pub(super) open: Option<Comparison>,
     /// Costo mostrato per destinazione (`(id, testo)`), allineato all'ordine del confronto.
     costs: Vec<(String, Option<String>)>,
-    /// Radice del workspace a cui appartiene il confronto: cambiando workspace si chiude.
-    root: String,
+    /// Chiave del workspace a cui appartiene il confronto: cambiando workspace si chiude.
+    workspace: String,
     /// Vero mentre si stanno ricalcolando le destinazioni, per non riaprire il ciclo da
     /// `prompt_analyze_data`.
     rebuilding: bool,
@@ -180,7 +180,7 @@ impl App {
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
         let prima = snap.text;
         let previous = self.prompt.destination;
-        let root = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
+        let workspace = self.prompt_workspace();
         self.prompt.compare.rebuilding = true;
         // Le analisi per destinazione servono solo al «Dopo»: non toccano le note trattenute.
         let hold = self.prompt.hold.clone();
@@ -207,7 +207,7 @@ impl App {
         self.prompt_analyze_data();
         self.prompt.compare.rebuilding = false;
         self.prompt.compare.costs = costs;
-        self.prompt.compare.root = root;
+        self.prompt.compare.workspace = workspace;
         self.prompt.compare.open = Some(cmp);
     }
 
@@ -254,8 +254,7 @@ impl App {
 
     /// Allinea il pannello del confronto alla vista; true se è cambiato.
     pub(super) fn prompt_compare_sync(&mut self) -> bool {
-        let root = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
-        if self.prompt.compare.open.is_some() && self.prompt.compare.root != root {
+        if self.prompt.compare.open.is_some() && self.prompt.compare.workspace != self.prompt_workspace() {
             self.prompt.compare.open = None;
             self.prompt.compare.costs.clear();
         }

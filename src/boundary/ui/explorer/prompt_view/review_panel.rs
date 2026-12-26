@@ -3,7 +3,7 @@
 //! alla volta.
 //!
 //! La disposizione è calcolata da [`build_layout`], pura e provabile con una misura finta: ogni
-//! voce ha la sua altezza (la riga di una nota chiusa è da 32 DIP) e le zone dei click nascono
+//! voce ha la sua altezza (una nota chiusa ha il titolo e, sotto, il motivo) e le zone dei click nascono
 //! dal disegno. Lo stato di presentazione ([`ReviewPanel`]: nota aperta, gruppi, «Mostra altri»,
 //! scorrimento, anteprime) resta lo stesso quando arriva una nuova analisi.
 
@@ -24,8 +24,12 @@ use crate::entity::theme::Theme;
 use std::cmp::Ordering;
 use std::ops::Range;
 
-/// Altezza della riga di una nota chiusa (simbolo, titolo ed estratto).
+/// Altezza della riga di una nota chiusa (simbolo, titolo ed estratto), senza il motivo.
 pub(super) const NOTE_ROW_H: f32 = 32.0;
+/// Riga del motivo sotto il titolo di una nota chiusa.
+const WHY_LINE_H: f32 = 17.0;
+/// Il motivo comincia un po' dentro la riga del titolo, che ha aria sotto il testo.
+const WHY_RAISE: f32 = 4.0;
 /// Altezza di una voce di gruppo (freccia, titolo, numero).
 pub(super) const GROUP_H: f32 = 28.0;
 /// Spazio sopra ogni gruppo.
@@ -289,6 +293,8 @@ enum EntryKind {
         title: String,
         count: usize,
         excerpt: String,
+        /// Perché la nota c'è: per esteso, così si legge senza aprirla. Vuoto se è fatta o ignorata.
+        why_lines: Vec<String>,
     },
     Open(OpenLayout),
     /// Riga di una nota ortografica: parola, forme proposte, «Ignora» e dizionario in una riga.
@@ -346,6 +352,8 @@ struct OpenLayout {
     /// Le due frasi di una nota su due frasi, nell'ordine del testo.
     phrases: Vec<PhraseLayout>,
     message_lines: Vec<String>,
+    /// Il motivo della nota, sotto la voce «Perché».
+    why_lines: Vec<String>,
     correction: Option<(String, String)>,
     choices: Vec<ChoiceLayout>,
     file_link: Option<String>,
@@ -639,18 +647,27 @@ fn push_row_entry(
         title = format!("{title} ×{}", members.len());
     }
     let excerpt = excerpt(note, text);
+    let excerpt = if excerpt.is_empty() && !note.title.trim().is_empty() { messages(analysis, members) } else { excerpt };
+    let why_lines = if analysis.note_check(first).is_done() {
+        Vec::new()
+    } else {
+        let why_w = (inner_w - CARD_PAD_X - ICON_W - 8.0 - 8.0).max(20.0);
+        wrap(note.family.why(lang()), why_w, &|s| measure(s, style::FONT_BODY, false))
+    };
+    let h = NOTE_ROW_H + why_lines.len() as f32 * WHY_LINE_H;
     entries.push(Entry {
         y: *y,
-        h: NOTE_ROW_H,
+        h,
         kind: EntryKind::Closed {
             note: first,
             members: members.to_vec(),
             title,
             count: members.len(),
             excerpt,
+            why_lines,
         },
     });
-    *y += NOTE_ROW_H + ROW_GAP;
+    *y += h + ROW_GAP;
 }
 
 fn summary_text(analysis: &PromptAnalysis) -> (String, Option<String>) {
@@ -704,6 +721,18 @@ fn one_line(s: &str) -> String {
 
 fn excerpt(note: &PromptNote, text: &str) -> String {
     text.get(note.range.clone()).map(one_line).unwrap_or_default()
+}
+
+/// Per una nota che non sta su una parola del testo, al posto dell'estratto: che cosa dice.
+fn messages(analysis: &PromptAnalysis, members: &[usize]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for note in members.iter().filter_map(|&i| analysis.notes.get(i)) {
+        let line = one_line(&note.message);
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out.join(" ")
 }
 
 fn file_parts(link: &FileLink) -> (String, String) {
@@ -807,6 +836,7 @@ fn build_open(
             title: String::new(),
             phrases: Vec::new(),
             message_lines: Vec::new(),
+            why_lines: Vec::new(),
             correction: None,
             choices: Vec::new(),
             file_link: None,
@@ -828,6 +858,7 @@ fn build_open(
     } else {
         wrap(&n.message, body_w, &|s| measure(s, style::FONT_BODY, false))
     };
+    let why_lines = wrap(n.family.why(lang()), body_w, &|s| measure(s, style::FONT_BODY, false));
     let correction = correction_for(analysis, n, text);
     let mut choices = Vec::new();
     if !n.choices.is_empty() {
@@ -867,6 +898,7 @@ fn build_open(
     if !message_lines.is_empty() {
         height += message_lines.len() as f32 * BODY_LINE_H + SECTION_GAP;
     }
+    height += WHY_LINE_H + why_lines.len() as f32 * BODY_LINE_H + SECTION_GAP;
     if correction.is_some() {
         height += PROP_H + SECTION_GAP;
     }
@@ -889,6 +921,7 @@ fn build_open(
         title,
         phrases,
         message_lines,
+        why_lines,
         correction,
         choices,
         file_link,
@@ -1043,8 +1076,8 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
             EntryKind::Group { group, count, open, fix_all } => {
                 draw_group(pv, d, t, r, y, *group, *count, *open, *fix_all, hover)
             }
-            EntryKind::Closed { note, members, title, excerpt, .. } => {
-                draw_closed(pv, d, t, r, y, *note, members, title, excerpt, hover)
+            EntryKind::Closed { note, members, title, excerpt, why_lines, .. } => {
+                draw_closed(pv, d, t, Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), entry.h), *note, members, title, excerpt, why_lines, hover)
             }
             EntryKind::Open(open) => draw_open(pv, d, t, et, r, y, open, hover),
             EntryKind::Spelling(row) => draw_spelling(pv, d, t, r, y, row, hover),
@@ -1127,15 +1160,14 @@ fn draw_closed(
     pv: &mut PromptView,
     d: &mut Draw,
     t: &Theme,
-    r: Rect,
-    y: f32,
+    rect: Rect,
     note: usize,
     members: &[usize],
     title: &str,
     excerpt: &str,
+    why_lines: &[String],
     hover: Option<(f32, f32)>,
 ) {
-    let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), NOTE_ROW_H);
     let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
     let linked = pv.review.hover_note().is_some_and(|h| h == note || members.contains(&h));
     let bg = if linked { tones(t).selected } else { tones(t).hover_chrome };
@@ -1146,10 +1178,15 @@ fn draw_closed(
     let Some(n) = pv.analysis.notes.get(note) else { return };
     let done = pv.analysis.note_check(note).is_done();
     let st = note_style(t, n);
-    let icon_rect = Rect::new(rect.x + CARD_PAD_X, rect.y, ICON_W, rect.h);
+    let icon_rect = Rect::new(rect.x + CARD_PAD_X, rect.y, ICON_W, NOTE_ROW_H);
     widgets::icon(d, st.glyph, icon_rect, Size::Header, hex(st.color));
     let text_x = icon_rect.x + ICON_W + 8.0;
     let mut right = rect.x + rect.w - 8.0;
+    let why_w = (right - text_x).max(0.0) + 4.0;
+    for (k, line) in why_lines.iter().enumerate() {
+        let ly = rect.y + NOTE_ROW_H - WHY_RAISE + k as f32 * WHY_LINE_H;
+        d.ui_text_sized(line, text_x, ly, why_w, WHY_LINE_H + 1.0, hex(t.muted), style::FONT_BODY, false);
+    }
     if let Some(action) = quick_action(pv, note)
         && hov
     {
@@ -1166,11 +1203,11 @@ fn draw_closed(
     }
     let title_w = d.r.ui_text_width_as(title, style::FONT_BODY, false).min((right - text_x).max(0.0));
     let fg = if done { t.muted } else { t.fg };
-    d.push_clip(text_x, rect.y, (right - text_x).max(0.0), rect.h);
-    d.ui_text_sized(title, text_x, style::center_y(rect.y, rect.h, 18.0), title_w + 4.0, 20.0, hex(fg), style::FONT_BODY, false);
+    d.push_clip(text_x, rect.y, (right - text_x).max(0.0), NOTE_ROW_H);
+    d.ui_text_sized(title, text_x, style::center_y(rect.y, NOTE_ROW_H, 18.0), title_w + 4.0, 20.0, hex(fg), style::FONT_BODY, false);
     let ex_x = text_x + title_w + 8.0;
     if ex_x < right && !excerpt.is_empty() {
-        d.ui_text_sized(excerpt, ex_x, style::center_y(rect.y, rect.h, 18.0), (right - ex_x).max(0.0), 20.0, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized(excerpt, ex_x, style::center_y(rect.y, NOTE_ROW_H, 18.0), (right - ex_x).max(0.0), 20.0, hex(t.muted), style::FONT_BODY, false);
     }
     d.pop_clip();
     for &i in members.iter().take(1) {
@@ -1332,6 +1369,13 @@ fn draw_open(
     if !open.message_lines.is_empty() {
         cy += SECTION_GAP;
     }
+    d.ui_text_sized(tr("Perché"), body_x, cy, body_w, WHY_LINE_H, hex(t.muted), style::FONT_SMALL, true);
+    cy += WHY_LINE_H;
+    for line in &open.why_lines {
+        d.ui_text_sized(line, body_x, cy, body_w + 4.0, BODY_LINE_H, hex(t.fg), style::FONT_BODY, false);
+        cy += BODY_LINE_H;
+    }
+    cy += SECTION_GAP;
     if let Some((before, after)) = &open.correction {
         let box_r = Rect::new(body_x, cy, body_w, PROP_H);
         d.fill_round(box_r.x, box_r.y, box_r.w, box_r.h, style::RADIUS_CONTROL, hex(t.bg));
@@ -1635,14 +1679,18 @@ mod tests {
             })
             .collect();
         assert_eq!(groups[1], (PanelGroup::Advice, 8, true));
-        // Righe chiuse da 32 DIP; Ortografia e Informazioni chiusi non mostrano righe.
+        // Ogni riga chiusa dice il motivo per esteso; Ortografia e Informazioni chiusi non hanno righe.
         let closed: Vec<&Entry> = layout
             .entries
             .iter()
             .filter(|e| matches!(e.kind, EntryKind::Closed { .. }))
             .collect();
         assert_eq!(closed.len(), 2 + 5, "2 da decidere e i primi 5 consigli");
-        assert!(closed.iter().all(|e| e.h == NOTE_ROW_H && e.h == 32.0));
+        for e in &closed {
+            let EntryKind::Closed { note, why_lines, .. } = &e.kind else { unreachable!() };
+            assert_eq!(why_lines.join(" "), pv.analysis.notes[*note].family.why(lang()));
+            assert_eq!(e.h, NOTE_ROW_H + why_lines.len() as f32 * WHY_LINE_H);
+        }
         // «Mostra altri 3» per i tre consigli oltre il quinto.
         assert!(layout.entries.iter().any(|e| matches!(e.kind, EntryKind::More { hidden: 3 })));
         // Un gruppo vuoto non si disegna.
@@ -1747,7 +1795,7 @@ mod tests {
             .find(|e| matches!(e.kind, EntryKind::Closed { .. }))
             .unwrap()
             .h;
-        assert_eq!(closed_h, 32.0);
+        assert!(closed_h > NOTE_ROW_H, "sotto il titolo c'è il motivo");
         pv.set_review_open(Some(0));
         let open = build(&pv, 400.0);
         let opens: Vec<&OpenLayout> = open
@@ -1761,6 +1809,7 @@ mod tests {
         assert_eq!(opens.len(), 1, "una sola nota aperta");
         assert_eq!(opens[0].note, 0);
         assert!(opens[0].height > 32.0 + 38.0, "motivo, candidati e anteprima");
+        assert_eq!(opens[0].why_lines.join(" "), Family::FileRiferimento.why(lang()));
         assert_eq!(opens[0].choices.len(), 2);
         assert_eq!(opens[0].choices[0].name, "a.rs:1");
         assert!(opens[0].choices[0].detail.contains("src"));
@@ -1781,6 +1830,27 @@ mod tests {
             .collect();
         assert_eq!(opens.len(), 1);
         assert_eq!(opens[0].note, 1);
+    }
+
+    #[test]
+    fn a_note_without_a_word_in_the_text_shows_what_it_says() {
+        let mut notes = vec![
+            note("Compito (feature)", Family::CaselleMancanti, NoteSeverity::Suggestion, 0),
+            note("Compito (feature)", Family::CaselleMancanti, NoteSeverity::Suggestion, 0),
+        ];
+        for (n, message) in notes.iter_mut().zip(["Manca: perimetro.", "Manca: verifica."]) {
+            n.range = 0..0;
+            n.message = message.into();
+        }
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(notes);
+        pv.last_text = text(40);
+        pv.review.ensure_group(PanelGroup::Advice);
+        let shown = build(&pv, 400.0).entries.iter().find_map(|e| match &e.kind {
+            EntryKind::Closed { excerpt, .. } => Some(excerpt.clone()),
+            _ => None,
+        });
+        assert_eq!(shown.as_deref(), Some("Manca: perimetro. Manca: verifica."));
     }
 
     #[test]

@@ -525,9 +525,19 @@ impl Window {
     /// Punto dell'area client in DIP in pixel dello schermo.
     pub fn client_dip_to_screen(self, x: f32, y: f32) -> (i32, i32) {
         let k = self.dpi() / 96.0;
-        let mut pt = POINT { x: (x * k).round() as i32, y: (y * k).round() as i32 };
+        self.client_to_screen((x * k).round() as i32, (y * k).round() as i32)
+    }
+
+    /// Punto dell'area client in pixel dello schermo.
+    pub fn client_to_screen(self, x: i32, y: i32) -> (i32, i32) {
+        let mut pt = POINT { x, y };
         let _ = unsafe { ClientToScreen(self.0, &mut pt) };
         (pt.x, pt.y)
+    }
+
+    /// Nel punto (`x`, `y`) dello schermo, in pixel, si vede questa finestra e non una che la copre.
+    pub fn shows_at(self, x: i32, y: i32) -> bool {
+        unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == self.0 }
     }
 
     /// Sposta la finestra (senza cambiarne la dimensione né attivarla) in modo che l'angolo in

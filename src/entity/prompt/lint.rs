@@ -206,8 +206,8 @@ impl RuleId {
     pub fn message(self, lang: Lang) -> &'static str {
         match self {
             RuleId::VerificaAssente => match lang {
-                Lang::It => "Nessun comando, test o risultato atteso: l'agente non sa come verificare di aver finito.",
-                Lang::En => "No command, test or expected result: the agent has no way to verify it is done.",
+                Lang::It => "Nessun comando, test o risultato atteso: scrivi come controllare che il lavoro sia finito.",
+                Lang::En => "No command, test or expected result: write how to check that the work is done.",
             },
             RuleId::FormaRispostaAssente => match lang {
                 Lang::It => "Non dici che cosa restituire (diff, elenco, tabella, solo codice): indica la forma della risposta.",
@@ -226,12 +226,12 @@ impl RuleId {
                 Lang::En => "The reference points to something the agent does not have: write the file, symbol or text you mean.",
             },
             RuleId::Enfasi => match lang {
-                Lang::It => "Parole d'allarme o maiuscole: scrivi la regola in modo piano; l'enfasi non la rende più forte.",
-                Lang::En => "Alarm words or capitals: state the rule plainly; emphasis does not make it stronger.",
+                Lang::It => "Parole d'allarme o maiuscole: scrivi la regola in modo piano.",
+                Lang::En => "Alarm words or capitals: state the rule plainly.",
             },
             RuleId::RequisitiAttenuati => match lang {
-                Lang::It => "«se possibile», «prova a», «magari» rendono facoltativo un requisito: toglili.",
-                Lang::En => "“if possible”, “try to”, “maybe” make a requirement optional: remove them.",
+                Lang::It => "«se possibile», «prova a», «magari»: toglili se la richiesta è obbligatoria.",
+                Lang::En => "“if possible”, “try to”, “maybe”: remove them if the request is mandatory.",
             },
             RuleId::Negazioni => match lang {
                 Lang::It => "Formula negativa: di' la forma positiva che vuoi.",
@@ -250,8 +250,8 @@ impl RuleId {
                 Lang::En => "Contradiction: the same thing asked in opposite ways; keep one rule.",
             },
             RuleId::FormuleAVuoto => match lang {
-                Lang::It => "Formula a vuoto («pensa passo passo», «sii accurato»): non aggiunge nulla; nomina il controllo da fare.",
-                Lang::En => "Empty phrasing (“think step by step”, “be accurate”): it adds nothing; name the check to run.",
+                Lang::It => "Formula a vuoto («pensa passo passo», «sii accurato»): al suo posto nomina il controllo da fare.",
+                Lang::En => "Empty phrasing (“think step by step”, “be accurate”): name the check to run instead.",
             },
             RuleId::ContrastoRichieste => match lang {
                 Lang::It => "Due richieste che non possono valere insieme: tienine una o scrivi quando vale l'altra.",

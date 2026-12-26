@@ -226,19 +226,17 @@ pub fn process_command_line(pid: u32) -> Option<String> {
     (!cmd.is_empty()).then_some(cmd)
 }
 
-/// `root` e i suoi processi discendenti ancora vivi, con nome dell'eseguibile e riga di comando.
-/// Vuoto se l'elenco dei processi non è leggibile.
-pub fn process_tree_info(root: u32) -> Vec<ProcessInfo> {
+/// Per ogni radice, lei e i suoi processi discendenti ancora vivi, con nome dell'eseguibile e riga di
+/// comando. L'elenco dei processi si legge una volta sola; se non è leggibile le liste sono vuote.
+pub fn process_trees_info(roots: &[u32]) -> Vec<Vec<ProcessInfo>> {
     let all = process_entries();
     let pairs: Vec<(u32, u32)> = all.iter().map(|p| (p.pid, p.parent)).collect();
-    tree_pids(root, &pairs)
-        .into_iter()
-        .filter_map(|pid| {
-            let mut p = all.iter().find(|e| e.pid == pid)?.clone();
-            p.cmdline = process_cmdline(pid);
-            Some(p)
-        })
-        .collect()
+    let info = |pid: u32| {
+        let mut p = all.iter().find(|e| e.pid == pid)?.clone();
+        p.cmdline = process_cmdline(pid);
+        Some(p)
+    };
+    roots.iter().map(|root| tree_pids(*root, &pairs).into_iter().filter_map(info).collect()).collect()
 }
 
 /// True se `path` esiste ed è bloccato da un altro processo: l'apertura in scrittura senza
@@ -542,12 +540,13 @@ mod tests {
     }
 
     #[test]
-    fn process_tree_info_has_root_name() {
+    fn process_trees_info_has_root_names() {
         let me = std::process::id();
-        let list = process_tree_info(me);
+        let lists = process_trees_info(&[u32::MAX - 2, me]);
+        let list = &lists[1];
         assert_eq!(list.first().map(|p| p.pid), Some(me));
         assert!(!list[0].name.is_empty());
-        assert!(process_tree_info(u32::MAX - 2).is_empty());
+        assert!(lists[0].is_empty(), "processo inesistente");
     }
 
     #[test]

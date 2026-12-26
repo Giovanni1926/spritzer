@@ -32,6 +32,15 @@ pub fn curve(from: Pt, to: Pt, top: f32) -> Vec<Pt> {
         .collect()
 }
 
+/// Rettangolo che contiene tutte le linee con `pad` di margine; `None` senza punti.
+pub fn bounds<'a>(lines: impl Iterator<Item = &'a [Pt]>, pad: f32) -> Option<Rect> {
+    let edges = lines.flatten().fold(None, |acc: Option<(Pt, Pt)>, &p| {
+        let (a, b) = acc.unwrap_or((p, p));
+        Some(((a.0.min(p.0), a.1.min(p.1)), (b.0.max(p.0), b.1.max(p.1))))
+    });
+    edges.map(|(a, b)| Rect::new(a.0 - pad, a.1 - pad, b.0 - a.0 + 2.0 * pad, b.1 - a.1 + 2.0 * pad))
+}
+
 /// Scorrimento del tratteggio dopo `secs` secondi.
 pub fn phase(secs: f32) -> f32 {
     (secs * SPEED) % (DASH + SPACE)
@@ -142,6 +151,13 @@ mod tests {
         let moved = dashes(&line, 3.0);
         assert!((moved[0][0].0 - 3.0).abs() < 0.01, "{moved:?}");
         assert!(phase(100.0) < DASH + SPACE);
+    }
+
+    #[test]
+    fn bounds_hold_every_line_with_the_margin() {
+        let lines: [&[Pt]; 2] = [&[(10.0, 50.0), (20.0, 30.0)], &[(-5.0, 40.0)]];
+        assert_eq!(bounds(lines.into_iter(), 2.0), Some(Rect::new(-7.0, 28.0, 29.0, 24.0)));
+        assert_eq!(bounds(std::iter::empty(), 2.0), None);
     }
 
     #[test]

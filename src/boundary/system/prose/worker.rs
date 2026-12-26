@@ -367,6 +367,14 @@ impl ProseModel {
         self.hub.ring.notify_all();
     }
 
+    /// Butta le domande dell'ultima analisi e quelle ancora in coda; `true` se ce n'era qualcuna, e
+    /// allora l'analisi va rifatta per farle di nuovo.
+    pub fn pause(&mut self) -> bool {
+        let round = std::mem::take(self.round.get_mut());
+        let waiting = std::mem::take(&mut self.hub.lock().queue);
+        !round.asks.is_empty() || !waiting.is_empty()
+    }
+
     /// `true` se dall'ultima volta sono arrivate risposte o è cambiato il modello: l'analisi va
     /// rifatta.
     pub fn take_news(&mut self) -> bool {
@@ -721,6 +729,20 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(20), "nessuna risposta");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn pause_drops_the_questions_and_says_if_there_were_any() {
+        let tmp = TempDir::new("w-pausa");
+        write_mini(&tmp.0, false);
+        let mut m = at(&tmp.0, IDLE);
+        m.set_source(Some(tmp.0.clone()));
+        assert!(!m.pause(), "nessuna domanda");
+        assert_eq!(m.compare("non", "zod"), Answer::Pending);
+        assert!(m.pause());
+        assert!(m.round.borrow().asks.is_empty() && !m.pause());
+        // Rifatta l'analisi, la risposta arriva come prima.
+        assert!(settle(&mut m, |m| m.compare("non", "zod")).ready().is_some());
     }
 
     #[test]

@@ -515,7 +515,7 @@ impl App {
             RefAction::Nothing => {}
             RefAction::Choose(mention, candidates) => {
                 let items = candidates.iter().enumerate().map(|(i, c)| MenuItem::new(i as u32 + 1, &c.label())).collect();
-                self.open_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates, note), x, y);
+                self.open_prompt_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates, note), x, y);
             }
         }
     }

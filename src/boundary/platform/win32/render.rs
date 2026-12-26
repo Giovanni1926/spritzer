@@ -34,6 +34,9 @@ pub use crate::entity::geom::{Color, Raster, hex, rgb};
 // dati, glifi di Segoe Fluent Icons.
 #[path = "render_ui.rs"]
 mod ui_ext;
+#[path = "render_overlay.rs"]
+mod overlay;
+pub use overlay::{Area, Overlay};
 
 fn d2d(c: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a }

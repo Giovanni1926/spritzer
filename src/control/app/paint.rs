@@ -17,6 +17,7 @@ use super::anim_glue::Overlay;
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
+use crate::boundary::ui::aim;
 use crate::boundary::ui::env_popover;
 use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::boundary::ui::launcher::Launcher;
@@ -290,7 +291,7 @@ impl App {
         // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse.
         let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| (self.pane_name(d.id), d.pos.0, d.pos.1));
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
-        let aim_float = self.prompt.aim_float && !self.explorer.prompt_shown();
+        let aim_float = self.aim_float_on();
         let aim_targets = if covered || !(aim_float || self.explorer.prompt_shown()) { Vec::new() } else { self.prompt_aim_targets() };
         let aim_secs = self.anim.aim_secs(now);
         let mut aim_from = None;
@@ -313,7 +314,11 @@ impl App {
             // Con il mouse su «Invia» la freccia indica dove arriverà il prompt.
             aim_from = explorer.prompt_send_aim().filter(|_| explorer.dragging().is_none());
             if aim_from.is_some() || aim_float {
-                crate::boundary::ui::aim::draw(d, t, aim_from, &aim_targets, aim_secs);
+                aim::light(d, t, &aim_targets);
+            }
+            if let Some(b) = aim_from {
+                let routes: Vec<_> = aim_targets.iter().map(|g| aim::Route::new(b, *g, 4.0)).collect();
+                aim::arrows(d, t, &routes, (0.0, 0.0), aim_secs);
             }
             // Bordo della colonna di sinistra sotto il mouse o trascinato.
             if let Some(r) = left_edge_hi {
@@ -337,7 +342,9 @@ impl App {
         });
         let seen = self.renderer.take_hover_seen();
         self.anim.sync_hover(&seen);
-        self.anim.sync_aim(aim_from.is_some() && !aim_targets.is_empty(), now);
+        // Dalla finestra staccata la freccia passa sopra le due finestre.
+        let across = self.aim_float_draw(&aim_targets, aim_secs);
+        self.anim.sync_aim(across || (aim_from.is_some() && !aim_targets.is_empty()), now);
         self.win.validate();
     }
 

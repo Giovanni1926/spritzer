@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
 mod drop_glue;
@@ -580,6 +581,7 @@ impl App {
             anim_glue::ANIM_TIMER => self.anim_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
             prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
+            prompt_glue::SETTLE_TIMER => self.prompt_settle_timer(),
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
             prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
             prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),

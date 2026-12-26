@@ -12,6 +12,7 @@ pub mod index;
 pub mod integrations;
 pub mod material;
 pub mod md_assets;
+pub mod pane_processes;
 pub mod persist;
 pub mod programs;
 pub mod prompt_drafts;

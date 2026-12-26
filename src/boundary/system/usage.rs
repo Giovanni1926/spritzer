@@ -73,12 +73,13 @@ use crate::entity::layout::Rect;
 use crate::boundary::cli::statusline::{Spend, StatusLine};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::platform::os::{self, ProcessInfo};
+use crate::boundary::system::pane_processes;
 use crate::entity::theme::Theme;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::control::input::{Wake, Waker};
 
@@ -179,36 +180,14 @@ pub fn detect_processes(processes: &[ProcessInfo]) -> Option<Agent> {
     processes.first().and_then(|p| find(&p.name))
 }
 
-/// Processi del pane (radice e discendenti) con cache breve per pid: il disegno chiama questa
-/// funzione più volte per fotogramma.
-pub fn pane_processes(pid: Option<u32>) -> Vec<ProcessInfo> {
-    let Some(pid) = pid else { return Vec::new() };
-    type ProcCache = Mutex<HashMap<u32, (Instant, Vec<ProcessInfo>)>>;
-    static CACHE: OnceLock<ProcCache> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let now = Instant::now();
-    {
-        let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
-        g.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(30));
-        if let Some((t, list)) = g.get(&pid)
-            && now.duration_since(*t) < Duration::from_millis(500)
-        {
-            return list.clone();
-        }
-    }
-    let list = os::process_tree_info(pid);
-    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(pid, (now, list.clone()));
-    list
-}
-
 /// Agente del pane: prima OSC 7501 / programma / titolo, poi i processi discendenti.
 pub fn detect_pane(app: Option<&str>, title: &str, pid: Option<u32>) -> Option<Agent> {
-    detect(app, title).or_else(|| detect_processes(&pane_processes(pid)))
+    detect(app, title).or_else(|| detect_processes(&pane_processes::of(pid)))
 }
 
 /// Come [`detect_pane`], restituendo anche i processi del pane (per legare la sessione giusta).
 pub fn detect_pane_agent(app: Option<&str>, title: &str, pid: Option<u32>) -> Option<(Agent, Vec<ProcessInfo>)> {
-    let processes = pane_processes(pid);
+    let processes = pane_processes::of(pid);
     let agent = detect(app, title).or_else(|| detect_processes(&processes))?;
     Some((agent, processes))
 }

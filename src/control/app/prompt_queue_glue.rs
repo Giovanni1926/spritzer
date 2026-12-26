@@ -225,7 +225,8 @@ impl App {
         for pane in left {
             self.prompt_queue_stop(pane);
         }
-        let shown = pick_queue(&self.prompt_queues.queues, self.prompt.destination).and_then(|pane| {
+        let here = self.tabs.get(self.active).map(|t| t.all_panes()).unwrap_or_default();
+        let shown = pick_queue(&self.prompt_queues.queues, self.prompt.destination, &here).and_then(|pane| {
             let q = self.prompt_queues.queues.queue(pane)?;
             let entries = q.entries().iter().map(|e| (e.id, e.text.as_str()));
             QueueShown::new(pane, self.pane_name(pane), q.state() == State::Stopped, entries)
@@ -235,11 +236,11 @@ impl App {
 }
 
 /// Coda da mostrare: quella della destinazione; se è vuota un'altra con delle voci, prima le ferme,
-/// che senza l'utente non ripartono.
-fn pick_queue(queues: &Queues, destination: Option<PaneId>) -> Option<PaneId> {
-    let full = |pane: &PaneId| queues.queue(*pane).is_some_and(|q| !q.is_empty());
+/// che senza l'utente non ripartono. Contano solo i pane del workspace attivo (`here`).
+fn pick_queue(queues: &Queues, destination: Option<PaneId>, here: &[PaneId]) -> Option<PaneId> {
+    let full = |pane: &PaneId| here.contains(pane) && queues.queue(*pane).is_some_and(|q| !q.is_empty());
     destination.filter(full).or_else(|| {
-        queues.iter().filter(|(_, q)| !q.is_empty()).min_by_key(|(pane, q)| (q.state() != State::Stopped, pane.0)).map(|(pane, _)| pane)
+        queues.iter().filter(|(pane, _)| full(pane)).min_by_key(|(pane, q)| (q.state() != State::Stopped, pane.0)).map(|(pane, _)| pane)
     })
 }
 
@@ -250,19 +251,23 @@ mod tests {
     #[test]
     fn panel_shows_the_destination_then_stopped_queues() {
         let (a, b, c) = (PaneId(1), PaneId(2), PaneId(3));
+        let here = [a, b, c];
         let mut qs = Queues::default();
-        assert_eq!(pick_queue(&qs, Some(a)), None);
+        assert_eq!(pick_queue(&qs, Some(a), &here), None);
         qs.push(b, "x").unwrap();
         qs.push(c, "y").unwrap();
-        assert_eq!(pick_queue(&qs, Some(c)), Some(c));
-        assert_eq!(pick_queue(&qs, Some(a)), Some(b));
-        assert_eq!(pick_queue(&qs, None), Some(b));
+        assert_eq!(pick_queue(&qs, Some(c), &here), Some(c));
+        assert_eq!(pick_queue(&qs, Some(a), &here), Some(b));
+        assert_eq!(pick_queue(&qs, None, &here), Some(b));
         qs.stop(c);
-        assert_eq!(pick_queue(&qs, Some(a)), Some(c));
-        assert_eq!(pick_queue(&qs, Some(b)), Some(b));
+        assert_eq!(pick_queue(&qs, Some(a), &here), Some(c));
+        assert_eq!(pick_queue(&qs, Some(b), &here), Some(b));
+        // Le code degli altri workspace non si vedono, nemmeno ferme.
+        assert_eq!(pick_queue(&qs, Some(a), &[a, b]), Some(b));
+        assert_eq!(pick_queue(&qs, Some(c), &[a]), None);
         // Una coda svuotata non conta più.
         qs.turn_end(b);
         qs.clear(c);
-        assert_eq!(pick_queue(&qs, Some(b)), None);
+        assert_eq!(pick_queue(&qs, Some(b), &here), None);
     }
 }

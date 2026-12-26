@@ -64,7 +64,10 @@ pub(super) fn filter_notes(
         .filter(|n| !(template_used && matches!(n, Note::Missing { .. } | Note::RefactorScope)))
         .map(|n| PromptNote {
             range: 0..0,
-            title: title.clone(),
+            title: match n {
+                Note::SharedBranchDelivery { .. } => t(lang, "Consegna su un branch condiviso").to_string(),
+                _ => title.clone(),
+            },
             message: n.text(lang),
             severity: note_severity(n),
             family: match n {
@@ -179,7 +182,9 @@ mod tests {
         let out = analyze("aggiungi alla griglia SQL un'esportazione in CSV", Some("develop"), &ctx(Lang::It));
         assert_eq!(out.analysis.kind, Some(TaskKind::Feature));
         assert_eq!(out.notes.len(), 3);
-        assert!(out.notes.iter().all(|n| n.title == "Compito (feature)" && n.action.is_none()));
+        let titles: Vec<&str> = out.notes.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["Compito (feature)", "Compito (feature)", "Consegna su un branch condiviso"]);
+        assert!(out.notes.iter().all(|n| n.action.is_none()));
         assert!(out.notes.iter().any(|n| n.message.contains("punto di avvio") && n.severity == NoteSeverity::Suggestion));
         assert!(out.notes.iter().any(|n| n.message.contains("cosa fa e su quali dati") && n.severity == NoteSeverity::Suggestion));
         let delivery = out.notes.iter().find(|n| n.message.contains("develop")).expect("nota consegna");
@@ -259,7 +264,7 @@ mod tests {
         assert!(analyze("no, non funziona", Some("develop"), &short).notes.is_empty());
 
         let en = analyze("add a button to the toolbar", Some("develop"), &ctx(Lang::En));
-        assert!(en.notes.iter().all(|n| n.title == "Task (feature)"));
+        assert!(en.notes.iter().all(|n| n.title == "Task (feature)" || n.title == "Delivery on a shared branch"));
         assert!(en.notes.iter().any(|n| n.message.starts_with("Missing:")));
         assert!(en.notes.iter().any(|n| n.message.starts_with("Delivery: you are on develop")));
     }

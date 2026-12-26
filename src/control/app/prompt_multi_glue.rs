@@ -29,8 +29,8 @@ pub(super) struct MultiState {
     selection: Selection,
     /// Pane agente della tab, nell'ordine dell'invio.
     candidates: Vec<Candidate>,
-    /// Cartella del workspace della scelta: cambiando workspace la scelta si annulla.
-    root: String,
+    /// Chiave del workspace della scelta: cambiando workspace la scelta si annulla.
+    workspace: String,
     /// Esito dell'ultimo invio, mostrato finché non si chiude.
     report: Vec<MultiLine>,
     /// Invio in corso (anche durante la domanda sul costo): un secondo «Invia» non fa niente.
@@ -124,6 +124,7 @@ impl App {
         self.prompt_compare_cancel();
         let candidates = self.prompt_multi_candidates();
         let destination = self.prompt.destination;
+        let workspace = self.prompt_workspace();
         let multi = &mut self.prompt.multi;
         if candidates.is_empty() || multi.busy {
             return;
@@ -134,7 +135,7 @@ impl App {
         }
         multi.candidates = candidates;
         multi.report.clear();
-        multi.root = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
+        multi.workspace = workspace;
         self.prompt_multi_read_branches();
         self.prompt_multi_refresh();
     }
@@ -180,8 +181,7 @@ impl App {
     /// Allinea il pannello della finestra del prompt; true se è cambiato.
     pub(super) fn prompt_multi_sync(&mut self) -> bool {
         if self.prompt.multi.selection.is_multi() && !self.prompt.multi.busy {
-            let root = self.tabs.get(self.active).map(|t| t.cwd.as_str()).unwrap_or_default();
-            if root != self.prompt.multi.root {
+            if self.prompt_workspace() != self.prompt.multi.workspace {
                 self.prompt_multi_cancel();
             } else {
                 let fresh = self.prompt_multi_candidates();

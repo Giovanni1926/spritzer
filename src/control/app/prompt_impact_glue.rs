@@ -218,7 +218,7 @@ impl App {
     /// ancorata al pulsante della nota. La scelta arriva con `MenuCtx::PromptSplit`.
     pub(super) fn prompt_split_menu(&mut self, plan: SplitPlan, x: f32, y: f32) {
         let items = split_menu_items(&plan, lang());
-        self.open_menu(Menu { items }, MenuCtx::PromptSplit(plan, (x, y)), x, y);
+        self.open_prompt_menu(Menu { items }, MenuCtx::PromptSplit(plan, (x, y)), x, y);
     }
 
     /// Crea il workspace in un worktree per la proposta scelta nel menu: riusa il flusso del menu

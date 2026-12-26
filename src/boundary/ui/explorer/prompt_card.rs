@@ -22,7 +22,7 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::tooltip::wrap;
 use crate::boundary::ui::widgets::{self, Style};
-use crate::entity::i18n::tr;
+use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::Rect;
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::{CodeLines, CodeSpot, LINES};
@@ -263,6 +263,14 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 // Il segno della gravità sta sulla prima riga, anche in una nota senza titolo.
                 let row = if bold || dot.is_some() { Row::Title { text: line, dot: dot.take() } } else { Row::Text(line) };
                 c.push(LINE_H, w, row);
+            }
+        }
+        // Il motivo della nota; per una svista di battitura non aggiunge niente, e una scheda che
+        // copre due note della stessa famiglia lo dice una volta sola.
+        if !is_spelling(n.family) && !n.message.is_empty() && !seen.iter().rev().skip(1).any(|s| s.family == n.family) {
+            for line in wrap(&fill("Perché: {}", &[n.family.why(lang())]), text_w, &|s| measure(s, false)) {
+                let w = measure(&line, false) + INDENT;
+                c.push(LINE_H, w, Row::Text(line));
             }
         }
         if is_spelling(n.family) {
@@ -1165,7 +1173,8 @@ mod tests {
         c.press(&words, 110.0, 105.0);
         let r = lay(&mut c, &notes, B);
         assert!(c.open.as_ref().unwrap().max_scroll > 0.0);
-        assert!(c.wheel(r.x + 5.0, r.y + 5.0, -240));
+        // Sopra il primo candidato ci sono titolo, testo e motivo della nota.
+        assert!(c.wheel(r.x + 5.0, r.y + 5.0, -480));
         lay(&mut c, &notes, B);
         let o = c.open.as_ref().unwrap();
         assert!(o.scroll > 0.0);
@@ -1183,6 +1192,21 @@ mod tests {
         assert_eq!(titles, ["Enfasi", "Vago", "Forse «x»"]);
         let hits: Vec<CardHit> = c.hits(Rect::new(0.0, 0.0, 400.0, c.h), 0.0).into_iter().map(|(h, _)| h).collect();
         assert_eq!(hits, [CardHit::Action(0), CardHit::Action(3)]);
+    }
+
+    #[test]
+    fn the_card_says_why_once_for_notes_of_the_same_kind() {
+        let texts = |notes: &[PromptNote]| -> String {
+            let ids: Vec<usize> = (0..notes.len()).collect();
+            let rows = compose(notes, &ids, &[], 400.0, &m).rows;
+            rows.iter().filter_map(|(_, _, r)| if let Row::Text(t) = r { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join(" ")
+        };
+        let why = fill("Perché: {}", &[Family::FileRiferimento.why(lang())]);
+        let two = texts(&[note("Enfasi", None, &[]), note("Vago", None, &[])]);
+        assert_eq!(two.matches(&why).count(), 1, "{two}");
+        // Una svista di battitura si spiega da sé.
+        let typo = PromptNote { family: Family::Apostrofo, ..note("Apostrofo", None, &[]) };
+        assert_eq!(texts(&[typo]), "motivo");
     }
 
     #[test]

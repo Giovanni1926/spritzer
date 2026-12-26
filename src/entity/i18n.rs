@@ -112,6 +112,7 @@ static EN: &[(&str, &str)] = &[
     ("Aggiunge al testo i punti non spuntati", "Adds the unchecked points to the text"),
     // Tipo di compito e caselle mancanti (src/control/app/prompt_task_glue.rs).
     ("Compito ({})", "Task ({})"),
+    ("Consegna su un branch condiviso", "Delivery on a shared branch"),
     ("Compito", "Task"),
     // Raggio d'azione e divisione del lavoro (src/control/app/prompt_impact_glue.rs).
     ("Raggio d'azione", "Blast radius"),
@@ -2418,6 +2419,8 @@ static EN: &[(&str, &str)] = &[
     // Finestra del prompt: controllo ortografico e grammaticale (#188).
     ("Parola sconosciuta", "Unknown word"),
     ("Ignora", "Ignore"),
+    ("Perché", "Why"),
+    ("Perché: {}", "Why: {}"),
     ("Correggi tutte", "Fix all"),
     ("Aggiungi al dizionario", "Add to dictionary"),
     ("Doppie maiuscole", "Double capitals"),

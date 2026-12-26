@@ -287,6 +287,16 @@ impl ProseState {
         self.results.words_arrived();
     }
 
+    /// Ferma il modello finché si scrive; `true` se aveva domande in sospeso, che l'analisi dopo la
+    /// pausa rifà.
+    pub(super) fn pause(&mut self) -> bool {
+        let waiting = self.model.pause();
+        if waiting {
+            self.results.answers_arrived();
+        }
+        waiting
+    }
+
     /// Vedi [`Results::wait`].
     pub(super) fn wait(&mut self, text: &str, cursor: usize) -> bool {
         self.results.wait(text, cursor)
@@ -389,7 +399,12 @@ impl App {
         };
         let (findings, against) = self.prose.results.get(request, &self.prose.model, read);
         self.prompt_spell_flush();
-        self.prose.model.flush(move || waker.wake(Wake::Prose));
+        if self.prompt.writing {
+            // Il modello usa molta CPU: legge le frasi quando ci si ferma.
+            self.prompt.postponed |= self.prose.pause();
+        } else {
+            self.prose.model.flush(move || waker.wake(Wake::Prose));
+        }
         let antecedent = attached || ctx.last_reply.is_some_and(|r| !r.trim().is_empty());
         (prompt_prose_notes::notes(&findings, &Facts { text, lang: ctx.lang, disabled: &ctx.disabled, antecedent }), against)
     }

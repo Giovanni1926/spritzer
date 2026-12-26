@@ -20,11 +20,12 @@ use crate::entity::term::pane::Span;
 use crate::entity::prompt::aim::{self, MAP_H, MAP_W, PaneMap};
 use crate::entity::prompt::destination::{self, Destination, DestinationBar, EMPTY, Field, Notice};
 
-/// Scelta fatta a mano: pane, cartella del workspace e agente che c'era.
+/// Scelta fatta a mano: pane, workspace e agente che c'era.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Remembered {
     pane: PaneId,
-    root: String,
+    /// Chiave del workspace (`Tab::key`): due workspace possono stare nella stessa cartella.
+    workspace: String,
     agent: String,
 }
 
@@ -43,8 +44,8 @@ enum Recall {
     Lost,
 }
 
-fn recall(remembered: Option<&Remembered>, root: &str, destinations: &[Destination]) -> Recall {
-    let Some(r) = remembered.filter(|r| r.root == root) else { return Recall::Nothing };
+fn recall(remembered: Option<&Remembered>, workspace: &str, destinations: &[Destination]) -> Recall {
+    let Some(r) = remembered.filter(|r| r.workspace == workspace) else { return Recall::Nothing };
     if destinations.iter().any(|d| d.pane == r.pane && d.agent == r.agent) { Recall::Found(r.pane) } else { Recall::Lost }
 }
 
@@ -99,20 +100,32 @@ impl App {
         })
     }
 
-    /// Pane agente della tab corrente, in ordine di layout.
-    pub(super) fn prompt_destinations(&self) -> Vec<Destination> {
-        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
-        tab.all_panes().into_iter().filter_map(|id| self.prompt_destination_of(id)).collect()
+    /// Il pane `id` ha un agente aperto: quelli tornati alla shell non sono più una destinazione,
+    /// anche se il loro ultimo stato è rimasto.
+    fn prompt_agent_open(&self, id: PaneId) -> bool {
+        self.is_agent_pane(id) && self.panes.get(&id).is_some_and(|p| !p.back_to_shell())
     }
 
-    fn prompt_root(&self) -> String {
-        self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default()
+    /// Pane con un agente aperto nel workspace attivo, in ordine di layout.
+    pub(super) fn prompt_destinations(&self) -> Vec<Destination> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        tab.all_panes().into_iter().filter(|id| self.prompt_agent_open(*id)).filter_map(|id| self.prompt_destination_of(id)).collect()
+    }
+
+    /// C'è almeno una destinazione da scegliere nel workspace attivo.
+    fn prompt_has_agents(&self) -> bool {
+        self.tabs.get(self.active).is_some_and(|t| t.all_panes().into_iter().any(|id| self.prompt_agent_open(id)))
+    }
+
+    /// Chiave del workspace attivo, per le scelte che valgono solo lì.
+    pub(super) fn prompt_workspace(&self) -> String {
+        self.tabs.get(self.active).map(|t| t.key.clone()).unwrap_or_default()
     }
 
     /// Destinazione dell'apertura da «Strumenti» o da un file.
     pub(super) fn prompt_opening_destination(&mut self) -> Option<PaneId> {
         let destinations = self.prompt_destinations();
-        let found = recall(self.prompt.bar.remembered.as_ref(), &self.prompt_root(), &destinations);
+        let found = recall(self.prompt.bar.remembered.as_ref(), &self.prompt_workspace(), &destinations);
         if found == Recall::Lost {
             // L'avviso si dà una volta: la prossima finestra torna alla scelta normale.
             self.prompt.bar.remembered = None;
@@ -123,14 +136,15 @@ impl App {
     /// Scelta a mano dal menu delle destinazioni.
     pub(super) fn prompt_destination_remember(&mut self, pane: PaneId) {
         let Some(d) = self.prompt_destination_of(pane) else { return };
-        self.prompt.bar.remembered = Some(Remembered { pane, root: self.prompt_root(), agent: d.agent });
+        self.prompt.bar.remembered = Some(Remembered { pane, workspace: self.prompt_workspace(), agent: d.agent });
     }
 
     /// Logo, stato e piantina della destinazione per il selettore accanto a «Invia». La piantina
-    /// serve quando la freccia non può arrivare: finestra del prompt staccata o pane coperto.
+    /// serve quando la freccia può non arrivare: finestra del prompt staccata (la principale può essere
+    /// coperta o ridotta a icona) o un altro pane ingrandito.
     pub(super) fn prompt_target_look(&self) -> TargetLook {
         let Some(tab) = self.tabs.get(self.active) else { return TargetLook::default() };
-        let has_agents = tab.all_panes().into_iter().any(|id| self.is_agent_pane(id));
+        let has_agents = self.prompt_has_agents();
         let Some((id, p)) = self.prompt.destination.and_then(|id| Some((id, self.panes.get(&id)?))) else {
             return TargetLook { has_agents, ..TargetLook::default() };
         };
@@ -177,11 +191,7 @@ impl App {
             return false;
         }
         let chosen = self.prompt.destination.and_then(|id| self.prompt_destination_of(id));
-        let has_agents = self
-            .tabs
-            .get(self.active)
-            .is_some_and(|t| t.all_panes().into_iter().any(|id| self.is_agent_pane(id)));
-        let shown = bar_shown_for(self.prompt.multi.chosen_count(), chosen.as_ref(), has_agents);
+        let shown = bar_shown_for(self.prompt.multi.chosen_count(), chosen.as_ref(), self.prompt_has_agents());
         self.explorer.set_prompt_bar(Some(shown))
     }
 }
@@ -256,8 +266,8 @@ mod tests {
         }
     }
 
-    fn remembered(n: u32, root: &str) -> Remembered {
-        Remembered { pane: PaneId(n), root: root.into(), agent: "Codex".into() }
+    fn remembered(n: u32, workspace: &str) -> Remembered {
+        Remembered { pane: PaneId(n), workspace: workspace.into(), agent: "Codex".into() }
     }
 
     #[test]

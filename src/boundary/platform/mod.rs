@@ -3,14 +3,17 @@
 //!
 //! Contratto per un nuovo backend (macOS, Linux): fornire moduli con la stessa API pubblica.
 //! - [`gfx`]: `Renderer` (font, metriche cella, frame), `Draw` (primitive in DIP con
-//!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
+//!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`; `Overlay` (disegno trasparente
+//!   sopra tutte le finestre, che mouse e tastiera attraversano: `show` in una `Area` in pixel dello
+//!   schermo, `hide`).
 //! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
 //!   timer, cattura del mouse, titolo, IME, dialoghi; finestre secondarie con
 //!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`,
 //!   `ctrl_held` (`Ctrl` fisico, per i rilasci da altre applicazioni).
 //!   Docking col mouse: `Window::begin_move_drag` (la finestra segue il mouse col tasto premuto,
 //!   come trascinata per la barra del titolo), `move_client_to`, `set_opacity`,
-//!   `screen_to_client_dip`/`client_dip_to_screen`, `cursor_screen_pos`; lo spostamento di una
+//!   `screen_to_client_dip`/`client_dip_to_screen`, `client_to_screen` (pixel), `shows_at` (in quel
+//!   punto dello schermo si vede questa finestra), `cursor_screen_pos`; lo spostamento di una
 //!   finestra col ciclo del sistema arriva come `Event::MoveStart`, `Event::Moving` (mouse in
 //!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc). `Window::caret_blink_ms()` dà la
 //!   durata di una fase del cursore lampeggiante secondo il sistema (`None` = non lampeggiare).
@@ -46,7 +49,7 @@
 //! - [`dpapi`]: `seal(&str) -> Option<String>` / `unseal`: cifra un testo per l'utente corrente
 //!   (base64 del blob DPAPI su Windows; Keychain/libsecret altrove), per i segreti in config.toml.
 //! - [`os`]: processi senza console (`no_console`, `raw_arg`), albero dei processi
-//!   (`process_tree`, `process_tree_info` con `ProcessInfo` = pid, genitore, nome e riga di
+//!   (`process_tree`, `process_trees_info` con `ProcessInfo` = pid, genitore, nome e riga di
 //!   comando; `process_command_line` per la riga di comando di un solo processo), fuso orario,
 //!   programmi installati, canale degli hook, verifica di un lock di sistema su un file
 //!   (`is_file_locked`, apertura in scrittura senza condivisione / `LockFileEx` non bloccante),
