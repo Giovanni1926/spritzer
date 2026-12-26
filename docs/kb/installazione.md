@@ -8,10 +8,13 @@ irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps
 
 - Senza diritti di amministratore, in PowerShell 5.1 o 7. Controlla la build di Windows, ARM64 e
   WebView2, stampa l'avviso di licenza, scarica lo zip e ne verifica lo SHA-256.
-- Installa in `%LOCALAPPDATA%\Programs\spritzer`, aggiunge la cartella al PATH dell'utente
-  (servono i comandi `spritzer hook`, `statusline` e `mcp`), crea il collegamento nel menu Start
-  e la voce in «App installate». Sostituisce solo i file del programma: impostazioni, layout e
-  dati in `%APPDATA%\spritzer` e `%LOCALAPPDATA%\spritzer` (indici `.spx` compresi) restano.
+- Installa in `%LOCALAPPDATA%\Programs\spritzer`, aggiunge la cartella al PATH dell'utente (servono
+  i comandi `spritzer hook`, `statusline` e `mcp`), crea il collegamento nel menu Start e la voce in
+  «App installate». Collegamento, icona fissata alla barra delle applicazioni e finestra hanno la
+  stessa identità (`GiovanniBalzano.Spritzer`) e l'installer avvisa Windows che l'icona è cambiata,
+  così dopo un aggiornamento la barra mostra quella nuova. Sostituisce solo i file del programma:
+  impostazioni, layout e dati in `%APPDATA%\spritzer` e `%LOCALAPPDATA%\spritzer` (indici `.spx`
+  compresi) restano.
 - Requisiti: Windows 10 1809 o successivo, x64 (ARM64 in emulazione); WebView2 per il browser di
   debug e la Linux sandbox. Eseguibile non firmato.
 - Disinstallazione da «App installate» o con `uninstall.ps1`; senza opzioni tiene impostazioni e

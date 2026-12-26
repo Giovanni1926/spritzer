@@ -200,6 +200,65 @@ if (-not $NoPath) {
 }
 
 # --- 7. Collegamento nel menu Start -----------------------------------------------------------
+# Identita' dell'app sul collegamento (System.AppUserModel.ID), uguale a quella che si da' la
+# finestra (src/boundary/platform/win32/window.rs), e avviso a Explorer che le icone sono cambiate.
+# Explorer tiene le icone per percorso e l'aggiornamento non cambia quello dell'exe: senza, la barra
+# delle applicazioni resta con l'icona vecchia.
+$AppId = 'GiovanniBalzano.Spritzer'
+function Update-ShortcutIdentity([string[]]$paths, [string]$exe) {
+    if (-not ('SpritzerInstall.Shortcut' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+namespace SpritzerInstall {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PropertyKey { public Guid Format; public uint Id; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PropVariant { public ushort Type; public ushort R1, R2, R3; public IntPtr Value; public IntPtr Pad; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPropertyStore {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+    public static class Shortcut {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern void SHChangeNotify(int what, uint flags, string item1, IntPtr item2);
+        public static void NotifyIcons(string[] paths) {
+            // SHCNE_UPDATEITEM con SHCNF_PATHW | SHCNF_FLUSH, poi SHCNE_ASSOCCHANGED.
+            foreach (string p in paths) SHChangeNotify(0x2000, 0x1005, p, IntPtr.Zero);
+            SHChangeNotify(0x08000000, 0x1000, null, IntPtr.Zero);
+        }
+        public static void SetAppId(string path, string id) {
+            object link = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+            PropVariant value = new PropVariant();
+            try {
+                ((IPersistFile)link).Load(path, 2);
+                PropertyKey key = new PropertyKey();
+                key.Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                key.Id = 5;
+                value.Type = 31;
+                value.Value = Marshal.StringToCoTaskMemUni(id);
+                IPropertyStore store = (IPropertyStore)link;
+                store.SetValue(ref key, ref value);
+                store.Commit();
+                ((IPersistFile)link).Save(path, true);
+            } finally {
+                Marshal.FreeCoTaskMem(value.Value);
+                Marshal.FinalReleaseComObject(link);
+            }
+        }
+    }
+}
+'@
+    }
+    foreach ($p in $paths) { [SpritzerInstall.Shortcut]::SetAppId($p, $AppId) }
+    [SpritzerInstall.Shortcut]::NotifyIcons(@($exe) + $paths)
+}
+
 if (-not $NoShortcut) {
     $programs = [Environment]::GetFolderPath('Programs')
     $lnk = Join-Path $programs 'Spritzer.lnk'
@@ -213,6 +272,16 @@ if (-not $NoShortcut) {
         $sc.Save()
         Write-Step 'Collegamento creato nel menu Start.'
     } catch { Write-Warn "collegamento nel menu Start non creato: $($_.Exception.Message)" }
+    # Anche le icone gia' fissate alla barra, o la finestra aprirebbe un secondo bottone.
+    try {
+        $exeTarget = Join-Path $InstallDir 'spritzer.exe'
+        $links = @($lnk)
+        $pinned = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+        if (Test-Path $pinned) {
+            $links += @(Get-ChildItem -Path $pinned -Filter *.lnk | Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -ieq $exeTarget } | ForEach-Object { $_.FullName })
+        }
+        Update-ShortcutIdentity @($links | Where-Object { Test-Path $_ }) $exeTarget
+    } catch { Write-Warn "icona della barra delle applicazioni non aggiornata: $($_.Exception.Message)" }
 }
 
 # --- 8. Voce in "App installate" ----------------------------------------------------------------

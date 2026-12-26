@@ -37,6 +37,11 @@ pub(super) const CLASS_NAME_STR: &str = "SpritzerWindow";
 /// `spritzer.exe hook` e i comandi da riga di comando trovano sempre la principale.
 const DOC_CLASS_NAME: PCWSTR = w!("SpritzerDocWindow");
 
+/// Identità dell'app per la barra delle applicazioni. Senza, Windows la ricava dal percorso dell'exe
+/// e dopo un aggiornamento tiene l'icona vecchia. `install.ps1` scrive la stessa sui collegamenti
+/// (un'icona fissata e la finestra restano un bottone solo) e avvisa Explorer che è cambiata.
+const APP_USER_MODEL_ID: PCWSTR = w!("GiovanniBalzano.Spritzer");
+
 thread_local! {
     /// Gestore creato in `run` (puntatore in `GWLP_USERDATA` di ogni finestra dell'app).
     static HANDLER: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
@@ -605,6 +610,8 @@ pub fn mods() -> Mods {
 pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, String>) -> Result<(), String> {
     let err = |e: windows::core::Error| e.message();
     unsafe {
+        // Prima di creare qualunque finestra.
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID);
         let instance = GetModuleHandleW(None).map_err(err)?;
         let icon = LoadIconW(Some(instance.into()), PCWSTR(1 as _)).unwrap_or_default();
         let wc = WNDCLASSEXW {
