@@ -10,6 +10,7 @@ alto, il campo per scrivere in basso.
 - Si apre nella cartella del workspace, sempre con Claude Code.
 - L'agente parte con il primo messaggio: aprire il pane, o riaprire l'app con molte conversazioni,
   non avvia nulla. Se l'agente si chiude, riparte con il messaggio dopo e riprende la sessione.
+- Una sessione già esistente si apre in conversazione dalla sezione Sessioni (vedi sotto).
 - Se l'agente non parte, l'errore appare fra i messaggi e si può riscrivere.
 - In questa versione l'agente vero non è ancora collegato: un messaggio dà l'errore «Claude Code
   non ha ancora un motore per le conversazioni».
@@ -108,9 +109,40 @@ non è fra le destinazioni di Prompt Cleaner.
 
 ## Cosa si salva
 
-- `layout.json` ricorda il pane e il suo agente, non i messaggi: alla riapertura la conversazione è
-  vuota. Una versione di Spritzer senza conversazioni (fino alla 0.2.3) apre al suo posto una shell;
-  quando risalva il layout, il pane resta una shell anche per le versioni nuove.
-- Il testo non inviato e i messaggi in coda restano, anche dopo un arresto improvviso, in
-  `%LOCALAPPDATA%\spritzer\chat-drafts.json`, scritto circa mezzo secondo dopo ogni modifica. Alla
-  riapertura la coda è ferma. Chiudere il pane li cancella.
+- I messaggi di ogni conversazione stanno in `%LOCALAPPDATA%\spritzer\chats`, un file `.jsonl` per
+  conversazione con accanto un piccolo `.json`, solo su questo computer. Si scrivono man mano: un
+  arresto improvviso perde al massimo l'ultimo mezzo secondo.
+- `layout.json` ricorda il pane, il suo agente e il file dei messaggi. Una versione di Spritzer senza
+  conversazioni (fino alla 0.2.3) apre al suo posto una shell; quando risalva il layout, il pane
+  resta una shell anche per le versioni nuove, ma la conversazione si ritrova dalla sezione Sessioni.
+- Chiudere il pane non cancella i messaggi: restano 30 giorni, contati dalla chiusura, e si eliminano
+  da soli all'avvio successivo. Eliminare la sessione dalla sezione Sessioni li cancella subito.
+- Il testo non inviato e quello del messaggio in coda che si sta modificando restano in
+  `%LOCALAPPDATA%\spritzer\chat-drafts.json`, scritto circa mezzo secondo dopo ogni modifica.
+  Chiudere il pane li cancella.
+
+## Riaprire Spritzer
+
+- Le conversazioni aperte tornano con i messaggi, lo stato, il modello scelto e la coda, che è ferma.
+  L'agente parte e riprende la sua sessione solo con il primo messaggio.
+- Un turno in corso alla chiusura è segnato «Interrotto».
+- Permessi in attesa e «consenti sempre» non tornano. Nemmeno le modalità che accettano le modifiche o
+  decidono da sole: si riparte da quella che chiede. «Pianifica» resta.
+- Se la sessione dell'agente non esiste più, al primo messaggio appare l'errore con «Continua in una
+  chat nuova»: apre un'altra conversazione con lo stesso agente e modello e il messaggio già nel
+  campo. Quella vecchia resta leggibile.
+
+## Riprendere una sessione
+
+- Nella sezione Sessioni (vedi [agenti.md](agenti.md#sessioni)) il tasto destro offre «Riprendi in
+  conversazione» e «Riprendi nel terminale». In conversazione, per ora, solo le sessioni di Claude
+  Code.
+- Per una sessione nata nel terminale i messaggi si leggono dalla cronologia di Claude Code: testo,
+  passi, modifiche, domande e piani. Di una sessione molto lunga (oltre 16 MB) si vedono solo gli
+  ultimi. Ciò che era stato annullato tornando indietro nel terminale si vede lo stesso.
+- Se una conversazione è andata avanti nel terminale, riprendendola da Sessioni compaiono anche i
+  messaggi scambiati lì.
+- Una sessione sta in un posto solo: se è già in un pane, conversazione o terminale, riprenderla porta
+  lì. Se la usa un terminale fuori da Spritzer i messaggi si leggono, ma l'invio dà un errore finché
+  non la si chiude lì. Lo stesso vale con due finestre di Spritzer sulla stessa conversazione: scrive
+  solo la prima.

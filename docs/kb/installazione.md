@@ -50,6 +50,7 @@ irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps
 | `%APPDATA%\spritzer\sessions.json` | nomi e gruppi delle sessioni degli agenti |
 | `%APPDATA%\spritzer\sql-files.json` | connessione scelta per ogni foglio `.sql` |
 | `%LOCALAPPDATA%\spritzer\index\` | indici di ricerca dei workspace |
+| `%LOCALAPPDATA%\spritzer\chats\` | messaggi delle conversazioni con gli agenti |
 | `%LOCALAPPDATA%\spritzer\sql-trace.log` | traccia delle connessioni SQL |
 | `%LOCALAPPDATA%\spritzer\mcp.json` | porta e token del ponte MCP |
 | `%LOCALAPPDATA%\spritzer\WebView2\` | dati del browser di debug |

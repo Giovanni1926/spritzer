@@ -57,6 +57,8 @@
 //!   comando; `process_command_line` per la riga di comando di un solo processo), fuso orario,
 //!   programmi installati, canale degli hook, verifica di un lock di sistema su un file
 //!   (`is_file_locked`, apertura in scrittura senza condivisione / `LockFileEx` non bloccante),
+//!   apertura di un file che gli altri possono solo leggere (`open_exclusive`),
+//!   apertura di un file che gli altri possono solo leggere (`open_exclusive`),
 //!   priorità di CPU bassa del thread corrente (`set_low_priority`, per l'indice di ricerca;
 //!   l'I/O resta a priorità normale) e priorità di I/O di un file aperto
 //!   (`set_file_io_priority(&File, IoPriority)` con `Normal`/`Low`/`VeryLow`, per

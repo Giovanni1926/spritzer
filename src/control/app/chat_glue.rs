@@ -6,20 +6,23 @@
 //! campo per scrivere sono in `chat_input_glue.rs`, mouse e tasti del registro in
 //! `chat_log_glue.rs`.
 //!
+//! Apertura, salvataggio dei messaggi e ripresa delle sessioni sono in `chat_store_glue.rs`.
+//!
 //! Il processo dell'agente parte al primo messaggio, non all'apertura del pane: riaprire l'app con
 //! molte conversazioni non avvia nulla.
 
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::system::agent_chat::{self, ChatSession, StartOptions};
+use crate::boundary::system::chat_store::{ChatFile, Unsaved};
 use crate::boundary::ui::chat::View;
 use crate::boundary::ui::chat::composer::Composing;
 use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
 use crate::boundary::ui::header;
 use crate::control::workspace::Program;
-use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversation, Engine, Outcome, TurnEnd, UserMessage};
+use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversation, Engine, ErrorKind, Outcome, Recorded, TurnEnd, UserMessage};
 use crate::entity::config::Config;
-use crate::entity::i18n::tr;
+use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::{PaneId, Rect};
 use std::path::PathBuf;
 
@@ -36,11 +39,25 @@ pub(super) struct ChatPane {
     /// chiude.
     session: Option<ChatSession>,
     pub(super) view: View,
+    /// Messaggi sul disco.
+    pub(super) file: ChatFile,
+    /// Ultimo errore di scrittura, da mostrare.
+    unsaved: Option<String>,
 }
 
 impl ChatPane {
+    /// Conversazione con questi eventi, salvata in `file`: tutto è fermo finché l'utente non
+    /// scrive.
+    pub(super) fn open(engine: Engine, mut file: ChatFile, events: Vec<Recorded>) -> Self {
+        let (conversation, added) = Conversation::restore(events);
+        file.hold(added);
+        Self { engine, conversation, session: None, view: View::default(), file, unsaved: None }
+    }
+
+    /// Conversazione vuota che non si salva.
+    #[cfg(test)]
     pub(super) fn new(engine: Engine) -> Self {
-        Self { engine, conversation: Conversation::default(), session: None, view: View::default() }
+        Self::open(engine, ChatFile::default(), Vec::new())
     }
 
     /// Nome del pane: quello dato dall'utente, il titolo della conversazione o l'agente.
@@ -49,7 +66,7 @@ impl ChatPane {
     }
 
     /// Stato per intestazione, tab, colonna Agenti e suoni, con i nomi degli stati dei terminali.
-    fn state(&self) -> Option<&'static str> {
+    pub(super) fn state(&self) -> Option<&'static str> {
         state_of(self.conversation.activity())
     }
 
@@ -58,25 +75,62 @@ impl ChatPane {
         self.conversation.turn_started().is_some()
     }
 
-    /// Unico punto da cui passa ciò che succede nella conversazione: `outcome.events` sono le
-    /// righe da salvare (#254), `outcome.commands` vanno al motore, che `open` avvia se serve. Se
-    /// non parte, l'errore resta nel registro e il turno si chiude.
+    /// L'agente è acceso, e tiene lui la sua sessione.
+    pub(super) fn running(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Unico punto da cui passa ciò che succede nella conversazione: `outcome.events` si salvano,
+    /// `outcome.commands` vanno al motore, che `open` avvia se serve. Se non parte, l'errore resta
+    /// nel registro e il turno si chiude.
     fn settle(&mut self, outcome: Outcome, now: u64, open: impl Fn(&Conversation) -> Result<ChatSession, ChatError>) {
+        self.file.append(outcome.events);
         let mut commands = outcome.commands;
         while self.session.is_none() && commands.iter().any(|c| matches!(c, ChatCommand::Send { .. })) {
-            match open(&self.conversation) {
+            // Prima il file: se la conversazione va avanti altrove l'agente non deve ripartire qui.
+            let taken = !self.save();
+            let opened = if taken {
+                Err(ChatError::new(ErrorKind::Other, "Questa conversazione è aperta in un'altra finestra di Spritzer: continua lì"))
+            } else {
+                open(&self.conversation)
+            };
+            match opened {
                 Ok(s) => self.session = Some(s),
                 Err(error) => {
-                    self.conversation.apply(ChatEvent::Error { error }, now);
+                    self.file.append(self.conversation.apply(ChatEvent::Error { error }, now).events);
                     // Può far partire il messaggio in coda: si riprova con quello, che esce dalla
                     // coda, quindi il giro finisce.
-                    commands = self.conversation.apply(ChatEvent::TurnEnded { end: TurnEnd::Failed }, now).commands;
+                    let ended = self.conversation.apply(ChatEvent::TurnEnded { end: TurnEnd::Failed }, now);
+                    self.file.append(ended.events);
+                    commands = ended.commands;
                 }
             }
         }
         if let Some(s) = &self.session {
             commands.into_iter().for_each(|c| s.command(c));
         }
+        // I pezzi di testo arrivano a decine al secondo: li scrive il timer delle bozze.
+        if !self.file.only_pieces() {
+            self.save();
+        }
+    }
+
+    /// Scrive i messaggi in attesa. `false` se la conversazione è di un'altra finestra; un errore
+    /// del disco invece non la ferma, e si riprova alla scrittura dopo.
+    pub(super) fn save(&mut self) -> bool {
+        match self.file.flush() {
+            Ok(()) => true,
+            Err(Unsaved::Taken) => false,
+            Err(Unsaved::Io(e)) => {
+                self.unsaved = Some(e.to_string());
+                true
+            }
+        }
+    }
+
+    /// Errore di scrittura da mostrare, una volta sola.
+    pub(super) fn take_unsaved(&mut self) -> Option<String> {
+        self.unsaved.take()
     }
 }
 
@@ -168,12 +222,20 @@ impl App {
 
     /// Manda al motore i comandi di `outcome`, avviandolo se serve.
     fn chat_settle(&mut self, id: PaneId, outcome: Outcome) {
+        let sends = outcome.commands.iter().any(|c| matches!(c, ChatCommand::Send { .. }));
+        let elsewhere = if sends { self.chat_elsewhere(id) } else { None };
         let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
         let Some(p) = self.panes.get_mut(&id) else { return };
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
         let engine = chat.engine;
-        chat.settle(outcome, now_ms(), |conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
+        chat.settle(outcome, now_ms(), |conv| match &elsewhere {
+            Some(e) => Err(e.clone()),
+            None => agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()),
+        });
+        if let Some(e) = chat.take_unsaved() {
+            self.status_msg = fill("messaggi della conversazione non salvati: {}", &[&e]);
+        }
     }
 
     /// Azione dell'utente sulla conversazione del pane `id` (messaggio, interruzione, risposta a
@@ -353,6 +415,26 @@ mod tests {
         assert_eq!(c.state(), Some("error"));
         assert!(c.conversation.entries().iter().any(|e| matches!(&e.kind, EntryKind::Error(e) if e.message == "manca")));
         assert_eq!(c.conversation.turn_started(), None);
+    }
+
+    /// Anche gli eventi nati qui, e non dal motore, tornano alla riapertura.
+    #[test]
+    fn l_avvio_non_riuscito_si_salva() {
+        let dir = std::env::temp_dir().join(format!("spritzer-chat-settle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = ChatPane::open(Engine::Claude, ChatFile::create(Some(dir.clone()), Engine::Claude), Vec::new());
+        let out = c.conversation.send(UserMessage::text("ciao"), 1);
+        c.settle(out, 2, |_| Err(ChatError::new(ErrorKind::NotInstalled, "manca")));
+        let id = c.file.id().unwrap().to_string();
+        // Un'altra finestra con la stessa conversazione la legge ma non avvia l'agente.
+        let (file, events) = ChatFile::open(Some(dir.clone()), &id, Engine::Claude);
+        let mut other = ChatPane::open(Engine::Claude, file, events);
+        assert_eq!((other.state(), other.conversation.entries()), (Some("error"), c.conversation.entries()));
+        let out = other.conversation.send(UserMessage::text("due"), 3);
+        other.settle(out, 4, |_| panic!("aperta altrove"));
+        assert_eq!(other.state(), Some("error"));
+        drop((c, other));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Senza messaggi da mandare il processo non parte.

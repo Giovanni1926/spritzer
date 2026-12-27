@@ -10,7 +10,7 @@ use super::{file_card, steps};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::ui::rich::{Body, Deco, Doc, Paint, Piece, Place, Style, UI_FONT};
 use crate::entity::chat::items::Item;
-use crate::entity::chat::{Answer, ChatError, Entry, EntryKind, Reply, TurnEnd, UserMessage};
+use crate::entity::chat::{Answer, ChatError, Entry, EntryKind, ErrorKind, Reply, TurnEnd, UserMessage};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{fill, tr, tr_str};
 use crate::entity::style::{RADIUS_CONTROL, RADIUS_POPUP};
@@ -36,6 +36,8 @@ pub enum Action {
     /// Vista diff di un file.
     Diff(String),
     Link(String),
+    /// Conversazione nuova al posto di una che l'agente non può più riprendere.
+    NewChat,
     /// «Vai in fondo».
     End,
 }
@@ -350,6 +352,13 @@ fn error(b: &mut Builder, e: &ChatError) {
     if let Some(d) = e.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
         b.y += b.z(6.0);
         steps::terminal(b, d, 0.0, w, Paint::Muted);
+    }
+    if e.kind == ErrorKind::SessionLost {
+        b.y += b.z(6.0);
+        let h = b.z(20.0);
+        let lw = b.label(tr("Continua in una chat nuova"), 0.0, b.y, h, w, false, Paint::Accent, "\n");
+        b.hot(Rect::new(0.0, b.y, lw, h), Action::NewChat, Look::Underline);
+        b.y += h;
     }
 }
 

@@ -550,6 +550,18 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_session_offers_a_new_conversation() {
+        use crate::entity::chat::{ChatError, ErrorKind};
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("ciao"), 1);
+        c.apply(ChatEvent::Error { error: ChatError::new(ErrorKind::SessionLost, "Persa") }, 2);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        assert_eq!(click(&mut log, &Action::NewChat), Some(Action::NewChat));
+    }
+
+    #[test]
     fn a_recorded_turn_becomes_rows_and_cards() {
         let r = renderer();
         let c = fixture();

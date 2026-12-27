@@ -9,7 +9,7 @@
 //! allegati (#248) entrano in [`message`]; le azioni degli strumenti del campo (#249, #252) e delle
 //! schede (#250) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
-use super::chat_glue::ChatPane;
+use super::chat_glue::{ChatPane, now_ms};
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::platform::clipboard;
@@ -19,7 +19,7 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
-use crate::entity::chat::{Draft, Drafts, Engine, UserMessage};
+use crate::entity::chat::{Draft, Drafts, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
@@ -125,17 +125,17 @@ fn message(text: String) -> UserMessage {
 /// Bozza di una conversazione: ciò che l'utente ha scritto e non è ancora partito.
 fn draft(chat: &ChatPane) -> Draft {
     let c = &chat.view.composer;
-    Draft::of(c.own_text(), &chat.conversation, c.editing().map(|id| (id, c.text())))
+    Draft::of(c.own_text(), c.editing().map(|id| (id, c.text())))
 }
 
-/// Conversazione di un pane che si apre, con la bozza lasciata lì.
-fn with_draft(engine: Engine, draft: Option<Draft>) -> ChatPane {
-    let mut chat = ChatPane::new(engine);
-    if let Some(d) = draft {
-        chat.conversation = d.conversation();
-        chat.view.composer.insert(&d.text);
+/// Rimette la bozza nella conversazione che si riapre. Il messaggio che si stava riscrivendo resta
+/// in coda, fermo, con il testo a cui si era arrivati.
+fn put_draft(chat: &mut ChatPane, d: Draft, now: u64) {
+    chat.view.composer.insert(&d.text);
+    if let Some(m) = d.edit {
+        let out = chat.conversation.edit_queued(&m.id, &m.text, now);
+        chat.file.append(out.events);
     }
-    chat
 }
 
 /// Click di fila nello stesso punto, compreso quello di adesso.
@@ -455,9 +455,11 @@ impl App {
 
     // ---------- bozze ----------
 
-    /// Conversazione per il pane `id` che si apre, con la bozza lasciata lì.
-    pub(super) fn chat_pane(&mut self, id: PaneId, engine: Engine) -> ChatPane {
-        with_draft(engine, self.chat_input.restored.remove(&id.0))
+    /// Mette nella conversazione del pane `id`, che si apre, la bozza lasciata lì.
+    pub(super) fn chat_restore_draft(&mut self, id: PaneId, chat: &mut ChatPane) {
+        if let Some(d) = self.chat_input.restored.remove(&id.0) {
+            put_draft(chat, d, now_ms());
+        }
     }
 
     /// Qualcosa può essere cambiato nei campi o nelle code: si scrive fra poco, una volta sola.
@@ -468,13 +470,14 @@ impl App {
         }
     }
 
-    /// Scrive le bozze di tutte le conversazioni aperte, se sono cambiate. Lo chiama anche il
-    /// salvataggio del layout: chiuso un pane la sua bozza sparisce, e a ripristino finito quelle
+    /// Scrive i messaggi in attesa e le bozze di tutte le conversazioni aperte, se sono cambiate.
+    /// Lo chiama anche il salvataggio del layout: chiuso un pane la sua bozza sparisce, e a ripristino finito quelle
     /// non riprese non servono più.
     pub(super) fn chat_draft_flush(&mut self) {
         if std::mem::take(&mut self.chat_input.draft_armed) {
             self.win.kill_timer(DRAFT_TIMER);
         }
+        self.chat_save_all();
         self.chat_input.restored.clear();
         let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, draft(p.chat()?)))).filter(|(_, d)| !d.is_empty()).collect();
         if now == self.chat_input.saved {
@@ -510,6 +513,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boundary::system::chat_store::ChatFile;
+    use crate::entity::chat::Engine;
     use std::time::Duration;
 
     #[test]
@@ -544,18 +549,18 @@ mod tests {
     fn la_bozza_torna_nel_pane() {
         let mut c = ChatPane::new(Engine::Claude);
         assert!(draft(&c).is_empty());
-        c.conversation.send(UserMessage::text("uno"), 1);
-        c.conversation.send(UserMessage::text("due"), 2);
+        let mut events = c.conversation.send(UserMessage::text("uno"), 1).events;
+        events.extend(c.conversation.send(UserMessage::text("due"), 2).events);
         c.view.composer.insert("a metà\nfrase");
         let id = c.conversation.queue()[0].message.id.clone();
         assert!(c.conversation.start_edit(&id));
         c.view.composer.start_edit(&id, "due");
         c.view.composer.insert(" bis");
-        let back = with_draft(Engine::Claude, Some(draft(&c)));
+        let mut back = ChatPane::open(Engine::Claude, ChatFile::default(), events);
+        put_draft(&mut back, draft(&c), 3);
         assert_eq!(back.view.composer.text(), "a metà\nfrase");
         let queue: Vec<_> = back.conversation.queue().iter().map(|q| (q.message.text.as_str(), q.held)).collect();
         assert_eq!(queue, [("due bis", true)]);
         assert_eq!(back.conversation.turn_started(), None);
-        assert!(with_draft(Engine::Claude, None).view.composer.is_empty());
     }
 }

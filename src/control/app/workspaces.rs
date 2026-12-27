@@ -211,6 +211,7 @@ impl App {
                 self.next_id = self.next_id.max(id.0 + 1);
             }
         }
+        self.chat_purge(saved.panes.values().filter_map(|p| p.chat.clone()).collect());
         let mut restored = Vec::new();
         for mut tab in saved.tabs {
             let ws_key = tab.key.clone();
@@ -218,7 +219,14 @@ impl App {
                 // Foglia senza terminale salvato: workspace vuoto (o segnaposto), nessun processo.
                 let Some(pane) = saved.panes.get(&id.0.to_string()).cloned() else { continue };
                 let cwd = [pane.cwd.as_str(), tab.cwd.as_str()].into_iter().find(|c| usable(c)).unwrap_or(&home).to_string();
-                match self.spawn_pane(id, &cwd, pane.program) {
+                let started = match (pane.program, pane.chat) {
+                    (Program::Chat(engine), Some(file)) => {
+                        self.chat_open_pane(id, cwd, engine, Some(&file));
+                        Ok(())
+                    }
+                    (program, _) => self.spawn_pane(id, &cwd, program),
+                };
+                match started {
                     Ok(()) => crate::boundary::cli::mcp::terminal_bind_pane(id.0, &ws_key),
                     Err(e) => self.status_msg = crate::entity::i18n::fill("riapertura: {}", &[&e]),
                 }
@@ -268,7 +276,7 @@ impl App {
             panes: self
                 .panes
                 .iter()
-                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.persisted() }))
+                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.persisted(), chat: p.chat().and_then(|c| c.file.id()).map(str::to_string) }))
                 .collect(),
             names: self.names.iter().map(|(id, n)| (id.0.to_string(), n.clone())).collect(),
         };
@@ -327,6 +335,7 @@ impl App {
         for id in ids {
             self.prompt_controls_forget(id);
             crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
+            self.chat_closed(id);
             self.names.remove(&id);
             if self.rename.as_ref().is_some_and(|r| r.id == id) {
                 self.rename = None;

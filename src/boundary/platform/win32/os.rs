@@ -266,6 +266,19 @@ pub fn is_file_locked(path: &std::path::Path) -> bool {
     }
 }
 
+/// Apre (creandolo se manca) un file in lettura e scrittura che, finché resta aperto, gli altri
+/// possono solo leggere. Se un altro lo tiene già aperto in scrittura l'errore è `WouldBlock`.
+pub fn open_exclusive(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(FILE_SHARE_READ).open(path);
+    file.map_err(|e| match e.raw_os_error() {
+        // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+        Some(32 | 33) => std::io::Error::new(std::io::ErrorKind::WouldBlock, e),
+        _ => e,
+    })
+}
+
 /// Mostra un errore che impedisce l'avvio (nessuna finestra dell'app esiste ancora).
 pub fn fatal_message(msg: &str) {
     unsafe {
