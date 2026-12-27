@@ -672,6 +672,11 @@ pub fn latest_session(agent: &str, cwd: &str, since: i64) -> Option<String> {
         .map(|s| s.id)
 }
 
+/// La sessione `id` di `agent` nella cartella `cwd`. Scansione sul posto.
+pub fn find(agent: &str, id: &str, cwd: &str) -> Option<SessionInfo> {
+    list_with(cwd, &mut Cache::default(), &|_| true).into_iter().find(|s| agent_key(s.agent) == agent && s.id == id)
+}
+
 /// Ora attuale in secondi Unix.
 pub fn now_secs() -> i64 {
     secs(SystemTime::now())

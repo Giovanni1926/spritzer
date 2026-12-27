@@ -108,8 +108,9 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
   click) mettono il nome nel campo, `Esc` chiude. Con il nome già scritto per intero `Invio` manda.
 - L'agente non ancora partito si avvia quando si scrive `/`, per dire che comandi ha.
 - I comandi che funzionano solo nel terminale (per esempio `/login`) non compaiono. Scritti a mano
-  non partono: sopra il campo compare «Apri nel terminale», che per ora dice di aprire l'agente in
-  un terminale. Un nome che l'agente non conosce parte come testo.
+  non partono: sopra il campo compare «Apri nel terminale», che apre il terminale nello stesso pane
+  (vedi sotto); il comando va scritto lì, non parte da solo. Un nome che l'agente non conosce parte
+  come testo.
 
 ### File con `@`
 
@@ -168,6 +169,28 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 - La × lo toglie dalla coda.
 - Dopo un'interruzione i messaggi in coda restano fermi, in grigio, e non partono da soli: si
   modificano, si tolgono, si mandano con «Invia ora» o con `Invio` a campo vuoto (il primo).
+
+## Apri nel terminale e ritorno
+
+Per ciò che la conversazione non fa (`/login`, configurazione, menu interattivi dell'agente).
+
+- L'icona del terminale nell'intestazione chiude l'agente della conversazione e apre nello stesso
+  pane, con la stessa posizione, tab e nome, il terminale che riprende la stessa sessione
+  (`claude --resume <id>` e i comandi corrispondenti di Codex, opencode e Copilot). Se la
+  conversazione non ha ancora messaggi si apre l'agente nuovo nella stessa cartella.
+- Nell'intestazione di quel terminale «Torna alla conversazione» (l'icona del fumetto, con la
+  scritta se il pane è largo) chiude il terminale e rimette la conversazione. Vale anche se l'agente
+  è già uscito e il terminale è rimasto aperto; se il programma del terminale finisce (per esempio
+  con `/exit`), si torna da soli.
+- L'agente gira in un solo posto: prima si chiude quello che si lascia. Se sta lavorando, o nella
+  conversazione aspetta una risposta, viene chiesta conferma.
+- Al ritorno compaiono i messaggi scambiati nel terminale (solo con Claude Code). Il testo e gli
+  allegati non inviati restano nel campo, i messaggi in coda restano fermi, i «consenti sempre» vanno
+  dati di nuovo e le modalità che accettano le modifiche o decidono da sole tornano a «Chiede
+  sempre».
+- Si può chiudere Spritzer con il terminale aperto: alla riapertura il pane è ancora un terminale con
+  il suo «Torna alla conversazione». Il testo non inviato si conserva, gli allegati no. Se il
+  terminale era un agente nuovo, alla riapertura ne parte un altro.
 
 ## Cosa non vale per una conversazione
 

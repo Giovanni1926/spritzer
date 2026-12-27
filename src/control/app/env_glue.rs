@@ -674,13 +674,16 @@ impl App {
         let ws_key = self.tabs.iter().find(|tab| tab.contains(id)).map(|tab| tab.key.clone());
         // Il drop termina il processo; gli eventi già in coda del vecchio processo (uscita
         // compresa) si scartano qui, prima che lo stesso id torni in uso.
-        self.panes.remove(&id);
+        let back = self.panes.remove(&id).and_then(|p| p.back);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         // L'agente riparte con lo stesso id di pane: i prompt in coda li riprende l'utente.
         self.prompt_queue_stop(id);
         self.drain_inbox();
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.back = back;
+                }
                 if let Some(key) = ws_key {
                     crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 }
