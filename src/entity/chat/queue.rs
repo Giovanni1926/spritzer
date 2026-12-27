@@ -42,9 +42,10 @@ impl Queue {
         self.0.iter_mut().for_each(|q| q.held = true);
     }
 
-    /// Prossimo messaggio che può partire da solo.
-    pub(super) fn next(&self) -> Option<&UserMessage> {
-        self.0.iter().find(|q| !q.held).map(|q| &q.message)
+    /// Prossimo messaggio che può partire da solo. Se è quello che l'utente sta riscrivendo
+    /// (`editing`) aspettano tutti: l'ordine non cambia.
+    pub(super) fn next(&self, editing: Option<&str>) -> Option<&UserMessage> {
+        self.0.iter().find(|q| !q.held).map(|q| &q.message).filter(|m| Some(m.id.as_str()) != editing)
     }
 }
 
@@ -62,12 +63,14 @@ mod tests {
         q.put(msg("1", "a"));
         q.put(msg("2", "b"));
         q.put(msg("1", "a2"));
-        assert_eq!(q.next().map(|m| m.text.as_str()), Some("a2"));
+        assert_eq!(q.next(None).map(|m| m.text.as_str()), Some("a2"));
         q.hold_all();
-        assert_eq!(q.next(), None);
+        assert_eq!(q.next(None), None);
         q.put(msg("3", "c"));
         q.put(msg("2", "b2"));
-        assert_eq!(q.next().map(|m| m.id.as_str()), Some("3"), "modificare un messaggio fermo non lo fa partire");
+        assert_eq!(q.next(None).map(|m| m.id.as_str()), Some("3"), "modificare un messaggio fermo non lo fa partire");
+        assert_eq!(q.next(Some("3")), None, "quello in modifica aspetta");
+        assert_eq!(q.next(Some("2")).map(|m| m.id.as_str()), Some("3"));
         q.remove("3");
         assert_eq!(q.items().len(), 2);
         assert_eq!(q.get("2").map(|m| m.text.as_str()), Some("b2"));

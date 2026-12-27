@@ -24,7 +24,7 @@ alto, il campo per scrivere in basso.
 - Stati: al lavoro, in attesa (l'agente aspetta una risposta), finito, errore. Compaiono anche nella
   tab, nella barra di stato e nella colonna Agenti, con gli stessi suoni e lampeggi della barra
   delle applicazioni degli agenti nei terminali (vedi [agenti.md](agenti.md)).
-- Chiudere una conversazione che sta lavorando chiede conferma.
+- Chiudere una conversazione con l'agente al lavoro, o in attesa di una risposta, chiede conferma.
 - La barra del consumo mostra contesto e limiti comunicati dall'agente. A differenza di quella dei
   terminali non apre un dettaglio.
 
@@ -39,17 +39,44 @@ alto, il campo per scrivere in basso.
 
 ## Scrivere
 
+Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,
+`Ctrl+B` compreso, valgono anche con il cursore nel campo.
+
 | Tasti | Azione |
 |---|---|
-| `Invio` | manda; se l'agente lavora il messaggio va in coda e parte quando ha finito |
+| `Invio` | manda; se l'agente lavora mette in coda |
+| `Ctrl+Invio` | interrompe l'agente e manda subito; con il campo vuoto manda il primo in coda |
 | `Shift+Invio` | va a capo |
-| `Esc` | interrompe l'agente |
-| `Backspace` | cancella l'ultimo carattere |
+| `Esc` | annulla la modifica di un messaggio in coda, altrimenti interrompe l'agente |
+| `↑` con il campo vuoto | richiama i messaggi già mandati; `↑` e `↓` li scorrono |
+| `Ctrl+Z`, `Ctrl+Y` o `Ctrl+Shift+Z` | annulla e ripete; dopo l'invio `Ctrl+Z` riporta il testo |
+| `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | seleziona tutto, copia, taglia, incolla |
+| `Ctrl+←` / `Ctrl+→`, `Ctrl+Backspace` / `Ctrl+Canc` | si sposta o cancella di una parola |
 
-- Dopo un'interruzione i messaggi in coda non partono da soli: `Invio` con il campo vuoto manda il
-  primo.
-- Si scrive solo in fondo al testo: niente selezione, annulla o cronologia.
+- Con il mouse: trascinamento per selezionare, doppio click per la parola, triplo per la riga,
+  `Shift`+click per allungare la selezione. Il tasto destro copia la selezione o, se non c'è, incolla.
+- Il pulsante a destra manda il messaggio. Con l'agente al lavoro e il campo vuoto diventa un
+  quadrato che lo interrompe; mentre si modifica un messaggio in coda è una spunta che lo salva.
 - Il testo incollato va nel campo e non parte da solo.
+
+### Riga di stato
+
+Sopra il campo: che cosa fa l'agente, da quanto e con quanti token («Al lavoro 18 s · 1,2k token»)
+e a destra i tasti utili in quel momento («Esc interrompe»). In un pane stretto i tasti spariscono.
+
+### Messaggi in coda
+
+- Un messaggio mandato mentre l'agente lavora compare fra la riga di stato e il campo e parte
+  quando l'agente ha finito, uno per turno. Se ne vedono al massimo quattro: gli altri con la
+  rotella.
+- «Invia ora» (una freccia in un pane stretto) interrompe l'agente e lo manda subito; gli altri
+  restano fermi.
+- La matita, o un click sul testo, lo porta nel campo: `Invio` salva, `Esc` lascia com'era, e il
+  testo che c'era prima torna nel campo. Finché lo si modifica la coda aspetta. Salvarlo vuoto lo
+  toglie.
+- La × lo toglie dalla coda.
+- Dopo un'interruzione i messaggi in coda restano fermi, in grigio, e non partono da soli: si
+  modificano, si tolgono, si mandano con «Invia ora» o con `Invio` a campo vuoto (il primo).
 
 ## Cosa non vale per una conversazione
 
@@ -58,5 +85,8 @@ non è fra le destinazioni di Prompt Cleaner.
 
 ## Cosa si salva
 
-`layout.json` ricorda il pane e il suo agente (`"program": {"chat": "claude"}`), non i messaggi né
-il testo non inviato: alla riapertura la conversazione è vuota.
+- `layout.json` ricorda il pane e il suo agente (`"program": {"chat": "claude"}`), non i messaggi:
+  alla riapertura la conversazione è vuota.
+- Il testo non inviato e i messaggi in coda restano, anche dopo un arresto improvviso, in
+  `%LOCALAPPDATA%\spritzer\chat-drafts.json`, scritto circa mezzo secondo dopo ogni modifica. Alla
+  riapertura la coda è ferma. Chiudere il pane li cancella.

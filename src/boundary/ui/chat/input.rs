@@ -1,0 +1,103 @@
+//! Mouse nella parte bassa della conversazione: che cosa c'è sotto il puntatore e che cosa si
+//! evidenzia. Le azioni le esegue `src/control/app/chat_input_glue.rs`.
+//!
+//! Schede (#250), cose da fare (#251) e strumenti del campo (#248, #249, #252) aggiungono qui le loro
+//! voci di [`Part`].
+
+use super::View;
+use super::composer::{Button, button_rect};
+use super::queue::RowPart;
+use crate::entity::chat::Conversation;
+use crate::entity::geom::Rect;
+
+/// Scorrimento del testo per uno scatto della rotella.
+const WHEEL: f32 = 36.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Testo del campo.
+    Text,
+    /// Pulsante del campo.
+    Button(Button),
+    /// Messaggio in coda, per posizione.
+    Queue(usize, RowPart),
+}
+
+impl View {
+    /// Parte sotto il punto, con la sua zona. Un pulsante spento non conta.
+    pub fn part_at(&self, x: f32, y: f32, conv: &Conversation) -> Option<(Part, Rect)> {
+        let p = &self.parts;
+        let button = button_rect(p.tools);
+        if button.contains(x, y) {
+            let (b, enabled) = self.composer.button(conv);
+            return enabled.then_some((Part::Button(b), button));
+        }
+        if p.composer.contains(x, y) {
+            return Some((Part::Text, p.composer));
+        }
+        self.queue.part_at(x, y, conv).map(|(i, part, r)| (Part::Queue(i, part), r))
+    }
+
+    /// Aggiorna la parte evidenziata; `true` se va ridisegnato.
+    pub fn set_hover(&mut self, part: Option<Part>) -> bool {
+        std::mem::replace(&mut self.hover, part) != part
+    }
+
+    /// Rotella sulla coda o sul testo del campo; `false` se deve scorrere il registro.
+    pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
+        if self.parts.composer.contains(x, y) {
+            self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
+        } else {
+            self.parts.queue.contains(x, y) && self.queue.wheel(delta > 0, conv)
+        }
+    }
+
+    /// Tasto premuto sul testo del campo.
+    pub fn press_text(&mut self, x: f32, y: f32, clicks: u32, extend: bool) {
+        self.composer.press(x, y, clicks, extend);
+    }
+
+    /// Selezione con il mouse nel campo: `None` se non è in corso, altrimenti se il testo deve
+    /// continuare a scorrere con il mouse fermo oltre il bordo.
+    pub fn drag_text(&mut self, x: f32, y: f32) -> Option<bool> {
+        self.composer.dragging.then(|| self.composer.drag(x, y))
+    }
+
+    pub fn end_drag(&mut self) {
+        self.composer.dragging = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::platform::gfx::Renderer;
+    use crate::entity::chat::UserMessage;
+
+    #[test]
+    fn parti_sotto_il_mouse() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut conv = Conversation::default();
+        let mut v = View::default();
+        let body = Rect::new(0.0, 0.0, 740.0, 600.0);
+        v.layout(&r, body, &conv, None);
+        let c = v.parts().composer;
+        let button = (c.x + c.w - 20.0, c.y + c.h - 15.0);
+        let at = |v: &View, conv: &Conversation, (x, y): (f32, f32)| v.part_at(x, y, conv).map(|(p, _)| p);
+        assert_eq!(at(&v, &conv, (c.x + 20.0, c.y + 15.0)), Some(Part::Text));
+        assert_eq!(at(&v, &conv, button), None, "niente da mandare");
+        assert_eq!(at(&v, &conv, (c.x + 20.0, 100.0)), None, "registro");
+        conv.send(UserMessage::text("uno"), 1);
+        assert_eq!(at(&v, &conv, button), Some(Part::Button(Button::Stop)));
+        conv.send(UserMessage::text("due"), 2);
+        v.layout(&r, body, &conv, None);
+        let q = v.parts().queue;
+        assert_eq!(at(&v, &conv, (q.x + 10.0, q.y + 5.0)), Some(Part::Queue(0, RowPart::Text)));
+        assert!(v.set_hover(Some(Part::Text)) && !v.set_hover(Some(Part::Text)));
+        assert_eq!(v.drag_text(0.0, 0.0), None);
+        v.press_text(c.x + 20.0, c.y + 15.0, 1, false);
+        assert_eq!(v.drag_text(c.x + 30.0, c.y + 15.0), Some(false));
+        v.end_drag();
+        assert_eq!(v.drag_text(0.0, 0.0), None);
+    }
+}

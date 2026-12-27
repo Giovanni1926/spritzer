@@ -3,6 +3,7 @@
 
 pub mod agent_chat;
 pub mod api_client;
+pub mod chat_drafts;
 pub mod claude_plan;
 pub mod conn_import;
 pub mod constraints;

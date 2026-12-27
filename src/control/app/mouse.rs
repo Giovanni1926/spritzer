@@ -99,6 +99,7 @@ impl App {
     /// Il mouse esce dalla finestra: via tooltip ed effetti hover.
     pub(super) fn on_mouse_leave(&mut self) -> Reply {
         self.tooltip_leave();
+        self.chat_hover(None);
         if self.explorer.mouse_leave() {
             self.invalidate();
         }
@@ -708,6 +709,7 @@ impl App {
         }
         // Link sotto il puntatore (sottolineato e cursore a manina).
         self.update_link_hover(x, y);
+        self.chat_hover(Some((x, y)));
     }
 
     /// Menu a comparsa e popover «$env» aperti: il movimento è loro.
@@ -928,6 +930,9 @@ impl App {
         {
             return CursorKind::Hand;
         }
+        if let Some(k) = self.chat_cursor(x, y) {
+            return k;
+        }
         let (_, h) = self.client_dip();
         let bar = self.tab_bar();
         let f = self.title_fixed();
@@ -1003,7 +1008,7 @@ impl App {
         let Some(id) = layout.pane_at(area, GAP, x, y).or(Some(layout.focus)) else { return };
         let rect = layout.rects(area, GAP).into_iter().find(|(p, _)| *p == id).map(|(_, r)| r);
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
-        if self.chat_wheel(id, delta) {
+        if self.chat_input_wheel(id, x, y, delta) || self.chat_wheel(id, delta) {
             return;
         }
         let Some(p) = self.panes.get_mut(&id).and_then(|p| p.term_mut()) else { return };

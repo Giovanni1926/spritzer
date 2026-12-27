@@ -248,6 +248,7 @@ impl App {
     }
 
     pub(super) fn save(&mut self) {
+        self.chat_draft_flush();
         let Some(path) = persist::path() else { return };
         let keep: Vec<usize> = self
             .tabs

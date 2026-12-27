@@ -12,6 +12,7 @@ use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::system::agent_chat::{self, ChatSession, StartOptions};
 use crate::boundary::ui::chat::View;
+use crate::boundary::ui::chat::composer::Composing;
 use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
 use crate::boundary::ui::header;
 use crate::control::workspace::Program;
@@ -49,6 +50,11 @@ impl ChatPane {
     /// Stato per intestazione, tab, colonna Agenti e suoni, con i nomi degli stati dei terminali.
     fn state(&self) -> Option<&'static str> {
         state_of(self.conversation.activity())
+    }
+
+    /// Il turno è aperto: l'agente lavora o aspetta una risposta.
+    pub(super) fn turn_open(&self) -> bool {
+        self.conversation.turn_started().is_some()
     }
 
     /// Unico punto da cui passa ciò che succede nella conversazione: `outcome.events` sono le
@@ -200,6 +206,7 @@ impl App {
     fn chat_changed(&mut self, id: PaneId) {
         let Some(state) = self.panes.get(&id).and_then(PaneState::chat).map(ChatPane::state) else { return };
         self.set_state(id, state.map(str::to_string));
+        self.chat_draft_later();
         if self.tabs[self.active].layout.focus == id {
             self.update_title();
             self.chat_usage_changed();
@@ -212,7 +219,8 @@ impl App {
     /// Dispone le conversazioni a vista, prima del disegno.
     pub(super) fn layout_chats(&mut self) {
         let focus = self.tabs[self.active].layout.focus;
-        let composing = self.ime.as_ref().map(|c| c.text.as_str());
+        self.chat_sync_clock();
+        let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
         for (id, rect) in self.shown().rects(self.pane_area(), GAP) {
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
@@ -223,7 +231,7 @@ impl App {
     /// Finestra dei candidati dell'IME sotto il cursore del campo.
     pub(super) fn chat_update_ime_pos(&self, id: PaneId) {
         let Some(view) = self.panes.get(&id).and_then(PaneState::chat).map(|c| &c.view) else { return };
-        let Some(c) = view.composer.caret(view.parts().composer) else { return };
+        let Some(c) = view.composer.caret() else { return };
         let s = self.renderer.dpi / 96.0;
         self.win.set_ime_candidate_pos((c.x * s) as i32, ((c.y + c.h) * s) as i32);
     }
