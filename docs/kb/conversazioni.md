@@ -264,15 +264,15 @@ impostazioni (`opencode_command`).
 | Pianifica | usa l'agente «plan» di opencode; vale dal messaggio dopo |
 
 - I file di configurazione di opencode non cambiano: Spritzer gli passa le sue regole solo per il
-  processo della conversazione (`%LOCALAPPDATA%\spritzer\agents\opencode.json` e
-  `OPENCODE_CONFIG_CONTENT`). L'opencode dei terminali resta com'è.
+  processo della conversazione (in `%LOCALAPPDATA%\spritzer\agents\opencode.json`). L'opencode dei
+  terminali resta com'è.
 - Leggere, cercare nel progetto e avviare un subagente seguono le regole di opencode; anche il
   subagente chiede prima di comandi e modifiche.
 - I comandi del menu `/` sono quelli dichiarati da opencode (`/init`, `/review`, `/compact`…).
 - Se si rifiuta un permesso scrivendo cosa fare invece, l'indicazione arriva a opencode appena si
   ferma, nello stesso turno.
 - Se opencode modifica un file senza aver chiesto, la conversazione si ferma con un errore. Succede
-  se la configurazione globale di opencode imposta a `allow` la regola `experimental.tool.auto`.
+  se la configurazione globale di opencode permette di modificare i file senza chiedere.
 - Un comando dell'agente con `--auto`, che salta i permessi, non parte.
 - La sessione è una normale sessione di opencode: si ritrova anche con `opencode --session <id>`.
 
@@ -300,11 +300,11 @@ quello delle impostazioni (`antigravity_command`).
 - Un comando con `--dangerously-skip-permissions` non parte.
 - I comandi del menu `/` sono quelli dichiarati da `agy` (`/goal`, `/compact`, `/plan`…), e quelli
   solo da terminale non compaiono. Il piano e le domande usano le schede della conversazione.
-- Il consumo del contesto arriva da `agy` (`usage_update`), senza costo in dollari.
+- Il consumo del contesto lo comunica `agy`, senza costo in dollari.
 - La sessione è una normale sessione di Antigravity CLI: si ritrova nel terminale con
   `agy --conversation <id>`. Se la sessione manca, la conversazione lo dice e propone di
-  continuare in una chat nuova. Il fork (`/fork` di `agy` e `session/fork` di ACP) non è ancora
-  offerto dalla conversazione.
+  continuare in una chat nuova. Il fork (`/fork` di `agy`) non è ancora offerto dalla
+  conversazione.
 
 ## Con GitHub Copilot
 
@@ -340,7 +340,6 @@ comando è quello delle impostazioni (`copilot_command`).
   (`~/.copilot/permissions-config.json`, `allowedUrls` in `settings.json` e le organizzazioni): i
   comandi e i percorsi già approvati lì non richiedono di nuovo il permesso. Se Copilot modifica un
   file senza aver chiesto, la conversazione si ferma con un errore.
-- Spritzer si presenta a Copilot come editor guidato da una persona (`interactive: true`).
 - La sessione è una normale sessione di Copilot CLI: si ritrova anche con `copilot --resume=<id>`.
 
 ## Delegare a un agente del progetto
