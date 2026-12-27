@@ -19,8 +19,8 @@ alto, il campo per scrivere in basso.
 
 Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può scrivere subito.
 
-- **Agente**: quelli che hanno un motore per le conversazioni (oggi solo Claude Code), con
-  «installato» o «non installato» e il comando per installarlo.
+- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code e Codex), con
+  «installato» o «non installato» e, se non è installato, il comando per installarlo.
 - **Modello iniziale** e **ragionamento** (nelle cartelle fidate): aprono gli stessi elenchi delle
   tendine sotto il campo.
 - Agente, modello, livello e modalità dei permessi sono quelli dell'ultima conversazione usata nel
@@ -180,8 +180,13 @@ In un pane stretto i nomi si accorciano.
 
 ## Con Codex
 
+Nella schermata «Nuova conversazione» Codex compare fra gli agenti, con «installato» o
+«non installato» (in PowerShell si installa con `npm install -g @openai/codex`) e con i suoi modelli
+e livelli di ragionamento.
+
 Serve Codex 0.179.0 o successivo, già installato e con l'accesso fatto: con una versione più vecchia
-la conversazione lo dice e non parte. Il comando è quello delle impostazioni (`codex_command`).
+la conversazione lo dice e non parte. L'accesso si fa nel terminale con `codex login`; se manca o è
+scaduto la conversazione dice di usarlo. Il comando è quello delle impostazioni (`codex_command`).
 
 | Permessi | Cosa fa Codex |
 |---|---|

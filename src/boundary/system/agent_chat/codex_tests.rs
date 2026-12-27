@@ -391,6 +391,9 @@ fn failed_turns_say_why() {
         let mut c = Chat::working();
         c.note("turn/completed", json!({ "turn": { "id": "t1", "status": "failed", "error": error } }));
         assert_eq!(c.errors().iter().map(|e| e.kind).collect::<Vec<_>>(), [kind], "{error}");
+        if kind == ErrorKind::Auth {
+            assert!(c.errors()[0].message.contains("codex login"), "{error}");
+        }
         assert_eq!(c.chat.activity(), Activity::Failed);
     }
     // Annunciato prima, senza dettagli alla fine del turno; e un tentativo che si ripete.
@@ -494,7 +497,7 @@ fn always_allow_covers_only_plain_commands() {
     let ask = |extra: Value| {
         let mut p = json!({ "kind": "command", "command": "npm test", "cwd": "C:\\prova" });
         p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        PermissionRequest { what: command_permission(&p), ..Default::default() }
+        PermissionRequest { what: command_permission(&p), cwd: Some("C:\\prova".into()), ..Default::default() }
     };
     let rule = Rule::for_request(&ask(json!({}))).unwrap();
     assert_eq!(rule.label(), "npm test");
