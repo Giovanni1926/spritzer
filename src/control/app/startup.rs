@@ -56,6 +56,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             chat_inbox: Arc::new(ChatInbox::new(waker.clone())),
             chat_usage_shown: false,
             chat_input: chat_input_glue::ChatInput::load(),
+            chat_catalog: Default::default(),
             job: Job::new().ok(),
             tabs: vec![Tab::new("1".into(), Layout::new(PaneId(0)), String::new())],
             active: 0,

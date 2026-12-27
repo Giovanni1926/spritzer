@@ -224,6 +224,63 @@ pub fn get_files() -> Option<(Vec<PathBuf>, bool)> {
     }
 }
 
+/// `CF_DIB`: bitmap senza l'intestazione di file; Windows la ricava dagli altri formati.
+const CF_DIB: u32 = 8;
+
+/// Immagine negli appunti come file in memoria: il PNG, se chi l'ha copiata lo dà, altrimenti la
+/// bitmap vestita da BMP.
+pub fn get_image() -> Option<Vec<u8>> {
+    if !open(None) {
+        return None;
+    }
+    let image = unsafe {
+        let png = RegisterClipboardFormatW(w!("PNG"));
+        bytes_of(png).or_else(|| bytes_of(CF_DIB).and_then(|d| dib_to_bmp(&d)))
+    };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    image
+}
+
+/// Byte del formato `format`, ad appunti già aperti.
+unsafe fn bytes_of(format: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let h = GetClipboardData(format).ok()?;
+        let g = HGLOBAL(h.0);
+        let size = GlobalSize(g);
+        let ptr = GlobalLock(g) as *const u8;
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+        let _ = GlobalUnlock(g);
+        Some(bytes)
+    }
+}
+
+/// Aggiunge a un DIB i 14 byte dell'intestazione di un file BMP.
+fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |at: usize| Some(u32::from_le_bytes(dib.get(at..at + 4)?.try_into().ok()?));
+    let header = u32_at(0)? as usize;
+    let bits = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?);
+    let (compression, used) = (u32_at(16)?, u32_at(32)? as usize);
+    let colors = if used == 0 && bits <= 8 { 1usize << bits } else { used.min(256) };
+    // Con `BI_BITFIELDS` e l'intestazione corta le maschere stanno subito dopo.
+    let masks = if compression == 3 && header == 40 { 12 } else { 0 };
+    let pixels = header.checked_add(masks + colors * 4)?;
+    if header < 40 || pixels > dib.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(14 + dib.len());
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&u32::try_from(14 + dib.len()).ok()?.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&u32::try_from(14 + pixels).ok()?.to_le_bytes());
+    out.extend_from_slice(dib);
+    Some(out)
+}
+
 /// Svuota gli appunti (dopo aver incollato file tagliati).
 pub fn clear() {
     unsafe {
@@ -237,6 +294,19 @@ pub fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dib_vestito_da_bmp() {
+        let mut dib = vec![0u8; 40 + 12 + 4];
+        dib[0] = 40;
+        dib[14] = 32;
+        dib[16] = 3;
+        let bmp = dib_to_bmp(&dib).unwrap();
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 14 + 52);
+        assert_eq!(bmp.len(), 14 + dib.len());
+        assert_eq!(dib_to_bmp(&dib[..20]), None);
+    }
 
     #[test]
     fn hdrop_roundtrip() {

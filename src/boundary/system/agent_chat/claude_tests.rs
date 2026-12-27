@@ -306,7 +306,8 @@ fn questions_denials_and_subagents() {
     assert!(!c.texts().iter().any(|t| t.contains("Riporta solo")));
     let skills: Vec<_> = c.chat.slash_commands().iter().map(|c| (c.name.as_str(), c.skill)).collect();
     assert!(skills.contains(&("dataviz", true)) && skills.contains(&("compact", false)));
-    assert!(!skills.iter().any(|(n, _)| *n == "color"), "comandi che funzionano solo nel terminale");
+    let terminal = |n: &str| c.chat.slash_commands().iter().any(|c| c.name == n && c.terminal);
+    assert!(terminal("color") && terminal("login"), "comandi che funzionano solo nel terminale");
 }
 
 #[test]

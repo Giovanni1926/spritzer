@@ -27,7 +27,8 @@ fn limit(limits: &[UsageLimit], name: &str, minutes: u64) -> Option<Limit> {
     Some(Limit { used_percent: l.used_percent, window_minutes: Some(minutes), resets_at: l.resets_at.map(|ms| (ms / 1000) as i64) })
 }
 
-fn snapshot(conv: &Conversation) -> Snapshot {
+/// Consumo nella forma di quello letto dai terminali (anche per la stima di Prompt Cleaner).
+pub fn snapshot(conv: &Conversation) -> Snapshot {
     let u = conv.usage();
     Snapshot {
         model: conv.model().unwrap_or_default().to_string(),

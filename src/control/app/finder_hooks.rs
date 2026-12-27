@@ -132,6 +132,7 @@ impl App {
             }
             Wake::Search => {
                 self.ff_list_wake();
+                self.chat_menu_wake();
                 self.ff_search_wake();
                 self.tf_search_wake();
                 self.sym_search_wake();

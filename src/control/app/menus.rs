@@ -31,7 +31,7 @@ impl App {
         let tab = &self.tabs[self.active];
         let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let page = page_names(tab, |p| self.pane_name(p));
-        let prompt_ok = self.is_agent_pane(pane);
+        let prompt_ok = self.is_prompt_target(pane);
         let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
         self.open_menu(menu, MenuCtx::Header(pane), x, y);
     }
@@ -171,6 +171,7 @@ impl App {
             }
             MenuCtx::ConnForm => self.conn_menu_chosen(id),
             MenuCtx::EnvProfile => self.env_profile_action(id),
+            MenuCtx::ChatOption(picked) => self.chat_option_chosen(picked, id),
         }
         self.invalidate();
     }
@@ -262,6 +263,8 @@ pub(super) enum MenuCtx {
     ConnForm,
     /// Profilo delle variabili «$env» (src/control/app/env_glue.rs).
     EnvProfile,
+    /// Tendina sotto il campo di una conversazione (src/control/app/chat_options_glue.rs).
+    ChatOption(super::chat_options_glue::Picked),
 }
 
 #[cfg(test)]

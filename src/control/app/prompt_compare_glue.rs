@@ -107,11 +107,11 @@ impl App {
             .into_iter()
             .filter_map(|id| {
                 let p = self.panes.get(&id)?;
-                if !self.is_agent_pane(id) {
+                if !self.is_prompt_target(id) {
                     return None;
                 }
                 let target = self.prompt_target(id);
-                let app = match usage::detect(p.app(), p.title()) {
+                let app = match self.prompt_agent(id) {
                     Some(usage::Agent::Claude) => Some("claude"),
                     Some(usage::Agent::Codex) => Some("codex"),
                     Some(usage::Agent::OpenCode) => Some("opencode"),
@@ -130,7 +130,7 @@ impl App {
 
     /// Vero se nella tab c'è almeno un pane agente da confrontare.
     pub(super) fn prompt_compare_available(&self) -> bool {
-        self.tabs.get(self.active).is_some_and(|t| t.all_panes().into_iter().any(|id| self.is_agent_pane(id)))
+        self.tabs.get(self.active).is_some_and(|t| t.all_panes().into_iter().any(|id| self.is_prompt_target(id)))
     }
 
     /// «Confronta destinazioni» dal menu della destinazione.

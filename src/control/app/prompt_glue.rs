@@ -80,11 +80,15 @@ pub(super) enum PromptOpen {
     Text { text: String, pane: Option<PaneId> },
     /// Un `.prompt.md` aperto dall'albero o da Cerca file (#176).
     File(std::path::PathBuf),
+    /// La matita di una conversazione: destinazione quel pane, senza collegare file (#252).
+    Chat(PaneId),
 }
 
 /// Stato della finestra del prompt tenuto dal control.
 #[derive(Default)]
 pub(super) struct PromptState {
+    /// Conversazioni come destinazione e campo da cui è partita la finestra (#252).
+    pub(super) chat: super::prompt_chat_glue::ChatPromptState,
     /// Pane di destinazione scelto (agente).
     pub(super) destination: Option<PaneId>,
     /// Ultimo pane agente che ha avuto il focus in ogni workspace/tab (indice di `App::tabs`).
@@ -230,12 +234,14 @@ impl App {
         let file = match &how {
             PromptOpen::File(path) => Some(path.clone()),
             PromptOpen::Tools | PromptOpen::Pane(_) => self.prompt_file_shown(),
-            PromptOpen::Text { .. } => None,
+            PromptOpen::Text { .. } | PromptOpen::Chat(_) => None,
         };
-        let how_pane = matches!(how, PromptOpen::Pane(_));
+        let how_pane = matches!(how, PromptOpen::Pane(_) | PromptOpen::Chat(_));
+        // Riaperta da altrove: un invio non deve più svuotare il campo di una conversazione.
+        self.prompt.chat.forget_origin();
         let (dest, initial) = match how {
             PromptOpen::Tools | PromptOpen::File(_) => (self.prompt_opening_destination(), None),
-            PromptOpen::Pane(pane) => (Some(pane), None),
+            PromptOpen::Pane(pane) | PromptOpen::Chat(pane) => (Some(pane), None),
             PromptOpen::Text { text, pane } => (pane.or_else(|| self.current_agent_focus()), Some(text)),
         };
         // «Invia a» di un pane sceglie quella destinazione.
@@ -301,15 +307,15 @@ impl App {
         self.open_prompt_window(PromptOpen::Text { text: text.to_string(), pane });
     }
 
-    /// Terminale in cui gira un agente: un posto dove si può incollare un prompt. Una
-    /// conversazione riceve i messaggi dal suo campo, non da qui.
+    /// Terminale in cui gira un agente: un posto dove si può incollare un prompt. Le conversazioni
+    /// sono destinazioni a parte ([`App::is_prompt_target`]).
     pub(super) fn is_agent_pane(&self, id: PaneId) -> bool {
         self.panes.get(&id).is_some_and(|p| p.term().is_some() && (p.app().is_some() || p.state.is_some()))
     }
 
     fn current_agent_focus(&self) -> Option<PaneId> {
         let focus = self.tabs.get(self.active)?.layout.focus;
-        self.is_agent_pane(focus).then_some(focus)
+        self.is_prompt_target(focus).then_some(focus)
     }
 
     /// Destinazione dell'apertura dal menu «Strumenti»: l'ultimo pane agente con il focus nella
@@ -322,7 +328,7 @@ impl App {
             .get(self.active)
             .copied()
             .flatten()
-            .filter(|id| self.tabs.get(self.active).is_some_and(|t| t.contains(*id)) && self.is_agent_pane(*id));
+            .filter(|id| self.tabs.get(self.active).is_some_and(|t| t.contains(*id)) && self.is_prompt_target(*id));
         pick_tools_destination(current, last)
     }
 
@@ -336,7 +342,7 @@ impl App {
         }
         let focus = self.tabs.get(self.active).map(|t| t.layout.focus);
         if let Some(focus) = focus
-            && self.is_agent_pane(focus)
+            && self.is_prompt_target(focus)
         {
             self.prompt.last_agent[self.active] = Some(focus);
         }
@@ -380,7 +386,7 @@ impl App {
 
     /// Scelta della destinazione dal menu della barra o della freccia accanto a «Invia».
     pub(super) fn choose_prompt_destination(&mut self, id: PaneId) {
-        if !self.is_agent_pane(id) {
+        if !self.is_prompt_target(id) {
             return;
         }
         let was_multi = self.prompt.multi.selecting();
@@ -399,7 +405,7 @@ impl App {
     /// Porta la finestra sul pane `id` (che deve essere un pane agente): ricorda la scelta, sposta
     /// la bozza e rifà l'analisi se la destinazione è cambiata. True se è cambiata.
     pub(super) fn prompt_apply_destination(&mut self, id: PaneId) -> bool {
-        if !self.is_agent_pane(id) {
+        if !self.is_prompt_target(id) {
             return false;
         }
         let changed = self.prompt.destination != Some(id);
@@ -492,7 +498,7 @@ impl App {
         let mut panes = Vec::new();
         let mut items: Vec<MenuItem> = Vec::new();
         for d in self.prompt_destinations() {
-            let name = self.pane_name(d.pane);
+            let name = self.prompt_destination_name(&d);
             let label = super::prompt_destination_glue::destination_menu_label(&name, &d);
             panes.push(d.pane);
             items.push(MenuItem::new(panes.len() as u32, &label));
@@ -517,7 +523,7 @@ impl App {
         if let Some(id) = self.prompt.destination
             && (!self.panes.contains_key(&id)
                 || !self.tabs.get(self.active).is_some_and(|t| t.contains(id))
-                || !self.is_agent_pane(id))
+                || !self.is_prompt_target(id))
         {
             self.prompt.destination = None;
             if self.explorer.prompt_snapshot().is_some() {
@@ -605,6 +611,7 @@ impl App {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
             self.prompt_compare_cancel();
             self.prompt_draft_flush();
+            self.prompt.chat.forget_origin();
             self.prompt.hold.clear();
             self.win.kill_timer(HOLD_TIMER);
             self.win.kill_timer(SETTLE_TIMER);
@@ -1297,6 +1304,10 @@ impl App {
     /// un dialogo appena comparso può non essere ancora nello stato del pane.
     pub(super) fn prompt_target(&self, id: PaneId) -> Option<Target> {
         let p = self.panes.get(&id)?;
+        // Una conversazione non ha dialoghi a schermo: lavorando mette in coda da sé.
+        if let Some(chat) = p.chat() {
+            return Some(Target { agent: true, bracketed_paste: true, dialog: false, working: chat.turn_open() });
+        }
         let vt = &p.term()?.vt;
         Some(Target {
             agent: self.is_agent_pane(id) && !p.back_to_shell(),
@@ -1452,7 +1463,9 @@ impl App {
         let notice = check.notice(lang(), &self.pane_name(dest));
         let verify = super::prompt_controls_glue::declared_verification(&before);
         let mut sent = false;
+        let chat = self.panes.get(&dest).is_some_and(|p| p.chat().is_some());
         match check {
+            _ if chat => sent = self.prompt_chat_deliver(dest, &text, enter),
             SendCheck::Refused(_) => self.status_msg = notice.unwrap_or_default(),
             SendCheck::ConfirmQueued if enter => sent = self.prompt_queue_accept(dest, &text, verify.as_deref()),
             SendCheck::Ready | SendCheck::ConfirmQueued => {
@@ -1468,6 +1481,7 @@ impl App {
             self.prompt_budget_record(dest, cost.as_ref());
             // Per ogni destinazione: i termini sono della sua sessione (#171).
             self.prompt_terms_sent(&before);
+            self.prompt_chat_sent();
         }
         SendStep::Done { sent, before }
     }

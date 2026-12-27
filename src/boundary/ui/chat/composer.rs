@@ -13,6 +13,7 @@
 //! - testo da e verso Prompt Cleaner (#252): [`Composer::text`] e [`Composer::set_text`].
 
 use super::UI_FONT;
+use super::attach::{Attached, STRIP_H, attach_rect};
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
 use crate::boundary::ui::blink;
 use crate::boundary::ui::scrollbar::{self, Bar};
@@ -32,7 +33,9 @@ const LINE_H: f32 = 18.0;
 /// Pulsante in fondo alla riga degli strumenti e suo margine da destra e dal basso.
 const BUTTON_W: f32 = 32.0;
 const BUTTON_H: f32 = 24.0;
-const BUTTON_PAD: f32 = 6.0;
+pub(super) const BUTTON_PAD: f32 = 6.0;
+/// Pulsanti con la sola icona a sinistra nella riga degli strumenti.
+const ICON_BUTTON_W: f32 = 28.0;
 /// Riga degli strumenti sotto il testo.
 pub const TOOLS_H: f32 = BUTTON_H + BUTTON_PAD;
 /// Altezza del campo con una riga sola, senza la riga degli strumenti.
@@ -107,6 +110,8 @@ struct Recall {
 }
 
 pub struct Composer {
+    /// Immagini che partono con il messaggio (#248).
+    pub attached: Attached,
     buf: Buffer,
     editing: Option<Editing>,
     recall: Option<Recall>,
@@ -128,6 +133,7 @@ pub struct Composer {
 impl Default for Composer {
     fn default() -> Self {
         Self {
+            attached: Attached::default(),
             buf: Buffer::new(""),
             editing: None,
             recall: None,
@@ -236,6 +242,22 @@ impl Composer {
     pub fn redo(&mut self) {
         self.buf.redo();
         self.changed();
+    }
+
+    /// C'è qualcosa da mandare: testo o allegati.
+    pub fn has_content(&self) -> bool {
+        self.has_text() || !self.attached.is_empty()
+    }
+
+    /// Altezza delle miniature in cima al campo; mentre si riscrive un messaggio in coda, che tiene
+    /// i suoi allegati, non si vedono.
+    pub(super) fn strip_h(&self) -> f32 {
+        if self.attached.is_empty() || self.editing.is_some() { 0.0 } else { STRIP_H }
+    }
+
+    /// Il cursore è sulla prima riga.
+    pub fn on_first_line(&self) -> bool {
+        self.buf.cursor.line == 0
     }
 
     /// Riga del testo fino al cursore.
@@ -502,7 +524,7 @@ impl Composer {
                 .text_layout(&shown, UI_FONT, FONT, false, width, true, runs)
                 .map(|(text, h)| Laid { version: self.buf.version, width, composing: c.text.to_string(), at, text, h });
         }
-        self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H))
+        self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H)) + self.strip_h()
     }
 
     /// Reimpagina con la larghezza di prima: serve quando arrivano più tasti fra un disegno e l'altro.
@@ -514,11 +536,12 @@ impl Composer {
 
     /// Il campo è in `field`, con la riga degli strumenti alta `tools`: sistema lo scorrimento.
     pub(super) fn place(&mut self, field: Rect, tools: f32) {
+        let strip = self.strip_h();
         self.area = Rect::new(
             field.x + PAD_X,
-            field.y + PAD_TOP,
+            field.y + PAD_TOP + strip,
             (field.w - 2.0 * PAD_X).max(0.0),
-            (field.h - tools - PAD_TOP - PAD_BOTTOM).max(0.0),
+            (field.h - tools - strip - PAD_TOP - PAD_BOTTOM).max(0.0),
         );
         self.max_scroll = self.laid.as_ref().map_or(0.0, |l| (l.h - self.area.h).max(0.0));
         if std::mem::take(&mut self.reveal) {
@@ -547,7 +570,7 @@ impl Composer {
     pub fn button(&self, conv: &Conversation) -> (Button, bool) {
         if self.editing.is_some() {
             (Button::Save, true)
-        } else if self.has_text() {
+        } else if self.has_content() {
             (Button::Send, true)
         } else if conv.turn_started().is_some() {
             (Button::Stop, !conv.is_interrupting())
@@ -606,6 +629,20 @@ impl Composer {
         }
     }
 
+    /// La matita che apre Prompt Cleaner.
+    pub(super) fn draw_cleaner(&self, d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let o = tones(t);
+        let enabled = self.editing.is_none();
+        if let Some(bg) = glyph::button_fill(&o, t.fg, glyph::Zone::Raised, enabled && hover, enabled && hover && d.primary_down()) {
+            d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(bg));
+        }
+        let color = if !enabled { o.disabled } else if hover { t.fg } else { t.muted };
+        d.glyph(glyph::EDIT, r.x, r.y, r.w, r.h, ICON_M, hex(color));
+    }
+
     /// Pulsante «manda», «interrompi» o «salva» nella riga degli strumenti.
     pub(super) fn draw_button(&self, d: &mut Draw, t: &Theme, r: Rect, conv: &Conversation, hover: bool) {
         let o = tones(t);
@@ -626,6 +663,15 @@ impl Composer {
         };
         d.glyph(icon, r.x, r.y, r.w, r.h, ICON_M, hex(fg));
     }
+}
+
+/// Zona della matita nella riga degli strumenti: a destra della graffetta. Vuota se la riga non
+/// c'è o è troppo stretta.
+pub(super) fn cleaner_rect(tools: Rect) -> Rect {
+    let attach = attach_rect(tools);
+    let x = attach.x + attach.w;
+    let w = ICON_BUTTON_W.min((button_rect(tools).x - x).max(0.0));
+    Rect::new(x, tools.y, w, BUTTON_H.min(tools.h))
 }
 
 /// Zona del pulsante nella riga degli strumenti `tools`; vuota se la riga non c'è.

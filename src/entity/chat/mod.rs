@@ -9,12 +9,14 @@
 //! risposte) è un evento. Per questo la stessa lista di [`Recorded`], una riga JSON ciascuno, serve
 //! a salvare una chat, a riaprirla ([`Conversation::restore`]) e all'agente finto dei test.
 
+pub mod commands;
 mod conversation;
 mod diff;
 mod draft;
 mod event;
 mod guard;
 pub mod items;
+pub mod options;
 mod permission;
 mod question;
 mod queue;

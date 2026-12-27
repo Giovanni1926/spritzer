@@ -1,6 +1,6 @@
 {"at": 1798362000000, "event": {"type": "session", "id": "finta-0001", "version": "1.0.0"}}
 {"at": 1798362000005, "event": {"type": "options", "options": {"models": [{"id": "grande", "name": "Modello grande", "provider": "Finto", "efforts": [{"id": "low", "name": "Basso"}, {"id": "medium", "name": "Medio"}, {"id": "high", "name": "Alto"}], "default_effort": "medium"}, {"id": "piccolo", "name": "Modello piccolo", "provider": "Finto"}], "modes": ["ask", "accept_edits", "plan"], "images": true, "interrupt": true, "resume": true}}}
-{"at": 1798362000010, "event": {"type": "commands", "commands": [{"name": "review", "description": "Rilegge le modifiche del branch", "hint": "[branch]"}, {"name": "compact", "description": "Riassume la conversazione"}, {"name": "release-note", "description": "Scrive le note di rilascio", "skill": true}]}}
+{"at": 1798362000010, "event": {"type": "commands", "commands": [{"name": "review", "description": "Rilegge le modifiche del branch", "hint": "[branch]"}, {"name": "compact", "description": "Riassume la conversazione"}, {"name": "release-note", "description": "Scrive le note di rilascio", "skill": true}, {"name": "login", "description": "Accedi", "terminal": true}]}}
 {"at": 1798362000015, "event": {"type": "selected", "model": "grande", "effort": "medium", "mode": "ask"}}
 {"at": 1798362001015, "event": {"type": "user", "message": {"id": "u1", "text": "Collega i codici sconto al carrello: il totale deve usarli.\nPoi aggiungi i test e lanciali."}}}
 {"at": 1798362001215, "event": {"type": "thinking", "item": "r1", "text": ""}}

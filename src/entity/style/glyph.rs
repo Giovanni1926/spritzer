@@ -51,6 +51,8 @@ pub const NEW_FOLDER: char = '\u{E8F4}';
 pub const ADD_TO: char = '\u{ECC8}';
 /// Fatto.
 pub const CHECK_MARK: char = '\u{E73E}';
+/// Allega un file.
+pub const ATTACH: char = '\u{E723}';
 /// Altro.
 pub const MORE: char = '\u{E712}';
 /// Controlli della finestra: riduci, ingrandisci, ripristina, chiudi.
