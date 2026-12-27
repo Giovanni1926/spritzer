@@ -672,6 +672,7 @@ impl Editor {
             preview_y,
             cursor: (self.buf.cursor.line, self.buf.cursor.col),
             anchor: (self.buf.anchor.line, self.buf.anchor.col),
+            page: 0,
         }
     }
 
@@ -3405,7 +3406,7 @@ mod load_tests {
         e.char_unit('x' as u16);
         e.format_doc();
         assert_eq!(e.buf.text(), "", "niente modifiche al segnaposto");
-        let view = ViewState { scroll_y: 40.0, scroll_x: 12.0, preview_y: 0.0, cursor: (2, 1), anchor: (2, 1) };
+        let view = ViewState { scroll_y: 40.0, scroll_x: 12.0, preview_y: 0.0, cursor: (2, 1), anchor: (2, 1), page: 0 };
         e.set_view_state(&view);
         e.reveal_block(1, 0, 1, 2);
         assert_eq!(e.view_state().cursor, (2, 1));

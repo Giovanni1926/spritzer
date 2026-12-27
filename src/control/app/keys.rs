@@ -592,6 +592,21 @@ impl App {
 
     /// Font più grande, più piccolo o predefinito.
     fn font_action(&mut self, a: Action) {
+        // Con un PDF attivo lo zoom è quello proprio del visualizzatore (10–800%,
+        // Ctrl+0 adatta all'area) e non tocca editor, anteprima né configurazione.
+        if self.explorer.pdf_active() {
+            let z = match a {
+                Action::FontBigger => self.explorer.zoom_pdf(true),
+                Action::FontSmaller => self.explorer.zoom_pdf(false),
+                _ => self.explorer.reset_pdf_zoom(),
+            };
+            if let Some(z) = z {
+                let pct = format!("{:.0}", z * 100.0);
+                self.status_msg = crate::entity::i18n::fill("zoom PDF: {}%", &[&pct]);
+            }
+            self.invalidate();
+            return;
+        }
         // Con un'immagine attiva lo zoom è quello proprio del visualizzatore (10–800%,
         // Ctrl+0 riadatta all'area) e non tocca editor, anteprima né configurazione.
         if self.explorer.image_active() {

@@ -100,6 +100,7 @@ fn glyph_for(name: &str) -> DocGlyph {
         "http" | "rest" => DocGlyph::Http,
         "sql" | "pks" | "pkb" | "ddl" => DocGlyph::Sql,
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico" | "svg" => DocGlyph::Image,
+        "pdf" => DocGlyph::Pdf,
         "diff" | "patch" => DocGlyph::Diff,
         _ => DocGlyph::Text,
     }

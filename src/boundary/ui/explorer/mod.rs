@@ -24,6 +24,7 @@ mod file_load;
 mod file_ops;
 pub mod git_section;
 mod image;
+mod pdf;
 mod preview;
 mod prompt_attach;
 mod prompt_card;
@@ -82,6 +83,7 @@ use git_section::GitView;
 use sessions_section::{Hit as SessionHit, SessionsView};
 use crate::boundary::system::sessions::SessionInfo;
 use image::ImageViewer;
+use pdf::PdfViewer;
 pub use dock::FloatOp;
 use std::path::{Path, PathBuf};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
@@ -144,6 +146,7 @@ const TAB_CHECK_ID: u32 = 0x7AB4_0000;
 enum Doc {
     Editor(Box<Editor>),
     Image(ImageViewer),
+    Pdf(PdfViewer),
     Diff(DiffView),
 }
 
@@ -152,6 +155,7 @@ impl Doc {
         match self {
             Doc::Editor(e) => TabKey::file(&e.path),
             Doc::Image(v) => TabKey::file(&v.path),
+            Doc::Pdf(v) => TabKey::file(&v.path),
             Doc::Diff(v) => TabKey::diff(&v.path),
         }
     }
@@ -161,6 +165,7 @@ impl Doc {
         match self {
             Doc::Editor(e) => e.file(),
             Doc::Image(v) => Some(&v.path),
+            Doc::Pdf(v) => Some(&v.path),
             Doc::Diff(v) => Some(&v.path),
         }
     }
@@ -170,6 +175,7 @@ impl Doc {
         match self {
             Doc::Editor(e) => editor_doc(e),
             Doc::Image(v) => Some(image_doc(v)),
+            Doc::Pdf(v) => Some(pdf_doc(v)),
             Doc::Diff(v) => Some(diff_doc(v)),
         }
     }
@@ -178,6 +184,7 @@ impl Doc {
         match self {
             Doc::Editor(e) => editor_info(e),
             Doc::Image(v) => path_info(&v.path, TabIcon::Image),
+            Doc::Pdf(v) => pdf_info(v),
             Doc::Diff(v) => diff_info(v),
         }
     }
@@ -197,6 +204,7 @@ struct Parked {
 struct Group {
     editor: Option<Editor>,
     image: Option<ImageViewer>,
+    pdf: Option<PdfViewer>,
     diff: Option<DiffView>,
     tabs: Tabs,
     parked: Vec<Parked>,
@@ -205,7 +213,7 @@ struct Group {
 impl Group {
     /// C'è un documento a vista.
     fn shown(&self) -> bool {
-        self.editor.is_some() || self.image.is_some() || self.diff.is_some()
+        self.editor.is_some() || self.image.is_some() || self.pdf.is_some() || self.diff.is_some()
     }
 
     fn is_empty(&self) -> bool {
@@ -234,6 +242,10 @@ fn path_info(p: &Path, icon: TabIcon) -> TabInfo {
 
 fn diff_info(v: &DiffView) -> TabInfo {
     TabInfo { title: file_name(&v.path), modified: false, loading: v.is_loading(), icon: TabIcon::Diff }
+}
+
+fn pdf_info(v: &PdfViewer) -> TabInfo {
+    TabInfo { title: file_name(&v.path), modified: false, loading: v.is_loading(), icon: TabIcon::Pdf }
 }
 
 fn editor_info(e: &Editor) -> TabInfo {
@@ -279,6 +291,15 @@ fn image_doc(v: &ImageViewer) -> OpenDoc {
     let (scroll_x, scroll_y) = v.scroll();
     let view = ViewState { scroll_x, scroll_y, ..ViewState::default() };
     OpenDoc { path: v.path.clone(), kind: DocKind::Image, view }
+}
+
+fn pdf_doc(v: &PdfViewer) -> OpenDoc {
+    OpenDoc { path: v.path.clone(), kind: DocKind::Pdf, view: v.view_state() }
+}
+
+/// Chiave della memoria di lettura dei PDF per file (percorso confrontabile).
+fn pdf_key(path: &Path) -> String {
+    crate::entity::workspace_settings::norm_path(&path.to_string_lossy())
 }
 
 fn diff_doc(d: &DiffView) -> OpenDoc {
@@ -412,6 +433,12 @@ enum Drag {
     ImageBar { vertical: bool, off: f32 },
     /// Trascinamento sulla minimappa dell'immagine: la vista segue il puntatore.
     ImageMinimap,
+    /// Trascinamento del cursore dello zoom del PDF: scarto dal centro del pollice.
+    PdfZoom { off: f32 },
+    /// Trascinamento della vista del PDF: ultimo punto del mouse.
+    PdfPan { last_x: f32, last_y: f32 },
+    /// Pollice di una scrollbar del PDF: verticale?, scarto dal bordo del pollice.
+    PdfBar { vertical: bool, off: f32 },
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -528,6 +555,11 @@ pub struct Explorer {
     editor: Option<Editor>,
     /// Visualizzatore di un'immagine aperta dall'albero (al posto dell'editor).
     image: Option<ImageViewer>,
+    /// Visualizzatore PDF a pagine, in sola lettura (al posto dell'editor).
+    pdf: Option<PdfViewer>,
+    /// Scorrimento e pagina ricordati per file dei PDF aperti nell'explorer (riaprendo la tab
+    /// nella stessa sessione si riprende dallo stesso punto).
+    pdf_memory: std::collections::HashMap<String, ViewState>,
     /// Diff di un file toccato (click sulla sezione MODIFICHE git), in sola lettura.
     diff: Option<DiffView>,
     /// Zoom del render dei file (`Ctrl+=`/`Ctrl+-`/`Ctrl+0` col pannello attivo): scala
@@ -716,6 +748,8 @@ impl Explorer {
             tree: tree::Tree::default(),
             editor: None,
             image: None,
+            pdf: None,
+            pdf_memory: std::collections::HashMap::new(),
             diff: None,
             zoom: 1.0,
             default_encoding: crate::entity::text::encoding::Encoding::fallback_default(),
@@ -844,7 +878,11 @@ impl Explorer {
 
     /// C'è un documento a vista nel gruppo attivo o nell'altro (pannello diviso).
     fn has_docs(&self) -> bool {
-        self.editor.is_some() || self.image.is_some() || self.diff.is_some() || self.other.as_ref().is_some_and(|g| g.shown())
+        self.editor.is_some()
+            || self.image.is_some()
+            || self.pdf.is_some()
+            || self.diff.is_some()
+            || self.other.as_ref().is_some_and(|g| g.shown())
     }
 
     /// Zoom del render dei file (1 = 100%).
@@ -871,6 +909,33 @@ impl Explorer {
     /// Riadatta l'immagine attiva all'area (`Ctrl+0`).
     pub fn reset_image_zoom(&mut self) -> Option<f32> {
         self.image.as_mut().map(|v| v.zoom_reset())
+    }
+
+    /// True se il documento attivo del pannello (con la tastiera) è un PDF: `Ctrl+=`/
+    /// `Ctrl+-`/`Ctrl+0` agiscono sul suo zoom, non su editor e anteprima.
+    pub fn pdf_active(&self) -> bool {
+        self.visible && self.focus_editor() && self.pdf.is_some()
+    }
+
+    /// Uno scatto di zoom del PDF attivo (`Ctrl+=` se `bigger`, `Ctrl+-` altrimenti).
+    pub fn zoom_pdf(&mut self, bigger: bool) -> Option<f32> {
+        let v = self.pdf.as_mut()?;
+        Some(if bigger { v.zoom_in() } else { v.zoom_out() })
+    }
+
+    /// Riadatta il PDF attivo all'area (`Ctrl+0`).
+    pub fn reset_pdf_zoom(&mut self) -> Option<f32> {
+        self.pdf.as_mut().map(|v| v.zoom_reset())
+    }
+
+    fn remember_pdf_state(&mut self, path: &Path, state: ViewState) {
+        self.pdf_memory.insert(pdf_key(path), state);
+    }
+
+    fn remember_current_pdf(&mut self) {
+        if let Some((path, state)) = self.pdf.as_ref().map(|v| (v.path.clone(), v.view_state())) {
+            self.remember_pdf_state(&path, state);
+        }
     }
 
     pub fn default_encoding(&self) -> crate::entity::text::encoding::Encoding {
@@ -904,12 +969,13 @@ impl Explorer {
         self.focus && self.editor_open()
     }
 
-    /// Percorso del documento mostrato nel pannello (editor, anteprima, immagine o diff).
+    /// Percorso del documento mostrato nel pannello (editor, anteprima, immagine, PDF o diff).
     fn document_path(&self) -> Option<PathBuf> {
         self.editor
             .as_ref()
             .and_then(|e| e.file().map(Path::to_path_buf))
             .or_else(|| self.image.as_ref().map(|v| v.path.clone()))
+            .or_else(|| self.pdf.as_ref().map(|v| v.path.clone()))
             .or_else(|| self.diff.as_ref().map(|v| v.path.clone()))
     }
 
@@ -949,6 +1015,9 @@ impl Explorer {
             }
         }
         if let Some(v) = self.image.as_mut() {
+            v.blur();
+        }
+        if let Some(v) = self.pdf.as_mut() {
             v.blur();
         }
         // L'editor perde la tastiera: il caret di sistema si distrugge subito.
@@ -1439,6 +1508,9 @@ impl Explorer {
         if let Some(v) = &self.image {
             return Some(image_doc(v));
         }
+        if let Some(v) = &self.pdf {
+            return Some(pdf_doc(v));
+        }
         self.diff.as_ref().map(diff_doc)
     }
 
@@ -1534,6 +1606,9 @@ impl Explorer {
         if let Some(v) = &self.image {
             return Some(TabKey::file(&v.path));
         }
+        if let Some(v) = &self.pdf {
+            return Some(TabKey::file(&v.path));
+        }
         self.diff.as_ref().map(|v| TabKey::diff(&v.path))
     }
 
@@ -1545,6 +1620,13 @@ impl Explorer {
         if let Some(v) = self.image.take() {
             return Some(Doc::Image(v));
         }
+        if let Some(v) = self.pdf.as_ref() {
+            let (path, state) = (v.path.clone(), v.view_state());
+            self.remember_pdf_state(&path, state);
+        }
+        if let Some(v) = self.pdf.take() {
+            return Some(Doc::Pdf(v));
+        }
         self.diff.take().map(Doc::Diff)
     }
 
@@ -1552,6 +1634,7 @@ impl Explorer {
         match d {
             Doc::Editor(e) => self.editor = Some(*e),
             Doc::Image(v) => self.image = Some(v),
+            Doc::Pdf(v) => self.pdf = Some(v),
             Doc::Diff(v) => self.diff = Some(v),
         }
     }
@@ -1563,6 +1646,7 @@ impl Explorer {
         let Some(g) = self.other.as_deref_mut() else { return };
         std::mem::swap(&mut self.editor, &mut g.editor);
         std::mem::swap(&mut self.image, &mut g.image);
+        std::mem::swap(&mut self.pdf, &mut g.pdf);
         std::mem::swap(&mut self.diff, &mut g.diff);
         std::mem::swap(&mut self.tabs, &mut g.tabs);
         std::mem::swap(&mut self.parked, &mut g.parked);
@@ -1857,7 +1941,12 @@ impl Explorer {
         let mut i = 0;
         while i < self.parked.len() {
             if keys.contains(&self.parked[i].key) {
-                gone.push(self.parked.remove(i).doc);
+                let parked = self.parked.remove(i);
+                if let Doc::Pdf(v) = &parked.doc {
+                    let (path, state) = (v.path.clone(), v.view_state());
+                    self.remember_pdf_state(&path, state);
+                }
+                gone.push(parked.doc);
             } else {
                 i += 1;
             }
@@ -1896,7 +1985,13 @@ impl Explorer {
     fn keys_inside_here(&self, path: &Path) -> Vec<TabKey> {
         let inside = |f: Option<&Path>| f.is_some_and(|f| crate::entity::file_ops::is_inside(f, path));
         let mut out: Vec<TabKey> = self.parked.iter().filter(|p| inside(p.doc.file())).map(|p| p.key.clone()).collect();
-        let shown = self.editor.as_ref().and_then(|e| e.file()).or(self.image.as_ref().map(|v| v.path.as_path())).or(self.diff.as_ref().map(|v| v.path.as_path()));
+        let shown = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.file())
+            .or(self.image.as_ref().map(|v| v.path.as_path()))
+            .or(self.pdf.as_ref().map(|v| v.path.as_path()))
+            .or(self.diff.as_ref().map(|v| v.path.as_path()));
         if inside(shown)
             && let Some(k) = self.active_slot_key()
         {
@@ -1927,6 +2022,16 @@ impl Explorer {
         if let Some(v) = self.image.as_mut() {
             fix(&mut v.path);
         }
+        if let Some(v) = self.pdf.as_mut() {
+            let old = pdf_key(&v.path);
+            fix(&mut v.path);
+            let new = pdf_key(&v.path);
+            if old != new
+                && let Some(memory) = self.pdf_memory.remove(&old)
+            {
+                self.pdf_memory.insert(new, memory);
+            }
+        }
         if let Some(v) = self.diff.as_mut() {
             fix(&mut v.path);
         }
@@ -1935,6 +2040,7 @@ impl Explorer {
                 Doc::Editor(e) if e.console.is_none() => fix(&mut e.path),
                 Doc::Editor(_) => {}
                 Doc::Image(v) => fix(&mut v.path),
+                Doc::Pdf(v) => fix(&mut v.path),
                 Doc::Diff(v) => fix(&mut v.path),
             }
         }
@@ -1955,6 +2061,9 @@ impl Explorer {
                     }
                     if let Some(v) = &self.image {
                         return path_info(&v.path, TabIcon::Image);
+                    }
+                    if let Some(v) = &self.pdf {
+                        return pdf_info(v);
                     }
                     if let Some(v) = &self.diff {
                         return diff_info(v);
@@ -2174,6 +2283,12 @@ impl Explorer {
                     v.set_scroll(doc.view.scroll_x, doc.view.scroll_y);
                 }
             }
+            DocKind::Pdf => {
+                self.open(&doc.path);
+                if let Some(v) = self.pdf.as_mut() {
+                    v.set_restore(doc.view.scroll_x, doc.view.scroll_y, doc.view.page);
+                }
+            }
             DocKind::Diff => {
                 self.open_diff(&doc.path);
                 if let Some(d) = self.diff.as_mut() {
@@ -2199,6 +2314,7 @@ impl Explorer {
                 }
             }
         }
+        self.remember_current_pdf();
         self.blur();
     }
 
@@ -2667,6 +2783,17 @@ impl Explorer {
                 return 7;
             }
         }
+        if let (Some(v), Some(r)) = (&self.pdf, self.editor_rect()) {
+            if v.button_at(r, x, y).is_some() {
+                return 100 + 11;
+            }
+            if let Some(k) = v.bar_hover_key(r, x, y) {
+                return k;
+            }
+            if v.slider_contains(r, x, y) {
+                return 8;
+            }
+        }
         if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && v.button_at(r, x, y).is_some() {
             return 100 + 11;
         }
@@ -2686,7 +2813,13 @@ impl Explorer {
         }
         if matches!(
             self.drag,
-            Drag::ImageZoom { .. } | Drag::ImagePan { .. } | Drag::ImageBar { .. } | Drag::ImageMinimap
+            Drag::ImageZoom { .. }
+                | Drag::ImagePan { .. }
+                | Drag::ImageBar { .. }
+                | Drag::ImageMinimap
+                | Drag::PdfZoom { .. }
+                | Drag::PdfPan { .. }
+                | Drag::PdfBar { .. }
         ) {
             return Some(CursorKind::Hand);
         }
@@ -2748,6 +2881,13 @@ impl Explorer {
                 || v.slider_contains(r, x, y)
                 || v.bar_contains(r, x, y)
                 || v.minimap_contains(r, x, y)
+                || v.pan_start(r, x, y);
+            return Some(if hand { CursorKind::Hand } else { CursorKind::Arrow });
+        }
+        if let (Some(v), Some(r)) = (&self.pdf, self.editor_rect()) && r.contains(x, y) {
+            let hand = v.button_at(r, x, y).is_some()
+                || v.slider_contains(r, x, y)
+                || v.bar_contains(r, x, y)
                 || v.pan_start(r, x, y);
             return Some(if hand { CursorKind::Hand } else { CursorKind::Arrow });
         }
@@ -2837,6 +2977,12 @@ impl Explorer {
             }
             if let Some(rect) = self.image.as_ref().and_then(|v| v.slider_tooltip_rect(r, x, y)) {
                 return Some((rect, tr("Zoom dell'immagine").into()));
+            }
+            if let Some((_, rect)) = self.pdf.as_ref().and_then(|v| v.button_rect_at(r, x, y)) {
+                return Some((rect, tr("Chiudi il PDF").into()));
+            }
+            if let Some(rect) = self.pdf.as_ref().and_then(|v| v.slider_tooltip_rect(r, x, y)) {
+                return Some((rect, tr("Zoom del PDF").into()));
             }
             if let Some((_, rect)) = self.diff.as_ref().and_then(|v| v.button_rect_at(r, x, y)) {
                 return Some((rect, tr("Chiudi il diff").into()));
@@ -3026,6 +3172,28 @@ impl Explorer {
                 } else if v.pan_start(er, x, y) {
                     v.blur();
                     self.drag = Drag::ImagePan { last_x: x, last_y: y };
+                    self.capture();
+                } else {
+                    v.blur();
+                }
+            }
+            return true;
+        }
+        if let Some(v) = &mut self.pdf {
+            if v.button_at(er, x, y) == Some(Btn::Close) {
+                self.close();
+            } else {
+                self.focus = true;
+                if let Some(off) = v.slider_press(er, x, y) {
+                    self.drag = Drag::PdfZoom { off };
+                    self.capture();
+                } else if let Some((vertical, off)) = v.bar_press(er, x, y) {
+                    v.blur();
+                    self.drag = Drag::PdfBar { vertical, off };
+                    self.capture();
+                } else if v.pan_start(er, x, y) {
+                    v.blur();
+                    self.drag = Drag::PdfPan { last_x: x, last_y: y };
                     self.capture();
                 } else {
                     v.blur();
@@ -3333,6 +3501,21 @@ impl Explorer {
                 self.image.as_mut()?.minimap_drag(er, x, y);
                 Some(false)
             }
+            Drag::PdfZoom { off } => {
+                let er = self.editor_rect()?;
+                self.pdf.as_mut()?.slider_drag(er, x, off);
+                Some(false)
+            }
+            Drag::PdfPan { last_x, last_y } => {
+                self.pdf.as_mut()?.pan(x - last_x, y - last_y);
+                self.drag = Drag::PdfPan { last_x: x, last_y: y };
+                Some(false)
+            }
+            Drag::PdfBar { vertical, off } => {
+                let er = self.editor_rect()?;
+                self.pdf.as_mut()?.bar_drag(er, vertical, off, x, y);
+                Some(false)
+            }
             Drag::None => {
                 // Con Ctrl premuto la parola sotto il mouse può diventare un link.
                 let link = self.ctrl_link_update();
@@ -3462,6 +3645,14 @@ impl Explorer {
                 }
                 return;
             }
+            if let Some(v) = &mut self.pdf {
+                if zoom_ctrl {
+                    v.zoom_wheel(x, y, delta);
+                } else {
+                    v.wheel(delta, shift);
+                }
+                return;
+            }
             if let Some(v) = &mut self.diff {
                 v.wheel(delta, shift);
                 return;
@@ -3550,7 +3741,7 @@ impl Explorer {
         }
         let m = mods();
         // Editor in caricamento (apertura o riapertura con codifica): solo chiusura e uscita.
-        if self.image.is_none() && self.diff.is_none() && self.editor.as_ref().is_some_and(Editor::is_loading) {
+        if self.image.is_none() && self.pdf.is_none() && self.diff.is_none() && self.editor.as_ref().is_some_and(Editor::is_loading) {
             let e = self.editor.as_mut()?;
             return match e.key(vk, m.ctrl, m.shift, m.alt) {
                 KeyOut::Pass => None,
@@ -3574,6 +3765,8 @@ impl Explorer {
             return r;
         }
         let out = if let Some(v) = &mut self.image {
+            v.key(vk, m.ctrl, m.shift, m.alt)
+        } else if let Some(v) = &mut self.pdf {
             v.key(vk, m.ctrl, m.shift, m.alt)
         } else if let Some(v) = &mut self.diff {
             v.key(vk, m.ctrl, m.shift, m.alt)
@@ -3716,8 +3909,8 @@ impl Explorer {
         if !self.focus_editor() {
             return false;
         }
-        // Nel visualizzatore di immagini e nel diff i caratteri non hanno destinazione.
-        if self.image.is_some() || self.diff.is_some() {
+        // Nel visualizzatore di immagini, nel PDF e nel diff i caratteri non hanno destinazione.
+        if self.image.is_some() || self.pdf.is_some() || self.diff.is_some() {
             return true;
         }
         if let Some(e) = &mut self.editor {
@@ -3764,6 +3957,15 @@ impl Explorer {
     /// Prima metà di [`Explorer::open`]: aggiunge la tab e avvia il caricamento in background.
     pub(super) fn open_start(&mut self, path: &Path) {
         if self.reveal_tab(&TabKey::file(path)) {
+            return;
+        }
+        if pdf::is_pdf(path) {
+            let waker = self.wake_handle();
+            let mut v = PdfViewer::open(path, waker);
+            if let Some(memory) = self.pdf_memory.get(&pdf_key(path)) {
+                v.set_restore(memory.scroll_x, memory.scroll_y, memory.page);
+            }
+            self.push_tab(Doc::Pdf(v));
             return;
         }
         if image::is_image(path) {
@@ -4658,6 +4860,9 @@ impl Explorer {
         if let Some(v) = &mut self.image {
             v.draw(d, er, t, hover);
         }
+        if let Some(v) = &mut self.pdf {
+            v.draw(d, er, t, hover);
+        }
         if let Some(v) = &mut self.diff {
             v.draw(d, er, t, self.zoom, hover);
         }
@@ -5543,6 +5748,74 @@ mod tests {
         assert!(ex.click(mx, my));
         assert!(matches!(ex.drag, Drag::ImagePan { .. }));
         ex.mouse_up();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_si_apre_in_tab_sola_lettura_e_ricorda_la_posizione() {
+        use crate::entity::pdf_view::{Document, PageSize};
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.pdf");
+        std::fs::write(&path, b"%PDF-1.4\n").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        ex.open(&path);
+        assert!(ex.pdf.is_some());
+        assert_eq!(ex.tabs.len(), 1);
+        assert_eq!(ex.current_doc().unwrap().kind, DocKind::Pdf);
+        assert_eq!(ex.tab_infos()[0].icon, TabIcon::Pdf);
+        assert_eq!(ex.document_path(), Some(path.clone()));
+        // Riaprendolo si passa alla sua tab, senza doppioni.
+        ex.open(&path);
+        assert_eq!(ex.tabs.len(), 1);
+        let er = ex.editor_rect().expect("area del documento");
+        let pages = vec![PageSize::new(600.0, 800.0); 4];
+        {
+            let v = ex.pdf.as_mut().unwrap();
+            v.detach_assets_for_test();
+            v.prepare_test(er, pages.clone(), 1.0, (0.0, 836.0));
+            assert_eq!(v.view_state().page, 1);
+        }
+        // Chiusa e riaperta la tab: si riprende da pagina e scorrimento salvati per file.
+        ex.close_active_tab();
+        assert!(ex.pdf.is_none() && ex.tabs.is_empty());
+        ex.open(&path);
+        {
+            let v = ex.pdf.as_mut().unwrap();
+            v.detach_assets_for_test();
+            v.set_test_document(Document::uniform(4, 600.0, 800.0));
+            v.set_test_area(er);
+            let restored = v.view_state();
+            assert_eq!(restored.page, 1);
+            assert!((restored.scroll_y - 836.0).abs() < 1e-3);
+        }
+        // Il workspace ricorda documento PDF, pagina e scorrimento.
+        let set = ex.doc_set();
+        assert_eq!(set.docs.len(), 1);
+        assert_eq!(set.docs[0].kind, DocKind::Pdf);
+        assert_eq!(set.docs[0].view.page, 1);
+        assert!((set.docs[0].view.scroll_y - 836.0).abs() < 1e-3);
+        assert!(ex.put_away_outside(&std::env::temp_dir().join("spritzer-altrove")));
+        assert!(ex.tabs.is_empty() && ex.pdf.is_none());
+        ex.restore_docs(&set, &dir);
+        assert_eq!(ex.current_doc().unwrap().kind, DocKind::Pdf);
+        {
+            let v = ex.pdf.as_mut().unwrap();
+            v.detach_assets_for_test();
+            v.set_test_document(Document::uniform(4, 600.0, 800.0));
+            v.set_test_area(er);
+            assert_eq!(v.view_state().page, 1);
+            assert!((v.view_state().scroll_y - 836.0).abs() < 1e-3);
+        }
+        // Stacco e riattacco della tab PDF come gli altri documenti.
+        let detached = ex.detach_active().expect("stacca il PDF");
+        assert!(detached.title().contains("doc.pdf"));
+        assert!(ex.pdf.is_none());
+        ex.attach(detached);
+        assert_eq!(ex.current_doc().unwrap().kind, DocKind::Pdf);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
