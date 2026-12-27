@@ -153,6 +153,11 @@ impl App {
     pub(super) fn chat_key(&mut self, chord: Chord) -> Option<bool> {
         self.focused_chat()?;
         let id = self.tabs[self.active].layout.focus;
+        if self.chat_start_key(id, chord) {
+            self.eat_char();
+            self.invalidate();
+            return Some(true);
+        }
         let Some(k) = key(chord) else { return Some(false) };
         self.note_input();
         blink::input();
@@ -234,15 +239,21 @@ impl App {
     /// rimasta da un'interruzione, che non parte da sola.
     fn chat_submit(&mut self, id: PaneId, now: bool) {
         if let Some(edited) = self.chat_save_edit(id) {
-            if now {
+            if now && self.chat_may_send(id) {
                 self.chat_act(id, |c, at| c.send_queued_now(&edited, at));
             }
             return;
         }
+        // Senza fiducia nella cartella il testo resta nel campo (#253).
+        if !self.chat_may_send(id) {
+            return;
+        }
+        self.chat_apply_pending(id);
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
         if let Some(text) = chat.view.composer.take() {
             self.chat_send(id, message(text));
+            self.chat_remember(id);
             if busy && now {
                 self.chat_act(id, |c, at| {
                     let last = c.queue().last().map(|q| q.message.id.clone()).unwrap_or_default();
@@ -303,6 +314,9 @@ impl App {
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.
     fn chat_queue_now(&mut self, id: PaneId, msg: &str) {
+        if !self.chat_may_send(id) {
+            return;
+        }
         if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) {
             self.chat_save_edit(id);
         }
@@ -348,7 +362,13 @@ impl App {
                 self.chat_interrupt(id);
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
-            Part::Option(setting) => self.chat_open_options(id, setting),
+            Part::Option(setting) => {
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.start.set_anchor(None);
+                }
+                self.chat_open_options(id, setting)
+            }
+            Part::Start(target) => self.chat_start_press(id, target),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();
                 match row {
@@ -433,7 +453,7 @@ impl App {
             Part::Option(Setting::Mode) => "Permessi",
             Part::Option(Setting::Model) => "Modello",
             Part::Option(Setting::Effort) => "Livello di ragionamento",
-            Part::Text | Part::Queue(_, RowPart::Text) => return None,
+            Part::Text | Part::Queue(_, RowPart::Text) | Part::Start(_) => return None,
         };
         Some((r, tr(text).to_string()))
     }

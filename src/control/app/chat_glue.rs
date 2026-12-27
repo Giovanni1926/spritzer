@@ -12,6 +12,7 @@
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::system::agent_chat::{self, ChatSession, StartOptions};
+use crate::boundary::system::trust;
 use crate::boundary::ui::chat::View;
 use crate::boundary::ui::chat::composer::Composing;
 use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
@@ -22,7 +23,7 @@ use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversat
 use crate::entity::config::Config;
 use crate::entity::i18n::tr;
 use crate::entity::layout::{PaneId, Rect};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Agente di una conversazione nuova, finché non lo si sceglie all'apertura (#253).
 pub(super) const DEFAULT_ENGINE: Engine = Engine::Claude;
@@ -37,11 +38,30 @@ pub(super) struct ChatPane {
     /// chiude.
     session: Option<ChatSession>,
     pub(super) view: View,
+    /// Schermata «Nuova conversazione» (#253).
+    pub(super) start: super::new_chat_glue::Start,
 }
 
 impl ChatPane {
     pub(super) fn new(engine: Engine) -> Self {
-        Self { engine, conversation: Conversation::default(), session: None, view: View::default() }
+        Self { engine, conversation: Conversation::default(), session: None, view: View::default(), start: Default::default() }
+    }
+
+    /// Il processo dell'agente c'è.
+    pub(super) fn running(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Cambia agente a una conversazione senza messaggi. `false` se non cambia niente.
+    pub(super) fn choose(&mut self, engine: Engine) -> bool {
+        if engine == self.engine || !self.conversation.entries().is_empty() {
+            return false;
+        }
+        self.engine = engine;
+        self.session = None;
+        self.conversation = Conversation::default();
+        self.start = Default::default();
+        true
     }
 
     /// Nome del pane: quello dato dall'utente, il titolo della conversazione o l'agente.
@@ -113,10 +133,11 @@ fn command_of(engine: Engine, config: &Config) -> String {
     .to_string()
 }
 
-fn start_options(engine: Engine, conv: &Conversation, config: &Config, cwd: &str) -> StartOptions {
+/// Con che cosa avviare l'agente. La fiducia si legge qui, a ogni avvio, dal file delle risposte
+/// `trust_file`: senza un «sì» per la cartella `cwd`, `agent_chat::open` non avvia nulla.
+fn start_options(engine: Engine, conv: &Conversation, config: &Config, cwd: &str, trust_file: Option<&Path>) -> StartOptions {
     StartOptions {
-        // La fiducia la chiede la schermata «Nuova conversazione» (#253): fino ad allora no.
-        trusted: false,
+        trusted: trust::is_trusted(trust_file, Path::new(cwd)),
         command: command_of(engine, config),
         cwd: PathBuf::from(cwd),
         resume: conv.session().map(str::to_string),
@@ -186,7 +207,7 @@ impl App {
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
         let engine = chat.engine;
-        chat.settle(outcome, now_ms(), |conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
+        chat.settle(outcome, now_ms(), |conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd, trust::path().as_deref()), job, inbox.clone()));
     }
 
     /// [`ChatPane::warm`] del pane `id`.
@@ -196,7 +217,7 @@ impl App {
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
         let engine = chat.engine;
-        chat.warm(|conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
+        chat.warm(|conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd, trust::path().as_deref()), job, inbox.clone()));
     }
 
     /// Azione dell'utente sulla conversazione del pane `id` (messaggio, interruzione, risposta a
@@ -244,8 +265,9 @@ impl App {
     pub(super) fn layout_chats(&mut self) {
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();
-        let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
         for (id, rect) in self.shown().rects(self.pane_area(), GAP) {
+            self.chat_sync_start(id);
+            let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
                 chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
@@ -392,11 +414,12 @@ mod tests {
     fn opzioni_di_avvio() {
         let config = Config { codex_command: " codex --x ".into(), ..Default::default() };
         let mut c = Conversation::new(PermissionMode::Plan);
-        let o = start_options(Engine::Codex, &c, &config, "C:\\p");
+        let o = start_options(Engine::Codex, &c, &config, "C:\\p", None);
+        assert!(!o.trusted, "senza risposta non c'è fiducia");
         assert_eq!((o.command.as_str(), o.cwd, o.resume, o.mode), ("codex --x", PathBuf::from("C:\\p"), None, PermissionMode::Plan));
         c.apply(ChatEvent::Session { id: Some("s1".into()), title: None, version: None }, 1);
         c.set_model("grande", 2);
-        let o = start_options(Engine::Claude, &c, &config, "");
+        let o = start_options(Engine::Claude, &c, &config, "", None);
         assert_eq!((o.command.as_str(), o.resume.as_deref(), o.model.as_deref()), ("claude", Some("s1"), Some("grande")));
     }
 }

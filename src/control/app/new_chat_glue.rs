@@ -1,0 +1,375 @@
+//! Schermata «Nuova conversazione» (#253): dati da mostrare, predefiniti dall'ultima chat del
+//! workspace, risposta a «Ti fidi di questa cartella?», scelta dell'agente.
+//!
+//! La vista è `src/boundary/ui/chat/new_chat.rs`, la fiducia `src/boundary/system/trust.rs`. Il
+//! divieto di avviare processi senza fiducia non sta qui ma in `agent_chat::open`, da cui passano
+//! tutti gli avvii.
+
+use super::chat_glue::{ChatPane, now_ms};
+use super::panes::PaneState;
+use super::App;
+use crate::boundary::system::sessions::{self, SessionInfo};
+use crate::boundary::system::{agent_chat, programs, trust};
+use crate::boundary::ui::chat::new_chat::{Agent, Data, Installed, Recent, Target, Trust};
+use crate::boundary::ui::explorer::sessions_section::age_text;
+use crate::control::workspace::Program;
+use crate::entity::chat::options::{self, Setting};
+use crate::entity::chat::start::{LastChat, ModelCheck, check_model};
+use crate::entity::chat::{AgentOptions, ChatEvent, Conversation, Engine};
+use crate::entity::i18n::{fill, tr};
+use crate::entity::keymap::Chord;
+use crate::entity::keys::{VK_ESCAPE, VK_RETURN};
+use crate::entity::layout::PaneId;
+use std::path::Path;
+
+const VK_TAB: u16 = 0x09;
+/// Conversazioni note mostrate al massimo.
+const RECENT: usize = 5;
+const ENGINES: [Engine; 5] = [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity];
+
+/// Stato della schermata per un pane.
+#[derive(Default)]
+pub(super) struct Start {
+    /// Predefiniti, fiducia ed elenco già letti.
+    prepared: bool,
+    trust: Trust,
+    /// Modello e livello dell'ultima chat, finché l'elenco dell'agente non dice se ci sono ancora.
+    pending: Option<(String, Option<String>)>,
+    notice: Option<String>,
+    recent: Vec<SessionInfo>,
+}
+
+fn trust_of(file: Option<&Path>, cwd: &str) -> Trust {
+    let dir = Path::new(cwd);
+    if trust::folder_key(dir).is_none() {
+        return Trust::Unverifiable;
+    }
+    match trust::answer(file, dir) {
+        Some(true) => Trust::Yes,
+        Some(false) => Trust::No,
+        None => Trust::Unasked,
+    }
+}
+
+/// Predefiniti dell'ultima chat in una conversazione senza messaggi. Modalità e livello senza
+/// modello valgono subito; il modello aspetta di sapere se c'è ancora.
+fn preset(conv: &mut Conversation, start: &mut Start, last: &LastChat) {
+    if !conv.entries().is_empty() || conv.model().is_some() {
+        return;
+    }
+    let effort = match &last.model {
+        Some(model) => {
+            start.pending = Some((model.clone(), last.effort.clone()));
+            None
+        }
+        None => last.effort.clone(),
+    };
+    conv.apply(ChatEvent::Selected { model: None, effort, mode: Some(last.mode) }, now_ms());
+}
+
+/// Il modello in attesa, confrontato con l'elenco: `Some` se va messo nella conversazione; se non
+/// c'è più resta l'avviso.
+fn resolve(start: &mut Start, engine: Engine, declared: Option<&AgentOptions>) -> Option<(String, Option<String>)> {
+    let (model, _) = start.pending.as_ref()?;
+    match check_model(model, declared) {
+        ModelCheck::Waiting => None,
+        ModelCheck::Available => start.pending.take(),
+        ModelCheck::Gone => {
+            let (model, _) = start.pending.take()?;
+            start.notice = Some(fill(
+                "Il modello «{}» dell'ultima chat non c'è più: si usa quello predefinito di {}. Scegline un altro se vuoi.",
+                &[&model, engine.name()],
+            ));
+            None
+        }
+    }
+}
+
+fn set_choice(conv: &mut Conversation, (model, effort): (String, Option<String>)) {
+    conv.apply(ChatEvent::Selected { model: Some(model), effort, mode: None }, now_ms());
+}
+
+/// Dati della schermata per una conversazione senza messaggi.
+fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, installed: Installed) -> Data {
+    let conv = &chat.conversation;
+    let declared = options::declared(conv, cached);
+    let found = options::model(conv, declared);
+    let pending = chat.start.pending.as_ref().map(|(m, _)| m.clone());
+    let model = found
+        .map(|m| m.name.clone())
+        .filter(|n| !n.is_empty())
+        .or_else(|| conv.model().map(str::to_string))
+        .or(pending)
+        .unwrap_or_else(|| tr("Predefinito").to_string());
+    let effort = found.and_then(|m| options::effort(conv, m).map(|e| e.name.clone()).or_else(|| (!m.efforts.is_empty()).then(|| tr("Ragionamento").to_string())));
+    let now = sessions::now_secs();
+    Data {
+        folder: Path::new(cwd).file_name().map_or_else(|| cwd.to_string(), |n| n.to_string_lossy().into_owned()),
+        path: cwd.to_string(),
+        agents: ENGINES
+            .into_iter()
+            .filter(|e| agent_chat::has_engine(*e))
+            .map(|engine| Agent { engine, selected: engine == chat.engine, installed })
+            .collect(),
+        trust: chat.start.trust,
+        model,
+        effort,
+        notice: chat.start.notice.clone(),
+        recent: chat.start.recent.iter().map(|s| Recent { title: s.title.clone(), age: age_text(now, s.modified) }).collect(),
+    }
+}
+
+impl App {
+    fn chat_tab(&self, id: PaneId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.layout.contains(id) || t.parked.contains(&id))
+    }
+
+    /// Legge una volta sola fiducia, predefiniti e conversazioni note del pane.
+    fn chat_prepare_start(&mut self, id: PaneId) {
+        let last = self.chat_tab(id).map_or(self.active, |i| i);
+        let last = self.tabs[last].settings.last_chat.clone();
+        let file = trust::path();
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        let cwd = p.cwd.clone();
+        let Some(chat) = p.chat_mut() else { return };
+        if chat.start.prepared || !chat.conversation.entries().is_empty() {
+            return;
+        }
+        chat.start.prepared = true;
+        chat.start.trust = trust_of(file.as_deref(), &cwd);
+        chat.start.recent = sessions::recent_claude(&cwd, RECENT);
+        if let Some(last) = last.filter(|l| l.engine == chat.engine) {
+            preset(&mut chat.conversation, &mut chat.start, &last);
+            if let Some(choice) = resolve(&mut chat.start, chat.engine, self.chat_catalog.get(&chat.engine)) {
+                set_choice(&mut chat.conversation, choice);
+            }
+        }
+    }
+
+    /// Aggiorna la schermata del pane prima del disegno.
+    pub(super) fn chat_sync_start(&mut self, id: PaneId) {
+        self.chat_prepare_start(id);
+        let installed = programs::detected().map_or(Installed::Checking, |d| if d.claude.ok() { Installed::Yes } else { Installed::No });
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        let cwd = p.cwd.clone();
+        let Some(chat) = p.chat_mut() else { return };
+        let shown = chat.conversation.entries().is_empty();
+        let data = shown.then(|| data(chat, &cwd, self.chat_catalog.get(&chat.engine), installed));
+        chat.view.start.set(data);
+    }
+
+    /// Conversazione appena aperta dall'utente: in una cartella fidata si avvia subito l'agente, se
+    /// non se ne conoscono ancora i modelli.
+    pub(super) fn chat_opened(&mut self, id: PaneId) {
+        self.chat_prepare_start(id);
+        let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
+        if chat.start.trust == Trust::Yes && !self.chat_catalog.contains_key(&chat.engine) {
+            self.chat_warm(id);
+        }
+    }
+
+    /// Si può mandare: la conversazione ha già il suo processo, o la cartella è fidata. Altrimenti
+    /// lo si dice e ciò che è scritto resta nel campo.
+    pub(super) fn chat_may_send(&mut self, id: PaneId) -> bool {
+        let Some(p) = self.panes.get(&id) else { return false };
+        if p.chat().is_some_and(ChatPane::running) || trust::is_trusted(trust::path().as_deref(), Path::new(&p.cwd)) {
+            return true;
+        }
+        self.status_msg = tr("Prima rispondi a «Ti fidi di questa cartella?»").to_string();
+        self.invalidate();
+        false
+    }
+
+    /// Il modello in attesa passa nella conversazione prima del messaggio: se non esiste più lo
+    /// dirà l'agente.
+    pub(super) fn chat_apply_pending(&mut self, id: PaneId) {
+        if let Some((model, effort)) = self.chat_mut(id).and_then(|c| c.start.pending.take()) {
+            self.chat_use_model(id, model, effort);
+        }
+    }
+
+    fn chat_use_model(&mut self, id: PaneId, model: String, effort: Option<String>) {
+        self.chat_act(id, |c, now| c.set_model(&model, now));
+        if let Some(effort) = effort {
+            self.chat_act(id, |c, now| c.set_effort(&effort, now));
+        }
+    }
+
+    /// L'agente ha dichiarato i modelli: si decide quello in attesa.
+    pub(super) fn chat_resolve_preset(&mut self, id: PaneId) {
+        let Some(chat) = self.chat_mut(id) else { return };
+        let declared = chat.conversation.options().clone();
+        if let Some((model, effort)) = resolve(&mut chat.start, chat.engine, Some(&declared)) {
+            self.chat_use_model(id, model, effort);
+        }
+    }
+
+    /// L'utente ha scelto da una tendina: il predefinito non serve più.
+    pub(super) fn chat_drop_preset(&mut self, id: PaneId) {
+        if let Some(chat) = self.chat_mut(id) {
+            chat.start.pending = None;
+            chat.start.notice = None;
+        }
+    }
+
+    /// Ricorda le scelte di questa conversazione per le prossime del suo workspace.
+    pub(super) fn chat_remember(&mut self, id: PaneId) {
+        let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
+        let conv = &chat.conversation;
+        let (model, effort) = match &chat.start.pending {
+            Some((m, e)) => (Some(m.clone()), e.clone()),
+            None => (conv.model().map(str::to_string), conv.effort().map(str::to_string)),
+        };
+        let last = LastChat { engine: chat.engine, model, effort, mode: conv.mode() };
+        let Some(i) = self.chat_tab(id) else { return };
+        if self.tabs[i].settings.last_chat.as_ref() != Some(&last) {
+            self.tabs[i].settings.last_chat = Some(last);
+            self.save();
+        }
+    }
+
+    /// Punto premuto sulla schermata, con il mouse o con `Invio`.
+    pub(super) fn chat_start_press(&mut self, id: PaneId, target: Target) {
+        match target {
+            Target::Trust(yes) => self.chat_answer_trust(id, yes),
+            Target::Setting(setting) => self.chat_start_options(id, setting),
+            Target::Agent(engine) => self.chat_choose_engine(id, engine),
+            Target::Recent(i) => self.chat_resume_known(id, i),
+        }
+        self.invalidate();
+    }
+
+    fn chat_start_options(&mut self, id: PaneId, setting: Setting) {
+        if let Some(chat) = self.chat_mut(id) {
+            chat.view.start.set_anchor(Some(setting));
+        }
+        self.chat_open_options(id, setting);
+    }
+
+    fn chat_answer_trust(&mut self, id: PaneId, yes: bool) {
+        let file = trust::path();
+        let Some(cwd) = self.panes.get(&id).map(|p| p.cwd.clone()) else { return };
+        if let Err(e) = trust::set(file.as_deref(), Path::new(&cwd), yes) {
+            self.status_msg = fill("Non riesco a salvare la risposta: {}", &[&e.to_string()]);
+            return;
+        }
+        // La stessa cartella può essere aperta in altre conversazioni.
+        for p in self.panes.values_mut() {
+            let trust = trust_of(file.as_deref(), &p.cwd);
+            if let Some(chat) = p.chat_mut() {
+                chat.start.trust = trust;
+            }
+        }
+        if yes {
+            self.chat_opened(id);
+        }
+    }
+
+    fn chat_choose_engine(&mut self, id: PaneId, engine: Engine) {
+        if !agent_chat::has_engine(engine) {
+            return;
+        }
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        if p.chat_mut().is_some_and(|c| c.choose(engine)) {
+            p.program = Program::Chat(engine);
+            self.save();
+            self.chat_opened(id);
+        }
+    }
+
+    /// Innesto per la ripresa di una conversazione nota (#254): la sessione è
+    /// `start.recent[index]`.
+    fn chat_resume_known(&mut self, id: PaneId, index: usize) {
+        if self.chat_mut(id).is_some_and(|c| c.start.recent.get(index).is_some()) {
+            self.status_msg = tr("La ripresa delle conversazioni non è ancora disponibile").to_string();
+        }
+    }
+
+    /// `Tab`, `Shift+Tab`, `Invio` ed `Esc` sulla schermata, con il campo vuoto. `true` se il tasto
+    /// è suo.
+    pub(super) fn chat_start_key(&mut self, id: PaneId, chord: Chord) -> bool {
+        let Some(chat) = self.chat_mut(id) else { return false };
+        let start = &mut chat.view.start;
+        if !start.shown() || chord.ctrl || chord.alt || chord.win || chat.view.composer.has_text() {
+            start.blur();
+            return false;
+        }
+        match chord.vk {
+            VK_TAB => start.step_focus(chord.shift),
+            VK_RETURN if !chord.shift => {
+                let Some(target) = start.focus() else { return false };
+                self.chat_start_press(id, target);
+            }
+            VK_ESCAPE => return start.blur(),
+            vk => {
+                // Scrivere toglie il punto scelto; i soli modificatori no.
+                if !(0x10..=0x12).contains(&vk) {
+                    start.blur();
+                }
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::chat::{ModelOption, PermissionMode, UserMessage};
+
+    fn last(model: Option<&str>) -> LastChat {
+        LastChat { engine: Engine::Claude, model: model.map(Into::into), effort: Some("high".into()), mode: PermissionMode::Plan }
+    }
+
+    fn declared(ids: &[&str]) -> AgentOptions {
+        AgentOptions { models: ids.iter().map(|i| ModelOption { id: i.to_string(), ..Default::default() }).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn predefiniti_dall_ultima_chat() {
+        let (mut conv, mut start) = (Conversation::default(), Start::default());
+        preset(&mut conv, &mut start, &last(Some("grande")));
+        assert_eq!((conv.mode(), conv.model(), conv.effort()), (PermissionMode::Plan, None, None));
+        assert_eq!(resolve(&mut start, Engine::Claude, None), None);
+        assert!(start.pending.is_some(), "senza elenco si aspetta");
+        let choice = resolve(&mut start, Engine::Claude, Some(&declared(&["grande"]))).unwrap();
+        set_choice(&mut conv, choice);
+        assert_eq!((conv.model(), conv.effort()), (Some("grande"), Some("high")));
+        assert!(start.pending.is_none() && start.notice.is_none());
+        let mut conv = Conversation::default();
+        preset(&mut conv, &mut start, &last(None));
+        assert_eq!((conv.effort(), start.pending.as_ref()), (Some("high"), None));
+    }
+
+    #[test]
+    fn un_modello_sparito_si_dice_e_non_si_usa() {
+        let (mut conv, mut start) = (Conversation::default(), Start::default());
+        preset(&mut conv, &mut start, &last(Some("vecchio")));
+        assert_eq!(resolve(&mut start, Engine::Claude, Some(&declared(&["nuovo"]))), None);
+        assert!(start.pending.is_none() && start.notice.as_deref().is_some_and(|n| n.contains("vecchio")));
+        assert_eq!(conv.model(), None);
+    }
+
+    #[test]
+    fn a_conversazione_cominciata_niente_predefiniti() {
+        let (mut conv, mut start) = (Conversation::default(), Start::default());
+        conv.send(UserMessage::text("ciao"), 1);
+        preset(&mut conv, &mut start, &last(Some("grande")));
+        assert_eq!((conv.mode(), start.pending), (PermissionMode::Ask, None));
+    }
+
+    #[test]
+    fn compaiono_solo_gli_agenti_con_un_motore() {
+        let chat = ChatPane::new(Engine::Claude);
+        let d = data(&chat, r"W:\lavoro\acme", None, Installed::Yes);
+        assert_eq!((d.folder.as_str(), d.agents.len(), d.agents[0].engine, d.agents[0].selected), ("acme", 1, Engine::Claude, true));
+        assert_eq!((d.trust, d.model.as_str(), d.effort), (Trust::Unasked, "Predefinito", None));
+    }
+
+    #[test]
+    fn fiducia_di_una_cartella_non_verificabile() {
+        assert_eq!(trust_of(None, ""), Trust::Unverifiable);
+        assert_eq!(trust_of(None, &std::env::temp_dir().display().to_string()), Trust::Unasked);
+    }
+}

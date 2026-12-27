@@ -20,7 +20,7 @@
 //! sbagliato, 3 a tempo scaduto.
 
 use spritzer::boundary::platform::pty::Job;
-use spritzer::boundary::system::agent_chat::{ChatInbox, ChatSession, StartOptions, fake, open};
+use spritzer::boundary::system::agent_chat::{ChatInbox, StartOptions, fake, open, open_recording};
 use spritzer::control::input::Waker;
 use spritzer::entity::chat::{Activity, Answer, ChatError, Conversation, Engine, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
 use std::sync::Arc;
@@ -90,7 +90,11 @@ fn main() {
     })));
     let job = Job::new().ok();
     let session = match agent.strip_prefix("fake=") {
-        Some(file) => fake::launch(file, speed, &options.cwd).and_then(|(l, a)| ChatSession::start(0, &l, a, job.as_ref(), inbox.clone())),
+        Some(file) => {
+            // La registrazione non esegue nulla del progetto.
+            options.trusted = true;
+            open_recording(0, file, speed, &options, job.as_ref(), inbox.clone())
+        }
         None => match Engine::from_id(&agent) {
             Some(engine) => {
                 if options.command.is_empty() {

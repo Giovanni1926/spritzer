@@ -71,13 +71,17 @@ impl App {
 
     fn chat_show_options(&mut self, id: PaneId, setting: Setting, query: &str) {
         let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
-        let Some(anchor) = chat.view.options.rect(setting) else { return };
+        let start = chat.view.start.anchor(setting);
+        let Some(anchor) = start.or_else(|| chat.view.options.rect(setting)) else { return };
         let (entries, values): (Vec<Entry>, Vec<Value>) =
             entries(&chat.conversation, self.chat_catalog.get(&chat.engine), setting).into_iter().unzip();
         let menu = picker::menu(&entries, "Cerca un modello", "Elenco non ancora disponibile");
-        self.open_menu(menu, MenuCtx::ChatOption(Picked { pane: id, setting, values }), anchor.x, anchor.y);
+        let y = if start.is_some() { anchor.y + anchor.h } else { anchor.y };
+        self.open_menu(menu, MenuCtx::ChatOption(Picked { pane: id, setting, values }), anchor.x, y);
         if let Some((open, _)) = self.menu.as_mut() {
-            open.place_above(anchor);
+            if start.is_none() {
+                open.place_above(anchor);
+            }
             if let Some(i) = entries.iter().position(|e| e.current) {
                 open.highlight(i as u32 + 1);
             }
@@ -88,12 +92,16 @@ impl App {
     /// Voce scelta nell'elenco (`id` = posizione più uno).
     pub(super) fn chat_option_chosen(&mut self, picked: Picked, id: u32) {
         let Some(value) = (id as usize).checked_sub(1).and_then(|i| picked.values.get(i)).cloned() else { return };
+        if matches!(value, Value::Model(_) | Value::Effort(_)) {
+            self.chat_drop_preset(picked.pane);
+        }
         self.chat_act(picked.pane, |c, now| match value {
             Value::Mode(m) if m != c.mode() => c.set_mode(m, now),
             Value::Model(m) if c.model() != Some(m.as_str()) => c.set_model(&m, now),
             Value::Effort(e) if c.effort() != Some(e.as_str()) => c.set_effort(&e, now),
             _ => Default::default(),
         });
+        self.chat_remember(picked.pane);
     }
 
     /// L'agente del pane `id` ha dichiarato i suoi elenchi: si ricordano per le altre conversazioni
@@ -104,6 +112,7 @@ impl App {
         if !declared.models.is_empty() {
             self.chat_catalog.insert(chat.engine, declared.clone());
         }
+        self.chat_resolve_preset(id);
         let open = self.menu.as_ref().and_then(|(m, ctx)| match ctx {
             MenuCtx::ChatOption(p) if p.pane == id => Some((p.setting, m.query().to_string())),
             _ => None,

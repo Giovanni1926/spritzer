@@ -538,6 +538,7 @@ impl App {
                 let key = self.tabs[self.active].key.clone();
                 crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 self.place_new_pane(target, axis, id);
+                self.chat_opened(id);
                 if self.tabs[self.active].name.is_empty() {
                     let names: Vec<String> = self.tabs.iter().map(|t| t.name.clone()).collect();
                     let refs: Vec<&str> = names.iter().map(String::as_str).collect();

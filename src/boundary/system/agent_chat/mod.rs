@@ -100,14 +100,39 @@ pub struct StartOptions {
     pub trusted: bool,
 }
 
+/// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
+pub fn has_engine(engine: Engine) -> bool {
+    engine == Engine::Claude
+}
+
 /// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
+///
+/// È l'unica strada per avviare un agente (primo messaggio, lettura dei modelli, ripresa): senza
+/// la fiducia dell'utente nella cartella ([`StartOptions::trusted`], di default falso) non parte
+/// nessun processo, qualunque sia il motore.
 pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
+    require_trust(options)?;
     let (launch, adapter) = match fake::from_env(&options.cwd) {
         Some(fake) => fake?,
         None if engine == Engine::Claude => claude::launch(options)?,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
     };
     ChatSession::start(key, &launch, adapter, job, inbox)
+}
+
+/// Come [`open`], con l'agente finto che rilegge la registrazione `file` (`examples/chat_probe.rs`).
+pub fn open_recording(key: u32, file: &str, speed: f32, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
+    require_trust(options)?;
+    let (launch, adapter) = fake::launch(file, speed, &options.cwd)?;
+    ChatSession::start(key, &launch, adapter, job, inbox)
+}
+
+fn require_trust(options: &StartOptions) -> Result<(), ChatError> {
+    if options.trusted {
+        return Ok(());
+    }
+    let why = "Prima di avviare l'agente serve la tua fiducia in questa cartella: rispondi in una conversazione nuova";
+    Err(ChatError::new(ErrorKind::Untrusted, why).detail(options.cwd.display().to_string()))
 }
 
 // ---------- coda verso la UI ----------
@@ -210,7 +235,7 @@ pub struct ChatSession {
 impl ChatSession {
     /// Avvia il processo. Gli eventi arrivano in `inbox` con chiave `key`; l'ultimo è
     /// [`ChatEvent::Exited`] se il processo finisce senza che Spritzer lo abbia chiuso.
-    pub fn start(key: u32, launch: &Launch, adapter: Box<dyn Adapter>, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<Self, ChatError> {
+    fn start(key: u32, launch: &Launch, adapter: Box<dyn Adapter>, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<Self, ChatError> {
         let Some((program, mut args)) = super::programs::resolve_program(&launch.command) else {
             return Err(ChatError::new(ErrorKind::NotInstalled, "Agente non trovato su questo computer").detail(&launch.command));
         };
@@ -414,6 +439,17 @@ mod tests {
             if let ChatCommand::Send { message } = cmd {
                 io.send.push(serde_json::json!({ "n": message.text }));
             }
+        }
+    }
+
+    /// Senza fiducia non parte niente, per nessun agente (nemmeno quello finto).
+    #[test]
+    fn senza_fiducia_nessun_processo() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let options = StartOptions { command: "cmd".into(), cwd: "C:\\".into(), ..Default::default() };
+        for engine in [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity] {
+            let e = open(1, engine, &options, None, inbox.clone()).err().unwrap();
+            assert_eq!(e.kind, ErrorKind::Untrusted, "{engine:?}");
         }
     }
 
