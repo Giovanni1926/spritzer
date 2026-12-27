@@ -1046,8 +1046,9 @@ mod tests {
         // Pagine non valide: rettangolo 0×0, non disegnabili né selezionabili.
         assert_rect(l.page(0).unwrap(), 100.0, 0.0, 0.0, 0.0);
         assert_rect(l.page(1).unwrap(), 50.0, 0.0, 100.0, 100.0);
-        assert_rect(l.page(2).unwrap(), 100.0, 0.0, 0.0, 0.0);
-        assert_rect(l.page(3).unwrap(), 100.0, 0.0, 0.0, 0.0);
+        // Le pagine non valide dopo quella valida stanno sotto di essa (y = 100), con altezza 0.
+        assert_rect(l.page(2).unwrap(), 100.0, 100.0, 0.0, 0.0);
+        assert_rect(l.page(3).unwrap(), 100.0, 100.0, 0.0, 0.0);
         assert_eq!(l.visible_pages(0.0, 0.0), vec![1]);
         assert_eq!(l.visible_page(0.0), Some(1));
         assert_eq!(l.nearest_to_center(0.0), Some(1));
