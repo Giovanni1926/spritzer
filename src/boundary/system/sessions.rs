@@ -649,11 +649,26 @@ fn list_with(cwd: &str, cache: &mut Cache, alive: &dyn Fn(u32) -> bool) -> Vec<S
     v
 }
 
+/// Ultime `max` sessioni di Claude Code della cartella `cwd`, dalla più recente. Legge soltanto
+/// i transcript, non avvia nulla (schermata «Nuova conversazione», #253).
+pub fn recent_claude(cwd: &str, max: usize) -> Vec<SessionInfo> {
+    let mut v = usage::claude_home().map(|h| scan_claude(&h, cwd, &mut Cache::default(), &|_| true)).unwrap_or_default();
+    v.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    v.truncate(max);
+    v
+}
+
 /// Sessione di Claude Code usata da uno dei processi `pids` (l'albero dei processi di un pane),
 /// da `<home>\sessions\<pid>.json`.
 pub fn claude_session_of(pids: &[u32]) -> Option<String> {
     let home = usage::claude_home()?;
     claude_active(&home, &|_| true).into_iter().find(|(_, pid)| pids.contains(pid)).map(|(id, _)| id)
+}
+
+/// Processo vivo che sta usando la sessione `id` di Claude Code, dentro o fuori da Spritzer.
+pub fn claude_holder(id: &str) -> Option<u32> {
+    let running = crate::boundary::platform::os::running_pids();
+    claude_active(&usage::claude_home()?, &|pid| running.contains(&pid)).remove(id)
 }
 
 /// Sessione più recente di `agent` (`"claude"`, `"codex"`, …) nella cartella `cwd` modificata da

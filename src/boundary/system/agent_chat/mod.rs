@@ -19,12 +19,12 @@ pub mod fake;
 use crate::boundary::platform::child::{self, Proc};
 use crate::boundary::platform::pty::Job;
 use crate::control::input::{Wake, Waker};
-use crate::entity::chat::{ChatCommand, ChatError, ChatEvent, Engine, ErrorKind, PermissionMode};
+use crate::entity::chat::{ChatCommand, ChatError, ChatEvent, Engine, ErrorKind, PermissionMode, Recorded};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -101,8 +101,18 @@ pub struct StartOptions {
     pub trusted: bool,
 }
 
+/// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
+pub fn has_engine(engine: Engine) -> bool {
+    engine == Engine::Claude
+}
+
 /// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
+///
+/// È l'unica strada per avviare un agente (primo messaggio, lettura dei modelli, ripresa): senza
+/// la fiducia dell'utente nella cartella ([`StartOptions::trusted`], di default falso) non parte
+/// nessun processo, qualunque sia il motore.
 pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
+    require_trust(options)?;
     let (launch, adapter) = match fake::from_env(&options.cwd) {
         Some(fake) => fake?,
         None if engine == Engine::Claude => claude::launch(options)?,
@@ -110,6 +120,55 @@ pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
     };
     ChatSession::start(key, &launch, adapter, job, inbox)
+}
+
+/// Come [`open`], con l'agente finto che rilegge la registrazione `file` (`examples/chat_probe.rs`).
+pub fn open_recording(key: u32, file: &str, speed: f32, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
+    require_trust(options)?;
+    let (launch, adapter) = fake::launch(file, speed, &options.cwd)?;
+    ChatSession::start(key, &launch, adapter, job, inbox)
+}
+
+fn require_trust(options: &StartOptions) -> Result<(), ChatError> {
+    if options.trusted {
+        return Ok(());
+    }
+    let why = "Prima di avviare l'agente serve la tua fiducia in questa cartella";
+    Err(ChatError::new(ErrorKind::Untrusted, why).detail(options.cwd.display().to_string()))
+}
+
+// ---------- sessioni nate altrove ----------
+
+/// Parte finale di un transcript che si legge al massimo: si legge al click, sul thread UI.
+const MAX_TRANSCRIPT: u64 = 16 << 20;
+
+/// L'agente ha un motore che riprende in conversazione una sessione nata nel terminale.
+pub fn resumes(engine: Engine) -> bool {
+    engine == Engine::Claude
+}
+
+/// Messaggi di una sessione secondo il file dell'agente, con il momento di ognuno, e se quelli più
+/// vecchi sono rimasti fuori. Chi non ha un file leggibile manda la cronologia dal suo protocollo
+/// quando riprende la sessione: qui è vuota.
+pub fn history(engine: Engine, transcript: &Path, cwd: &str) -> io::Result<(Vec<Recorded>, bool)> {
+    match engine {
+        Engine::Claude => {
+            let (text, cut) = tail(transcript, MAX_TRANSCRIPT)?;
+            Ok((claude::history(&text, cwd), cut))
+        }
+        _ => Ok((Vec::new(), false)),
+    }
+}
+
+/// Ultimi `max` byte di un file, da una riga intera in poi, e se manca l'inizio.
+fn tail(path: &Path, max: u64) -> io::Result<(String, bool)> {
+    let mut file = std::fs::File::open(path)?;
+    let skip = file.metadata()?.len().saturating_sub(max);
+    file.seek(SeekFrom::Start(skip))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let from = if skip == 0 { 0 } else { bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1) };
+    Ok((String::from_utf8_lossy(&bytes[from..]).into_owned(), skip > 0))
 }
 
 // ---------- coda verso la UI ----------
@@ -212,7 +271,7 @@ pub struct ChatSession {
 impl ChatSession {
     /// Avvia il processo. Gli eventi arrivano in `inbox` con chiave `key`; l'ultimo è
     /// [`ChatEvent::Exited`] se il processo finisce senza che Spritzer lo abbia chiuso.
-    pub fn start(key: u32, launch: &Launch, adapter: Box<dyn Adapter>, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<Self, ChatError> {
+    fn start(key: u32, launch: &Launch, adapter: Box<dyn Adapter>, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<Self, ChatError> {
         let Some((program, mut args)) = super::programs::resolve_program(&launch.command) else {
             return Err(ChatError::new(ErrorKind::NotInstalled, "Agente non trovato su questo computer").detail(&launch.command));
         };
@@ -419,6 +478,17 @@ mod tests {
         }
     }
 
+    /// Senza fiducia non parte niente, per nessun agente (nemmeno quello finto).
+    #[test]
+    fn senza_fiducia_nessun_processo() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let options = StartOptions { command: "cmd".into(), cwd: "C:\\".into(), ..Default::default() };
+        for engine in [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity] {
+            let e = open(1, engine, &options, None, inbox.clone()).err().unwrap();
+            assert_eq!(e.kind, ErrorKind::Untrusted, "{engine:?}");
+        }
+    }
+
     fn launch(command: &str) -> Launch {
         // Una sola stringa dopo `/c`: `&` e `|` restano operatori di cmd.
         Launch { command: "cmd.exe /d /c".into(), args: vec![command.into()], cwd: std::env::temp_dir(), env: Vec::new() }
@@ -537,6 +607,16 @@ mod tests {
         }
         let status = |t: &str| (7, ChatEvent::Status { text: Some(t.into()) });
         assert_eq!(events[..2], [status("tardi"), status("fine")]);
+    }
+
+    #[test]
+    fn long_transcripts_are_read_from_a_whole_line() {
+        let path = std::env::temp_dir().join(format!("spritzer-chat-tail-{}.txt", std::process::id()));
+        std::fs::write(&path, "prima\nseconda\nterza\n").unwrap();
+        assert_eq!(tail(&path, 100).unwrap(), ("prima\nseconda\nterza\n".into(), false));
+        assert_eq!(tail(&path, 9).unwrap(), ("terza\n".into(), true));
+        std::fs::remove_file(&path).unwrap();
+        assert!(tail(&path, 9).is_err());
     }
 
     #[test]

@@ -10,6 +10,10 @@ use crate::boundary::ui::menu::{Menu, MenuEvent, MenuItem, OpenMenu};
 use crate::control::workspace;
 use crate::entity::layout::{Axis, PaneId};
 
+/// Voce in più nel menu dell'intestazione di una conversazione in una cartella fidata; fuori dagli
+/// id di `header::menu`.
+const ID_UNTRUST: u32 = 900;
+
 impl App {
     /// Menu con tutti i terminali del workspace attivo (pulsante «» della barra delle tab).
     pub(super) fn tabs_menu(&mut self, x: f32, y: f32) {
@@ -32,7 +36,11 @@ impl App {
         let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let page = page_names(tab, |p| self.pane_name(p));
         let prompt_ok = self.is_prompt_target(pane);
-        let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
+        let mut menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
+        if self.chat_folder_trusted(pane) {
+            menu.items.push(MenuItem::separator());
+            menu.items.push(MenuItem::new(ID_UNTRUST, "Non fidarti più di questa cartella"));
+        }
         self.open_menu(menu, MenuCtx::Header(pane), x, y);
     }
 
@@ -60,6 +68,7 @@ impl App {
 
     pub(super) fn run_menu(&mut self, ctx: MenuCtx, id: u32) {
         match ctx {
+            MenuCtx::Header(pane) if id == ID_UNTRUST => self.chat_untrust(pane),
             MenuCtx::Header(pane) => match header::cmd_from_id(id) {
                 Some(MenuCmd::SplitVertical) => self.split(Axis::Vertical),
                 Some(MenuCmd::SplitHorizontal) => self.split(Axis::Horizontal),

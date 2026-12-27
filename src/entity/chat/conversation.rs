@@ -146,6 +146,7 @@ impl Conversation {
 
     /// Riapre una conversazione dai suoi eventi, senza rifare nessun comando. Il turno rimasto a
     /// metà risulta interrotto, richieste e regole «sempre» non valgono più e la coda resta ferma.
+    /// Anche una modalità che lascia fare senza chiedere va scelta di nuovo: si torna a chiedere.
     /// Restituisce anche gli eventi nuovi, da aggiungere a quelli salvati.
     pub fn restore(events: impl IntoIterator<Item = Recorded>) -> (Self, Vec<Recorded>) {
         let mut c = Self::default();
@@ -164,6 +165,9 @@ impl Conversation {
         c.rules.clear();
         c.queue.hold_all();
         c.status = None;
+        if matches!(c.mode, PermissionMode::AcceptEdits | PermissionMode::Auto) {
+            c.mode = PermissionMode::Ask;
+        }
         (c, added)
     }
 
@@ -697,6 +701,10 @@ impl Conversation {
     }
 
     fn begin_turn(&mut self, at: u64) {
+        // Un elenco di cose da fare finito non riguarda il turno nuovo.
+        if self.todos.iter().all(|t| t.status == TodoStatus::Done) {
+            self.todos.clear();
+        }
         self.turn = Some(Turn { started: at, first: self.entries.len() });
         self.usage.turn_tokens = None;
     }
@@ -1038,6 +1046,15 @@ mod tests {
         assert_eq!(r.entries().len(), c.entries().len() + 1);
         r.send(UserMessage::text("tre"), 8);
         assert!(matches!(&r.entries().last().unwrap().kind, EntryKind::User(m) if m.id == "u3"), "gli id non si ripetono");
+    }
+
+    #[test]
+    fn restore_never_brings_back_a_mode_that_does_not_ask() {
+        use PermissionMode::{AcceptEdits, Ask, Auto, Plan};
+        for (chosen, back) in [(Ask, Ask), (AcceptEdits, Ask), (Auto, Ask), (Plan, Plan)] {
+            let log = chat().set_mode(chosen, 1).events;
+            assert_eq!(Conversation::restore(log).0.mode(), back);
+        }
     }
 
     #[test]

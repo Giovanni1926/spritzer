@@ -122,8 +122,7 @@ impl App {
         let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
         // Conversazione: nessun processo finché non si manda il primo messaggio.
         if let Program::Chat(engine) = program {
-            let body = PaneBody::Chat(Box::new(self.chat_pane(id, engine)));
-            self.panes.insert(id, PaneState::new(body, program, cwd, None));
+            self.chat_open_pane(id, cwd, engine, None);
             return Ok(());
         }
         // Lo script bash dell'integrazione OSC 133 va su disco prima di avviare la shell.
@@ -484,6 +483,7 @@ impl App {
         self.prompt_controls_forget(id);
         self.prompt_verify_forget_pane(id);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
+        self.chat_closed(id);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -516,6 +516,18 @@ impl App {
 
     /// Come `new_shell`, con una cartella di avvio diversa da quella del workspace (template).
     pub(super) fn new_shell_at(&mut self, program: Program, cwd: Option<String>) {
+        let is_agent = program.app().is_some();
+        self.new_pane_at(cwd, is_agent, |app, id, cwd| app.spawn_pane(id, cwd, program));
+    }
+
+    /// Pane nuovo nella pagina, riempito da `start` (che riceve id e cartella). Restituisce l'id se
+    /// è nato.
+    pub(super) fn new_pane_at(
+        &mut self,
+        cwd: Option<String>,
+        is_agent: bool,
+        start: impl FnOnce(&mut Self, PaneId, &str) -> std::result::Result<(), String>,
+    ) -> Option<PaneId> {
         let layout = &self.tabs[self.active].layout;
         let target = layout.focus;
         let axis = layout
@@ -532,12 +544,12 @@ impl App {
             None => ws_cwd,
         };
         let id = self.alloc_id();
-        let is_agent = program.app().is_some();
-        match self.spawn_pane(id, &cwd, program) {
+        match start(self, id, &cwd) {
             Ok(()) => {
                 let key = self.tabs[self.active].key.clone();
                 crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 self.place_new_pane(target, axis, id);
+                self.chat_opened(id);
                 if self.tabs[self.active].name.is_empty() {
                     let names: Vec<String> = self.tabs.iter().map(|t| t.name.clone()).collect();
                     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -550,8 +562,12 @@ impl App {
                 if is_agent {
                     self.fire_hint(HintEvent::FirstAgent);
                 }
+                Some(id)
             }
-            Err(e) => self.status_msg = crate::entity::i18n::fill("nuova shell: {}", &[&e]),
+            Err(e) => {
+                self.status_msg = crate::entity::i18n::fill("nuova shell: {}", &[&e]);
+                None
+            }
         }
     }
 

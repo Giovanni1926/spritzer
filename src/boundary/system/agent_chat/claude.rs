@@ -21,6 +21,10 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+#[path = "claude_history.rs"]
+mod history;
+pub use history::history;
+
 /// Prima versione con cui il protocollo è stato provato.
 const MIN_VERSION: (u32, u32, u32) = (2, 1, 358);
 /// Tempo massimo per la presentazione. Di solito basta un secondo, ma hook e antivirus allungano.
@@ -678,7 +682,10 @@ impl Claude {
                 let status = text(&tool.input, "status");
                 if status == "deleted" {
                     self.tasks.retain(|(t, _)| *t != id);
-                } else if let Some((_, todo)) = self.tasks.iter_mut().find(|(t, _)| *t == id) {
+                } else {
+                    // Un'attività creata prima di riprendere la sessione non si conosce: l'elenco
+                    // che si ha resta com'è.
+                    let Some((_, todo)) = self.tasks.iter_mut().find(|(t, _)| *t == id) else { return };
                     if !status.is_empty() {
                         todo.status = todo_status(status);
                     }

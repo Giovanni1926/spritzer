@@ -4,6 +4,7 @@
 pub mod agent_chat;
 pub mod api_client;
 pub mod chat_drafts;
+pub mod chat_store;
 pub mod claude_plan;
 pub mod conn_import;
 pub mod constraints;
@@ -29,6 +30,7 @@ pub mod spell;
 pub mod sql;
 pub mod ssh;
 pub mod subagents;
+pub mod trust;
 pub mod update;
 pub mod upload;
 pub mod usage;

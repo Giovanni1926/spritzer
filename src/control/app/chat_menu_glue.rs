@@ -60,6 +60,12 @@ fn menu_key(c: Chord) -> Option<MenuKey> {
     })
 }
 
+/// Riga del menu `/` finché i comandi non si conoscono: senza fiducia l'agente non parte e non c'è
+/// niente da aspettare.
+fn waiting_hint(trusted: bool) -> &'static str {
+    if trusted { tr("In attesa dei comandi dell'agente…") } else { tr("Per i comandi serve la tua fiducia in questa cartella") }
+}
+
 fn command_rows(commands: &[SlashCommand], query: &str) -> Vec<Row> {
     commands::menu(commands, query)
         .into_iter()
@@ -116,8 +122,13 @@ impl App {
                 if !rows.is_empty() {
                     chat.view.menu.show(Popup::new(rows, "", trigger.len()));
                 } else if !declared {
-                    chat.view.menu.show(Popup::new(Vec::new(), tr("In attesa dei comandi dell'agente…"), trigger.len()));
-                    self.chat_learn_agent(id);
+                    let (length, trusted) = (trigger.len(), self.chat_may_send(id));
+                    if let Some(chat) = self.chat_mut(id) {
+                        chat.view.menu.show(Popup::new(Vec::new(), waiting_hint(trusted), length));
+                    }
+                    if trusted {
+                        self.chat_learn_agent(id);
+                    }
                 } else {
                     // Nome sconosciuto: è testo.
                     chat.view.menu.popup = None;
@@ -130,8 +141,9 @@ impl App {
     /// Avvia l'agente per sapere che cosa sa fare, una volta per pane.
     fn chat_learn_agent(&mut self, id: PaneId) {
         let unknown = self.panes.get(&id).and_then(|p| p.chat()).is_some_and(|c| commands::accepts_images(c.conversation.options(), None).is_none());
-        if unknown && self.chat_input.menu.woken.insert(id) {
-            self.chat_wake_agent(id);
+        // Se la sessione è aperta altrove si riprova al prossimo gesto.
+        if unknown && !self.chat_input.menu.woken.contains(&id) && self.chat_warm(id) {
+            self.chat_input.menu.woken.insert(id);
         }
     }
 
@@ -377,6 +389,12 @@ mod tests {
         assert_eq!(c(false, false, VK_ESCAPE), Some(MenuKey::Close));
         assert_eq!(c(true, false, VK_RETURN), None, "Shift+Invio va a capo");
         assert_eq!(c(false, true, VK_RETURN), None);
+    }
+
+    #[test]
+    fn senza_fiducia_il_menu_non_resta_in_attesa() {
+        assert!(waiting_hint(true).contains('…'));
+        assert!(!waiting_hint(false).contains('…'));
     }
 
     #[test]
