@@ -510,6 +510,7 @@ static EN: &[(&str, &str)] = &[
     ("installato", "installed"),
     ("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer.", "To install Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — then restart Spritzer."),
     ("Per installare Codex, in PowerShell: npm install -g @openai/codex — poi riavvia Spritzer.", "To install Codex, in PowerShell: npm install -g @openai/codex — then restart Spritzer."),
+    ("Per installare opencode, in PowerShell: npm install -g @opencode/cli — poi riavvia Spritzer.", "To install opencode, in PowerShell: npm install -g @opencode/cli — then restart Spritzer."),
     ("Ti fidi di questa cartella?", "Do you trust this folder?"),
     ("Hai scelto di non fidarti di questa cartella", "You chose not to trust this folder"),
     ("Non riesco a verificare questa cartella", "This folder cannot be verified"),

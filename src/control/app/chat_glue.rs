@@ -562,11 +562,13 @@ mod tests {
 
     #[test]
     fn opzioni_di_avvio() {
-        let config = Config { codex_command: " codex --x ".into(), ..Default::default() };
+        let config = Config { codex_command: " codex --x ".into(), opencode_command: " opencode -x ".into(), ..Default::default() };
         let mut c = Conversation::new(PermissionMode::Plan);
         let o = start_options(Engine::Codex, &c, &config, "C:\\p", None);
         assert!(!o.trusted, "senza risposta non c'è fiducia");
         assert_eq!((o.command.as_str(), o.cwd, o.resume, o.mode), ("codex --x", PathBuf::from("C:\\p"), None, PermissionMode::Plan));
+        let o = start_options(Engine::Opencode, &c, &config, "C:\\p", None);
+        assert_eq!((o.command.as_str(), o.mode), ("opencode -x", PermissionMode::Plan));
         c.apply(ChatEvent::Session { id: Some("s1".into()), title: None, version: None }, 1);
         c.set_model("grande", 2);
         let o = start_options(Engine::Claude, &c, &config, "", None);

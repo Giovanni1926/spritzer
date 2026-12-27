@@ -19,7 +19,7 @@ alto, il campo per scrivere in basso.
 
 Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può scrivere subito.
 
-- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code e Codex), con
+- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code, Codex e opencode), con
   «installato» o «non installato» e, se non è installato, il comando per installarlo.
 - **Modello iniziale** e **ragionamento** (nelle cartelle fidate): aprono gli stessi elenchi delle
   tendine sotto il campo.
@@ -206,6 +206,34 @@ scaduto la conversazione dice di usarlo. Il comando è quello delle impostazioni
 - Se Codex chiede un dato riservato, come una password, la richiesta è rifiutata e la conversazione
   dice di aprirlo nel terminale.
 - La sessione è una normale sessione di Codex: si ritrova anche con `codex resume`.
+
+## Con opencode
+
+Nella schermata «Nuova conversazione» opencode compare fra gli agenti, con «installato» o
+«non installato» (in PowerShell si installa con `npm install -g @opencode/cli`) e con i suoi
+modelli, livelli di ragionamento e modalità. Serve opencode 2.6.4 o successivo, già installato e con
+l'accesso fatto con `opencode auth login`: con una versione più vecchia la conversazione lo dice e
+non parte; se l'accesso manca o è scaduto dice il comando da usare. Il comando è quello delle
+impostazioni (`opencode_command`).
+
+| Permessi | Cosa fa opencode |
+|---|---|
+| Chiede sempre | chiede per ogni comando, modifica, pagina web e strumento MCP, anche se le sue regole lo consentono o se nel terminale si era scelto «sempre»; i suoi divieti restano divieti |
+| Accetta le modifiche | accetta da sé le modifiche ai file dentro la cartella della conversazione; chiede lo stesso per i file fuori, per quelli in cartelle o con nomi che cominciano con un punto (`.git`, `.env`) e per `opencode.json` |
+| Pianifica | usa l'agente «plan» di opencode; vale dal messaggio dopo |
+
+- I file di configurazione di opencode non cambiano: Spritzer gli passa le sue regole solo per il
+  processo della conversazione (`%LOCALAPPDATA%\spritzer\agents\opencode.json` e
+  `OPENCODE_CONFIG_CONTENT`). L'opencode dei terminali resta com'è.
+- Leggere, cercare nel progetto e avviare un subagente seguono le regole di opencode; anche il
+  subagente chiede prima di comandi e modifiche.
+- I comandi del menu `/` sono quelli dichiarati da opencode (`/init`, `/review`, `/compact`…).
+- Se si rifiuta un permesso scrivendo cosa fare invece, l'indicazione arriva a opencode appena si
+  ferma, nello stesso turno.
+- Se opencode modifica un file senza aver chiesto, la conversazione si ferma con un errore. Succede
+  se la configurazione globale di opencode imposta a `allow` la regola `experimental.tool.auto`.
+- Un comando dell'agente con `--auto`, che salta i permessi, non parte.
+- La sessione è una normale sessione di opencode: si ritrova anche con `opencode --session <id>`.
 
 ## Scrivere
 
