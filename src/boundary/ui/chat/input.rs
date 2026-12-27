@@ -7,6 +7,7 @@
 use super::View;
 use super::attach::attach_rect;
 use super::composer::{Button, button_rect, cleaner_rect};
+use super::new_chat::Target;
 use super::popup::Hit;
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
@@ -28,6 +29,8 @@ pub enum Part {
     Option(Setting),
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
+    /// Punto della schermata «Nuova conversazione» (#253).
+    Start(Target),
     /// Graffetta.
     Attach,
     /// «x» di un allegato, per posizione.
@@ -68,6 +71,9 @@ impl View {
         if let Some((setting, r)) = self.options.at(x, y) {
             return Some((Part::Option(setting), r));
         }
+        if let Some((target, r)) = self.start.at(x, y) {
+            return Some((Part::Start(target), r));
+        }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));
         }
@@ -79,12 +85,20 @@ impl View {
 
     /// Aggiorna la parte evidenziata; `true` se va ridisegnato.
     pub fn set_hover(&mut self, part: Option<Part>) -> bool {
+        self.start.set_hover(match part {
+            Some(Part::Start(t)) => Some(t),
+            _ => None,
+        });
         std::mem::replace(&mut self.hover, part) != part
     }
 
     /// Rotella sulla coda, sulle cose da fare o sul testo del campo; `false` se deve scorrere il registro.
     pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
         if self.menu.wheel(x, y, delta < 0) {
+            true
+        } else if self.start.contains(x, y) {
+            // Anche a fine corsa la rotella è sua: sotto non c'è il registro.
+            self.start.scroll_by(delta);
             true
         } else if self.parts.composer.contains(x, y) {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)

@@ -126,10 +126,49 @@ impl App {
         chat_store::find(&chat_store::dir()?, chat_engine(s.agent)?, &s.id)
     }
 
-    /// Apre la sessione in una conversazione: i messaggi salvati, se ne ha una, più quelli
-    /// scambiati nel terminale. Chi chiama ha già escluso che sia aperta in un pane.
+    /// Apre la sessione in una conversazione nuova. Chi chiama ha già escluso che sia aperta in un
+    /// pane.
     pub(super) fn open_session_chat(&mut self, s: &SessionInfo) {
-        let Some(engine) = chat_engine(s.agent).filter(|e| agent_chat::resumes(*e)) else { return };
+        let Some((engine, file, events, notice)) = self.session_content(s) else { return };
+        self.new_pane_at(Some(s.cwd.clone()), true, |app, id, cwd| {
+            app.chat_put(id, cwd.to_string(), engine, file, events);
+            Ok(())
+        });
+        if let Some(n) = notice {
+            self.status_msg = n;
+        }
+    }
+
+    /// Come [`Self::open_session_chat`], ma al posto della conversazione senza messaggi del pane
+    /// `id`; ciò che è scritto nel campo resta.
+    pub(super) fn resume_session_here(&mut self, id: PaneId, s: &SessionInfo) {
+        if self.panes.get(&id).and_then(PaneState::chat).is_none_or(|c| !c.conversation.entries().is_empty()) {
+            return;
+        }
+        let Some((engine, file, events, notice)) = self.session_content(s) else { return };
+        let Some(old) = self.chat_mut(id) else { return };
+        let (text, attached) = (old.view.composer.text(), old.view.composer.attached.list());
+        self.chat_closed(id);
+        self.chat_put(id, s.cwd.clone(), engine, file, events);
+        if let Some(chat) = self.chat_mut(id) {
+            if !text.is_empty() {
+                chat.view.composer.insert(&text);
+            }
+            attached.into_iter().for_each(|a| chat.view.composer.attached.add(a));
+        }
+        if let Some(n) = notice {
+            self.status_msg = n;
+        }
+        self.update_title();
+        self.save();
+        self.chat_draft_later();
+        self.invalidate();
+    }
+
+    /// Messaggi con cui aprire la sessione (quelli salvati, se ne ha, più quelli scambiati nel
+    /// terminale), il loro file e l'eventuale avviso.
+    fn session_content(&mut self, s: &SessionInfo) -> Option<(Engine, ChatFile, Vec<Recorded>, Option<String>)> {
+        let engine = chat_engine(s.agent).filter(|e| agent_chat::resumes(*e))?;
         let mut notice = None;
         let (history, cut) = agent_chat::history(engine, &s.path, &s.cwd).unwrap_or_else(|e| {
             notice = Some(fill("messaggi della sessione non letti: {}", &[&e.to_string()]));
@@ -149,13 +188,7 @@ impl App {
         if s.active_pid.is_some() {
             notice = Some(tr("La sessione è aperta in un terminale fuori da Spritzer: chiudila lì e riprova").to_string());
         }
-        self.new_pane_at(Some(s.cwd.clone()), true, |app, id, cwd| {
-            app.chat_put(id, cwd.to_string(), engine, file, events);
-            Ok(())
-        });
-        if let Some(n) = notice {
-            self.status_msg = n;
-        }
+        Some((engine, file, events, notice))
     }
 
     /// La sessione è stata eliminata: via anche i messaggi che ne teneva Spritzer.

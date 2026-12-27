@@ -210,6 +210,11 @@ impl App {
             self.prompt_chat_paste(dest, text);
             return false;
         }
+        // Senza fiducia il prompt resta nella finestra e la conversazione fa la domanda (#253).
+        if !self.chat_may_send(dest) {
+            return false;
+        }
+        self.chat_apply_pending(dest);
         let Some(chat) = self.prompt_chat(dest) else { return false };
         let (busy, conv) = (chat.turn_open(), &chat.conversation);
         // Gli stessi blocchi del campo: comandi da terminale e modelli che non leggono immagini.

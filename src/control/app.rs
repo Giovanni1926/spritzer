@@ -34,6 +34,7 @@ mod chat_menu_glue;
 mod chat_options_glue;
 mod chat_store_glue;
 mod chat_terminal_glue;
+mod new_chat_glue;
 mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;

@@ -18,6 +18,7 @@ mod copy;
 mod file_card;
 pub mod input;
 pub mod log;
+pub mod new_chat;
 pub mod options_bar;
 pub mod picker;
 pub mod popup;
@@ -128,6 +129,8 @@ pub struct View {
     pub menu: popup::Menu,
     queue: queue::QueueView,
     pub options: options_bar::OptionsBar,
+    /// Schermata «Nuova conversazione», al posto del registro finché non ci sono messaggi.
+    pub start: new_chat::NewChat,
     todos: todos::TodoView,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
@@ -150,6 +153,8 @@ impl View {
         self.menu.layout(body, self.parts.composer, x);
         self.queue.layout(r, self.parts.queue, conv);
         self.todos.layout(self.parts.todos, conv);
+        // La domanda di fiducia sotto i messaggi toglie spazio al registro.
+        self.parts.log = self.start.layout(r, self.parts.log);
         self.log.layout(r, self.parts.log, conv);
     }
 
@@ -185,7 +190,10 @@ impl View {
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
-        self.log.draw(d, t, p.log, engine, focused);
+        if !self.start.full() {
+            self.log.draw(d, t, p.log, engine, focused);
+        }
+        self.start.draw(d, t, focused);
         self.todos.draw(d, t, conv, self.hover == Some(input::Part::Todos));
         status::draw(d, t, p.status, conv, self.composer.has_content(), now_ms());
         let hover = match self.hover {

@@ -165,6 +165,11 @@ impl App {
             self.invalidate();
             return Some(true);
         }
+        if self.chat_start_key(id, chord) {
+            self.eat_char();
+            self.invalidate();
+            return Some(true);
+        }
         let Some(k) = key(chord) else { return Some(false) };
         self.note_input();
         blink::input();
@@ -251,20 +256,28 @@ impl App {
     /// rimasta da un'interruzione, che non parte da sola.
     fn chat_submit(&mut self, id: PaneId, now: bool) {
         if let Some(edited) = self.chat_save_edit(id) {
-            if now {
+            if now && self.chat_may_send(id) {
                 self.chat_act(id, |c, at| c.send_queued_now(&edited, at));
             }
+            return;
+        }
+        // Senza fiducia nella cartella il testo resta nel campo (#253). Con niente da mandare
+        // `Invio` fa il suo (le cose da fare).
+        let something = self.chat_mut(id).is_some_and(|c| c.view.composer.has_content() || !c.conversation.queue().is_empty());
+        if something && !self.chat_may_send(id) {
             return;
         }
         if self.chat_send_blocked(id) {
             return;
         }
+        self.chat_apply_pending(id);
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
         let text = chat.view.composer.take();
         let attachments = chat.view.composer.attached.take();
         if text.is_some() || !attachments.is_empty() {
             self.chat_send(id, message(text.unwrap_or_default(), attachments));
+            self.chat_remember(id);
             if busy && now {
                 self.chat_act(id, |c, at| {
                     let last = c.queue().last().map(|q| q.message.id.clone()).unwrap_or_default();
@@ -330,6 +343,9 @@ impl App {
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.
     fn chat_queue_now(&mut self, id: PaneId, msg: &str) {
+        if !self.chat_may_send(id) {
+            return;
+        }
         if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) {
             self.chat_save_edit(id);
         }
@@ -378,7 +394,13 @@ impl App {
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
             Part::Cleaner => self.chat_prompt_cleaner(id),
-            Part::Option(setting) => self.chat_open_options(id, setting),
+            Part::Option(setting) => {
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.start.set_anchor(None);
+                }
+                self.chat_open_options(id, setting)
+            }
+            Part::Start(target) => self.chat_start_press(id, target),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();
                 match row {
@@ -476,7 +498,7 @@ impl App {
             Part::Option(Setting::Effort) => "Livello di ragionamento",
             Part::Attach => "Allega un file",
             Part::Unattach(_) => "Togli l'allegato",
-            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) => return None,
+            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) => return None,
             Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
         };
         Some((r, tr(text).to_string()))

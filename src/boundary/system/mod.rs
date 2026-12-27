@@ -30,6 +30,7 @@ pub mod spell;
 pub mod sql;
 pub mod ssh;
 pub mod subagents;
+pub mod trust;
 pub mod update;
 pub mod upload;
 pub mod usage;

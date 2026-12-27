@@ -62,6 +62,12 @@ fn menu_key(c: Chord) -> Option<MenuKey> {
     })
 }
 
+/// Riga del menu `/` finché i comandi non si conoscono: senza fiducia l'agente non parte e non c'è
+/// niente da aspettare.
+fn waiting_hint(trusted: bool) -> &'static str {
+    if trusted { tr("In attesa dei comandi dell'agente…") } else { tr("Per i comandi serve la tua fiducia in questa cartella") }
+}
+
 fn command_rows(commands: Vec<&SlashCommand>) -> Vec<Row> {
     commands
         .into_iter()
@@ -118,15 +124,18 @@ impl App {
     }
 
     fn chat_command_menu(&mut self, id: PaneId, query: &str, replace: usize) {
-        if self.chat_mut(id).is_some_and(|c| c.conversation.awaiting_commands()) {
+        // Senza fiducia nella cartella l'agente non parte: il menu lo dice invece di aspettare.
+        let awaiting = self.chat_mut(id).is_some_and(|c| c.conversation.awaiting_commands());
+        let trusted = !awaiting || self.chat_may_send(id);
+        if awaiting && trusted {
             self.chat_learn_agent(id);
         }
         let failed = self.chat_input.menu.failed.contains(&id);
         let Some(chat) = self.chat_mut(id) else { return };
         let conv = &chat.conversation;
-        let popup = match commands::command_menu(conv.slash_commands(), query, conv.awaiting_commands() && !failed) {
+        let popup = match commands::command_menu(conv.slash_commands(), query, conv.awaiting_commands() && (!trusted || !failed)) {
             CommandMenu::Rows(rows) => Popup::new(command_rows(rows), "", replace),
-            CommandMenu::Waiting => Popup::new(Vec::new(), tr("In attesa dei comandi dell'agente…"), replace),
+            CommandMenu::Waiting => Popup::new(Vec::new(), waiting_hint(trusted), replace),
             // Nome sconosciuto: è testo.
             CommandMenu::Closed => {
                 chat.view.menu.popup = None;
@@ -404,6 +413,12 @@ mod tests {
         assert_eq!(c(false, false, VK_ESCAPE), Some(MenuKey::Close));
         assert_eq!(c(true, false, VK_RETURN), None, "Shift+Invio va a capo");
         assert_eq!(c(false, true, VK_RETURN), None);
+    }
+
+    #[test]
+    fn senza_fiducia_il_menu_non_resta_in_attesa() {
+        assert!(waiting_hint(true).contains('…'));
+        assert!(!waiting_hint(false).contains('…'));
     }
 
     #[test]

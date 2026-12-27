@@ -7,13 +7,51 @@ alto, il campo per scrivere in basso.
 
 - `Ctrl+B g`, «Nuova conversazione» nel menu `▾` o nel launcher (`Ctrl+B Spazio`). La scorciatoia
   si cambia in `config.toml` con l'azione `new-chat`.
-- Si apre nella cartella del workspace, sempre con Claude Code.
-- L'agente parte con il primo messaggio: aprire il pane, o riaprire l'app con molte conversazioni,
-  non avvia nulla. Se l'agente si chiude, riparte con il messaggio dopo e riprende la sessione.
+- Si apre nella cartella del workspace.
+- L'agente parte con il primo messaggio. In una cartella fidata, se Spritzer non ne conosce ancora
+  i modelli, parte appena si apre una conversazione nuova, senza mandare niente. Riaprire l'app con
+  molte conversazioni non avvia nulla. Se l'agente si chiude, riparte con il messaggio dopo e
+  riprende la sessione.
 - Una sessione già esistente si apre in conversazione dalla sezione Sessioni (vedi sotto).
 - Se l'agente non parte, l'errore appare fra i messaggi e si può riscrivere.
-- In questa versione l'agente vero non è ancora collegato: un messaggio dà l'errore «Claude Code
-  non ha ancora un motore per le conversazioni».
+
+## La schermata «Nuova conversazione»
+
+Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può scrivere subito.
+
+- **Agente**: quelli che hanno un motore per le conversazioni (oggi solo Claude Code), con
+  «installato» o «non installato» e il comando per installarlo.
+- **Modello iniziale** e **ragionamento** (nelle cartelle fidate): aprono gli stessi elenchi delle
+  tendine sotto il campo.
+- Agente, modello, livello e modalità dei permessi sono quelli dell'ultima conversazione usata nel
+  workspace (l'ultima in cui si è mandato un messaggio o scelto da una tendina). Se quel modello non
+  c'è più, un avviso lo dice e si usa quello predefinito dell'agente.
+- **Ultime conversazioni**: le ultime cinque sessioni di Claude Code della cartella. Un click la
+  riprende in questo pane, con i messaggi salvati o quelli della cronologia di Claude Code; se è
+  già aperta in un altro pane si va lì. Ciò che è scritto nel campo resta.
+- La rotella scorre. Con il campo vuoto `Tab` e `Shift+Tab` passano da un punto all'altro, `Invio`
+  lo preme ed `Esc` lo lascia.
+
+### Fiducia nella cartella
+
+Gli agenti avviati da Spritzer non mostrano la propria domanda di fiducia, e un progetto può far
+eseguire comandi sul computer con gli hook e i server MCP. Per questo, alla prima conversazione in
+una cartella, la schermata chiede «Ti fidi di questa cartella?».
+
+- Prima di «Sì, mi fido» non parte nessun processo dell'agente, né per un messaggio né per leggere
+  l'elenco dei modelli. Un messaggio scritto resta nel campo.
+- In una conversazione riaperta o ripresa la domanda compare sotto i messaggi, che restano
+  leggibili, al primo gesto che ha bisogno dell'agente: un messaggio, `/`, un'immagine allegata o
+  una tendina. Vale anche per un prompt mandato da Prompt Cleaner, che resta nella sua finestra.
+- Dopo «No» non parte nulla; «Sì, mi fido» resta lì per cambiare idea.
+- La risposta vale solo per quella cartella: non per le sottocartelle né per quelle che la
+  contengono. Collegamenti e giunzioni valgono per la cartella a cui portano.
+- Si salva in `%APPDATA%\spritzer\trusted-folders.json`, mai nel progetto; la configurazione di
+  Claude Code non si tocca. Se il file non si legge, nessuna cartella è fidata.
+- Per ritirare un «sì»: tasto destro sull'intestazione di una conversazione, «Non fidarti più di
+  questa cartella». Gli agenti delle conversazioni aperte in quella cartella si fermano subito, il
+  turno in corso risulta interrotto e la coda resta ferma. I terminali non sono toccati.
+- Una cartella che non si può verificare (cancellata o non raggiungibile) non si può rendere fidata.
 
 ## Il pane
 
@@ -93,7 +131,7 @@ subito, anche sul turno in corso.
 - **Ragionamento**: i livelli del modello scelto. Se il modello non ne ha, la tendina non c'è.
 
 Se l'agente non è ancora partito, aprire una tendina lo avvia per farsi dare gli elenchi (se non
-può partire non compare nessun errore). Intanto si vede l'ultimo elenco ricevuto da quell'agente
+può partire, o la cartella non è fidata, non compare nessun errore). Intanto si vede l'ultimo elenco ricevuto da quell'agente
 da quando Spritzer è aperto; se non ce n'è, «Elenco non ancora disponibile», che si riempie da sé.
 In un pane stretto i nomi si accorciano.
 
@@ -240,6 +278,8 @@ Copy mode e variabili `$env` riguardano solo i terminali.
 
 ## Cosa si salva
 
+- `layout.json` ricorda, per ogni workspace, le scelte dell'ultima conversazione (agente, modello,
+  livello, permessi).
 - I messaggi di ogni conversazione stanno in `%LOCALAPPDATA%\spritzer\chats`, un file `.jsonl` per
   conversazione con accanto un piccolo `.json`, solo su questo computer. Si scrivono man mano: un
   arresto improvviso perde al massimo l'ultimo mezzo secondo.
