@@ -63,6 +63,7 @@ fn engine_of(program: &Program) -> Option<Engine> {
         Program::Codex => Some(Engine::Codex),
         Program::OpenCode => Some(Engine::Opencode),
         Program::Copilot => Some(Engine::Copilot),
+        Program::Antigravity => Some(Engine::Antigravity),
         Program::Resume { agent, .. } => Engine::from_id(agent),
         _ => None,
     }
