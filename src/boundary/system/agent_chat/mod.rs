@@ -13,6 +13,7 @@
 //! fine del processo. Un quinto, solo all'avvio, chiude un agente che non si presenta.
 
 pub mod claude;
+pub mod codex;
 pub mod fake;
 
 use crate::boundary::platform::child::{self, Proc};
@@ -105,6 +106,7 @@ pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>,
     let (launch, adapter) = match fake::from_env(&options.cwd) {
         Some(fake) => fake?,
         None if engine == Engine::Claude => claude::launch(options)?,
+        None if engine == Engine::Codex => codex::launch(options)?,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
     };
     ChatSession::start(key, &launch, adapter, job, inbox)

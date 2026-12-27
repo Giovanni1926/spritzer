@@ -97,6 +97,30 @@ può partire non compare nessun errore). Intanto si vede l'ultimo elenco ricevut
 da quando Spritzer è aperto; se non ce n'è, «Elenco non ancora disponibile», che si riempie da sé.
 In un pane stretto i nomi si accorciano.
 
+## Con Codex
+
+Serve Codex 0.179.0 o successivo, già installato e con l'accesso fatto: con una versione più vecchia
+la conversazione lo dice e non parte. Il comando è quello delle impostazioni (`codex_command`).
+
+| Permessi | Cosa fa Codex |
+|---|---|
+| Chiede sempre | chiede per ogni comando e per ogni modifica; ciò che si consente può scrivere solo nella cartella della conversazione |
+| Pianifica | legge da solo e propone un piano da approvare; chiede per il resto |
+| Automatica | modifica i file della cartella ed esegue comandi al suo interno senza chiedere; chiede per uscirne o per usare la rete |
+
+- «Accetta le modifiche» non c'è, perché Codex non sa accettare le modifiche e chiedere per i
+  comandi: se era scelta diventa «Chiede sempre».
+- L'accesso completo non esiste e la configurazione di Codex non lo riattiva. Valgono invece i
+  comandi che l'utente ha già consentito per sempre in Codex (`rules`), i suoi hook e gli strumenti
+  MCP che ha segnato come approvati.
+- Un comando consentito che fallisce per i limiti della cartella può chiedere di ripetersi senza
+  limiti: è una richiesta a parte, che «consenti sempre» non copre.
+- Le skill di Codex sono nel menu `/`. I suoi comandi (`/compact`, `/review`, `/status`…)
+  funzionano solo nel terminale.
+- Se Codex chiede un dato riservato, come una password, la richiesta è rifiutata e la conversazione
+  dice di aprirlo nel terminale.
+- La sessione è una normale sessione di Codex: si ritrova anche con `codex resume`.
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,

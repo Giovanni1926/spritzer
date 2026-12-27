@@ -2841,6 +2841,38 @@ static EN: &[(&str, &str)] = &[
     ("Limite di utilizzo di Claude Code raggiunto", "Claude Code usage limit reached"),
     ("Claude Code si è fermato per un errore", "Claude Code stopped because of an error"),
     ("Riassumo la conversazione", "Summarizing the conversation"),
+    // Motore di Codex (src/boundary/system/agent_chat/codex.rs).
+    (
+        "Conferma di fidarti di questa cartella prima di avviare Codex: legge le istruzioni e la configurazione del progetto",
+        "Confirm that you trust this folder before starting Codex: it reads the project's instructions and configuration",
+    ),
+    ("Codex non ha aperto la conversazione", "Codex did not open the conversation"),
+    ("Codex non prevede il modello scelto", "Codex does not offer the chosen model"),
+    ("Codex non prevede il livello di ragionamento scelto", "Codex does not offer the chosen reasoning level"),
+    ("Codex non risponde: prova ad aprirlo nel terminale", "Codex is not responding: try opening it in the terminal"),
+    ("Codex è troppo vecchio per le conversazioni: aggiornalo", "Codex is too old for conversations: update it"),
+    (
+        "Codex risponde in un formato che questa versione di Spritzer non conosce",
+        "Codex replies in a format this version of Spritzer does not know",
+    ),
+    (
+        "Codex non ha accettato i controlli sui permessi: conversazione fermata",
+        "Codex did not accept the permission controls: conversation stopped",
+    ),
+    ("Accesso a Codex mancante o scaduto: aprilo nel terminale per accedere", "Codex sign-in missing or expired: open it in the terminal to sign in"),
+    ("Limite di utilizzo di Codex raggiunto", "Codex usage limit reached"),
+    ("Codex si è fermato per un errore", "Codex stopped because of an error"),
+    ("Codex chiede un dato riservato: per darglielo aprilo nel terminale", "Codex asks for a secret: open it in the terminal to provide it"),
+    (
+        "Un server MCP chiede dati che la conversazione non sa mostrare: richiesta rifiutata",
+        "An MCP server asks for data the conversation cannot show: request declined",
+    ),
+    ("Scrivere in un'altra cartella", "Write to another folder"),
+    ("Altri permessi per questo turno", "More permissions for this turn"),
+    ("Accesso alla rete", "Network access"),
+    ("Scrivere in un comando già avviato", "Write to a running command"),
+    ("Ripetere il comando fuori dalla sandbox", "Run the command again outside the sandbox"),
+    ("Eseguire un comando con altri permessi", "Run a command with more permissions"),
     ("Il servizio non risponde: riprovo", "The service is not responding: retrying"),
 ];
 
