@@ -17,6 +17,7 @@ pub mod material;
 pub mod md_assets;
 pub mod pane_processes;
 pub mod persist;
+pub mod project_agents;
 pub mod programs;
 pub mod prompt_drafts;
 pub mod prompt_history;

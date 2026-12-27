@@ -23,6 +23,9 @@ Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può 
   «installato» o «non installato» e, se non è installato, il comando per installarlo.
 - **Modello iniziale** e **ragionamento** (nelle cartelle fidate): aprono gli stessi elenchi delle
   tendine sotto il campo.
+- **Agenti del progetto** (nelle cartelle fidate): quelli definiti in `.spritzer/agents.json`, con
+  l'interruttore, il motore, il modello e l'obiettivo; si aggiungono, modificano ed eliminano da
+  qui (vedi sotto).
 - Agente, modello, livello e modalità dei permessi sono quelli dell'ultima conversazione usata nel
   workspace (l'ultima in cui si è mandato un messaggio o scelto da una tendina). Se quel modello non
   c'è più, un avviso lo dice e si usa quello predefinito dell'agente.
@@ -31,6 +34,43 @@ Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può 
   già aperta in un altro pane si va lì. Ciò che è scritto nel campo resta.
 - La rotella scorre. Con il campo vuoto `Tab` e `Shift+Tab` passano da un punto all'altro, `Invio`
   lo preme ed `Esc` lo lascia.
+
+### Agenti del progetto
+
+Sotto «Modello iniziale», nelle cartelle fidate, c'è l'elenco «Può delegare agli agenti del
+progetto (.spritzer/agents.json)». Un progetto senza questo file non delega, e non esistono agenti
+personali: gli unici agenti a cui una conversazione può delegare sono quelli scritti nel progetto.
+
+- Il file sta in `.spritzer/agents.json` nella cartella del progetto. Ogni agente ha un `name`, un
+  `engine` (`claude`, `codex`, `copilot`, `opencode` o `antigravity`), un `goal` (che cosa fa e
+  quando passargli il lavoro) e, facoltativi, `model` ed `effort`. Permessi, comandi, argomenti e
+  variabili non sono ammessi: i campi sconosciuti si segnalano e si ignorano, il resto dell'agente
+  resta valido. Nomi uguali (senza badare alle maiuscole) non si possono ripetere; si accettano al
+  massimo 50 agenti, con nome fino a 64 caratteri e obiettivo fino a 2000.
+- Ogni agente dell'elenco ha un interruttore (spento vuol dire che non viene usato in questa
+  conversazione), il nome, il motore con modello e ragionamento e l'obiettivo sotto. Cliccando
+  l'interruttore si accende o si spegne. Gli interruttori accesi sono quelli dell'ultima
+  conversazione del workspace (si salvano in `layout.json`); un agente nuovo parte acceso.
+- **Aggiungi agente** apre un modulo con Nome, Motore, Modello, Ragionamento e Obiettivo; **Modifica**
+  e **Elimina** sono sotto ogni agente accettato. Modello e Ragionamento si scelgono da un elenco
+  (Predefinito, oppure quello che l'agente ha dichiarato: si può anche scrivere un valore a mano);
+  cambiando motore, modello e ragionamento scelti per l'altro si azzerano. **Salva** scrive solo i
+  campi cambiati e lascia come stavano formattazione, campi sconosciuti e gli altri agenti; **Annulla**
+  o `Esc` chiude senza scrivere. Eliminare chiede conferma e toglie l'agente dal file.
+- Il file si può scrivere a mano. Un agente con un errore viene ignorato e segnalato con la riga e
+  il motivo, ma gli altri restano validi. Se il file intero non si legge (JSON non valido, troppo
+  grande, non UTF-8, oppure `.spritzer/agents.json` è un collegamento che porta fuori dal progetto
+  o non è un file) non si vedono agenti e Spritzer non lo riscrive dal modulo; va corretto a mano.
+  Se il file è cambiato fuori da Spritzer mentre il modulo era aperto, il salvataggio si rifiuta
+  invece di sovrascriverlo.
+- **Fiducia negli agenti**: un agente non scritto da Spritzer su questo computer, o cambiato da
+  allora (per esempio con un `git pull`), non viene usato: compare come «Agente da accettare», con
+  tutti i suoi campi e i pulsanti **Accetta** ed **Elimina**. L'accettazione vale solo per quella
+  cartella e ricorda l'impronta del contenuto dell'agente in
+  `%APPDATA%\spritzer\accepted-agents.json`. Se l'agente cambia ancora, va accettato di nuovo; gli
+  agenti salvati dal modulo qui sono già accettati, eliminato un agente la sua accettazione si
+  dimentica. Per delegare servono anche la fiducia nella cartella (vedi sotto) e l'interruttore
+  acceso.
 
 ### Fiducia nella cartella
 

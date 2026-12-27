@@ -15,6 +15,7 @@ use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::platform::clipboard;
+use crate::boundary::ui::chat::new_chat::{ProjectTarget, Target};
 use crate::boundary::system::chat_drafts;
 use crate::boundary::ui::blink;
 use crate::boundary::ui::chat::composer::{Button, Move};
@@ -157,6 +158,9 @@ impl App {
     pub(super) fn chat_key(&mut self, chord: Chord) -> Option<bool> {
         self.focused_chat()?;
         let id = self.tabs[self.active].layout.focus;
+        if let Some(eaten) = self.agent_form_key(id, chord) {
+            return Some(eaten);
+        }
         if self.chat_menu_key(id, chord) {
             self.note_input();
             blink::input();
@@ -243,6 +247,9 @@ impl App {
     /// Inserisce testo al cursore nel campo della conversazione `id` (scritto, incollato, percorsi
     /// trascinati, note del browser).
     pub(super) fn chat_insert(&mut self, id: PaneId, text: &str) {
+        if self.agent_form_insert(id, text) {
+            return;
+        }
         let Some(chat) = self.chat_mut(id) else { return };
         chat.view.composer.insert(text);
         self.chat_menu_sync(id);
@@ -383,6 +390,9 @@ impl App {
         if part == Part::Text {
             let extend = self.mods.shift;
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
+            if let Some(form) = chat.view.start.form.as_mut() {
+                form.active = false;
+            }
             chat.view.composer.sync(&self.renderer);
             chat.view.log.clear_selection();
             chat.view.press_text(x, y, count, extend);
@@ -405,6 +415,7 @@ impl App {
                 }
                 self.chat_open_options(id, setting)
             }
+            Part::Start(Target::Project(ProjectTarget::Form)) => self.agent_form_press(id, x, y),
             Part::Start(target) => self.chat_start_press(id, target),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();

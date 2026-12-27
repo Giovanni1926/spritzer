@@ -18,6 +18,7 @@ mod history;
 mod guard;
 pub mod items;
 pub mod options;
+pub mod project_agents;
 mod permission;
 mod question;
 mod queue;

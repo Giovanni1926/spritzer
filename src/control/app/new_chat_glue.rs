@@ -7,10 +7,11 @@
 
 use super::chat_glue::{ChatPane, DEFAULT_ENGINE, now_ms};
 use super::panes::PaneState;
+use super::project_agents_glue::{self, Project};
 use super::App;
 use crate::boundary::system::sessions::{self, SessionInfo};
 use crate::boundary::system::{agent_chat, programs, trust};
-use crate::boundary::ui::chat::new_chat::{Agent, Data, Installed, Recent, Target, Trust};
+use crate::boundary::ui::chat::new_chat::{Agent, Data, Installed, ProjectTarget, Recent, Target, Trust};
 use crate::boundary::ui::explorer::sessions_section::age_text;
 use crate::control::workspace::Program;
 use crate::entity::chat::options::{self, Setting};
@@ -40,6 +41,8 @@ pub(super) struct Start {
     pending: Option<(String, Option<String>)>,
     notice: Option<String>,
     recent: Vec<SessionInfo>,
+    /// Agenti del progetto (#260).
+    pub(super) project: Project,
 }
 
 fn trust_of(file: Option<&Path>, cwd: &str) -> Trust {
@@ -163,6 +166,7 @@ fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, detected: Opt
         model,
         effort,
         notice: chat.start.notice.clone(),
+        project: project_agents_glue::panel(&chat.start.project),
         recent: chat.start.recent.iter().map(|s| Recent { title: s.title.clone(), age: age_text(now, s.modified) }).collect(),
     }
 }
@@ -175,6 +179,7 @@ impl App {
     /// Legge una volta sola fiducia, predefiniti e conversazioni note del pane.
     fn chat_prepare_start(&mut self, id: PaneId) {
         let last = self.chat_tab(id).map_or(self.active, |i| i);
+        let off = self.tabs[last].settings.agents_off.clone();
         let last = self.tabs[last].settings.last_chat.clone();
         let file = trust::path();
         let Some(p) = self.panes.get_mut(&id) else { return };
@@ -184,6 +189,7 @@ impl App {
             return;
         }
         chat.start.prepared = true;
+        chat.start.project.off = off;
         chat.start.trust = trust_of(file.as_deref(), &cwd);
         chat.start.recent = sessions::recent_claude(&cwd, RECENT);
         if let Some(last) = last.filter(|l| l.engine == chat.engine) {
@@ -202,6 +208,9 @@ impl App {
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
         let shown = screen(chat) != Screen::None;
+        if shown && chat.start.trust == Trust::Yes {
+            chat.start.project.refresh(Path::new(&cwd));
+        }
         let data = shown.then(|| data(chat, &cwd, self.chat_catalog.get(&chat.engine), detected));
         chat.view.start.set(data);
     }
@@ -327,6 +336,8 @@ impl App {
             Target::Setting(setting) => self.chat_start_options(id, setting),
             Target::Agent(engine) => self.chat_choose_engine(id, engine),
             Target::Recent(i) => self.chat_resume_known(id, i),
+            Target::Project(ProjectTarget::Form) => {}
+            Target::Project(target) => self.project_press(id, target),
         }
         self.invalidate();
     }
@@ -388,7 +399,8 @@ impl App {
         // Sotto i messaggi la domanda si raggiunge anche con il testo rimasto nel campo.
         let busy = chat.view.start.full() && chat.view.composer.has_content();
         let start = &mut chat.view.start;
-        if !start.shown() || chord.ctrl || chord.alt || chord.win || busy {
+        // Con il modulo aperto i punti della schermata non si vedono.
+        if start.form.is_some() || !start.shown() || chord.ctrl || chord.alt || chord.win || busy {
             start.blur();
             return false;
         }

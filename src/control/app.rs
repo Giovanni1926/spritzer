@@ -36,6 +36,7 @@ mod chat_options_glue;
 mod chat_store_glue;
 mod chat_terminal_glue;
 mod new_chat_glue;
+mod project_agents_glue;
 mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
