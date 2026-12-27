@@ -27,7 +27,7 @@
 use spritzer::boundary::cli::mcp::delegate::{self as delegate_server, SlotInfo};
 use spritzer::boundary::platform::pty::Job;
 use spritzer::boundary::system::agent_chat::{ChatInbox, StartOptions, fake, open, open_recording};
-use spritzer::boundary::system::{project_agents, trust};
+use spritzer::boundary::system::{chat_models, project_agents, trust};
 use spritzer::control::app::{DelegateHub, ParentView};
 use spritzer::control::input::Waker;
 use spritzer::entity::chat::delegation::FLAG_DELEGATE;
@@ -122,6 +122,7 @@ fn main() {
     let job = Job::new().ok();
     let mut delegate_hub = None;
     let mut delegate_files: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
+    let catalog = chat_models::load_catalog(chat_models::path().as_deref());
     if delegate && !list && agent.strip_prefix("fake=").is_none() {
         let Some(engine) = probe_engine else { usage("agente sconosciuto") };
         let base = std::env::temp_dir().join(format!("spritzer-chat-probe-{}-{}", std::process::id(), now()));
@@ -146,6 +147,7 @@ fn main() {
             off: BTreeSet::new(),
             trust_file: Some(trust_file.clone()),
             book_file: Some(book_file.clone()),
+            catalog: catalog.clone(),
             wait_limit: None,
         };
         match hub.register(0, info) {
@@ -251,6 +253,7 @@ fn main() {
                     touched: spritzer::entity::chat::delegation::delegator_touches(chat.entries()),
                     trust_file: Some(trust_file.clone()),
                     book_file: Some(book_file.clone()),
+                    catalog: catalog.clone(),
                     existing_delegates: existing_delegates.clone(),
                 })
             });

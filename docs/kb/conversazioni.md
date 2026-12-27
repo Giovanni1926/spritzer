@@ -428,6 +428,13 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   accettarlo, esiste solo per quella delega. Nella scheda e nei messaggi compare il nome del modello
   (oppure «agente al volo» se il modello non è indicato) accanto al motore. Cartella fidata,
   «Pianifica», una delega alla volta e le regole dei permessi valgono allo stesso modo.
+- Il modello viene risolto sull'elenco che il motore dichiara: si riconoscono l'identificativo, il
+  nome mostrato, l'alias breve, le maiuscole e le varianti di punteggiatura (per esempio
+  `claude-sonnet-5.5` diventa `claude-sonnet-5-5`). Se il modello non è disponibile per quel
+  motore, o il livello di ragionamento non è fra quelli supportati, la delega viene rifiutata prima
+  di avviare il processo con l'elenco dei valori validi; un modello che non dichiara livelli di
+  ragionamento li omette. I modelli disponibili per ogni motore compaiono anche nella descrizione
+  dello strumento di delega.
 - Si delega solo dalle conversazioni, non dai terminali. Si può avviare una delega alla volta per
   conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
   delega.

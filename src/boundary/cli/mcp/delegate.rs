@@ -14,6 +14,7 @@ use crate::boundary::system::project_agents;
 use crate::control::input::{Wake, Waker};
 use crate::entity::chat::Engine;
 use crate::entity::chat::delegation::{self, AgentBrief, ENV_ADDR, ENV_TOKEN, MCP_SERVER};
+use crate::entity::chat::options::Catalog;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -77,18 +78,18 @@ fn handle_rpc(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &mut im
     let result = match method {
         "initialize" => {
             let version = msg.pointer("/params/protocolVersion").and_then(Value::as_str).unwrap_or(DEFAULT_PROTOCOL);
-            let agents = describe_remote(addr, token).unwrap_or_default();
+            let remote = describe_remote(addr, token).unwrap_or_default();
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": MCP_SERVER, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": delegation::server_instructions(&agents),
+                "instructions": delegation::server_instructions(&remote.agents, &remote.catalog),
             })
         }
         "ping" => json!({}),
         "tools/list" => {
-            let agents = describe_remote(addr, token).unwrap_or_default();
-            json!({ "tools": delegation::tools_schema(&agents) })
+            let remote = describe_remote(addr, token).unwrap_or_default();
+            json!({ "tools": delegation::tools_schema(&remote.agents, &remote.catalog) })
         }
         "tools/call" => {
             let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or_default();
@@ -121,7 +122,13 @@ fn connect_bridge(addr: Option<&str>, timeout: Duration) -> Result<TcpStream, St
         .map_err(|_| "La conversazione di Spritzer non è raggiungibile o è stata chiusa.".to_string())
 }
 
-fn describe_remote(addr: Option<&str>, token: Option<&str>) -> Option<Vec<AgentBrief>> {
+#[derive(Default)]
+struct Remote {
+    agents: Vec<AgentBrief>,
+    catalog: Catalog,
+}
+
+fn describe_remote(addr: Option<&str>, token: Option<&str>) -> Option<Remote> {
     let token = token.filter(|t| !t.trim().is_empty())?;
     let mut stream = connect_bridge(addr, Duration::from_secs(2)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -134,7 +141,10 @@ fn describe_remote(addr: Option<&str>, token: Option<&str>) -> Option<Vec<AgentB
     if v["ok"] != true {
         return None;
     }
-    serde_json::from_value(v["agents"].clone()).ok()
+    Some(Remote {
+        agents: serde_json::from_value(v["agents"].clone()).ok()?,
+        catalog: serde_json::from_value(v["catalog"].clone()).unwrap_or_default(),
+    })
 }
 
 fn call_remote(
@@ -205,6 +215,8 @@ pub struct SlotInfo {
     pub off: BTreeSet<String>,
     pub trust_file: Option<PathBuf>,
     pub book_file: Option<PathBuf>,
+    /// Ultimi modelli dichiarati dai motori: finiscono nella descrizione degli strumenti di delega.
+    pub catalog: Catalog,
     /// Sovrascrive `delegation::wait_limit(caller)` nei test rapidi.
     pub wait_limit: Option<Duration>,
 }
@@ -375,7 +387,7 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
             .iter()
             .map(AgentBrief::from)
             .collect();
-            let _ = writeln!(stream, "{}", json!({ "ok": true, "engine": slot.caller, "agents": agents }));
+            let _ = writeln!(stream, "{}", json!({ "ok": true, "engine": slot.caller, "agents": agents, "catalog": slot.catalog }));
             let _ = stream.flush();
         }
         Some("call") => {
@@ -460,6 +472,7 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
 mod tests {
     use super::*;
     use crate::boundary::system::{project_agents as disk, trust};
+    use crate::entity::chat::{AgentOptions, ModelOption};
     use crate::entity::chat::project_agents::ProjectAgent;
     use std::io::Cursor;
 
@@ -497,6 +510,10 @@ mod tests {
                 off: BTreeSet::new(),
                 trust_file: Some(trust_file),
                 book_file: Some(book_file),
+                catalog: Catalog::from([(
+                    Engine::Opencode,
+                    AgentOptions { models: vec![ModelOption { id: "deepseek/deepseek-flash".into(), ..Default::default() }], ..Default::default() },
+                )]),
                 wait_limit: Some(Duration::from_millis(120)),
             },
         );
@@ -586,9 +603,11 @@ mod tests {
             assert_eq!(tools.len(), 4);
             assert!(tools[0]["description"].as_str().unwrap().contains("Revisiona il codice Rust"));
             assert!(tools[0]["description"].as_str().unwrap().contains("al volo"));
+            assert!(tools[0]["description"].as_str().unwrap().contains("deepseek/deepseek-flash"));
             assert_eq!(tools[0]["inputSchema"]["required"], json!(["task"]));
             assert_eq!(tools[0]["inputSchema"]["properties"]["engine"]["enum"][3], "opencode");
-            assert!(lines[0]["result"]["instructions"].as_str().unwrap().contains("al volo"));
+            let instructions = lines[0]["result"]["instructions"].as_str().unwrap();
+            assert!(instructions.contains("al volo") && instructions.contains("deepseek/deepseek-flash"));
 
             assert_eq!(lines[2]["method"], "notifications/progress");
             assert_eq!(lines[2]["params"]["progressToken"], "pt-42");
