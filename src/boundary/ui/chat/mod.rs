@@ -1,16 +1,20 @@
 //! Conversazione con un agente dentro un pane (#243): disposizione delle sue parti e disegno.
 //!
 //! Il pane si divide in tre fasce, calcolate solo da [`parts`]: il registro dei messaggi
-//! ([`log`]), la riga di stato e il campo per scrivere (tutti e due in [`composer`]). Ogni parte
-//! tiene il proprio stato di vista e non conosce l'altra: si parlano attraverso il modello
+//! ([`log`], con i blocchi in [`block`]), la riga di stato e il campo per scrivere (tutti e due in
+//! [`composer`]). Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano attraverso il modello
 //! ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`).
 //!
 //! A ogni frame prima si dispone ([`View::layout`], che misura il testo con il `Renderer`), poi si
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
 //! misure dell'ultima disposizione.
 
+pub mod block;
 pub mod composer;
+mod file_card;
 pub mod log;
+mod steps;
+mod track;
 pub mod usage;
 
 use crate::boundary::platform::gfx::{Draw, Renderer};
@@ -93,7 +97,7 @@ impl View {
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
-        self.log.draw(d, t, p.log, engine);
+        self.log.draw(d, t, p.log, engine, focused);
         composer::draw_status(d, t, p.status, conv);
         self.composer.draw(d, t, p.composer, engine, conv, focused);
     }

@@ -12,6 +12,7 @@
 mod conversation;
 mod diff;
 mod event;
+pub mod items;
 mod permission;
 mod question;
 mod queue;

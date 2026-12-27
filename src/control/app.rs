@@ -29,6 +29,7 @@ use std::time::Duration;
 mod browser_panel;
 mod chat_glue;
 mod chat_input_glue;
+mod chat_log_glue;
 mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
@@ -273,6 +274,8 @@ struct App {
     prompt: prompt_glue::PromptState,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
+    /// Conversazione nel cui registro è premuto il tasto sinistro, con il mouse catturato.
+    chat_pressed: Option<PaneId>,
     /// Intestazione di un terminale premuta o trascinata su un altro per scambiarli
     /// (src/control/app/pane_drag.rs), con il mouse catturato.
     pane_drag: Option<pane_drag::PaneDrag>,

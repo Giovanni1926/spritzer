@@ -3,7 +3,8 @@
 //!
 //! Il modello è [`Conversation`] (`src/entity/chat`), il motore [`ChatSession`]
 //! (`src/boundary/system/agent_chat`), la vista [`View`] (`src/boundary/ui/chat`). I tasti del
-//! campo per scrivere sono in `chat_input_glue.rs`.
+//! campo per scrivere sono in `chat_input_glue.rs`, mouse e tasti del registro in
+//! `chat_log_glue.rs`.
 //!
 //! Il processo dell'agente parte al primo messaggio, non all'apertura del pane: riaprire l'app con
 //! molte conversazioni non avvia nulla.
@@ -228,9 +229,15 @@ impl App {
         self.win.set_ime_candidate_pos((c.x * s) as i32, ((c.y + c.h) * s) as i32);
     }
 
-    /// Rotella su un pane: `true` se è una conversazione (scorre il registro).
-    pub(super) fn chat_wheel(&mut self, id: PaneId, delta: i32) -> bool {
+    /// Rotella su un pane: `true` se è una conversazione (scorre il registro, di
+    /// lato con `Shift`).
+    pub(super) fn chat_wheel(&mut self, id: PaneId, delta: i32, x: f32, y: f32) -> bool {
+        let shift = self.mods.shift;
         let Some(chat) = self.chat_mut(id) else { return false };
+        if shift {
+            self.chat_side_wheel(delta, x, y);
+            return true;
+        }
         if chat.view.log.scroll_by(-(delta as f32) / 120.0 * WHEEL_STEP) {
             self.invalidate();
         }

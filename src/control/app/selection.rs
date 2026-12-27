@@ -407,7 +407,8 @@ impl App {
     pub(super) fn selection_key(&mut self, vk: u16) -> Option<bool> {
         // Ctrl+Shift+C (copia) è una scorciatoia diretta della keymap (src/entity/keymap.rs).
         if !self.in_copy_mode() {
-            return None;
+            // In una conversazione gli stessi tasti sono del registro (chat_log_glue.rs).
+            return self.chat_log_key(vk);
         }
         let motion = match vk {
             0x25 => Some(Motion::Left),
