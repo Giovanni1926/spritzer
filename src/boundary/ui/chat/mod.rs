@@ -11,11 +11,13 @@
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
 //! misure dell'ultima disposizione.
 
+pub mod attach;
 pub mod block;
 pub mod composer;
 mod file_card;
 pub mod input;
 pub mod log;
+pub mod popup;
 pub mod queue;
 mod status;
 mod steps;
@@ -109,6 +111,8 @@ fn now_ms() -> u64 {
 pub struct View {
     pub log: log::Log,
     pub composer: composer::Composer,
+    /// Menu `/` e `@` (#248).
+    pub menu: popup::Menu,
     queue: queue::QueueView,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
@@ -121,7 +125,10 @@ impl View {
     pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<composer::Composing>) {
         let wanted = Wanted { composer: self.composer.layout(r, column(body).w, composing), queue: queue::wanted(conv.queue().len()) };
         self.parts = parts(body, wanted);
+        self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
         self.composer.place(self.parts.composer, self.parts.tools.h);
+        let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
+        self.menu.layout(body, self.parts.composer, x);
         self.queue.layout(r, self.parts.queue, conv);
         self.log.layout(r, self.parts.log, conv);
     }
@@ -133,22 +140,37 @@ impl View {
 
     /// `Invio`, `Esc` e `Tab` sono del registro: c'è un punto scelto lì e il campo è vuoto.
     pub fn log_has_keys(&self) -> bool {
-        self.log.has_focus() && !self.composer.has_text() && self.composer.editing().is_none()
+        self.log.has_focus() && !self.composer.has_content() && self.composer.editing().is_none()
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
         self.log.draw(d, t, p.log, engine, focused);
-        status::draw(d, t, p.status, conv, self.composer.has_text(), now_ms());
+        status::draw(d, t, p.status, conv, self.composer.has_content(), now_ms());
         let hover = match self.hover {
             Some(input::Part::Queue(i, part)) => Some((i, part)),
             _ => None,
         };
         self.queue.draw(d, t, conv, hover);
         self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
+        if self.composer.strip_h() > 0.0 {
+            let over = match self.hover {
+                Some(input::Part::Unattach(i)) => Some(i),
+                _ => None,
+            };
+            self.composer.attached.draw(d, t, p.composer, over);
+        }
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);
+            attach::draw_attach(d, t, attach::attach_rect(p.tools), self.hover == Some(input::Part::Attach));
+        }
+        if focused {
+            let over = match self.hover {
+                Some(input::Part::Menu(hit)) => Some(hit),
+                _ => None,
+            };
+            self.menu.draw(d, t, over);
         }
     }
 }

@@ -109,6 +109,8 @@ pub struct SlashCommand {
     /// Suggerimento sugli argomenti.
     pub hint: Option<String>,
     pub skill: bool,
+    /// Funziona solo nel terminale: non va nel menu; scritto a mano si propone il terminale.
+    pub terminal: bool,
 }
 
 // ---------- messaggi e passi ----------

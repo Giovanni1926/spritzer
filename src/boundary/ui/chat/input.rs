@@ -5,7 +5,9 @@
 //! voci di [`Part`].
 
 use super::View;
+use super::attach::attach_rect;
 use super::composer::{Button, button_rect};
+use super::popup::Hit;
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
 use crate::entity::geom::Rect;
@@ -21,12 +23,31 @@ pub enum Part {
     Button(Button),
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
+    /// Graffetta.
+    Attach,
+    /// «x» di un allegato, per posizione.
+    Unattach(usize),
+    /// Menu `/` e `@` o proposta del terminale.
+    Menu(Hit),
 }
 
 impl View {
     /// Parte sotto il punto, con la sua zona. Un pulsante spento non conta.
     pub fn part_at(&self, x: f32, y: f32, conv: &Conversation) -> Option<(Part, Rect)> {
         let p = &self.parts;
+        // Il menu sta sopra tutto il resto.
+        if let Some((hit, r)) = self.menu.hit(x, y) {
+            return Some((Part::Menu(hit), r));
+        }
+        let attach = attach_rect(p.tools);
+        if attach.contains(x, y) {
+            return Some((Part::Attach, attach));
+        }
+        if self.composer.strip_h() > 0.0
+            && let Some((i, r)) = self.composer.attached.close_at(p.composer, x, y)
+        {
+            return Some((Part::Unattach(i), r));
+        }
         let button = button_rect(p.tools);
         if button.contains(x, y) {
             let (b, enabled) = self.composer.button(conv);
@@ -45,7 +66,9 @@ impl View {
 
     /// Rotella sulla coda o sul testo del campo; `false` se deve scorrere il registro.
     pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
-        if self.parts.composer.contains(x, y) {
+        if self.menu.wheel(x, y, delta < 0) {
+            true
+        } else if self.parts.composer.contains(x, y) {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
         } else {
             self.parts.queue.contains(x, y) && self.queue.wheel(delta > 0, conv)
