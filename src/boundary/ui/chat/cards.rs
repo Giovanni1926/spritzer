@@ -157,6 +157,7 @@ pub(super) fn placeholder(p: &Pending) -> &'static str {
 }
 
 fn title(p: &Pending, asker: &str) -> String {
+    let asker = p.asker().unwrap_or(asker);
     let text = match p {
         Pending::Permission(r) => match &r.what {
             PermissionKind::Command { .. } => "{} vuole eseguire un comando",
@@ -543,8 +544,7 @@ impl Cards {
         d.push_clip(v.x, a.y, v.w, a.h);
         d.text_as(&counts, v.x + v.w - cw, a.y + PAD + 2.0, cw + 2.0, 16.0, hex(t.muted), FONT_SMALL, false);
         let room = (v.w - cw - BUTTON_GAP).max(0.0);
-        let who = p.asker().unwrap_or(asker);
-        let name = queue::shorten(&title(p, who), room, |s| d.r.ui_text_width_as(s, TITLE_FONT, true));
+        let name = queue::shorten(&title(p, asker), room, |s| d.r.ui_text_width_as(s, TITLE_FONT, true));
         d.text_as(&name, v.x, a.y + PAD, room + 2.0, 18.0, hex(t.fg), TITLE_FONT, true);
         d.pop_clip();
 
