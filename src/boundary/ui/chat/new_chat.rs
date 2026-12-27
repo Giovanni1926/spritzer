@@ -227,6 +227,21 @@ impl Column<'_> {
     }
 }
 
+/// Comando per installare l'agente, se si conosce.
+fn install_command(engine: Engine) -> Option<&'static str> {
+    match engine {
+        Engine::Claude => Some(tr("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer.")),
+        Engine::Codex => Some(tr("Per installare Codex, in PowerShell: npm install -g @openai/codex — poi riavvia Spritzer.")),
+        _ => None,
+    }
+}
+
+/// Avviso di installazione per l'agente scelto, se non c'è.
+fn install_hint(data: &Data) -> Option<&'static str> {
+    let agent = data.agents.iter().find(|a| a.selected && a.installed == Installed::No)?;
+    install_command(agent.engine)
+}
+
 /// Dispone il contenuto in una colonna larga `w` che comincia a `x`; restituisce l'altezza.
 fn build(r: &Renderer, x: f32, w: f32, data: &Data) -> (Vec<Item>, f32) {
     let mut c = Column { r, x, w, y: TOP, items: Vec::new() };
@@ -243,9 +258,9 @@ fn build(r: &Renderer, x: f32, w: f32, data: &Data) -> (Vec<Item>, f32) {
         c.row(ROW_H, Some(Target::Agent(a.engine)), kind);
         c.y += 4.0;
     }
-    if data.agents.iter().any(|a| a.selected && a.installed == Installed::No) {
+    if let Some(hint) = install_hint(data) {
         c.y += 4.0;
-        c.text(tr("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer."), SMALL, false, Color::Warn, 0.0);
+        c.text(hint, SMALL, false, Color::Warn, 0.0);
     }
     c.trust(data.trust, &data.path, SECTION_GAP);
     if let Some(notice) = &data.notice {
@@ -506,6 +521,25 @@ mod tests {
             [agent, Target::Setting(Setting::Model), Target::Setting(Setting::Effort), Target::Recent(0)]
         );
         assert_eq!(targets(&view(Trust::Unverifiable, area)), [agent, Target::Recent(0)]);
+    }
+
+    #[test]
+    fn ogni_agente_ha_il_suo_comando_di_installazione() {
+        let claude = install_command(Engine::Claude).unwrap();
+        assert!(claude.contains("claude.ai/install.ps1"), "{claude}");
+        let codex = install_command(Engine::Codex).unwrap();
+        assert!(codex.contains("npm install -g @openai/codex"), "{codex}");
+        assert_eq!(install_command(Engine::Copilot), None);
+        let mut d = data(Trust::Yes);
+        d.agents = vec![
+            Agent { engine: Engine::Claude, selected: false, installed: Installed::Yes },
+            Agent { engine: Engine::Codex, selected: true, installed: Installed::No },
+        ];
+        assert_eq!(install_hint(&d), Some(codex));
+        d.agents[1].installed = Installed::Yes;
+        assert_eq!(install_hint(&d), None);
+        d.agents[1] = Agent { engine: Engine::Codex, selected: false, installed: Installed::No };
+        assert_eq!(install_hint(&d), None, "solo l'agente scelto mostra l'avviso");
     }
 
     #[test]

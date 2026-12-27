@@ -5,7 +5,7 @@
 //! divieto di avviare processi senza fiducia non sta qui ma in `agent_chat::open`, da cui passano
 //! tutti gli avvii.
 
-use super::chat_glue::{ChatPane, now_ms};
+use super::chat_glue::{ChatPane, DEFAULT_ENGINE, now_ms};
 use super::panes::PaneState;
 use super::App;
 use crate::boundary::system::sessions::{self, SessionInfo};
@@ -117,8 +117,27 @@ fn set_choice(conv: &mut Conversation, (model, effort): (String, Option<String>)
     conv.apply(ChatEvent::Selected { model: Some(model), effort, mode: None }, now_ms());
 }
 
+/// Agente di una conversazione appena aperta: quello dell'ultima chat del workspace, se ha ancora
+/// un motore; altrimenti Claude Code.
+pub(super) fn start_engine(last: Option<&LastChat>) -> Engine {
+    last.map(|l| l.engine).filter(|e| agent_chat::has_engine(*e)).unwrap_or(DEFAULT_ENGINE)
+}
+
+/// Se l'agente è installato su questo computer.
+fn installed(engine: Engine, detected: Option<&programs::Detected>) -> Installed {
+    let Some(d) = detected else { return Installed::Checking };
+    let found = match engine {
+        Engine::Claude => &d.claude,
+        Engine::Codex => &d.codex,
+        Engine::Copilot => &d.copilot,
+        Engine::Opencode => &d.opencode,
+        Engine::Antigravity => &d.antigravity,
+    };
+    if found.ok() { Installed::Yes } else { Installed::No }
+}
+
 /// Dati della schermata per una conversazione senza messaggi.
-fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, installed: Installed) -> Data {
+fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, detected: Option<&programs::Detected>) -> Data {
     let conv = &chat.conversation;
     let declared = options::declared(conv, cached);
     let found = options::model(conv, declared);
@@ -138,7 +157,7 @@ fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, installed: In
         agents: ENGINES
             .into_iter()
             .filter(|e| agent_chat::has_engine(*e))
-            .map(|engine| Agent { engine, selected: engine == chat.engine, installed })
+            .map(|engine| Agent { engine, selected: engine == chat.engine, installed: installed(engine, detected) })
             .collect(),
         trust: chat.start.trust,
         model,
@@ -178,12 +197,12 @@ impl App {
     /// Aggiorna la schermata del pane prima del disegno.
     pub(super) fn chat_sync_start(&mut self, id: PaneId) {
         self.chat_prepare_start(id);
-        let installed = programs::detected().map_or(Installed::Checking, |d| if d.claude.ok() { Installed::Yes } else { Installed::No });
+        let detected = programs::detected();
         let Some(p) = self.panes.get_mut(&id) else { return };
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
         let shown = screen(chat) != Screen::None;
-        let data = shown.then(|| data(chat, &cwd, self.chat_catalog.get(&chat.engine), installed));
+        let data = shown.then(|| data(chat, &cwd, self.chat_catalog.get(&chat.engine), detected));
         chat.view.start.set(data);
     }
 
@@ -405,6 +424,19 @@ mod tests {
         AgentOptions { models: ids.iter().map(|i| ModelOption { id: i.to_string(), ..Default::default() }).collect(), ..Default::default() }
     }
 
+    fn detected(claude: bool, codex: bool) -> programs::Detected {
+        let found = |ok: bool| if ok { programs::Found::InPath } else { programs::Found::Missing };
+        programs::Detected {
+            claude: found(claude),
+            codex: found(codex),
+            opencode: programs::Found::Missing,
+            copilot: programs::Found::Missing,
+            antigravity: programs::Found::Missing,
+            git_bash: None,
+            wsl: Vec::new(),
+        }
+    }
+
     #[test]
     fn predefiniti_dall_ultima_chat() {
         let (mut conv, mut start) = (Conversation::default(), Start::default());
@@ -441,9 +473,35 @@ mod tests {
     #[test]
     fn compaiono_solo_gli_agenti_con_un_motore() {
         let chat = ChatPane::new(Engine::Claude);
-        let d = data(&chat, r"W:\lavoro\acme", None, Installed::Yes);
-        assert_eq!((d.folder.as_str(), d.agents.len(), d.agents[0].engine, d.agents[0].selected), ("acme", 1, Engine::Claude, true));
-        assert_eq!((d.trust, d.model.as_str(), d.effort), (Trust::Unasked, "Predefinito", None));
+        let det = detected(true, true);
+        let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
+        let list: Vec<_> = d.agents.iter().map(|a| (a.engine, a.selected, a.installed)).collect();
+        assert_eq!(list, [(Engine::Claude, true, Installed::Yes), (Engine::Codex, false, Installed::Yes)]);
+        assert_eq!((d.folder.as_str(), d.trust, d.model.as_str(), d.effort), ("acme", Trust::Unasked, "Predefinito", None));
+        let chat = ChatPane::new(Engine::Codex);
+        let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
+        assert!(d.agents.iter().any(|a| a.engine == Engine::Codex && a.selected));
+        assert!(d.agents.iter().any(|a| a.engine == Engine::Claude && !a.selected));
+    }
+
+    #[test]
+    fn ogni_agente_ha_il_suo_installato() {
+        let claude_only = detected(true, false);
+        assert_eq!(installed(Engine::Claude, Some(&claude_only)), Installed::Yes);
+        assert_eq!(installed(Engine::Codex, Some(&claude_only)), Installed::No);
+        let codex_only = detected(false, true);
+        assert_eq!(installed(Engine::Claude, Some(&codex_only)), Installed::No);
+        assert_eq!(installed(Engine::Codex, Some(&codex_only)), Installed::Yes);
+        assert_eq!(installed(Engine::Claude, None), Installed::Checking);
+    }
+
+    #[test]
+    fn l_agente_di_partenza_e_quello_dell_ultima_chat() {
+        let codex = LastChat { engine: Engine::Codex, ..last(None) };
+        assert_eq!(start_engine(Some(&codex)), Engine::Codex);
+        let copilot = LastChat { engine: Engine::Copilot, ..last(None) };
+        assert_eq!(start_engine(Some(&copilot)), Engine::Claude, "senza motore si torna a Claude Code");
+        assert_eq!(start_engine(None), Engine::Claude);
     }
 
     #[test]
@@ -454,7 +512,7 @@ mod tests {
         assert_eq!(screen(&chat), Screen::None, "riaperta: finché non si prova a mandare niente domande");
         chat.start.ask = true;
         assert_eq!(screen(&chat), Screen::Banner);
-        let d = data(&chat, r"W:\lavoro\acme", None, Installed::Yes);
+        let d = data(&chat, r"W:\lavoro\acme", None, Some(&detected(true, true)));
         assert!(d.banner);
         chat.start.trust = Trust::Yes;
         assert_eq!(screen(&chat), Screen::None);

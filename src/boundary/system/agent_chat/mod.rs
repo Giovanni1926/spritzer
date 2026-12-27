@@ -103,7 +103,7 @@ pub struct StartOptions {
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
 pub fn has_engine(engine: Engine) -> bool {
-    engine == Engine::Claude
+    matches!(engine, Engine::Claude | Engine::Codex)
 }
 
 /// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
@@ -486,6 +486,12 @@ mod tests {
                 io.send.push(serde_json::json!({ "n": message.text }));
             }
         }
+    }
+
+    #[test]
+    fn only_claude_and_codex_have_an_engine() {
+        let engines = [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity];
+        assert_eq!(engines.map(has_engine), [true, true, false, false, false]);
     }
 
     /// Senza fiducia non parte niente, per nessun agente (nemmeno quello finto).

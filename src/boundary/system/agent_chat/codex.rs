@@ -1112,7 +1112,7 @@ fn turn_error(error: &Value) -> ChatError {
     let said = text(error, "message");
     let detail = [said, text(error, "additionalDetails")].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join("\n");
     if code == "unauthorized" || status == Some(401) || said.contains("401 Unauthorized") {
-        ChatError::new(ErrorKind::Auth, "Accesso a Codex mancante o scaduto: aprilo nel terminale per accedere").detail(detail)
+        ChatError::new(ErrorKind::Auth, "Accesso a Codex mancante o scaduto: usa codex login nel terminale").detail(detail)
     } else if code.ends_with("LimitExceeded") || code == "sessionBudgetExceeded" || status == Some(429) {
         ChatError::new(ErrorKind::Limit, "Limite di utilizzo di Codex raggiunto").detail(detail)
     } else {

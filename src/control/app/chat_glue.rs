@@ -235,9 +235,11 @@ fn body(pane: Rect) -> Rect {
 }
 
 impl App {
-    /// `Ctrl+B g`, menu `▾` e launcher: conversazione nuova nella cartella del workspace.
+    /// `Ctrl+B g`, menu `▾` e launcher: conversazione nuova nella cartella del workspace, con
+    /// l'agente dell'ultima chat del workspace se ha ancora un motore.
     pub(super) fn new_chat(&mut self) {
-        self.new_shell(Program::Chat(DEFAULT_ENGINE));
+        let engine = super::new_chat_glue::start_engine(self.tabs[self.active].settings.last_chat.as_ref());
+        self.new_shell(Program::Chat(engine));
     }
 
     /// Conversazione del pane con il focus.
