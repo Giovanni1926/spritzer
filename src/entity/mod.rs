@@ -32,6 +32,7 @@ pub mod keys;
 pub mod layout;
 pub mod nli;
 pub mod onboarding;
+pub mod pdf_view;
 pub mod prompt;
 pub mod prompt_cache;
 pub mod prompt_glossary;
