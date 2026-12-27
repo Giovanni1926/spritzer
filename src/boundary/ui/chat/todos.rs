@@ -60,8 +60,12 @@ impl TodoView {
         self.first = self.first.min(max);
     }
 
-    /// Voci dell'elenco che stanno nell'area, sopra la riga.
+    /// Voci dell'elenco che stanno nell'area, sopra la riga. A elenco chiuso nessuna, anche finché
+    /// l'area è ancora quella di quando era aperto.
     fn rows(&self) -> usize {
+        if !self.open {
+            return 0;
+        }
         ((self.area.h / ROW_H).round() as usize).saturating_sub(1)
     }
 
@@ -229,6 +233,8 @@ mod tests {
         v.layout(area, &c);
         assert_eq!(v.first, 3, "dopo la rotella resta dov'è");
         assert!(v.close() && !v.close());
+        assert_eq!(v.rows(), 0, "nessuna voce prima ancora della disposizione");
+        assert!(!v.wheel(false, &c) && !v.wheel(true, &c));
         assert_eq!(v.wanted(&c), ROW_H);
         assert!(!v.wheel(false, &c));
     }
