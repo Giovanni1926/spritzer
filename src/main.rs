@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use spritzer::boundary::cli::{hook, mcp, ssh_askpass, statusline};
+use spritzer::boundary::system::agent_chat::fake;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,6 +24,9 @@ fn main() {
         Some(hook::SUBCOMMAND) => hook::run(args.get(1).map(String::as_str)),
         // Server MCP su stdio per gli agenti (src/boundary/cli/mcp.rs): comanda il browser di debug.
         Some(mcp::SUBCOMMAND) => mcp::run(args.get(1).map(String::as_str)),
+        // Agente finto delle conversazioni (src/boundary/system/agent_chat/fake.rs): rilegge un file
+        // di eventi registrati, per prove e schermate.
+        Some(fake::SUBCOMMAND) => std::process::exit(fake::run(&args[1..])),
         // Senza argomenti: l'app come sempre. Con argomenti: avvio come `wt.exe` (-w, -t, ...).
         None => {
             if let Err(e) = spritzer::control::app::run(None) {

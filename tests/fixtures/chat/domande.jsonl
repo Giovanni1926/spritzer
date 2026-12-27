@@ -1,0 +1,18 @@
+{"at": 1798362000000, "event": {"type": "session", "id": "finta-0002", "version": "1.0.0"}}
+{"at": 1798362000005, "event": {"type": "options", "options": {"models": [{"id": "grande", "name": "Modello grande"}], "modes": ["ask", "accept_edits", "plan"], "interrupt": true, "resume": true}}}
+{"at": 1798362000010, "event": {"type": "selected", "model": "grande", "mode": "plan"}}
+{"at": 1798362001010, "event": {"type": "user", "message": {"id": "u1", "text": "Aggiungi l'esportazione degli ordini."}}}
+{"at": 1798362002510, "event": {"type": "question", "request": {"id": "q1", "questions": [{"id": "formato", "header": "Formato", "text": "In quale formato esporto gli ordini?", "options": [{"label": "CSV", "description": "Si apre con Excel"}, {"label": "JSON", "description": "Per altri programmi"}]}, {"id": "campi", "header": "Campi", "text": "Quali dati includo oltre al totale?", "multi": true, "options": [{"label": "Cliente"}, {"label": "Righe d'ordine"}, {"label": "Sconto"}]}]}}}
+{"at": 1798362006510, "event": {"type": "answered", "id": "q1", "reply": {"reply": "answers", "answers": [{"choices": ["CSV"]}, {"choices": ["Cliente", "Sconto"]}]}}}
+{"at": 1798362008010, "event": {"type": "plan", "request": {"id": "pl1", "text": "## Esportazione CSV\n\n1. Funzione `exportOrders` in `src/orders.ts`.\n2. Una riga per ordine: numero, cliente, sconto, totale.\n3. Test con virgole e virgolette nei nomi.\n\nNessuna dipendenza nuova."}}}
+{"at": 1798362012010, "event": {"type": "answered", "id": "pl1", "reply": {"reply": "approve", "mode": "accept_edits"}}}
+{"at": 1798362012610, "event": {"type": "step", "step": {"id": "s1", "kind": "edit", "title": "src/orders.ts", "files": [{"path": "src/orders.ts", "line": 65}]}}}
+{"at": 1798362012910, "event": {"type": "file", "change": {"id": "f1", "step": "s1", "path": "src/orders.ts", "kind": "modify", "diff": [{"old_start": 64, "new_start": 64, "lines": [" ", "+export function exportOrders(orders: Order[]): string {", "+  return orders.map(toCsvRow).join(\"\\n\");", "+}"]}]}}}
+{"at": 1798362012930, "event": {"type": "step_done", "id": "s1", "status": "done"}}
+{"at": 1798362013230, "event": {"type": "step", "step": {"id": "s2", "kind": "execute", "title": "npm test"}}}
+{"at": 1798362014130, "event": {"type": "step_done", "id": "s2", "status": "failed", "summary": "1 fallito", "output": "expected 'Rossi, Anna' to be '\"Rossi, Anna\"'", "exit_code": 1}}
+{"at": 1798362014430, "event": {"type": "text_done", "item": "m1", "text": "La funzione c'è, ma il test sulle virgole fallisce: `toCsvRow` non mette le virgolette. Lo correggo?"}}
+{"at": 1798362014450, "event": {"type": "turn_ended", "end": "completed"}}
+{"at": 1798362015450, "event": {"type": "user", "message": {"id": "u2", "text": "Sì."}}}
+{"at": 1798362016950, "event": {"type": "error", "error": {"kind": "limit", "message": "Limite di utilizzo raggiunto: si azzera alle 18:00"}}}
+{"at": 1798362016970, "event": {"type": "turn_ended", "end": "failed"}}

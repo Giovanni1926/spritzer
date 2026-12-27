@@ -2,6 +2,7 @@
 
 pub mod browser;
 pub mod capture;
+pub mod child;
 pub mod clipboard;
 pub mod conn_registry;
 pub mod conpty;

@@ -9,6 +9,7 @@
 
 pub mod agent_env;
 pub mod anim;
+pub mod chat;
 pub mod chrome;
 pub mod cli_launch;
 pub mod config;

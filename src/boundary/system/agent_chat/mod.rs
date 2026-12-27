@@ -1,0 +1,501 @@
+//! Motori delle conversazioni con gli agenti: avvio del processo, righe JSON su stdin e stdout, e
+//! traduzione da e verso gli eventi neutri di [`entity::chat`](crate::entity::chat).
+//!
+//! Ogni protocollo è un [`Adapter`]: una macchina a stati senza I/O, che riceve i messaggi
+//! dell'agente e i comandi della conversazione e riempie un [`Io`] di righe da scrivere e di eventi.
+//! Processo, thread e coda verso la UI sono qui, uguali per tutti ([`ChatSession`]).
+//!
+//! Si avvia l'eseguibile ufficiale così com'è, con l'accesso già fatto dall'utente: Spritzer non
+//! legge, non copia e non chiede credenziali.
+//!
+//! Per ogni conversazione aperta ci sono quattro thread piccoli: lettore (stdout, sveglia la UI con
+//! `Wake::Chat`), stderr, scrittore (la UI non aspetta mai un agente che non legge) e attesa della
+//! fine del processo.
+
+pub mod fake;
+
+use crate::boundary::platform::child::{self, Proc};
+use crate::boundary::platform::pty::Job;
+use crate::control::input::{Wake, Waker};
+use crate::entity::chat::{ChatCommand, ChatError, ChatEvent, Engine, ErrorKind, PermissionMode};
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// Riga più lunga accettata (un'immagine in base64 ci sta): oltre si scarta.
+const MAX_LINE: usize = 64 << 20;
+/// Quanto stderr si tiene per spiegare un errore, in byte.
+const MAX_STDERR: usize = 8 * 1024;
+/// Tempo lasciato all'agente per chiudersi da solo dopo la fine di stdin.
+const GRACE: Duration = Duration::from_millis(1500);
+/// Stack dei thread che copiano soltanto byte.
+const SMALL_STACK: usize = 64 * 1024;
+/// Stack del lettore, che interpreta il JSON (annidato) e traduce gli eventi.
+const READER_STACK: usize = 1 << 20;
+
+// ---------- adattatori ----------
+
+/// Cosa produce un adattatore: messaggi per l'agente ed eventi per la conversazione, in ordine.
+#[derive(Debug, Default, PartialEq)]
+pub struct Io {
+    pub send: Vec<Value>,
+    pub events: Vec<ChatEvent>,
+}
+
+/// Traduttore di un protocollo a righe JSON. Non fa I/O: si prova dandogli messaggi e comandi.
+pub trait Adapter: Send {
+    /// Processo appena partito: presentazione, sessione nuova o da riprendere.
+    fn start(&mut self, _io: &mut Io) {}
+    /// Messaggio dell'agente. Tipi e campi sconosciuti si ignorano.
+    fn message(&mut self, msg: Value, io: &mut Io);
+    fn command(&mut self, cmd: ChatCommand, io: &mut Io);
+}
+
+/// Come avviare un agente.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    /// Riga di comando della configurazione (`claude_command`), senza passare da una shell.
+    pub command: String,
+    /// Argomenti da aggiungere.
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    /// Variabili da impostare, o da togliere con `None`.
+    pub env: Vec<(String, Option<String>)>,
+}
+
+/// Scelte dell'utente per una conversazione, uguali per tutti i motori.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StartOptions {
+    /// Riga di comando dell'agente.
+    pub command: String,
+    pub cwd: PathBuf,
+    /// Sessione da riprendere.
+    pub resume: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
+}
+
+/// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
+pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
+    let (launch, adapter) = match fake::from_env(&options.cwd) {
+        Some(fake) => fake?,
+        None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
+    };
+    ChatSession::start(key, &launch, adapter, job, inbox)
+}
+
+// ---------- coda verso la UI ----------
+
+/// Eventi di tutte le conversazioni, in attesa del thread UI. Lo sveglia (`Wake::Chat`) quando
+/// passa da vuota a non vuota.
+pub struct ChatInbox {
+    queue: Mutex<VecDeque<(u32, ChatEvent)>>,
+    waker: Waker,
+}
+
+impl ChatInbox {
+    pub fn new(waker: Waker) -> Self {
+        Self { queue: Mutex::new(VecDeque::new()), waker }
+    }
+
+    pub fn push(&self, key: u32, events: Vec<ChatEvent>) {
+        if events.is_empty() {
+            return;
+        }
+        let mut q = lock(&self.queue);
+        let wake = q.is_empty();
+        for ev in events {
+            // I pezzi di testo arrivano a decine al secondo: se la UI è indietro si uniscono.
+            match (q.back_mut(), &ev) {
+                (Some((k, ChatEvent::Text { item, text })), ChatEvent::Text { item: i, text: t }) if *k == key && item == i => text.push_str(t),
+                (Some((k, ChatEvent::Thinking { item, text })), ChatEvent::Thinking { item: i, text: t }) if *k == key && item == i => text.push_str(t),
+                _ => q.push_back((key, ev)),
+            }
+        }
+        drop(q);
+        if wake {
+            self.waker.wake(Wake::Chat);
+        }
+    }
+
+    /// Prende tutto ciò che è in coda.
+    pub fn drain(&self) -> Vec<(u32, ChatEvent)> {
+        lock(&self.queue).drain(..).collect()
+    }
+}
+
+/// Un panic in un adattatore non deve fermare le altre conversazioni.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---------- sessione ----------
+
+/// Righe per lo scrittore; `None` chiude stdin.
+type Lines = Sender<Option<Vec<u8>>>;
+
+/// Ciò che i thread e la UI condividono di una conversazione.
+struct Shared {
+    key: u32,
+    adapter: Mutex<Box<dyn Adapter>>,
+    inbox: Arc<ChatInbox>,
+    /// Ultime righe di stderr (e quelle di stdout che non sono JSON).
+    stderr: Mutex<Vec<u8>>,
+    /// Chiusa da Spritzer: gli eventi rimasti non interessano più.
+    closed: AtomicBool,
+}
+
+impl Shared {
+    /// Chiama l'adattatore e smista ciò che produce. Il lucchetto resta preso fino in fondo, così
+    /// righe ed eventi escono nell'ordine in cui sono nati anche con UI e lettore insieme.
+    fn run(&self, lines: &Lines, f: impl FnOnce(&mut dyn Adapter, &mut Io)) {
+        let mut adapter = lock(&self.adapter);
+        let mut io = Io::default();
+        if catch_unwind(AssertUnwindSafe(|| f(&mut **adapter, &mut io))).is_err() {
+            io.events.push(ChatEvent::Error { error: ChatError::new(ErrorKind::Protocol, "Risposta dell'agente non prevista") });
+        }
+        for msg in &io.send {
+            let mut line = msg.to_string().into_bytes();
+            line.push(b'\n');
+            // Scrittore già finito: il processo è morto, lo dirà il lettore.
+            let _ = lines.send(Some(line));
+        }
+        if !self.closed.load(Ordering::Relaxed) {
+            self.inbox.push(self.key, io.events);
+        }
+    }
+
+    fn keep_stderr(&self, bytes: &[u8]) {
+        let mut tail = lock(&self.stderr);
+        tail.extend_from_slice(bytes);
+        let extra = tail.len().saturating_sub(MAX_STDERR);
+        tail.drain(..extra);
+    }
+}
+
+/// Processo di un agente legato a una conversazione. Il drop lo chiude: prima stdin, così salva la
+/// sua sessione, poi dopo [`GRACE`] a forza, con tutti i discendenti. La UI non aspetta.
+pub struct ChatSession {
+    shared: Arc<Shared>,
+    lines: Lines,
+    proc: Arc<Proc>,
+}
+
+impl ChatSession {
+    /// Avvia il processo. Gli eventi arrivano in `inbox` con chiave `key`; l'ultimo è
+    /// [`ChatEvent::Exited`] se il processo finisce senza che Spritzer lo abbia chiuso.
+    pub fn start(key: u32, launch: &Launch, adapter: Box<dyn Adapter>, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<Self, ChatError> {
+        let Some((program, mut args)) = super::programs::resolve_program(&launch.command) else {
+            return Err(ChatError::new(ErrorKind::NotInstalled, "Agente non trovato su questo computer").detail(&launch.command));
+        };
+        args.extend(launch.args.iter().cloned());
+        // Se Spritzer gira dentro un suo terminale, gli hook dell'agente non devono credersi lì.
+        let mut env = vec![(crate::boundary::cli::hook::ENV_PANE.to_string(), None)];
+        env.extend(launch.env.iter().cloned());
+        let error = |e: std::io::Error| ChatError::new(ErrorKind::Process, "Impossibile avviare l'agente").detail(e.to_string());
+        let spec = child::Spec { program: &program, args: &args, cwd: &launch.cwd, env: &env };
+        let child::Child { stdin, stdout, stderr, proc } = child::spawn(&spec, job).map_err(error)?;
+        let started = proc.clone();
+        let failed = |e: std::io::Error| {
+            started.kill_tree();
+            error(e)
+        };
+
+        let (lines, to_write) = channel();
+        let shared = Arc::new(Shared {
+            key,
+            adapter: Mutex::new(adapter),
+            inbox,
+            stderr: Mutex::new(Vec::new()),
+            closed: AtomicBool::new(false),
+        });
+        let thread = |name: &str, stack: usize| std::thread::Builder::new().name(format!("chat-{name}-{key}")).stack_size(stack);
+
+        thread("write", SMALL_STACK).spawn(move || write_lines(stdin, to_write)).map_err(&failed)?;
+
+        let p = proc.clone();
+        let waiter = thread("wait", SMALL_STACK)
+            .spawn(move || {
+                let code = p.wait(None);
+                // Un discendente rimasto vivo terrebbe aperte le pipe e il lettore non finirebbe mai.
+                p.kill_tree();
+                code
+            })
+            .map_err(&failed)?;
+
+        let s = shared.clone();
+        let errors = thread("err", SMALL_STACK)
+            .spawn(move || {
+                let mut stderr = stderr;
+                let mut buf = [0u8; 4096];
+                while let Ok(n @ 1..) = stderr.read(&mut buf) {
+                    s.keep_stderr(&buf[..n]);
+                }
+            })
+            .map_err(&failed)?;
+
+        // Prima del lettore: la presentazione precede qualunque risposta.
+        shared.run(&lines, |a, io| a.start(io));
+        let session = Self { shared: shared.clone(), lines: lines.clone(), proc };
+        thread("read", READER_STACK)
+            .spawn(move || {
+                read_messages(stdout, &shared, &lines);
+                let _ = lines.send(None);
+                let code = waiter.join().ok().flatten();
+                let _ = errors.join();
+                if !shared.closed.load(Ordering::Relaxed) {
+                    let stderr = String::from_utf8_lossy(&lock(&shared.stderr)).trim().to_string();
+                    shared.inbox.push(shared.key, vec![ChatEvent::Exited { code: code.map(|c| c as i32), stderr }]);
+                }
+            })
+            .map_err(&failed)?;
+        Ok(session)
+    }
+
+    pub fn command(&self, cmd: ChatCommand) {
+        self.shared.run(&self.lines, |a, io| a.command(cmd, io));
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.proc.pid
+    }
+
+    /// Chiude subito il processo e aspetta che sia finito (al più [`GRACE`]): serve quando la stessa
+    /// sessione deve ripartire altrove, perché un agente gira in un solo posto alla volta.
+    pub fn stop(self) {
+        self.shared.closed.store(true, Ordering::Relaxed);
+        self.proc.kill_tree();
+        self.proc.wait(Some(GRACE));
+    }
+}
+
+impl Drop for ChatSession {
+    fn drop(&mut self) {
+        if self.shared.closed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let _ = self.lines.send(None);
+        // Un thread a parte: lo scrittore può essere fermo su un agente che non legge.
+        let proc = self.proc.clone();
+        let close = move || {
+            proc.wait(Some(GRACE));
+            proc.kill_tree();
+        };
+        if std::thread::Builder::new().name("chat-close".into()).stack_size(SMALL_STACK).spawn(close).is_err() {
+            self.proc.kill_tree();
+        }
+    }
+}
+
+fn write_lines(mut stdin: impl Write, lines: Receiver<Option<Vec<u8>>>) {
+    while let Ok(Some(line)) = lines.recv() {
+        if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+/// Legge stdout fino alla fine. Le righe che non sono JSON si tengono con stderr: di solito sono
+/// il motivo per cui l'agente non parte.
+fn read_messages(stdout: impl Read, shared: &Shared, lines: &Lines) {
+    let mut input = BufReader::new(stdout);
+    let mut line = Vec::new();
+    while next_line(&mut input, &mut line, MAX_LINE) {
+        let text = line.trim_ascii();
+        if text.is_empty() {
+            continue;
+        }
+        // Una sequenza UTF-8 rotta rovina un carattere, non tutto il messaggio.
+        match serde_json::from_str::<Value>(&String::from_utf8_lossy(text)) {
+            Ok(msg @ Value::Object(_)) => shared.run(lines, |a, io| a.message(msg, io)),
+            _ => shared.keep_stderr(&line),
+        }
+    }
+}
+
+/// Legge una riga in `line` (senza conservare quelle oltre `max` byte, che restano vuote). `false`
+/// alla fine dell'input.
+fn next_line(input: &mut impl BufRead, line: &mut Vec<u8>, max: usize) -> bool {
+    line.clear();
+    let (mut any, mut skip) = (false, false);
+    loop {
+        let buf = match input.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return any,
+        };
+        if buf.is_empty() {
+            return any;
+        }
+        any = true;
+        let end = buf.iter().position(|b| *b == b'\n').map(|i| i + 1);
+        let n = end.unwrap_or(buf.len());
+        skip |= line.len() + n > max;
+        if skip {
+            line.clear();
+        } else {
+            line.extend_from_slice(&buf[..n]);
+        }
+        input.consume(n);
+        if end.is_some() {
+            return true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::chat::UserMessage;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Instant;
+
+    /// Adattatore di prova: ogni messaggio diventa testo, ogni comando una riga per l'agente.
+    struct Mirror;
+
+    impl Adapter for Mirror {
+        fn start(&mut self, io: &mut Io) {
+            io.send.push(serde_json::json!({ "n": 0 }));
+        }
+
+        fn message(&mut self, msg: Value, io: &mut Io) {
+            assert!(msg["panic"].is_null(), "messaggio che manda in panic l'adattatore");
+            io.events.push(ChatEvent::Text { item: "m".into(), text: msg["n"].to_string() });
+        }
+
+        fn command(&mut self, cmd: ChatCommand, io: &mut Io) {
+            if let ChatCommand::Send { message } = cmd {
+                io.send.push(serde_json::json!({ "n": message.text }));
+            }
+        }
+    }
+
+    fn launch(command: &str) -> Launch {
+        // Una sola stringa dopo `/c`: `&` e `|` restano operatori di cmd.
+        Launch { command: "cmd.exe /d /c".into(), args: vec![command.into()], cwd: std::env::temp_dir(), env: Vec::new() }
+    }
+
+    /// Riga di comando che scrive `text` su stdout, con il file da cui lo prende: le virgolette del
+    /// JSON non passano indenni da `echo`.
+    fn print(name: &str, text: &str) -> (String, PathBuf) {
+        let file = format!("spritzer-chat-{name}-{}.txt", std::process::id());
+        let path = std::env::temp_dir().join(&file);
+        std::fs::write(&path, text).unwrap();
+        (format!("type {file}"), path)
+    }
+
+    /// Aspetta gli eventi finché `until` è soddisfatta (testo ricevuto, ultimo evento).
+    fn collect(inbox: &ChatInbox, until: impl Fn(&str, Option<&ChatEvent>) -> bool) -> (String, Option<ChatEvent>) {
+        let (mut text, mut last) = (String::new(), None);
+        let start = Instant::now();
+        while !until(&text, last.as_ref()) {
+            assert!(start.elapsed() < Duration::from_secs(15), "tempo scaduto: {text:?} {last:?}");
+            for (key, ev) in inbox.drain() {
+                assert_eq!(key, 7);
+                if let ChatEvent::Text { text: t, .. } = &ev {
+                    text.push_str(t);
+                }
+                last = Some(ev);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (text, last)
+    }
+
+    #[test]
+    fn output_lines_become_events_and_exit_is_reported() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let (print, file) = print("righe", "avviso\n{\"n\":1}\n\n[2]\n{\"n\":3}");
+        let l = launch(&format!("{print}& echo guasto 1>&2& exit 4"));
+        let _s = ChatSession::start(7, &l, Box::new(Mirror), None, inbox.clone()).unwrap();
+        let (text, last) = collect(&inbox, |_, last| matches!(last, Some(ChatEvent::Exited { .. })));
+        let _ = std::fs::remove_file(file);
+        assert_eq!(text, "13", "le righe non JSON si saltano");
+        let Some(ChatEvent::Exited { code, stderr }) = last else { panic!() };
+        assert_eq!(code, Some(4));
+        assert!(stderr.contains("avviso") && stderr.contains("guasto"), "{stderr}");
+    }
+
+    /// `findstr` rimanda indietro ogni riga che riceve: prova scrittura, lettura e chiusura.
+    #[test]
+    fn commands_reach_the_process_and_closing_is_silent() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let s = ChatSession::start(7, &launch("findstr n"), Box::new(Mirror), None, inbox.clone()).unwrap();
+        s.command(ChatCommand::Send { message: UserMessage::text("ciao") });
+        // findstr scrive a blocchi: le righe escono quando stdin si chiude.
+        let _ = s.lines.send(None);
+        let (text, last) = collect(&inbox, |_, last| matches!(last, Some(ChatEvent::Exited { .. })));
+        assert_eq!(text, "0\"ciao\"");
+        assert!(matches!(last, Some(ChatEvent::Exited { code: Some(0), .. })));
+
+        let s = ChatSession::start(7, &launch("ping -n 60 127.0.0.1"), Box::new(Mirror), None, inbox.clone()).unwrap();
+        let start = Instant::now();
+        let proc = s.proc.clone();
+        s.stop();
+        assert!(proc.wait(Some(Duration::ZERO)).is_some() && start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(inbox.drain().is_empty(), "chiusa da noi: nessun evento");
+    }
+
+    #[test]
+    fn a_panic_in_the_adapter_becomes_an_error() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let (print, file) = print("panic", "{\"panic\":1}\n{\"n\":5}\n");
+        let _s = ChatSession::start(7, &launch(&print), Box::new(Mirror), None, inbox.clone()).unwrap();
+        let start = Instant::now();
+        let mut events = Vec::new();
+        while !matches!(events.last(), Some((_, ChatEvent::Exited { .. }))) {
+            assert!(start.elapsed() < Duration::from_secs(15), "{events:?}");
+            events.extend(inbox.drain());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_file(file);
+        assert!(matches!(&events[0].1, ChatEvent::Error { error } if error.kind == ErrorKind::Protocol));
+        assert_eq!(events[1].1, ChatEvent::Text { item: "m".into(), text: "5".into() });
+    }
+
+    #[test]
+    fn missing_program_is_a_readable_error() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let l = Launch { command: "spritzer-agente-inesistente --x".into(), cwd: std::env::temp_dir(), ..Default::default() };
+        let e = ChatSession::start(7, &l, Box::new(Mirror), None, inbox).err().unwrap();
+        assert_eq!(e.kind, ErrorKind::NotInstalled);
+    }
+
+    #[test]
+    fn inbox_joins_text_and_wakes_once() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let w = wakes.clone();
+        let inbox = ChatInbox::new(Waker::new(move |k| {
+            assert_eq!(k, Wake::Chat);
+            w.fetch_add(1, Ordering::Relaxed);
+        }));
+        let text = |item: &str, t: &str| ChatEvent::Text { item: item.into(), text: t.into() };
+        inbox.push(1, vec![text("a", "x"), text("a", "y"), text("b", "z")]);
+        inbox.push(1, vec![text("b", "w")]);
+        inbox.push(2, vec![text("b", "!")]);
+        inbox.push(2, Vec::new());
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert_eq!(inbox.drain(), [(1, text("a", "xy")), (1, text("b", "zw")), (2, text("b", "!"))]);
+        inbox.push(1, vec![ChatEvent::TurnStarted]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn long_lines_are_dropped_without_losing_the_next() {
+        let mut input = BufReader::with_capacity(4, &b"corta\r\nquesta e' troppo lunga\nfine"[..]);
+        let mut line = Vec::new();
+        let mut got = Vec::new();
+        while next_line(&mut input, &mut line, 10) {
+            got.push(String::from_utf8_lossy(&line).trim().to_string());
+        }
+        assert_eq!(got, ["corta", "", "fine"]);
+    }
+}
