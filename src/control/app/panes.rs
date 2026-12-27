@@ -8,6 +8,7 @@ use crate::boundary::platform::sandbox::{self, Sandbox};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::usage;
 use super::chat_glue::ChatPane;
+use super::chat_terminal_glue::Back;
 use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
@@ -122,8 +123,7 @@ impl App {
         let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
         // Conversazione: nessun processo finché non si manda il primo messaggio.
         if let Program::Chat(engine) = program {
-            let body = PaneBody::Chat(Box::new(self.chat_pane(id, engine)));
-            self.panes.insert(id, PaneState::new(body, program, cwd, None));
+            self.chat_open_pane(id, cwd, engine, None);
             return Ok(());
         }
         // Lo script bash dell'integrazione OSC 133 va su disco prima di avviare la shell.
@@ -147,6 +147,11 @@ impl App {
             env.push(("SSH_ASKPASS", exe.to_string_lossy().into_owned()));
             env.push(("SSH_ASKPASS_REQUIRE", "force".to_string()));
             env.push(("DISPLAY", "spritzer".to_string()));
+        }
+        // Antigravity manda lo stato via OSC 7501 solo se il terminale risponde alla sua richiesta di
+        // supporto, che qui non ha risposta: lo si forza.
+        if let Some((k, v)) = forced_status_env(&program) {
+            env.push((k, v.to_string()));
         }
         // Variabili «$env» solo per gli agenti (non per shell, WSL e sandbox): le proprie dell'app vincono.
         let (agent_vars, env_fp) = self.env_for_spawn(&program);
@@ -484,6 +489,8 @@ impl App {
         self.prompt_controls_forget(id);
         self.prompt_verify_forget_pane(id);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
+        self.chat_closed(id);
+        self.chat_back_closed(id);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -516,6 +523,18 @@ impl App {
 
     /// Come `new_shell`, con una cartella di avvio diversa da quella del workspace (template).
     pub(super) fn new_shell_at(&mut self, program: Program, cwd: Option<String>) {
+        let is_agent = program.app().is_some();
+        self.new_pane_at(cwd, is_agent, |app, id, cwd| app.spawn_pane(id, cwd, program));
+    }
+
+    /// Pane nuovo nella pagina, riempito da `start` (che riceve id e cartella). Restituisce l'id se
+    /// è nato.
+    pub(super) fn new_pane_at(
+        &mut self,
+        cwd: Option<String>,
+        is_agent: bool,
+        start: impl FnOnce(&mut Self, PaneId, &str) -> std::result::Result<(), String>,
+    ) -> Option<PaneId> {
         let layout = &self.tabs[self.active].layout;
         let target = layout.focus;
         let axis = layout
@@ -532,8 +551,7 @@ impl App {
             None => ws_cwd,
         };
         let id = self.alloc_id();
-        let is_agent = program.app().is_some();
-        match self.spawn_pane(id, &cwd, program) {
+        match start(self, id, &cwd) {
             Ok(()) => {
                 let key = self.tabs[self.active].key.clone();
                 crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
@@ -551,8 +569,12 @@ impl App {
                 if is_agent {
                     self.fire_hint(HintEvent::FirstAgent);
                 }
+                Some(id)
             }
-            Err(e) => self.status_msg = crate::entity::i18n::fill("nuova shell: {}", &[&e]),
+            Err(e) => {
+                self.status_msg = crate::entity::i18n::fill("nuova shell: {}", &[&e]);
+                None
+            }
         }
     }
 
@@ -602,6 +624,7 @@ impl App {
         let mut prompt_due = false;
         let mut command_finished = false;
         let mut start_error = None;
+        let mut back_to_chat = Vec::new();
         for (key, ev) in self.inbox.drain() {
             let id = PaneId(key);
             match ev {
@@ -682,7 +705,12 @@ impl App {
                         let rows = p.term().map(|t| t.vt.screen_rows()).unwrap_or_default();
                         start_error = start_failure(code, &rows, &command, key).or(start_error);
                     }
-                    self.remove_pane(id);
+                    // Nato da una conversazione: uscito l'agente, si torna lì.
+                    if p.back.is_some() {
+                        back_to_chat.push(id);
+                    } else {
+                        self.remove_pane(id);
+                    }
                 }
             }
         }
@@ -703,6 +731,9 @@ impl App {
         }
         if command_finished && self.explorer.prompt_snapshot().is_some() {
             self.prompt_analyze_data();
+        }
+        for id in back_to_chat {
+            self.terminal_to_chat(id, false);
         }
         self.upload_tick();
         self.update_ime_pos();
@@ -750,7 +781,7 @@ impl App {
                 continue;
             }
             let PaneBody::Term(term) = &p.body else { continue };
-            let seen = prompt::awaiting_input(&term.vt.bottom_text(prompt::SCAN_ROWS));
+            let seen = prompt::awaiting_input_for(p.app(), &term.vt.bottom_text(prompt::SCAN_ROWS));
             if let Some(st) = p.infer.on_scan(seen, p.state.as_deref(), now) {
                 changes.push((*id, st.map(str::to_string)));
             }
@@ -912,6 +943,12 @@ impl PaneIo {
     }
 }
 
+/// Variabile che fa mandare lo stato via OSC 7501 agli agenti che aspettano una risposta del
+/// terminale prima di farlo: `AGY_CLI_OSC7501=on` per i pane di Antigravity.
+fn forced_status_env(program: &Program) -> Option<(&'static str, &'static str)> {
+    (program.app() == Some("antigravity")).then_some(("AGY_CLI_OSC7501", "on"))
+}
+
 /// Terminale di un pane: griglia e programma che ci scrive.
 pub(super) struct TermPane {
     pub(super) vt: VtPane,
@@ -952,11 +989,13 @@ pub(super) struct PaneState {
     /// Agente e impronta delle variabili «$env» con cui è partito (None per shell e sandbox):
     /// se l'impronta attuale è diversa il pane va riavviato (src/control/app/env_glue.rs).
     pub(super) env_fp: Option<(crate::entity::agent_env::Target, u64)>,
+    /// Terminale aperto da una conversazione: ci si torna (src/control/app/chat_terminal_glue.rs).
+    pub(super) back: Option<Box<Back>>,
 }
 
 impl PaneState {
     pub(super) fn new(body: PaneBody, program: Program, cwd: String, env_fp: Option<(crate::entity::agent_env::Target, u64)>) -> Self {
-        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp }
+        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp, back: None }
     }
 
     pub(super) fn term(&self) -> Option<&TermPane> {
@@ -1020,6 +1059,10 @@ impl PaneState {
     /// App in esecuzione: dichiarata via OSC 7501, altrimenti dal programma avviato, dal titolo
     /// o dai processi discendenti del pane (agente avviato dentro una shell).
     pub(super) fn app(&self) -> Option<&str> {
+        // Un pane di Antigravity resta tale qualunque nome dichiari via OSC 7501.
+        if self.program.app() == Some("antigravity") {
+            return self.program.app();
+        }
         self.reported_app
             .as_deref()
             .or(self.program.app())
@@ -1039,9 +1082,10 @@ impl PaneState {
         }
     }
 
-    /// Stato da ricavare senza OSC 7501: Claude Code o Codex che non l'hanno mai inviato.
+    /// Stato da ricavare senza OSC 7501: Claude Code, Codex o Antigravity che non l'hanno mai
+    /// inviato.
     pub(super) fn infers(&self) -> bool {
-        !self.reported && self.term().is_some() && matches!(self.app(), Some("claude-code" | "codex"))
+        !self.reported && self.term().is_some() && matches!(self.app(), Some("claude-code" | "codex" | "antigravity"))
     }
 
     /// Focus in/out al programma, solo se ha attivato la modalità 1004.
@@ -1138,6 +1182,22 @@ mod theme_tests {
             assert_eq!(vt.sel_color, to_rgb(resolved.app.terminal.selection()));
             let expected_ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(resolved.app.terminal.ansi[i]));
             assert_eq!(vt.ansi_palette(), Some(expected_ansi));
+        }
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    #[test]
+    fn status_env_only_for_antigravity_panes() {
+        let on = Some(("AGY_CLI_OSC7501", "on"));
+        assert_eq!(forced_status_env(&Program::Antigravity), on);
+        assert_eq!(forced_status_env(&Program::Resume { agent: "antigravity".into(), id: String::new(), fork: false }), on);
+        assert_eq!(forced_status_env(&Program::Template { name: "t".into(), command: "agy --mode plan".into() }), on);
+        for p in [Program::Shell, Program::Claude, Program::Codex, Program::Copilot, Program::GitBash] {
+            assert_eq!(forced_status_env(&p), None, "{p:?}");
         }
     }
 }

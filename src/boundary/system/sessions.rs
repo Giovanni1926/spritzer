@@ -61,6 +61,7 @@ pub fn agent_key(a: Agent) -> &'static str {
         Agent::Codex => "codex",
         Agent::OpenCode => "opencode",
         Agent::Copilot => "copilot",
+        Agent::Antigravity => "antigravity",
     }
 }
 
@@ -102,6 +103,8 @@ pub fn delete(s: &SessionInfo) -> std::io::Result<()> {
         }
         Agent::OpenCode => delete_opencode(&s.id),
         Agent::Copilot => delete_copilot(s),
+        // Le conversazioni di Antigravity non sono ancora elencate (nessuna da eliminare).
+        Agent::Antigravity => Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto"))),
     }
 }
 
@@ -665,6 +668,12 @@ pub fn claude_session_of(pids: &[u32]) -> Option<String> {
     claude_active(&home, &|_| true).into_iter().find(|(_, pid)| pids.contains(pid)).map(|(id, _)| id)
 }
 
+/// Processo vivo che sta usando la sessione `id` di Claude Code, dentro o fuori da Spritzer.
+pub fn claude_holder(id: &str) -> Option<u32> {
+    let running = crate::boundary::platform::os::running_pids();
+    claude_active(&usage::claude_home()?, &|pid| running.contains(&pid)).remove(id)
+}
+
 /// Sessione più recente di `agent` (`"claude"`, `"codex"`, …) nella cartella `cwd` modificata da
 /// `since` (secondi Unix) in poi: quella di un pane avviato a quell'ora. Scansione sul posto.
 pub fn latest_session(agent: &str, cwd: &str, since: i64) -> Option<String> {
@@ -673,6 +682,11 @@ pub fn latest_session(agent: &str, cwd: &str, since: i64) -> Option<String> {
         .filter(|s| agent_key(s.agent) == agent && s.modified >= since)
         .max_by_key(|s| s.modified)
         .map(|s| s.id)
+}
+
+/// La sessione `id` di `agent` nella cartella `cwd`. Scansione sul posto.
+pub fn find(agent: &str, id: &str, cwd: &str) -> Option<SessionInfo> {
+    list_with(cwd, &mut Cache::default(), &|_| true).into_iter().find(|s| agent_key(s.agent) == agent && s.id == id)
 }
 
 /// Ora attuale in secondi Unix.

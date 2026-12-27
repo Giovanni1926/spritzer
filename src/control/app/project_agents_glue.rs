@@ -43,6 +43,13 @@ pub(super) struct Project {
     editing: Option<(Loaded, Option<usize>)>,
 }
 
+/// Inverte l'interruttore `name`: un agente nuovo parte acceso, quindi si ricorda solo lo spento.
+fn flipped(off: &mut BTreeSet<String>, name: &str) {
+    if !off.remove(name) {
+        off.insert(name.to_string());
+    }
+}
+
 impl Project {
     /// Rilegge se non lo ha ancora fatto o se il file è cambiato.
     pub(super) fn refresh(&mut self, root: &Path) {
@@ -159,9 +166,7 @@ impl App {
         let Some(chat) = self.chat_mut(id) else { return };
         let Some(name) = chat.start.project.agent(i).map(|a| a.name.clone()) else { return };
         let off = &mut chat.start.project.off;
-        if !off.remove(&name) {
-            off.insert(name);
-        }
+        flipped(off, &name);
         let off = off.clone();
         self.project_remember(id, off);
     }
@@ -190,7 +195,7 @@ impl App {
         let project = &chat.start.project;
         let Some(listed) = project.loaded.parsed.agents.get(i) else { return };
         let (index, name) = (listed.index, listed.agent.name.clone());
-        let (loaded, key) = (project.loaded.clone(), project.key.clone());
+        let (loaded, key, mut off) = (project.loaded.clone(), project.key.clone(), project.off.clone());
         let t = self.theme;
         let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
         let text = fill("«{}» viene tolto da .spritzer/agents.json.", &[&name]);
@@ -202,6 +207,12 @@ impl App {
                 if let Some(key) = key {
                     let _ = disk::change_book(disk::book_path().as_deref(), |b| b.forget(&key, &name));
                 }
+                // Un agente con lo stesso nome aggiunto poi è nuovo e parte acceso.
+                off.remove(&name);
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.start.project.off.remove(&name);
+                }
+                self.project_remember(id, off);
             }
             Err(e) => self.status_msg = e,
         }
@@ -361,6 +372,19 @@ mod tests {
         project.off.insert("a".into());
         let row = panel(&project).rows.remove(0);
         assert_eq!((row.accepted, row.on), (true, false));
+    }
+
+    #[test]
+    fn interruttore_nuovo_acceso_e_spento_ricordato() {
+        let mut off = BTreeSet::new();
+        assert!(!off.contains("nuovo"), "un agente nuovo parte acceso");
+        flipped(&mut off, "doc");
+        assert!(off.contains("doc"));
+        flipped(&mut off, "doc");
+        assert!(!off.contains("doc"));
+        off.insert("vecchio".into());
+        off.remove("vecchio");
+        assert!(!off.contains("nuovo"));
     }
 
     #[test]

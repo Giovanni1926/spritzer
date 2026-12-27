@@ -313,6 +313,21 @@ mod tests {
     }
 
     #[test]
+    fn agenti_spenti_ricordati_per_workspace() {
+        let mut s = WorkspaceSettings::default();
+        assert!(s.is_empty());
+        s.agents_off.insert("documentatore".to_string());
+        assert!(!s.is_empty());
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(json, r#"{"agents_off":["documentatore"]}"#);
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.agents_off, BTreeSet::from(["documentatore".to_string()]));
+        let old: WorkspaceSettings = serde_json::from_str("{}").unwrap();
+        assert!(old.agents_off.is_empty(), "un layout.json senza il campo parte con tutti accesi");
+        assert_eq!(serde_json::to_string(&old).unwrap(), "{}");
+    }
+
+    #[test]
     fn round_trip() {
         let enc = Encoding::all()[1];
         let s = WorkspaceSettings {

@@ -1,12 +1,14 @@
 //! Mouse nella parte bassa della conversazione: che cosa c'è sotto il puntatore e che cosa si
 //! evidenzia. Le azioni le esegue `src/control/app/chat_input_glue.rs`.
 //!
-//! Schede (#250), cose da fare (#251) e strumenti del campo (#248, #249, #252) aggiungono qui le loro
-//! voci di [`Part`].
+//! Gli strumenti del campo (#248, #249, #252) aggiungono qui le loro voci di [`Part`].
 
 use super::View;
+use super::attach::attach_rect;
+use super::cards::Act;
+use super::composer::{Button, button_rect, cleaner_rect};
 use super::new_chat::Target;
-use super::composer::{Button, button_rect};
+use super::popup::Hit;
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
 use crate::entity::chat::options::Setting;
@@ -21,22 +23,52 @@ pub enum Part {
     Text,
     /// Pulsante del campo.
     Button(Button),
+    /// Matita: porta il testo in Prompt Cleaner (#252).
+    Cleaner,
     /// Tendina sotto il campo (#249).
     Option(Setting),
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
     /// Punto della schermata «Nuova conversazione» (#253).
     Start(Target),
+    /// Pulsante od opzione della scheda.
+    Card(Act),
+    /// Graffetta.
+    Attach,
+    /// «x» di un allegato, per posizione.
+    Unattach(usize),
+    /// Menu `/` e `@` o proposta del terminale.
+    Menu(Hit),
+    /// Riga delle cose da fare.
+    Todos,
 }
 
 impl View {
     /// Parte sotto il punto, con la sua zona. Un pulsante spento non conta.
     pub fn part_at(&self, x: f32, y: f32, conv: &Conversation) -> Option<(Part, Rect)> {
         let p = &self.parts;
+        // Il menu sta sopra tutto il resto.
+        if let Some((hit, r)) = self.menu.hit(x, y) {
+            return Some((Part::Menu(hit), r));
+        }
+        let attach = attach_rect(p.tools);
+        if attach.contains(x, y) {
+            return Some((Part::Attach, attach));
+        }
+        if self.composer.strip_h() > 0.0
+            && let Some((i, r)) = self.composer.attached.close_at(p.composer, x, y)
+        {
+            return Some((Part::Unattach(i), r));
+        }
         let button = button_rect(p.tools);
         if button.contains(x, y) {
             let (b, enabled) = self.composer.button(conv);
             return enabled.then_some((Part::Button(b), button));
+        }
+        let pencil = cleaner_rect(p.tools);
+        if pencil.contains(x, y) {
+            // Mentre si riscrive un messaggio in coda il campo non è il proprio testo.
+            return self.composer.editing().is_none().then_some((Part::Cleaner, pencil));
         }
         if let Some((setting, r)) = self.options.at(x, y) {
             return Some((Part::Option(setting), r));
@@ -46,6 +78,12 @@ impl View {
         }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));
+        }
+        if p.card.contains(x, y) {
+            return self.cards.act_at(x, y).map(|(act, r)| (Part::Card(act), r));
+        }
+        if let Some(r) = self.todos.part_at(x, y) {
+            return Some((Part::Todos, r));
         }
         self.queue.part_at(x, y, conv).map(|(i, part, r)| (Part::Queue(i, part), r))
     }
@@ -59,14 +97,21 @@ impl View {
         std::mem::replace(&mut self.hover, part) != part
     }
 
-    /// Rotella sulla coda o sul testo del campo; `false` se deve scorrere il registro.
+    /// Rotella sulla scheda, sulla coda, sulle cose da fare o sul testo del campo; `false` se deve
+    /// scorrere il registro.
     pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
-        if self.start.contains(x, y) {
+        if self.menu.wheel(x, y, delta < 0) {
+            true
+        } else if self.start.contains(x, y) {
             // Anche a fine corsa la rotella è sua: sotto non c'è il registro.
             self.start.scroll_by(delta);
             true
+        } else if self.parts.card.contains(x, y) {
+            self.cards.scroll_by(-(delta as f32) / 120.0 * WHEEL)
         } else if self.parts.composer.contains(x, y) {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
+        } else if self.parts.todos.contains(x, y) {
+            self.todos.wheel(delta > 0, conv)
         } else {
             self.parts.queue.contains(x, y) && self.queue.wheel(delta > 0, conv)
         }
@@ -106,6 +151,14 @@ mod tests {
         let at = |v: &View, conv: &Conversation, (x, y): (f32, f32)| v.part_at(x, y, conv).map(|(p, _)| p);
         assert_eq!(at(&v, &conv, (c.x + 20.0, c.y + 15.0)), Some(Part::Text));
         assert_eq!(at(&v, &conv, button), None, "niente da mandare");
+        let t = v.parts().tools;
+        let pencil = cleaner_rect(t);
+        let mid = (pencil.x + pencil.w / 2.0, pencil.y + pencil.h / 2.0);
+        assert!(pencil.x + pencil.w < button_rect(t).x);
+        assert_eq!(at(&v, &conv, mid), Some(Part::Cleaner), "anche a campo vuoto");
+        v.composer.start_edit("u1", "in coda");
+        assert_eq!(at(&v, &conv, mid), None, "nel campo c'è il messaggio in coda");
+        v.composer.end_edit();
         assert_eq!(at(&v, &conv, (c.x + 20.0, 100.0)), None, "registro");
         conv.send(UserMessage::text("uno"), 1);
         assert_eq!(at(&v, &conv, button), Some(Part::Button(Button::Stop)));

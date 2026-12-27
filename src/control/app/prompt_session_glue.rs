@@ -9,7 +9,7 @@
 
 use super::App;
 use super::prompt_refs_glue::Found;
-use crate::boundary::system::{session_facts, usage};
+use crate::boundary::system::usage;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::console::ConsoleKind;
 use crate::entity::layout::PaneId;
@@ -92,12 +92,12 @@ impl App {
 
     fn prompt_dest_agent(&self) -> Option<(PaneId, Target)> {
         let dest = self.prompt.destination?;
-        let pane = self.panes.get(&dest)?;
-        let agent = match usage::detect(pane.app(), pane.title())? {
+        let agent = match self.prompt_agent(dest)? {
             usage::Agent::Claude => Target::Claude,
             usage::Agent::Codex => Target::Codex,
             usage::Agent::OpenCode => Target::OpenCode,
             usage::Agent::Copilot => Target::Copilot,
+            usage::Agent::Antigravity => Target::Antigravity,
         };
         Some((dest, agent))
     }
@@ -110,7 +110,7 @@ impl App {
         let status = self
             .prompt_dest_agent()
             .filter(|_| open)
-            .and_then(|(dest, agent)| prompt_cache::cache_status(agent, session_facts::last_response_at(u64::from(dest.0)), now));
+            .and_then(|(dest, agent)| prompt_cache::cache_status(agent, self.prompt_last_response(dest), now));
         let shown = self.config.prompt_cache_timer;
         let label = status.filter(|_| shown).map(|s| (cache_label(lang(), s), s.is_expired()));
         if self.explorer.set_prompt_cache(label) && invalidate {
@@ -144,7 +144,7 @@ impl App {
     /// Fatti della nota di passaggio, solo con il contesto vicino alla compattazione automatica.
     fn prompt_passage_facts(&self) -> Option<PassageFacts> {
         let dest = self.prompt.destination?;
-        passage_facts(&session_facts::snapshot(u64::from(dest.0))?)
+        passage_facts(&self.prompt_facts(dest)?)
     }
 
     /// Nota di passaggio dell'analisi in corso, con il testo (oscurato) che «Copia» porta negli
@@ -179,7 +179,7 @@ impl App {
         }
         let (dest, agent) = self.prompt_dest_agent()?;
         let pane = self.panes.get(&dest)?;
-        let facts = session_facts::snapshot(u64::from(dest.0))?;
+        let facts = self.prompt_facts(dest)?;
         suggestion(
             lang(),
             &self.prompt.session.files,

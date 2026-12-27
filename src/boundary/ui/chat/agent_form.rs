@@ -237,6 +237,23 @@ mod project_agents_tests {
     }
 
     #[test]
+    fn campi_facoltativi_vuoti_e_obiettivo_obbligatorio() {
+        let mut v = Values::new(None);
+        v.set(NAME, "  doc  ");
+        v.set(MODEL, "   ");
+        v.set(EFFORT, " high ");
+        v.set(GOAL, "   ");
+        let a = v.agent();
+        assert_eq!((a.name.as_str(), a.model.as_deref(), a.effort.as_deref(), a.goal.as_str()), ("doc", None, Some("high"), ""));
+        assert_eq!(crate::entity::chat::project_agents::check(&a), Err(tr("l'obiettivo è vuoto").to_string()));
+        v.set(GOAL, "  scrive i commenti  ");
+        assert_eq!(v.agent().goal, "scrive i commenti");
+        let mut f = AgentForm::new(None);
+        f.choose(EFFORT, "low");
+        assert_eq!((f.values.effort.as_str(), f.state.edit.is_none()), ("low", true));
+    }
+
+    #[test]
     fn tastiera_dal_primo_campo_al_salvataggio() {
         let mut f = AgentForm::new(None);
         f.insert("doc");

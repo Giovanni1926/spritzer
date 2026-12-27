@@ -21,10 +21,16 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+#[path = "claude_history.rs"]
+mod history;
+pub use history::history;
+
 /// Prima versione con cui il protocollo è stato provato.
 const MIN_VERSION: (u32, u32, u32) = (2, 1, 358);
 /// Tempo massimo per la presentazione. Di solito basta un secondo, ma hook e antivirus allungano.
 const STARTUP: Duration = Duration::from_secs(60);
+/// File più grande che si legge per mostrare che cosa cambia una scrittura, in byte.
+const MAX_OLD_TEXT: u64 = 256 * 1024;
 /// Immagine più grande mandata nel messaggio, in byte; oltre l'agente la legge da sé dal percorso.
 const MAX_IMAGE: u64 = 3_750_000;
 
@@ -198,6 +204,11 @@ struct Claude {
     turn_tokens: (u64, u64),
     /// Nome completo del modello dell'ultima risposta.
     answering: String,
+    /// Un comando ha cambiato cartella: la shell resta lì per i comandi dopo, e dove non lo dice.
+    shell_moved: bool,
+    /// Modalità più larga scelta con una richiesta aperta: si manda quando non aspetta più nessuno,
+    /// perché l'agente non risponda da sé a ciò che l'utente sta guardando.
+    held_mode: Option<PermissionMode>,
 }
 
 impl Claude {
@@ -229,6 +240,8 @@ impl Claude {
             seen_files: HashSet::new(),
             turn_tokens: (0, 0),
             answering: String::new(),
+            shell_moved: false,
+            held_mode: None,
         }
     }
 
@@ -324,6 +337,7 @@ impl Claude {
         let models = models.iter().map(model_option).collect();
         io.events.push(ChatEvent::Options { options: AgentOptions { models, modes, images: true, interrupt: true, resume: true } });
         self.commands = commands.into_iter().flatten().filter_map(slash_command).collect();
+        add_terminal(&mut self.commands, TERMINAL_ONLY.iter().copied());
         io.events.push(ChatEvent::Commands { commands: self.commands.clone() });
         if r["account"]["tokenSource"] == "none" && r["account"]["apiKeySource"].is_null() && r["account"]["apiProvider"] == "firstParty" {
             io.events.push(ChatEvent::Error { error: auth_error("") });
@@ -365,7 +379,21 @@ impl Claude {
 
     fn set_mode(&mut self, mode: PermissionMode, io: &mut Io) {
         self.mode = mode;
+        self.held_mode = None;
+        if !self.requests.is_empty() && matches!(mode, PermissionMode::AcceptEdits | PermissionMode::Auto) {
+            self.held_mode = Some(mode);
+            return;
+        }
         self.ask(Asked::Mode, json!({ "subtype": "set_permission_mode", "mode": mode_id(mode) }), io);
+    }
+
+    /// Le richieste sono tutte chiuse: si manda la modalità che aspettava.
+    fn release_mode(&mut self, io: &mut Io) {
+        if self.requests.is_empty()
+            && let Some(mode) = self.held_mode.take()
+        {
+            self.set_mode(mode, io);
+        }
     }
 
     fn apply_deferred(&mut self, io: &mut Io) {
@@ -597,6 +625,7 @@ impl Claude {
             }
             let Some(tool) = self.uses.remove(id) else { continue };
             let result = &msg["tool_use_result"];
+            self.shell_moved |= changes_folder(text(&tool.input, "command"));
             let failed = block["is_error"] == true;
             if !failed {
                 self.task_done(&tool, result, io);
@@ -677,7 +706,10 @@ impl Claude {
                 let status = text(&tool.input, "status");
                 if status == "deleted" {
                     self.tasks.retain(|(t, _)| *t != id);
-                } else if let Some((_, todo)) = self.tasks.iter_mut().find(|(t, _)| *t == id) {
+                } else {
+                    // Un'attività creata prima di riprendere la sessione non si conosce: l'elenco
+                    // che si ha resta com'è.
+                    let Some((_, todo)) = self.tasks.iter_mut().find(|(t, _)| *t == id) else { return };
                     if !status.is_empty() {
                         todo.status = todo_status(status);
                     }
@@ -709,18 +741,18 @@ impl Claude {
                 let step = text(request, "tool_use_id");
                 let reason = [text(request, "decision_reason"), text(request, "description"), text(&input, "description")];
                 let what = self.permission(step, name, &input);
+                // Per una modifica la descrizione è solo il nome del file.
+                let take = if matches!(what, PermissionKind::Edit { .. }) { 1 } else { 3 };
+                let mut reason: Vec<String> = reason.into_iter().take(take).find(|r| !r.is_empty()).map(Into::into).into_iter().collect();
+                reason.extend(unseen_params(&what, &input));
+                let in_shell = matches!(what, PermissionKind::Command { .. });
                 ChatEvent::Permission {
                     request: PermissionRequest {
                         id: id.clone(),
                         step: Some(step.to_string()).filter(|s| self.uses.contains_key(s) && !has_own_view(name)),
-                        // Per una modifica la descrizione è solo il nome del file.
-                        reason: reason
-                            .into_iter()
-                            .take(if matches!(what, PermissionKind::Edit { .. }) { 1 } else { 3 })
-                            .find(|r| !r.is_empty())
-                            .map(Into::into),
+                        reason: Some(reason.join("\n")).filter(|r| !r.is_empty()),
                         what,
-                        cwd: Some(self.cwd.clone()),
+                        cwd: Some(self.cwd.clone()).filter(|_| !(in_shell && self.shell_moved)),
                     },
                 }
             }
@@ -733,12 +765,22 @@ impl Claude {
     fn permission(&self, id: &str, name: &str, input: &Value) -> PermissionKind {
         let command = text(input, "command");
         match name {
-            "Edit" | "Write" | "NotebookEdit" => PermissionKind::Edit { changes: vec![self.proposed(id, name, input)], files: Vec::new() },
+            "Edit" | "Write" | "NotebookEdit" => {
+                let mut change = self.proposed(id, name, input);
+                if name == "Write"
+                    && let Some(old) = old_text(file_path(input))
+                {
+                    change.kind = ChangeKind::Modify;
+                    change.diff = FileDiff::from_texts(&old, text(input, "content"));
+                }
+                PermissionKind::Edit { changes: vec![change], files: Vec::new() }
+            }
             "WebFetch" => PermissionKind::Fetch { url: text(input, "url").to_string() },
             // «Consenti sempre» per uno strumento vale con qualsiasi parametro: non per quelli che
             // eseguono comandi, né per gli altri di Claude Code che possono toccare file.
             _ if name.starts_with("mcp__") || name == "WebSearch" => PermissionKind::Tool { name: tool_name(name), input: pretty(input) },
-            _ if !command.is_empty() => PermissionKind::Command { command: command.to_string() },
+            // Fuori dalla sandbox è un'altra cosa: si vede per intero e si consente ogni volta.
+            _ if !command.is_empty() && input["dangerouslyDisableSandbox"] != true => PermissionKind::Command { command: command.to_string() },
             _ => PermissionKind::Other { title: tool_name(name), detail: pretty(input) },
         }
     }
@@ -760,6 +802,8 @@ impl Claude {
             }
             Reply::Approve { mode } => {
                 self.mode = mode;
+                // La scelta fatta sul piano è l'ultima.
+                self.held_mode = None;
                 let set_mode = json!({ "type": "setMode", "mode": mode_id(mode), "destination": "session" });
                 json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": [set_mode] })
             }
@@ -823,10 +867,11 @@ impl Claude {
         }
         let has = |list: &str, name: &str| msg[list].as_array().is_some_and(|l| l.iter().any(|n| n == name));
         let mut commands = self.commands.clone();
-        commands.retain(|c| !has("terminal_slash_commands", &c.name));
         for c in &mut commands {
+            c.terminal |= has("terminal_slash_commands", &c.name);
             c.skill = has("skills", &c.name);
         }
+        add_terminal(&mut commands, msg["terminal_slash_commands"].as_array().into_iter().flatten().filter_map(Value::as_str));
         if commands != self.commands {
             self.commands = commands.clone();
             io.events.push(ChatEvent::Commands { commands });
@@ -855,15 +900,8 @@ impl Claude {
         }
     }
 
-    /// Percorso relativo alla cartella della conversazione, con le barre dritte; fuori resta com'è.
     fn relative(&self, path: &str) -> String {
-        let (key, cwd) = (file_key(path), file_key(&self.cwd));
-        let inside = key.strip_prefix(cwd.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'));
-        match inside {
-            // Le due chiavi sono lunghe quanto i percorsi: cambiano solo lettere ASCII e barre.
-            Some(rest) if !rest.is_empty() && !rest.split('/').any(|p| p == "..") => path[path.len() - rest.len()..].replace('\\', "/"),
-            _ => path.to_string(),
-        }
+        relative_path(&self.cwd, path)
     }
 }
 
@@ -892,6 +930,7 @@ impl Adapter for Claude {
             "result" => self.result(&msg, io),
             _ => {}
         }
+        self.release_mode(io);
     }
 
     fn command(&mut self, cmd: ChatCommand, io: &mut Io) {
@@ -905,7 +944,10 @@ impl Adapter for Claude {
                 }
             },
             ChatCommand::Interrupt => self.interrupt(io),
-            ChatCommand::Answer { id, reply } => self.answer(&id, reply, io),
+            ChatCommand::Answer { id, reply } => {
+                self.answer(&id, reply, io);
+                self.release_mode(io);
+            }
             // La modalità vale subito, come nel terminale: serve proprio mentre l'agente lavora.
             ChatCommand::SetMode { mode } if matches!(self.phase, Phase::Ready) => self.set_mode(mode, io),
             cmd => {
@@ -951,20 +993,20 @@ impl Adapter for Claude {
 
 // ---------- traduzioni senza stato ----------
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
 /// Id che può essere un numero o una stringa.
-fn scalar(v: &Value) -> String {
+pub(super) fn scalar(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), Into::into)
 }
 
-fn pretty(v: &Value) -> String {
+pub(super) fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-fn selected(model: Option<String>, effort: Option<String>, mode: Option<PermissionMode>) -> ChatEvent {
+pub(super) fn selected(model: Option<String>, effort: Option<String>, mode: Option<PermissionMode>) -> ChatEvent {
     ChatEvent::Selected { model, effort, mode }
 }
 
@@ -989,7 +1031,7 @@ fn auth_error(detail: &str) -> ChatError {
     ChatError::new(ErrorKind::Auth, "Accesso a Claude Code mancante o scaduto: aprilo nel terminale e usa /login").detail(detail)
 }
 
-fn session_lost(detail: &str) -> ChatError {
+pub(super) fn session_lost(detail: &str) -> ChatError {
     ChatError::new(ErrorKind::SessionLost, "La sessione da riprendere non esiste più").detail(detail)
 }
 
@@ -1027,7 +1069,21 @@ fn slash_command(c: &Value) -> Option<SlashCommand> {
         description: text(c, "description").to_string(),
         hint: Some(text(c, "argumentHint").to_string()).filter(|h| !h.is_empty()),
         skill: false,
+        terminal: false,
     })
+}
+
+/// Comandi di Claude Code che hanno senso solo nel suo terminale: la chat non li dichiara, ma chi
+/// li scrive a mano va mandato là.
+const TERMINAL_ONLY: [&str; 10] = ["login", "logout", "config", "permissions", "mcp", "doctor", "terminal-setup", "resume", "vim", "theme"];
+
+/// Aggiunge come solo da terminale i nomi che l'agente non ha dichiarato.
+pub(super) fn add_terminal<'a>(commands: &mut Vec<SlashCommand>, names: impl Iterator<Item = &'a str>) {
+    for name in names {
+        if !commands.iter().any(|c| c.name == name) {
+            commands.push(SlashCommand { name: name.to_string(), terminal: true, ..SlashCommand::default() });
+        }
+    }
 }
 
 /// Messaggio dell'utente: le immagini dentro, gli altri file come `@percorso`.
@@ -1083,6 +1139,43 @@ fn tool_name(name: &str) -> String {
 
 fn file_path(input: &Value) -> &str {
     input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or_default()
+}
+
+/// Percorso relativo alla cartella della conversazione, con le barre dritte; fuori resta com'è.
+pub(super) fn relative_path(cwd: &str, path: &str) -> String {
+    let (key, cwd) = (file_key(path), file_key(cwd));
+    let inside = key.strip_prefix(cwd.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'));
+    match inside {
+        // Le due chiavi sono lunghe quanto i percorsi: cambiano solo lettere ASCII e barre.
+        Some(rest) if !rest.is_empty() && !rest.split('/').any(|p| p == "..") => path[path.len() - rest.len()..].replace('\\', "/"),
+        _ => path.to_string(),
+    }
+}
+
+/// Contenuto di adesso di un file che sta per essere riscritto; `None` se non c'è, se è troppo grande
+/// o se non è testo.
+fn old_text(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    (meta.is_file() && meta.len() <= MAX_OLD_TEXT).then(|| std::fs::read_to_string(path).ok()).flatten()
+}
+
+/// Il comando può lasciare la shell in un'altra cartella. Nel dubbio sì.
+fn changes_folder(command: &str) -> bool {
+    let words = command.split(|c: char| !c.is_alphanumeric() && c != '-');
+    let moves = ["cd", "chdir", "pushd", "popd", "sl", "set-location", "push-location", "pop-location"];
+    words.into_iter().any(|w| moves.iter().any(|m| w.eq_ignore_ascii_case(m)))
+}
+
+/// Parametri che cambiano ciò che succede e che la richiesta non mostra già, come `replace_all`.
+fn unseen_params(what: &PermissionKind, input: &Value) -> Vec<String> {
+    let seen: &[&str] = match what {
+        PermissionKind::Edit { .. } => &["file_path", "notebook_path", "old_string", "new_string", "new_source", "content"],
+        PermissionKind::Command { .. } => &["command", "description"],
+        PermissionKind::Fetch { .. } => &["url"],
+        PermissionKind::Tool { .. } | PermissionKind::Other { .. } => return Vec::new(),
+    };
+    let params = input.as_object().into_iter().flatten();
+    params.filter(|(k, v)| !seen.contains(&k.as_str()) && !v.is_null() && **v != false).map(|(k, v)| format!("{k}: {}", scalar(v))).collect()
 }
 
 /// Forma con cui confrontare due percorsi, lunga quanto l'originale.

@@ -306,7 +306,8 @@ fn questions_denials_and_subagents() {
     assert!(!c.texts().iter().any(|t| t.contains("Riporta solo")));
     let skills: Vec<_> = c.chat.slash_commands().iter().map(|c| (c.name.as_str(), c.skill)).collect();
     assert!(skills.contains(&("dataviz", true)) && skills.contains(&("compact", false)));
-    assert!(!skills.iter().any(|(n, _)| *n == "color"), "comandi che funzionano solo nel terminale");
+    let terminal = |n: &str| c.chat.slash_commands().iter().any(|c| c.name == n && c.terminal);
+    assert!(terminal("color") && terminal("login"), "comandi che funzionano solo nel terminale");
 }
 
 #[test]
@@ -358,6 +359,72 @@ fn permissions_say_what_will_happen() {
     assert!(matches!(r.what, PermissionKind::Command { .. }) && Rule::for_request(&r).is_none());
     let r = ask("6", "Skill", json!({ "skill": "verify" }));
     assert!(matches!(r.what, PermissionKind::Other { .. }) && Rule::for_request(&r).is_none());
+}
+
+fn asked(c: &mut Chat, tool: &str, input: Value) -> PermissionRequest {
+    let id = format!("r{}", c.chat.pending().len());
+    c.message(permission(&id, tool, input));
+    let Some(Pending::Permission(r)) = c.chat.pending().last().cloned() else { panic!("{tool}") };
+    r
+}
+
+#[test]
+fn a_permission_hides_no_parameter() {
+    let mut c = Chat::ready();
+    c.user("vai");
+    let edit = json!({ "file_path": "C:\\prova\\a.rs", "old_string": "a", "new_string": "b", "replace_all": true });
+    assert_eq!(asked(&mut c, "Edit", edit).reason.as_deref(), Some("replace_all: true"));
+    let edit = json!({ "file_path": "C:\\prova\\a.rs", "old_string": "a", "new_string": "b", "replace_all": false });
+    assert_eq!(asked(&mut c, "Edit", edit).reason, None);
+    let cell = json!({ "notebook_path": "C:\\prova\\a.ipynb", "new_source": "", "edit_mode": "delete", "cell_id": "x" });
+    let reason = asked(&mut c, "NotebookEdit", cell).reason.unwrap();
+    assert!(reason.contains("edit_mode: delete") && reason.contains("cell_id: x"), "{reason}");
+    let r = asked(&mut c, "Bash", json!({ "command": "npm test", "description": "Prova", "run_in_background": true }));
+    assert_eq!(r.reason.as_deref(), Some("Prova\nrun_in_background: true"));
+    let r = asked(&mut c, "Bash", json!({ "command": "npm test", "dangerouslyDisableSandbox": true }));
+    assert!(matches!(&r.what, PermissionKind::Other { detail, .. } if detail.contains("dangerouslyDisableSandbox")));
+    assert_eq!(Rule::for_request(&r), None);
+}
+
+#[test]
+fn writing_over_a_file_shows_what_changes() {
+    let path = std::env::temp_dir().join(format!("spritzer-chat-write-{}.txt", std::process::id()));
+    std::fs::write(&path, "uno\ndue\n").unwrap();
+    let mut c = Chat::ready();
+    c.user("vai");
+    let mut write = |content: &str| {
+        let r = asked(&mut c, "Write", json!({ "file_path": path.display().to_string(), "content": content }));
+        let PermissionKind::Edit { changes, .. } = r.what else { panic!() };
+        (changes[0].kind.clone(), changes[0].diff.counts())
+    };
+    assert_eq!(write("uno\ntre\n"), (ChangeKind::Modify, (1, 1)));
+    assert_eq!(write(""), (ChangeKind::Modify, (0, 2)), "svuotarlo si vede");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(write("uno\n"), (ChangeKind::Add, (1, 0)));
+}
+
+/// Dopo un `cd` la shell può essere altrove: la cartella non si dichiara e «sempre» non vale più.
+#[test]
+fn the_folder_is_unknown_after_a_change_of_folder() {
+    let mut c = Chat::ready();
+    c.user("vai");
+    let run = |c: &mut Chat, id: &str, command: &str| {
+        let content = json!([{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": command } }]);
+        c.message(json!({ "type": "assistant", "message": { "id": id, "content": content }, "parent_tool_use_id": null }));
+        let result = json!([{ "type": "tool_result", "tool_use_id": id, "content": "ok" }]);
+        c.message(json!({ "type": "user", "message": { "content": result }, "parent_tool_use_id": null }));
+    };
+    run(&mut c, "a", "npm test");
+    let before = asked(&mut c, "Bash", json!({ "command": "npm test" }));
+    let rule = Rule::for_request(&before).unwrap();
+    run(&mut c, "b", "cd src && ls");
+    let after = asked(&mut c, "Bash", json!({ "command": "npm test" }));
+    assert_eq!((after.cwd.as_deref(), Rule::for_request(&after), rule.covers(&after)), (None, None, false));
+    let edit = asked(&mut c, "Edit", json!({ "file_path": "C:\\prova\\a.rs", "old_string": "a", "new_string": "b" }));
+    assert!(edit.cwd.is_some(), "i file hanno percorsi interi");
+    for (command, moves) in [("Set-Location x; ls", true), ("(cd x)", true), ("abcd cd-rom", false), ("git log", false)] {
+        assert_eq!(changes_folder(command), moves, "{command}");
+    }
 }
 
 #[test]
@@ -417,6 +484,37 @@ fn model_and_effort_change_from_the_next_message() {
     assert_eq!(c.errors().len(), 1);
     c.reply("get_settings", json!({ "subtype": "success", "response": { "applied": { "model": "claude-opus-5-6", "effort": "high" } } }));
     assert_eq!(c.chat.effort(), Some("high"));
+}
+
+/// Con una modalità più larga l'agente potrebbe chiudere da sé la richiesta che si sta guardando:
+/// la modalità parte quando l'utente ha risposto.
+#[test]
+fn a_looser_mode_waits_for_the_open_request() {
+    let modes = |c: &Chat| c.sent.iter().filter(|m| m["request"]["subtype"] == "set_permission_mode").map(|m| m["request"]["mode"].clone()).collect::<Vec<_>>();
+    let mut c = Chat::ready();
+    c.user("vai");
+    c.message(permission("a", "Bash", json!({ "command": "npm test" })));
+    c.message(permission("b", "Bash", json!({ "command": "ls" })));
+    c.sent.clear();
+    let out = c.chat.set_mode(PermissionMode::AcceptEdits, 0);
+    c.act(out);
+    assert!(c.sent.is_empty());
+    c.answer("a", Reply::Allow);
+    assert!(modes(&c).is_empty(), "ne resta una");
+    c.answer("b", Reply::Deny { message: None });
+    assert_eq!(modes(&c), ["acceptEdits"]);
+    assert_eq!(c.chat.mode(), PermissionMode::AcceptEdits);
+
+    // Una più stretta vale subito, e prende il posto di quella che aspettava.
+    c.message(permission("d", "Bash", json!({ "command": "ls" })));
+    c.sent.clear();
+    for mode in [PermissionMode::Auto, PermissionMode::Ask] {
+        let out = c.chat.set_mode(mode, 0);
+        c.act(out);
+    }
+    assert_eq!(modes(&c), ["default"]);
+    c.message(json!({ "type": "control_cancel_request", "request_id": "d" }));
+    assert_eq!(modes(&c), ["default"]);
 }
 
 #[test]
@@ -518,6 +616,8 @@ fn todo_lists_come_from_both_kinds_of_tools() {
     let got = run("d", "TaskUpdate", json!({ "taskId": "1", "status": "completed" }), json!({}));
     assert_eq!(got, [("leggi".into(), TodoStatus::Done), ("scrivi".into(), TodoStatus::Pending)]);
     assert_eq!(run("e", "TaskUpdate", json!({ "taskId": "2", "status": "deleted" }), json!({})).len(), 1);
+    // Un aggiornamento a un'attività sconosciuta (sessione ripresa) non svuota l'elenco.
+    assert_eq!(run("f", "TaskUpdate", json!({ "taskId": "9", "status": "completed" }), json!({})).len(), 1);
 }
 
 #[test]

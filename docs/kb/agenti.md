@@ -1,13 +1,19 @@
 # Agenti
 
-Gli agenti sono Claude Code, Codex, opencode e GitHub Copilot CLI avviati in un pane. Per il
-consumo vedi [consumo.md](consumo.md).
+Gli agenti sono Claude Code, Codex, opencode, GitHub Copilot CLI e Antigravity CLI (`agy`)
+avviati in un pane. Per il consumo vedi [consumo.md](consumo.md). Di Antigravity non ci sono
+ancora barra del consumo, sessioni nell'explorer, subagent, fatti della sessione e hook.
 
 ## Stato
 
 - Lo stato (al lavoro, in attesa di input, finito, bloccato) arriva da OSC 7501, dal titolo di
   Claude Code, dalla lettura dello schermo e dagli hook di Claude Code (`spritzer hook`). La
   cartella corrente arriva da OSC 7 / OSC 9;9.
+- Antigravity: nei pane avviati come Antigravity (anche ripresi, o da un template il cui comando è
+  `agy`) Spritzer imposta `AGY_CLI_OSC7501=on`, così lo stato (al lavoro, in attesa, finito,
+  errore) arriva subito via OSC 7501. Se non arriva (versioni vecchie di `agy`), dallo schermo si
+  riconosce solo la richiesta in attesa di risposta (permessi, fiducia nella cartella). Un `agy`
+  scritto a mano in una shell non riceve la variabile.
 - Nel pane lo stato si vede in tre punti: una barretta colorata di 2 DIP in cima al pane, che
   segue gli angoli arrotondati; un pallino nell'intestazione prima del nome; a destra del nome,
   accanto ai pulsanti, l'etichetta grigia «al lavoro» (giallo), «in attesa» (rosso), «finito»
@@ -135,21 +141,23 @@ Sezione «Sessioni» in fondo alla colonna dell'albero: le sessioni degli agenti
 esatta del workspace, raggruppate per agente (Claude Code, Codex, opencode, GitHub Copilot) e
 comprimibili. Si aggiorna ogni 5 s quando è aperta.
 
-- Click su una sessione: se gira già in un terminale porta il fuoco lì, altrimenti apre un
-  terminale che la riprende (`claude --resume`, `codex resume`, `opencode --session`, `copilot
-  --resume`).
-- Menu del tasto destro: riprendi, fork (non per Copilot, la cui CLI non lo offre), vai al
-  terminale, copia id, rinomina (con «Ripristina il titolo originale»; il nome sta solo in
+- Click su una sessione: se è già aperta, in un terminale o in una conversazione, porta il fuoco lì;
+  se Spritzer ne ha i messaggi la riapre in conversazione, altrimenti apre un terminale che la
+  riprende (`claude --resume`, `codex resume`, `opencode --session`, `copilot --resume`).
+- Menu del tasto destro: riprendi in conversazione (solo Claude Code, vedi
+  [conversazioni.md](conversazioni.md#riprendere-una-sessione)), riprendi nel terminale, fork (non
+  per Copilot, la cui CLI non lo offre), vai al terminale o alla conversazione, copia id, rinomina (con «Ripristina il titolo originale»; il nome sta solo in
   Spritzer), gruppi, elimina.
 - Gruppi con nome: crea, sposta, togli dal gruppo, rinomina, elimina; comprimibili.
 - Eliminazione con conferma: cancella il transcript (o la sessione nel database di opencode, o la
-  cartella di stato di Copilot); rifiutata se la sessione è attiva o aperta in un terminale.
+  cartella di stato di Copilot) e i messaggi della sua conversazione; rifiutata se la sessione è
+  attiva o aperta in un pane.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
 - In Prompt Cleaner, se il prompt porta a file che la sessione di destinazione non ha
   letto né modificato e il contesto supera `prompt_new_session_tokens` token in `config.toml`
   (100.000 di default), una nota dice che conviene una sessione nuova e indica il comando
-  dell'agente (`/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI). Spritzer
+  dell'agente (`/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI, `/clear` in Antigravity). Spritzer
   non scrive nel pane: il comando lo dai tu. Nessuna nota se il prompt non porta a nessun file.
 
 ## Variabili d'ambiente («$env»)
@@ -178,7 +186,8 @@ sandbox.
   valore resta solo in memoria durante l'analisi e non viene mai scritto in file o elenchi.
 - Su Windows l'ambiente di un processo avviato non si cambia: un agente partito con variabili
   diverse è «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione
-  (o l'ultima della cartella se l'id non si trova). «Riavvia tutti» nel popover salta gli agenti al
+  (o l'ultima della cartella se l'id non si trova; per Antigravity quella del pane se era stato
+  aperto riprendendola, altrimenti `agy --continue`). «Riavvia tutti» nel popover salta gli agenti al
   lavoro e dice quanti; l'icona ⟳ arancione nell'intestazione riavvia un solo pane (conferma se
   sta lavorando).
 
