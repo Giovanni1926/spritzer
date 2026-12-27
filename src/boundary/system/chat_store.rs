@@ -104,6 +104,12 @@ impl ChatFile {
         Self { at: dir.map(|d| (d, new_id())), engine: engine.id(), ..Self::default() }
     }
 
+    /// La conversazione, ancora senza messaggi, ricomincia con un altro agente: ciò che ha detto
+    /// quello di prima non c'entra più.
+    pub fn restart(&mut self, engine: Engine) {
+        *self = Self::create(self.at.take().map(|(dir, _)| dir), engine);
+    }
+
     /// File di una conversazione salvata, con i suoi eventi. Se l'id non è valido è una
     /// conversazione nuova.
     pub fn open(dir: Option<PathBuf>, id: &str, engine: Engine) -> (Self, Vec<Recorded>) {
@@ -332,6 +338,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
         }
+    }
+
+    #[test]
+    fn cambiando_agente_si_salva_quello_nuovo() {
+        let dir = Temp::new("restart");
+        let session = |id: &str| at(1, ChatEvent::Session { id: Some(id.into()), title: None, version: None });
+        let mut f = dir.create();
+        f.append(vec![session("vecchia")]);
+        f.restart(Engine::Opencode);
+        f.append(vec![session("nuova"), piece("ciao")]);
+        f.flush().unwrap();
+        assert_eq!(find(&dir.0, Engine::Opencode, "nuova").as_deref(), f.id());
+        assert_eq!(find(&dir.0, Engine::Claude, "nuova"), None);
+        assert!(!dir.text(f.id().unwrap()).contains("vecchia"));
     }
 
     fn at(at: u64, event: ChatEvent) -> Recorded {

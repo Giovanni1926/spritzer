@@ -1213,7 +1213,8 @@ impl App {
             .panes
             .iter()
             .filter_map(|(pid, p)| {
-                let (parent, _) = p.chat()?.delegate_link()?;
+                let chat = p.chat()?;
+                let (parent, _) = chat.delegate_link().or_else(|| chat.subagent_link())?;
                 (parent == id).then_some(*pid)
             })
             .collect();

@@ -77,6 +77,16 @@ pub trait Adapter: Send {
     /// Processo finito da solo, prima di [`ChatEvent::Exited`]: per spiegare un errore che
     /// l'agente ha scritto solo su stderr.
     fn exited(&mut self, _stderr: &str, _io: &mut Io) {}
+    /// L'agente ha acceso qualcosa che vive solo con lui (comandi in secondo piano, sveglie): non va
+    /// spento a riposo.
+    fn holds(&self) -> bool {
+        false
+    }
+    /// La sessione è nata qui e non ha ancora messaggi: chiudendo l'agente non resta niente da
+    /// riprendere.
+    fn unused(&self) -> bool {
+        false
+    }
     /// Spritzer sta per chiudere stdin: ultimo saluto. Gli eventi non li legge più nessuno.
     fn closing(&mut self, _io: &mut Io) {}
 }
@@ -395,6 +405,26 @@ impl ChatSession {
         self.shared.run(&self.lines, |a, io| a.command(cmd, io));
     }
 
+    /// Spegnerlo a riposo farebbe perdere qualcosa ([`Adapter::holds`]).
+    pub fn holds(&self) -> bool {
+        lock(&self.shared.adapter).holds()
+    }
+
+    /// Vedi [`Adapter::unused`].
+    pub fn unused(&self) -> bool {
+        lock(&self.shared.adapter).unused()
+    }
+
+    /// Ultimo saluto all'agente; `true` se c'è una richiesta da lasciargli finire.
+    fn goodbye(&self) -> bool {
+        let mut sent = false;
+        self.shared.run(&self.lines, |a, io| {
+            a.closing(io);
+            sent = !io.send.is_empty();
+        });
+        sent
+    }
+
     pub fn pid(&self) -> u32 {
         self.proc.pid
     }
@@ -410,7 +440,10 @@ impl ChatSession {
     /// Come il drop, ma aspetta: stdin chiuso, [`GRACE`] per salvare la sessione, poi a forza.
     /// `false` se il processo è ancora vivo.
     pub fn finish(self) -> bool {
-        self.shared.closed.store(true, Ordering::Relaxed);
+        // Alcuni agenti escono appena stdin si chiude, senza finire l'ultima richiesta.
+        if !self.shared.closed.swap(true, Ordering::Relaxed) && self.goodbye() {
+            self.proc.wait(Some(GOODBYE));
+        }
         let _ = self.lines.send(None);
         self.proc.wait(Some(GRACE));
         self.proc.kill_tree();
@@ -423,11 +456,7 @@ impl Drop for ChatSession {
         if self.shared.closed.swap(true, Ordering::Relaxed) {
             return;
         }
-        let mut goodbye = false;
-        self.shared.run(&self.lines, |a, io| {
-            a.closing(io);
-            goodbye = !io.send.is_empty();
-        });
+        let goodbye = self.goodbye();
         // Un thread a parte: lo scrittore può essere fermo su un agente che non legge.
         let (proc, lines) = (self.proc.clone(), self.lines.clone());
         let close = move || {

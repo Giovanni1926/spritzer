@@ -1076,6 +1076,14 @@ impl Acp {
 }
 
 impl Adapter for Acp {
+    fn holds(&self) -> bool {
+        !self.in_turn && self.tools.values().any(|t| !t.ended)
+    }
+
+    fn unused(&self) -> bool {
+        self.unused
+    }
+
     fn start(&mut self, io: &mut Io) {
         let params = json!({
             "protocolVersion": PROTOCOL,

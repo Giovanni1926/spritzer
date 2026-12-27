@@ -7,14 +7,14 @@ use crate::entity::chat::Conversation;
 use crate::entity::chat::options::{self, Catalog, Setting};
 use crate::entity::chat::Engine;
 use crate::entity::geom::Rect;
-use crate::entity::i18n::{tr, tr_str};
-use crate::entity::style::{self, RADIUS_CONTROL, glyph, tones};
+use crate::entity::i18n::tr;
+use crate::entity::style::{self, glyph, tones};
 use crate::entity::theme::Theme;
 
 const FONT: f32 = 12.0;
-const HEIGHT: f32 = 24.0;
-const PAD: f32 = 8.0;
-const GAP: f32 = 2.0;
+const HEIGHT: f32 = 26.0;
+const PAD: f32 = 10.0;
+const GAP: f32 = 6.0;
 /// Spazio fra testo e freccia, e larghezza della freccia.
 const CHEVRON_W: f32 = 6.0 + style::CHEVRON_SIZE;
 /// Più stretta di così una tendina non si legge: non si mostra.
@@ -32,6 +32,8 @@ struct Dropdown {
 #[derive(Default)]
 pub struct OptionsBar {
     shown: Vec<Dropdown>,
+    /// «Consenti tutto» è acceso: la tendina dei permessi si nota.
+    allow_all: bool,
 }
 
 /// Etichette delle tendine da mostrare per la conversazione, in ordine.
@@ -40,7 +42,7 @@ fn labels(conv: &Conversation, cached: Option<&crate::entity::chat::AgentOptions
     let model = options::model(conv, declared);
     let name = model.map(|m| m.name.clone()).filter(|n| !n.is_empty()).or_else(|| conv.model().map(str::to_string));
     let mut out = vec![
-        (Setting::Mode, tr_str(options::mode_label(conv.mode())).to_string()),
+        (Setting::Mode, options::permission_label(conv)),
         (Setting::Model, name.unwrap_or_else(|| tr("Modello").to_string())),
     ];
     if let Some(m) = model.filter(|m| !m.efforts.is_empty()) {
@@ -72,6 +74,7 @@ impl OptionsBar {
         if tools.h < HEIGHT {
             return;
         }
+        self.allow_all = conv.allow_all();
         let labels = labels(conv, catalog.get(&engine));
         let natural: Vec<f32> = labels.iter().map(|(_, l)| r.ui_text_width_as(l, FONT, false).ceil() + 2.0 * PAD + CHEVRON_W).collect();
         let mut at = x;
@@ -80,7 +83,7 @@ impl OptionsBar {
             if w < MIN_W {
                 break;
             }
-            self.shown.push(Dropdown { setting, label, rect: Rect::new(at, tools.y, w, HEIGHT) });
+            self.shown.push(Dropdown { setting, label, rect: Rect::new(at, tools.y + (super::composer::BUTTON_H - HEIGHT) / 2.0, w, HEIGHT) });
             at += w + GAP;
         }
     }
@@ -100,13 +103,14 @@ impl OptionsBar {
         for dd in &self.shown {
             let r = dd.rect;
             let over = hover == Some(dd.setting);
-            if over {
-                d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(o.hover_pane));
-            }
-            let color = hex(if over { t.fg } else { t.muted });
+            // A pillola, sempre visibili: si capisce che si possono premere.
+            d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(if over { o.hover_raised } else { o.pane }));
+            d.outline_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(o.border), 1.0);
+            let alert = self.allow_all && dd.setting == Setting::Mode;
+            let color = hex(if alert { t.warn } else if over { t.fg } else { t.muted });
             let text_w = (r.w - 2.0 * PAD - CHEVRON_W).max(0.0);
             d.push_clip(r.x + PAD, r.y, text_w, r.h);
-            d.ui_text_sized(&dd.label, r.x + PAD, r.y + 4.0, text_w + 200.0, r.h, color, FONT, false);
+            d.ui_text_sized(&dd.label, r.x + PAD, r.y, text_w + 200.0, r.h, color, FONT, false);
             d.pop_clip();
             d.glyph(glyph::CHEVRON_DOWN, r.x + r.w - PAD - style::CHEVRON_SIZE, r.y, style::CHEVRON_SIZE, r.h, style::CHEVRON_SIZE, color);
         }

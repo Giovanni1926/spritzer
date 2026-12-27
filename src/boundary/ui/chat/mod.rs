@@ -30,6 +30,7 @@ pub mod queue;
 mod spritz;
 mod status;
 mod steps;
+mod subagent_card;
 mod todos;
 mod track;
 pub mod usage;
@@ -127,6 +128,15 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     }
 }
 
+/// Fasce di una conversazione che si legge soltanto: registro e riga di stato.
+fn reading(body: Rect) -> Parts {
+    let col = column(body);
+    let status = if body.h >= STATUS_H + LOG_MIN_H { STATUS_H } else { 0.0 };
+    let end = body.y + body.h - status;
+    let none = Rect::new(col.x, body.y + body.h, col.w, 0.0);
+    Parts { log: Rect::new(body.x, body.y, body.w, body.h - status), status: Rect::new(col.x, end, col.w, status), todos: none, queue: none, card: none, composer: none, tools: none }
+}
+
 /// Millisecondi Unix, il tempo degli eventi.
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -148,6 +158,8 @@ pub struct View {
     /// Un menu dell'app, una finestra o la ricerca prendono i tasti: non sono della scheda. Lo dice
     /// chi dispone (`src/control/app/chat_cards_glue.rs`).
     pub covered: bool,
+    /// Si legge soltanto: niente campo per scrivere.
+    pub read_only: bool,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -158,14 +170,15 @@ impl View {
     /// dall'IME, se la tastiera è qui.
     pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<composer::Composing>) {
         let width = column(body).w;
+        let zoom = self.log.scene.zoom(r);
         let typing = !self.composer.is_empty() || self.composer.editing().is_some() || composing.is_some();
         let wanted = Wanted {
-            composer: self.composer.layout(r, width, composing),
+            composer: self.composer.layout(r, width, zoom, composing),
             queue: queue::wanted(conv.queue().len()),
-            card: self.cards.layout(r, width, conv),
+            card: self.cards.layout(r, width, zoom, conv),
             todos: self.todos.wanted(conv),
         };
-        self.parts = parts(body, wanted);
+        self.parts = if self.read_only { reading(body) } else { parts(body, wanted) };
         self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
         self.composer.place(self.parts.composer, self.parts.tools.h);
         let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
@@ -221,6 +234,9 @@ impl View {
             _ => None,
         };
         self.queue.draw(d, t, conv, hover);
+        if self.read_only {
+            return;
+        }
         let act = match self.hover {
             Some(input::Part::Card(act)) => Some(act),
             _ => None,

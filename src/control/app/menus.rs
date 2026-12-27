@@ -181,6 +181,7 @@ impl App {
             MenuCtx::ConnForm => self.conn_menu_chosen(id),
             MenuCtx::EnvProfile => self.env_profile_action(id),
             MenuCtx::ChatOption(picked) => self.chat_option_chosen(picked, id),
+            MenuCtx::ChatResume(pane, list) => self.chat_resume_chosen(pane, &list, id),
             MenuCtx::AgentField(picked) => self.agent_form_chosen(picked, id),
         }
         self.invalidate();
@@ -275,6 +276,8 @@ pub(super) enum MenuCtx {
     EnvProfile,
     /// Tendina sotto il campo di una conversazione (src/control/app/chat_options_glue.rs).
     ChatOption(super::chat_options_glue::Picked),
+    /// `/resume` di una conversazione: pane e sessioni proposte (id = indice + 1).
+    ChatResume(PaneId, Vec<crate::boundary::system::sessions::SessionInfo>),
     /// Elenco di un campo del modulo di un agente del progetto (#260).
     AgentField(super::project_agents_glue::Picked),
 }

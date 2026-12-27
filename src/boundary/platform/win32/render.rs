@@ -1481,6 +1481,70 @@ mod tests {
         assert!(r.ui_text_width_sized("claude-code", 12.0, true) > r.ui_text_width_sized("claude-code", 12.0, false));
     }
 
+    /// Disegna una conversazione d'esempio in `SPRITZER_DUMP` per guardarla.
+    /// `cargo test --lib dump_chat -- --ignored`
+    #[test]
+    #[ignore = "prova manuale: impostare SPRITZER_DUMP a una cartella"]
+    fn dump_chat() {
+        use crate::boundary::ui::chat::{View, block::Fold, log::Scene};
+        use crate::entity::chat::options::Catalog;
+        use crate::entity::chat::*;
+        use crate::entity::geom::{Raster, Rect as Area};
+        let Some(dir) = std::env::var_os("SPRITZER_DUMP").map(std::path::PathBuf::from) else { return };
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("Sistema il parser e spiegami il flusso"), 1);
+        let step = |id: &str, kind, title: &str, parent: Option<&str>, detail: Option<&str>| ChatEvent::Step {
+            step: Step { id: id.into(), kind, title: title.into(), parent: parent.map(Into::into), detail: detail.map(Into::into), ..Default::default() },
+        };
+        let done = |id: &str| ChatEvent::StepDone { id: id.into(), status: StepStatus::Done, summary: None, output: Some("riga uno\nriga due".into()), exit_code: None };
+        let md = "## Come funziona\n\nIl testo passa da **tre** fasi, vedi `parse()`.\n\n```mermaid\nflowchart LR\n  A[Testo] --> B{Blocchi?}\n  B -->|sì| C[Pezzi]\n  B -->|no| D[Fine]\n```\n\n<details><summary>Dettagli chiusi</summary>\n\nNascosto.\n\n</details>\n\n<details open><summary>Dettagli aperti</summary>\n\n| Fase | Tempo |\n|---|---|\n| Lettura | 2 ms |\n| Disegno | 4 ms |\n\n</details>\n";
+        for e in [
+            step("r", StepKind::Read, "src/parser.rs", None, None),
+            step("s", StepKind::Search, "fn parse", None, None),
+            step("x", StepKind::Execute, "cargo test", None, None),
+            done("r"),
+            done("s"),
+            done("x"),
+            ChatEvent::TextDone { item: "m".into(), text: Some(md.into()) },
+            step("t1", StepKind::Task, "Cerca i punti d'ingresso", None, Some("Trova dove si chiama parse().")),
+            step("t2", StepKind::Task, "Scrivi i test", None, Some("Aggiungi i test mancanti.")),
+            step("a", StepKind::Read, "src/main.rs", Some("t1"), None),
+            step("b", StepKind::Edit, "tests/parser.rs", Some("t2"), None),
+            done("a"),
+            step("a2", StepKind::Search, "parse(", Some("t1"), None),
+            ChatEvent::StepOutput { id: "t1".into(), text: "Ho trovato **due** chiamate.".into(), replace: false },
+        ] {
+            c.apply(e, 2);
+        }
+        for (name, file, text) in [("Catppuccin Mocha", "scuro.png", None), ("Catppuccin Latte", "chiaro.png", Some(14.0))] {
+            let t = crate::entity::theme::by_name(name);
+            let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+            let (w, h) = (900, 1250);
+            let body = Area::new(0.0, 0.0, w as f32, h as f32);
+            let mut v = View::default();
+            v.log.scene = Scene { base: dir.clone(), dark: t.is_dark(), text };
+            v.composer.set_text("Aggiungi anche un caso con le tabelle");
+            for i in 0..60 {
+                v.layout(&r, body, &c, None);
+                if i == 0 {
+                    v.log.toggle(Fold::Row(1), true);
+                    v.log.toggle(Fold::Row(5), true);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            v.layout_options(&r, &c, Engine::Claude, &Catalog::default());
+            let canvas = Canvas::new(&r, w, h);
+            canvas.draw(&r, |d| {
+                d.fill(0.0, 0.0, body.w, body.h, hex(t.bg));
+                v.draw(d, t, Engine::Claude, &c, true);
+            });
+            let bits = unsafe { std::slice::from_raw_parts(canvas.bits, canvas.w * canvas.h) };
+            let pixels = bits.iter().flat_map(|p| [*p as u8, (*p >> 8) as u8, (*p >> 16) as u8, 255]).collect();
+            let img = Raster { w: w as u32, h: h as u32, pixels, scale: 1.0 };
+            crate::boundary::platform::win32::capture::save_png(&dir.join(file), &img).unwrap();
+        }
+    }
+
     /// Tempo di disegno di una schermata piena e colorata: glifi a passo fisso contro un
     /// DrawText per span. `cargo test --release bench_pane -- --ignored --nocapture`
     #[test]

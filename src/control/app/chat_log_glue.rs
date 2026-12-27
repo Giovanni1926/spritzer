@@ -251,9 +251,11 @@ impl App {
             Some(Action::Copy(text)) => self.chat_copy_text(&text),
             Some(Action::NewChat) => self.chat_continue_new(id),
             Some(Action::DelegateOpen(run)) => self.delegate_open_pane(id, &run),
+            Some(Action::SubagentOpen(step)) => self.subagent_open_pane(id, &step),
             Some(Action::DelegateStop(run)) => self.delegate_stop_card(id, &run),
             // Li ha già eseguiti il registro.
-            Some(Action::Toggle(_) | Action::End) | None => {}
+            Some(Action::Picture(req, name)) => self.chat_show_picture(&req, &name),
+            Some(Action::Toggle(..) | Action::End) | None => {}
         }
     }
 
@@ -261,6 +263,13 @@ impl App {
         if !self.explorer.visible {
             self.toggle_explorer();
         }
+    }
+
+    /// Un'immagine o un diagramma della conversazione nel visore dell'explorer.
+    fn chat_show_picture(&mut self, req: &crate::boundary::system::md_assets::Request, name: &str) {
+        self.chat_show_explorer();
+        self.explorer.open_picture(req, name);
+        self.relayout();
     }
 
     fn chat_log_open_file(&mut self, path: Option<std::path::PathBuf>, line: Option<u32>) {

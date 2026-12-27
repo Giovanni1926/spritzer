@@ -39,6 +39,9 @@ pub struct Config {
     /// Tema dell'editor: vuoto = segue `theme`; un nome sconosciuto si scarta come vuoto.
     #[serde(default, deserialize_with = "deserialize_optional_theme")]
     pub editor_theme: String,
+    /// Tema delle conversazioni: vuoto = segue `theme`; un nome sconosciuto si scarta come vuoto.
+    #[serde(default, deserialize_with = "deserialize_optional_theme")]
+    pub chat_theme: String,
     /// Lingua dell'interfaccia: `it` (predefinita) o `en` (vedi src/entity/i18n.rs).
     #[serde(default = "default_language")]
     pub language: String,
@@ -53,6 +56,8 @@ pub struct Config {
     pub font_family: String,
     /// Testo dei terminali, in punti.
     pub font_size: f32,
+    /// Testo delle conversazioni, in punti; 0 = come i terminali.
+    pub chat_font_size: f32,
     /// Testo di editor, anteprima e visualizzatori dell'explorer: fattore sul testo dei
     /// terminali (1.0 = uguale; è lo zoom del file di Ctrl+= / Ctrl+-).
     pub editor_zoom: f32,
@@ -387,11 +392,13 @@ impl Default for Config {
             theme: "Catppuccin Mocha".into(),
             terminal_theme: String::new(),
             editor_theme: String::new(),
+            chat_theme: String::new(),
             language: default_language(),
             spell_check: true,
             spell_dictionary: Vec::new(),
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
+            chat_font_size: 0.0,
             editor_zoom: 1.0,
             editor_encoding: "windows-1252".into(),
             icon_scale: 1.0,

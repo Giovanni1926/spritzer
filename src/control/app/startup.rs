@@ -31,6 +31,8 @@ impl App {
     }
 }
 
+use crate::boundary::system::chat_models;
+
 pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), String> {
     window::run("Spritzer", |win| {
         crate::entity::agent_env::register_cipher(crate::boundary::platform::dpapi::seal, crate::boundary::platform::dpapi::unseal);
@@ -57,7 +59,11 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             delegate: super::chat_delegate_glue::DelegateHub::new(waker.clone()),
             chat_usage_shown: false,
             chat_input: chat_input_glue::ChatInput::load(),
-            chat_catalog: Default::default(),
+            chat_catalog: chat_models::load_catalog(chat_models::path().as_deref()),
+            chat_models: Default::default(),
+            chat_known_commands: chat_models::load(chat_models::commands_path().as_deref()),
+            chat_idle_on: false,
+            chat_theme: themes.chat,
             job: Job::new().ok(),
             tabs: vec![Tab::new("1".into(), Layout::new(PaneId(0)), String::new())],
             active: 0,
@@ -162,6 +168,9 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         // Il browser sveglia la UI quando note o errori cambiano.
         // Immagini e diagrammi dell'anteprima Markdown: il thread che li prepara sveglia la UI.
         crate::boundary::system::md_assets::init(waker.clone());
+        // Modelli di ogni agente installato, pronti prima che si apra una tendina.
+        let agents = crate::entity::chat::Engine::ALL.map(|e| (e, super::chat_glue::command_of(e, &app.config)));
+        app.chat_models = chat_models::Refresh::start(agents.to_vec(), waker.clone());
         crate::boundary::system::api_client::init(waker.clone());
         crate::boundary::system::sql::init(waker.clone());
         // Processi dei pane: thread che riconosce gli agenti avviati dentro una shell.

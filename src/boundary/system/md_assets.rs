@@ -16,6 +16,7 @@ use crate::entity::geom::Raster;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// Byte al massimo scaricati o letti per un'immagine.
 const MAX_BYTES: usize = 16 << 20;
@@ -31,6 +32,8 @@ const MAX_SIDE: f32 = 8192.0;
 pub enum Request {
     /// Immagine `src` come scritta nel Markdown; `base` = cartella del file (percorsi relativi).
     Image { src: String, base: PathBuf },
+    /// Immagine da un file preciso: il percorso è già quello vero, senza `%20` né ancore.
+    File(PathBuf),
     /// Diagramma Mermaid; `dark` = tema scuro (se il sorgente non sceglie già un tema).
     Mermaid { code: String, dark: bool },
 }
@@ -43,7 +46,10 @@ pub enum State {
     Failed(String),
 }
 
-static CACHE: LazyLock<Mutex<HashMap<Request, State>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Data e dimensione del file di un'immagine locale: se cambiano, si rilegge.
+type Stamp = Option<(SystemTime, u64)>;
+
+static CACHE: LazyLock<Mutex<HashMap<Request, (Stamp, State)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static WAKER: OnceLock<Waker> = OnceLock::new();
 
 /// Da chiamare una volta all'avvio: chi svegliare quando un asset è pronto.
@@ -51,13 +57,33 @@ pub fn init(waker: Waker) {
     let _ = WAKER.set(waker);
 }
 
-/// Stato dell'asset; se non è mai stato chiesto, lo prepara su un thread a parte.
+/// Solo per i dischi di questo computer: una condivisione può rispondere dopo secondi.
+fn stamp(req: &Request) -> Stamp {
+    let path = match req {
+        Request::Image { src, base } => file_of(src, base)?,
+        Request::File(path) => path.clone(),
+        Request::Mermaid { .. } => return None,
+    };
+    let meta = on_this_disk(&path).then(|| std::fs::metadata(&path).ok())??;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Stato dell'asset; se non è mai stato chiesto, o se il suo file è cambiato, lo prepara su un
+/// thread a parte.
 pub fn get(req: &Request) -> State {
     let mut cache = CACHE.lock().unwrap();
-    if let Some(s) = cache.get(req) {
-        return s.clone();
-    }
-    cache.insert(req.clone(), State::Loading);
+    let now = match cache.get(req) {
+        Some((_, State::Loading)) => return State::Loading,
+        Some((before, state)) => {
+            let now = stamp(req);
+            if *before == now {
+                return state.clone();
+            }
+            now
+        }
+        None => stamp(req),
+    };
+    cache.insert(req.clone(), (now, State::Loading));
     drop(cache);
     let req = req.clone();
     let spawned = std::thread::Builder::new().name("md-asset".into()).spawn(move || {
@@ -65,7 +91,7 @@ pub fn get(req: &Request) -> State {
             Ok(r) => State::Ready(Arc::new(r)),
             Err(e) => State::Failed(e),
         };
-        CACHE.lock().unwrap().insert(req, state);
+        CACHE.lock().unwrap().insert(req, (now, state));
         if let Some(w) = WAKER.get() {
             w.wake(Wake::Assets);
         }
@@ -76,9 +102,15 @@ pub fn get(req: &Request) -> State {
     State::Loading
 }
 
+/// Stato dell'asset senza prepararlo: `None` se nessuno l'ha ancora chiesto.
+pub fn peek(req: &Request) -> Option<State> {
+    CACHE.lock().unwrap().get(req).map(|(_, state)| state.clone())
+}
+
 fn prepare(req: &Request) -> Result<Raster, String> {
     match req {
-        Request::Image { src, base } => image(src, base),
+        Request::Image { src, base } => image(src, resolve(src, base)?),
+        Request::File(path) => image(&path.to_string_lossy(), Source::Local(path.clone())),
         Request::Mermaid { code, dark } => mermaid(code, *dark),
     }
 }
@@ -119,16 +151,41 @@ fn resolve(src: &str, base: &Path) -> Result<Source, String> {
     Ok(Source::Local(if p.is_absolute() { p } else { base.join(p) }))
 }
 
+/// File di un'immagine locale.
+pub fn file_of(src: &str, base: &Path) -> Option<PathBuf> {
+    match resolve(src, base) {
+        Ok(Source::Local(p)) => Some(p),
+        _ => None,
+    }
+}
+
+/// Richiesta di un'immagine che sta su un disco di questo computer; `None` se è remota, incorporata
+/// o su una condivisione di rete (aprirla manderebbe le credenziali di Windows a chi la ospita).
+pub fn on_disk(src: &str, base: &Path) -> Option<Request> {
+    let Ok(Source::Local(path)) = resolve(src, base) else { return None };
+    on_this_disk(&path).then(|| Request::Image { src: src.to_string(), base: base.to_path_buf() })
+}
+
+/// Percorso assoluto su un disco di questo computer, e non su una condivisione di rete, nemmeno
+/// collegata a una lettera.
+fn on_this_disk(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(p)) = path.components().next() else { return false };
+    matches!(p.kind(), Prefix::Disk(letter) if path.is_absolute() && !crate::boundary::platform::os::network_drive(letter))
+}
+
 fn percent_decode(s: &str) -> String {
+    // Sui byte: dopo `%` può esserci un carattere che ne occupa più d'uno.
+    let hex = |b: u8| (b as char).to_digit(16);
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let (Some(high), Some(low)) = (hex(b[i + 1]), hex(b[i + 2]))
         {
-            out.push(v);
+            out.push((high << 4 | low) as u8);
             i += 3;
             continue;
         }
@@ -150,8 +207,8 @@ fn is_svg(name: &str, content_type: &str, bytes: &[u8]) -> bool {
     head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg"))
 }
 
-fn image(src: &str, base: &Path) -> Result<Raster, String> {
-    let (bytes, content_type, dir) = match resolve(src, base)? {
+fn image(name: &str, source: Source) -> Result<Raster, String> {
+    let (bytes, content_type, dir) = match source {
         Source::Remote(url) => {
             let r = crate::boundary::platform::http::get(&url, MAX_BYTES, TIMEOUT_MS)?;
             (r.body, r.content_type, None)
@@ -165,7 +222,7 @@ fn image(src: &str, base: &Path) -> Result<Raster, String> {
             (bytes, String::new(), path.parent().map(Path::to_path_buf))
         }
     };
-    if is_svg(src, &content_type, &bytes) {
+    if is_svg(name, &content_type, &bytes) {
         svg(&bytes, dir)
     } else {
         crate::boundary::platform::gfx::decode_image(&bytes)
@@ -188,7 +245,17 @@ fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
 
 /// Disegna un SVG con resvg, sovracampionato.
 fn svg(bytes: &[u8], dir: Option<PathBuf>) -> Result<Raster, String> {
-    let opt = resvg::usvg::Options { resources_dir: dir, fontdb: fonts(), ..Default::default() };
+    use resvg::usvg::ImageHrefResolver;
+    // Le figure dentro l'SVG si leggono dal disco, mai da una condivisione di rete.
+    let files = ImageHrefResolver::default_string_resolver();
+    let local = |href: &str| match href.trim_start().as_bytes() {
+        [b'\\' | b'/', ..] => false,
+        [letter, b':', ..] => !crate::boundary::platform::os::network_drive(*letter),
+        _ => true,
+    };
+    let resolve_string = Box::new(move |href: &str, opt: &resvg::usvg::Options| local(href).then(|| files(href, opt)).flatten());
+    let image_href_resolver = ImageHrefResolver { resolve_string, ..Default::default() };
+    let opt = resvg::usvg::Options { resources_dir: dir, fontdb: fonts(), image_href_resolver, ..Default::default() };
     let tree = resvg::usvg::Tree::from_data(bytes, &opt).map_err(|e| format!("SVG non valido: {e}"))?;
     let size = tree.size();
     let (w, h) = (size.width(), size.height());
@@ -254,6 +321,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nomi_con_percentuali_a_caso() {
+        assert_eq!(percent_decode("a%20b%C3%A8.png"), "a bè.png");
+        for s in ["50%€.png", "50%_è.png", "100%", "%2", "%+1.png", "%è"] {
+            assert_eq!(percent_decode(s), s);
+        }
+    }
+
+    /// Un'immagine rigenerata dall'agente si rivede com'è adesso, e una citata prima di esistere
+    /// compare quando nasce.
+    #[test]
+    fn un_file_cambiato_si_rilegge() {
+        let file = std::env::temp_dir().join(format!("spritzer-asset-{}.svg", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let req = Request::File(file.clone());
+        let settled = || loop {
+            match get(&req) {
+                State::Loading => std::thread::sleep(std::time::Duration::from_millis(5)),
+                s => break s,
+            }
+        };
+        let svg = |w: u32| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="10"/>"#);
+        assert!(matches!(settled(), State::Failed(_)));
+        for w in [9, 100] {
+            std::fs::write(&file, svg(w)).unwrap();
+            let State::Ready(r) = settled() else { panic!() };
+            assert_eq!(r.w, w * 2);
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
     fn resolves_sources() {
         let base = Path::new("C:\\repo\\docs");
         assert_eq!(resolve("https://img.shields.io/x.svg", base), Ok(Source::Remote("https://img.shields.io/x.svg".into())));
@@ -293,7 +391,7 @@ mod tests {
     #[ignore]
     fn remote_badge() {
         let t = std::time::Instant::now();
-        let r = image("https://img.shields.io/badge/build-passing-brightgreen.svg", Path::new(".")).unwrap();
+        let r = prepare(&Request::Image { src: "https://img.shields.io/badge/build-passing-brightgreen.svg".into(), base: PathBuf::new() }).unwrap();
         eprintln!("badge {}x{} in {:?}", r.w, r.h, t.elapsed());
         assert!(r.h >= 20 && r.w > r.h);
     }

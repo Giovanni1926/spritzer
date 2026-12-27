@@ -694,3 +694,29 @@ fn attachments_are_embedded_or_named() {
     assert_eq!(content[0]["source"], json!({ "type": "base64", "media_type": "image/png", "data": "YWJj" }));
     assert_eq!(content[1]["text"], format!("guarda\n@\"{}\"\n@\"{}\"", missing.display(), png.display()));
 }
+
+/// Un comando e un subagente in secondo piano tengono acceso l'agente finché non finiscono davvero.
+#[test]
+fn background_work_holds_the_agent() {
+    let mut c = Chat::ready();
+    c.user("vai");
+    let call = |c: &mut Chat, id: &str, name: &str, input: Value, result: Value| {
+        c.message(json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }));
+        c.message(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": "avviato" }] }, "tool_use_result": result }));
+    };
+    call(&mut c, "a", "Bash", json!({ "command": "ls" }), json!({ "stdout": "" }));
+    assert!(!c.adapter.holds());
+    call(&mut c, "b", "Bash", json!({ "command": "npm start", "run_in_background": true }), json!({ "backgroundTaskId": "k1" }));
+    // Anche senza che l'agente l'abbia chiesto: può andarci da solo.
+    call(&mut c, "g", "Agent", json!({ "description": "Cerca", "prompt": "cerca", "subagent_type": "Explore" }), json!({ "status": "async_launched", "agentId": "k2" }));
+    c.message(json!({ "type": "result", "subtype": "success", "is_error": false, "result": "" }));
+    let status = |c: &Chat, id: &str| c.chat.entries().iter().find_map(|e| if let EntryKind::Step(s) = &e.kind { (s.step.id == id).then_some(s.status) } else { None });
+    assert!(c.adapter.holds());
+    assert_eq!(status(&c, "g"), Some(StepStatus::Running));
+    let over = |id: &str| json!({ "type": "system", "subtype": "task_notification", "tool_use_id": id, "status": "completed" });
+    c.message(over("g"));
+    assert_eq!(status(&c, "g"), Some(StepStatus::Done));
+    assert!(c.adapter.holds(), "il comando è ancora acceso");
+    c.message(over("b"));
+    assert!(!c.adapter.holds());
+}

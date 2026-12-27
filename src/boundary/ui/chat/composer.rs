@@ -20,20 +20,22 @@ use crate::boundary::ui::scrollbar::{self, Bar};
 use crate::entity::chat::{Conversation, Engine};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::style::{ICON_M, RADIUS_CONTROL, RADIUS_POPUP, glyph, tones};
+use crate::entity::style::{ICON_M, SHADOW_POPUP, glyph, shadow_rects, tones};
 use crate::entity::text::buffer::{Buffer, Kind, Pos};
-use crate::entity::theme::Theme;
+use crate::entity::theme::{Theme, mix};
 
 const FONT: f32 = 13.0;
-const PAD_X: f32 = 12.0;
-const PAD_TOP: f32 = 10.0;
-const PAD_BOTTOM: f32 = 8.0;
+const PAD_X: f32 = 16.0;
+const PAD_TOP: f32 = 14.0;
+const PAD_BOTTOM: f32 = 10.0;
+/// Angoli del campo: morbidi, è l'unica superficie dove si scrive.
+const RADIUS: f32 = 14.0;
 /// Altezza di una riga di testo: serve solo a sapere quanto è alto il campo vuoto.
 const LINE_H: f32 = 18.0;
 /// Pulsante in fondo alla riga degli strumenti e suo margine da destra e dal basso.
-const BUTTON_W: f32 = 32.0;
-const BUTTON_H: f32 = 24.0;
-pub(super) const BUTTON_PAD: f32 = 6.0;
+const BUTTON_W: f32 = 28.0;
+pub(super) const BUTTON_H: f32 = 28.0;
+pub(super) const BUTTON_PAD: f32 = 8.0;
 /// Pulsanti con la sola icona a sinistra nella riga degli strumenti.
 const ICON_BUTTON_W: f32 = 28.0;
 /// Riga degli strumenti sotto il testo.
@@ -81,6 +83,7 @@ pub enum Button {
 struct Laid {
     version: u64,
     width: f32,
+    zoom: f32,
     /// Testo dell'IME e punto in cui è inserito.
     composing: String,
     at: u32,
@@ -122,6 +125,8 @@ pub struct Composer {
     ime_caret: u32,
     /// Area del testo nella finestra, dell'ultima disposizione.
     area: Rect,
+    /// Ingrandimento del testo.
+    zoom: f32,
     scroll: f32,
     max_scroll: f32,
     /// Alla prossima disposizione il cursore va portato in vista.
@@ -141,6 +146,7 @@ impl Default for Composer {
             laid: None,
             ime_caret: 0,
             area: Rect::default(),
+            zoom: 1.0,
             scroll: 0.0,
             max_scroll: 0.0,
             reveal: true,
@@ -508,12 +514,13 @@ impl Composer {
 
     /// Impagina il testo, se è cambiato, per un campo largo `width`; restituisce l'altezza che
     /// servirebbe al campo, senza la riga degli strumenti.
-    pub fn layout(&mut self, r: &Renderer, width: f32, composing: Option<Composing>) -> f32 {
+    pub fn layout(&mut self, r: &Renderer, width: f32, zoom: f32, composing: Option<Composing>) -> f32 {
+        self.zoom = zoom;
         let c = composing.unwrap_or_default();
         self.ime_caret = c.text.chars().take(c.caret).map(|c| c.len_utf16() as u32).sum();
         let at = if c.text.is_empty() { 0 } else { offset_of(&self.buf.lines, self.buf.cursor) };
         let width = (width - 2.0 * PAD_X).max(1.0);
-        let same = |l: &Laid| l.version == self.buf.version && l.width == width && l.composing == c.text && l.at == at;
+        let same = |l: &Laid| l.version == self.buf.version && l.width == width && l.zoom == zoom && l.composing == c.text && l.at == at;
         if !self.laid.as_ref().is_some_and(same) {
             let mut shown = self.text();
             if !c.text.is_empty() {
@@ -526,16 +533,16 @@ impl Composer {
             let run = TextRun { start: at, len: units(c.text), underline: true, ..TextRun::default() };
             let runs = if run.len > 0 { std::slice::from_ref(&run) } else { &[] };
             self.laid = r
-                .text_layout(&shown, UI_FONT, FONT, false, width, true, runs)
-                .map(|(text, h)| Laid { version: self.buf.version, width, composing: c.text.to_string(), at, text, h });
+                .text_layout(&shown, UI_FONT, FONT * zoom, false, width, true, runs)
+                .map(|(text, h)| Laid { version: self.buf.version, width, zoom, composing: c.text.to_string(), at, text, h });
         }
         self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H)) + self.strip_h()
     }
 
     /// Reimpagina con la larghezza di prima: serve quando arrivano più tasti fra un disegno e l'altro.
     pub fn sync(&mut self, r: &Renderer) {
-        if let Some(w) = self.laid.as_ref().filter(|l| l.composing.is_empty()).map(|l| l.width) {
-            self.layout(r, w + 2.0 * PAD_X, None);
+        if let Some((w, zoom)) = self.laid.as_ref().filter(|l| l.composing.is_empty()).map(|l| (l.width, l.zoom)) {
+            self.layout(r, w + 2.0 * PAD_X, zoom, None);
         }
     }
 
@@ -601,8 +608,17 @@ impl Composer {
             return;
         }
         let o = tones(t);
-        d.fill_round(field.x, field.y, field.w, field.h, RADIUS_POPUP, hex(o.pane));
-        d.outline_round(field.x, field.y, field.w, field.h, RADIUS_POPUP, hex(if focused { t.accent } else { o.border_strong }), 1.0);
+        // Staccato dal registro: ombra leggera e fondo rialzato. Con la tastiera qui il bordo prende
+        // l'accento, con un alone.
+        for s in shadow_rects(field, RADIUS, &SHADOW_POPUP, o.shadow_k * 0.5) {
+            d.fill_round(s.rect.x, s.rect.y, s.rect.w, s.rect.h, s.radius, hex(o.shadow).with_alpha(s.alpha));
+        }
+        if focused {
+            d.outline_round(field.x - 1.5, field.y - 1.5, field.w + 3.0, field.h + 3.0, RADIUS + 1.5, hex(t.accent).with_alpha(0.18), 3.0);
+        }
+        d.fill_round(field.x, field.y, field.w, field.h, RADIUS, hex(o.raised));
+        let edge = if focused { hex(mix(o.border_strong, t.accent, 0.7)) } else { hex(o.border_strong) };
+        d.outline_round(field.x, field.y, field.w, field.h, RADIUS, edge, 1.0);
         let a = self.area;
         // Un filo più largo del testo: il cursore a inizio e fine riga non si taglia.
         d.push_clip(a.x - 2.0, a.y, a.w + 4.0, a.h);
@@ -616,7 +632,7 @@ impl Composer {
                 }
             }
             if self.no_text() && l.composing.is_empty() {
-                d.ui_text_sized(&self.placeholder(engine, conv), a.x, y, a.w, l.h, hex(t.muted), FONT, false);
+                d.ui_text_sized(&self.placeholder(engine, conv), a.x, y, a.w, l.h, hex(t.muted), FONT * self.zoom, false);
             } else {
                 d.layout(&l.text, a.x, y, hex(t.fg));
             }
@@ -642,7 +658,7 @@ impl Composer {
         let o = tones(t);
         let enabled = self.editing.is_none();
         if let Some(bg) = glyph::button_fill(&o, t.fg, glyph::Zone::Raised, enabled && hover, enabled && hover && d.primary_down()) {
-            d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(bg));
+            d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(bg));
         }
         let color = if !enabled { o.disabled } else if hover { t.fg } else { t.muted };
         d.glyph(glyph::EDIT, r.x, r.y, r.w, r.h, ICON_M, hex(color));
@@ -657,9 +673,9 @@ impl Composer {
             Button::Stop => (o.selected, t.fg),
             Button::Send | Button::Save => (t.accent, o.on_accent),
         };
-        d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(bg));
+        d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(bg));
         if enabled && hover {
-            d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(fg).with_alpha(0.12));
+            d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(fg).with_alpha(0.12));
         }
         let icon = match button {
             Button::Send => glyph::UP,
@@ -847,7 +863,7 @@ mod tests {
     fn righe_di_schermo() {
         let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
         let mut c = typed("parole che non stanno tutte su una riga sola del campo");
-        let h = c.layout(&r, 150.0, None);
+        let h = c.layout(&r, 150.0, 1.0, None);
         assert!(h > MIN_H + 20.0, "va a capo: {h}");
         let field = Rect::new(10.0, 20.0, 150.0, 60.0);
         c.place(field, 0.0);
@@ -885,13 +901,13 @@ mod tests {
         let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
         let mut c = typed("ab");
         c.go(Move::Left, false, &[]);
-        c.layout(&r, 300.0, None);
+        c.layout(&r, 300.0, 1.0, None);
         let x = c.caret_in_text().0;
-        c.layout(&r, 300.0, Some(Composing { text: "にほ", caret: 2 }));
+        c.layout(&r, 300.0, 1.0, Some(Composing { text: "にほ", caret: 2 }));
         assert_eq!(c.text(), "ab", "finché non è confermato non è testo");
         assert!(c.caret_in_text().0 > x + 10.0);
         c.insert("日");
-        c.layout(&r, 300.0, None);
+        c.layout(&r, 300.0, 1.0, None);
         assert_eq!(c.text(), "a日b");
     }
 }

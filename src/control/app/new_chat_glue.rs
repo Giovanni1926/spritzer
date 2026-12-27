@@ -129,14 +129,7 @@ pub(super) fn start_engine(last: Option<&LastChat>) -> Engine {
 /// Se l'agente è installato su questo computer.
 fn installed(engine: Engine, detected: Option<&programs::Detected>) -> Installed {
     let Some(d) = detected else { return Installed::Checking };
-    let found = match engine {
-        Engine::Claude => &d.claude,
-        Engine::Codex => &d.codex,
-        Engine::Copilot => &d.copilot,
-        Engine::Opencode => &d.opencode,
-        Engine::Antigravity => &d.antigravity,
-    };
-    if found.ok() { Installed::Yes } else { Installed::No }
+    if d.of(engine).ok() { Installed::Yes } else { Installed::No }
 }
 
 /// Dati della schermata per una conversazione senza messaggi.
@@ -216,12 +209,12 @@ impl App {
     }
 
     /// Conversazione appena aperta dall'utente: in una cartella fidata si avvia subito l'agente, se
-    /// non se ne conoscono ancora i modelli.
+    /// non se ne conoscono i modelli nemmeno dopo la lettura fatta all'avvio di Spritzer.
     pub(super) fn chat_opened(&mut self, id: PaneId) {
         self.chat_prepare_start(id);
         let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
         // Una conversazione cominciata riparte solo con un gesto che ha bisogno dell'agente.
-        if screen(chat) == Screen::Full && chat.start.trust == Trust::Yes && !self.chat_catalog.contains_key(&chat.engine) {
+        if screen(chat) == Screen::Full && chat.start.trust == Trust::Yes && !self.chat_catalog.contains_key(&chat.engine) && !self.chat_models.busy() {
             self.chat_warm(id);
         }
     }
@@ -301,8 +294,9 @@ impl App {
 
     /// L'agente ha dichiarato i modelli: si decide quello in attesa.
     pub(super) fn chat_resolve_preset(&mut self, id: PaneId) {
+        let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
+        let Some(declared) = options::declared(&chat.conversation, self.chat_catalog.get(&chat.engine)).cloned() else { return };
         let Some(chat) = self.chat_mut(id) else { return };
-        let declared = chat.conversation.options().clone();
         if let Some((model, effort)) = resolve(&mut chat.start, chat.engine, Some(&declared)) {
             self.chat_use_model(id, model, effort);
         }

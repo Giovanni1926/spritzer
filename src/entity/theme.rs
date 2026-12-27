@@ -913,7 +913,7 @@ pub fn find(name: &str) -> Option<&'static Theme> {
     THEMES.iter().find(|t| t.name.eq_ignore_ascii_case(name))
 }
 
-/// I tre temi in uso risolti dalla configurazione.
+/// I temi in uso risolti dalla configurazione.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ResolvedThemes {
     /// Tema dell'app (interfaccia), da `theme` con fallback al predefinito.
@@ -922,6 +922,8 @@ pub struct ResolvedThemes {
     pub terminal: &'static Theme,
     /// Tema dell'editor: da `editor_theme`, oppure quello dell'app se vuoto o sconosciuto.
     pub editor: &'static Theme,
+    /// Tema delle conversazioni: da `chat_theme`, oppure quello dell'app se vuoto o sconosciuto.
+    pub chat: &'static Theme,
 }
 
 /// Tema del terminale che eredita dall'app quando il nome è vuoto o sconosciuto.
@@ -934,14 +936,20 @@ pub fn resolve_editor(config: &crate::entity::config::Config, app: &'static Them
     find(&config.editor_theme).unwrap_or(app)
 }
 
-/// Risolve i tre temi dalla configurazione: `theme` sceglie l'app (fallback al predefinito),
-/// `terminal_theme` ed `editor_theme` vuoti o sconosciuti seguono il tema dell'app.
+/// Tema delle conversazioni che eredita dall'app quando il nome è vuoto o sconosciuto.
+pub fn resolve_chat(config: &crate::entity::config::Config, app: &'static Theme) -> &'static Theme {
+    find(&config.chat_theme).unwrap_or(app)
+}
+
+/// Risolve i temi dalla configurazione: `theme` sceglie l'app (fallback al predefinito),
+/// `terminal_theme`, `editor_theme` e `chat_theme` vuoti o sconosciuti seguono il tema dell'app.
 pub fn resolve_themes(config: &crate::entity::config::Config) -> ResolvedThemes {
     let app = by_name(&config.theme);
     ResolvedThemes {
         app,
         terminal: resolve_terminal(config, app),
         editor: resolve_editor(config, app),
+        chat: resolve_chat(config, app),
     }
 }
 

@@ -10,8 +10,8 @@
 //! reimpagina.
 
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
-use crate::boundary::system::md_assets::{self, State as Asset};
-use crate::boundary::ui::rich::{Deco, Doc, Paint, Piece, Place, Style, details_open};
+use crate::boundary::system::md_assets::Request;
+use crate::boundary::ui::rich::{Doc, Paint, Piece, Place, Style, details_open};
 use crate::entity::layout::Rect;
 use crate::entity::text::markdown::{self, Node};
 use crate::entity::text::md_link;
@@ -58,7 +58,7 @@ struct Find {
 #[derive(Clone, Debug, PartialEq)]
 enum Press {
     /// Selezione col trascinamento; click senza movimento = segue il link o apre il `<details>`.
-    Select { x: f32, y: f32, moved: bool, link: Option<String>, toggle: Option<usize> },
+    Select { x: f32, y: f32, moved: bool, link: Option<String>, toggle: Option<usize>, picture: Option<(Request, String)> },
     /// Pollice della barra verticale: scarto dal bordo del pollice.
     Thumb { off: f32 },
     /// Pollice della barra orizzontale di un riquadro: indice del riquadro e scarto dal bordo sinistro.
@@ -72,6 +72,8 @@ pub enum Follow {
     Url(String),
     /// File o cartella locale esistente.
     Local(md_link::LocalTarget),
+    /// Immagine o diagramma da guardare nel visore, con il suo testo alternativo.
+    Picture(Request, String),
 }
 
 pub struct Preview {
@@ -163,12 +165,14 @@ impl Preview {
         self.map.line_of(y)
     }
 
-    /// Qualche immagine in caricamento è diventata pronta (o è fallita)? Allora va reimpaginato.
-    fn assets_changed(&self) -> bool {
-        self.doc.decos.iter().any(|(d, _)| match d {
-            Deco::Pic(p) => p.img.is_none() && !p.failed && !matches!(md_assets::get(&p.req), Asset::Loading),
-            _ => false,
-        })
+    /// Immagine sotto il punto: dove porta se è dentro un link, altrimenti cosa mostrare nel visore.
+    fn picture_at(&self, sx: f32, sy: f32) -> (Option<String>, Option<(Request, String)>) {
+        let (ox, oy) = self.origin();
+        match self.doc.pic_at(sx - ox, sy - oy) {
+            Some(p) if p.link.is_some() => (p.link.clone(), None),
+            Some(p) => (None, Some((p.req.clone(), p.alt.clone()))),
+            None => (None, None),
+        }
     }
 
     fn relayout(&mut self, r: &Renderer, width: f32, dark: bool, zoom: f32) {
@@ -176,7 +180,7 @@ impl Preview {
         let old_count = self.doc.pieces.len();
         let style = Style::preview(dark);
         let mut doc = Doc::new(r, style.code_pt * zoom);
-        let at = Place { x: 0.0, y: 0.0, w: width, zoom, ink: Paint::Fg, base: &self.base, open: &self.open, scroll: &old_scroll };
+        let at = Place { x: 0.0, y: 0.0, w: width, zoom, ink: Paint::Fg, base: &self.base, open: &self.open, scroll: &old_scroll, hold: usize::MAX };
         doc.height = doc.markdown(r, &self.nodes, &style, at).max(0.0);
         self.map = LineMap::new(std::mem::take(&mut doc.points), self.lines, doc.height);
         self.doc = doc;
@@ -226,7 +230,8 @@ impl Preview {
             return None;
         }
         let (link, toggle) = self.target_at(x, y);
-        if link.is_some() || toggle.is_some() {
+        let (pic_link, picture) = self.picture_at(x, y);
+        if link.is_some() || toggle.is_some() || pic_link.is_some() || picture.is_some() {
             return Some(true);
         }
         let (ox, oy) = self.origin();
@@ -271,13 +276,15 @@ impl Preview {
             return;
         }
         let (link, toggle) = self.target_at(x, y);
+        let (pic_link, picture) = self.picture_at(x, y);
+        let link = link.or(pic_link);
         if let Some(p) = self.hit(x, y) {
             self.sel = match (shift, self.sel) {
                 (true, Some((a, _))) => Some((a, p)),
                 _ => Some((p, p)),
             };
         }
-        self.press = Some(Press::Select { x, y, moved: false, link, toggle });
+        self.press = Some(Press::Select { x, y, moved: false, link, toggle, picture });
     }
 
     /// Mouse trascinato: estende la selezione (scorrendo se si esce dall'area) o il pollice.
@@ -290,9 +297,9 @@ impl Preview {
                     g.scroll = g.scroll_for_thumb(x - ox - g.x - off);
                 }
             }
-            Some(Press::Select { x: x0, y: y0, moved, link, toggle }) => {
+            Some(Press::Select { x: x0, y: y0, moved, link, toggle, picture }) => {
                 let moved = moved || (x - x0).abs() + (y - y0).abs() > 4.0;
-                self.press = Some(Press::Select { x: x0, y: y0, moved, link, toggle });
+                self.press = Some(Press::Select { x: x0, y: y0, moved, link, toggle, picture });
                 if !moved {
                     return;
                 }
@@ -317,7 +324,7 @@ impl Preview {
         if self.sel.is_some_and(|(a, b)| a == b) {
             self.sel = None;
         }
-        let Some(Press::Select { moved: false, link, toggle, .. }) = press else { return None };
+        let Some(Press::Select { moved: false, link, toggle, picture, .. }) = press else { return None };
         if let Some(l) = link {
             return self.follow(&l);
         }
@@ -326,8 +333,9 @@ impl Preview {
         {
             *o = !*o;
             self.key = None;
+            return None;
         }
-        None
+        picture.map(|(req, name)| Follow::Picture(req, name))
     }
 
     /// Segue un link: ancora interna (scorre lì) o URL esterno (restituito).
@@ -481,7 +489,7 @@ impl Preview {
         let code_pt = Style::preview(dark).code_pt * zoom;
         let (code_adv, code_lh) = d.r.mono_metrics_pt(code_pt);
         let key = (width as i32, d.r.font_family().to_string(), (code_adv * 100.0) as i32, (code_lh * 100.0) as i32, dark, (zoom * 100.0) as i32);
-        if self.key.as_ref() != Some(&key) || self.assets_changed() {
+        if self.key.as_ref() != Some(&key) || self.doc.assets_changed() {
             self.relayout(d.r, width, dark, zoom);
             self.key = Some(key);
         }

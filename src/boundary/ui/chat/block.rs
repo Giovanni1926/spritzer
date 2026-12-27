@@ -6,18 +6,19 @@
 //! sinistra del blocco. Tutto il testo leggibile sta in `Doc::pieces`: ricerca, selezione e copia
 //! lavorano su quello.
 
-use super::{file_card, steps};
+use super::{file_card, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
-use crate::boundary::ui::rich::{Body, Deco, Doc, Paint, Piece, Place, Style, UI_FONT};
+use crate::boundary::system::md_assets::Request;
+use crate::boundary::ui::rich::{Body, Deco, Doc, Paint, Piece, Place, Style, UI_FONT, details_open};
 use crate::entity::chat::items::Item;
-use crate::entity::chat::{Answer, Attachment, ChatError, Entry, EntryKind, ErrorKind, Reply, TurnEnd, UserMessage};
+use crate::entity::chat::{Answer, Attachment, ChatError, Entry, EntryKind, ErrorKind, Reply, StepKind, TurnEnd, UserMessage};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{fill, tr, tr_str};
 use crate::entity::style::{RADIUS_CONTROL, RADIUS_POPUP};
 use crate::entity::text::buffer::char_cols;
 use crate::entity::text::markdown::{self, Block as MdBlock, Inline, Node};
 use crate::entity::text::syntax::Tok;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Riquadro del messaggio dell'utente.
@@ -26,11 +27,76 @@ const BOX_Y: f32 = 8.0;
 /// Corpo del testo piccolo sopra o sotto un messaggio.
 const SMALL: f32 = 11.0;
 
+/// Qualcosa che si apre e si chiude nella riga che comincia dal blocco indicato per primo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fold {
+    /// La riga.
+    Row(usize),
+    /// Un passo dentro una riga di passi: numero del suo blocco nella conversazione.
+    Step(usize, usize),
+    /// Una sezione `<details>` del testo, contando dall'alto.
+    Section(usize, usize),
+}
+
+impl Fold {
+    /// La riga in cui sta.
+    pub fn row(self) -> usize {
+        match self {
+            Fold::Row(first) | Fold::Step(first, _) | Fold::Section(first, _) => first,
+        }
+    }
+}
+
+/// Cosa è aperto: le scelte dell'utente, e le righe che la ricerca apre per intero.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Open {
+    chosen: HashMap<Fold, bool>,
+    whole: HashSet<usize>,
+}
+
+impl Open {
+    /// `default` è com'è se l'utente non ha detto niente.
+    pub fn is(&self, fold: Fold, default: bool) -> bool {
+        self.whole.contains(&fold.row()) || self.chosen.get(&fold).copied().unwrap_or(default)
+    }
+
+    pub fn set(&mut self, fold: Fold, open: bool) {
+        self.chosen.insert(fold, open);
+    }
+
+    /// Le stesse scelte con le righe `whole` aperte per intero.
+    pub fn with_whole(&self, whole: HashSet<usize>) -> Self {
+        Self { chosen: self.chosen.clone(), whole }
+    }
+}
+
+/// Dove si cercano le immagini e di che colore sono i diagrammi.
+#[derive(Clone, Copy, Debug)]
+pub struct Media<'a> {
+    /// Cartella di lavoro dell'agente.
+    pub base: &'a Path,
+    pub dark: bool,
+}
+
+/// Quali sezioni `<details>` di `nodes` sono aperte; `from` = quante ce ne sono prima nella riga.
+pub(super) fn sections(nodes: &[Node], first: usize, from: usize, open: &Open) -> Vec<bool> {
+    let mut all = Vec::new();
+    details_open(nodes, &mut all);
+    all.iter().enumerate().map(|(i, default)| open.is(Fold::Section(first, from + i), *default)).collect()
+}
+
+/// Riga del sorgente da cui non si disegnano diagrammi: l'ultimo blocco di un testo che arriva.
+pub(super) fn hold(nodes: &[Node], growing: bool) -> usize {
+    nodes.last().filter(|_| growing).map_or(usize::MAX, |n| n.line)
+}
+
 /// Cosa succede premendo un punto del registro.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Apre o chiude la riga che comincia dal blocco indicato.
-    Toggle(usize),
+    /// Apre (`true`) o chiude una riga, un passo o una sezione.
+    Toggle(Fold, bool),
+    /// Guarda un'immagine o un diagramma nel visore; il nome è quello della scheda.
+    Picture(Request, String),
     /// Apre un file nell'editor, alla riga indicata (da 1).
     File { path: String, line: Option<u32> },
     /// Vista diff di un file.
@@ -46,6 +112,8 @@ pub enum Action {
     DelegateOpen(String),
     /// «Ferma» la delega in corso (#262).
     DelegateStop(String),
+    /// Segue in un pane accanto il subagente avviato dal passo con questo id.
+    SubagentOpen(String),
 }
 
 /// Come si mostra un punto sotto il mouse.
@@ -108,13 +176,15 @@ pub struct Ctx<'a> {
     pub width: f32,
     /// Grandezza del testo rispetto a quella predefinita.
     pub zoom: f32,
-    /// Righe aperte o chiuse dall'utente; le altre seguono la regola del loro genere.
-    pub open: &'a HashMap<usize, bool>,
+    /// Righe, passi e sezioni aperti o chiusi; gli altri seguono la regola del loro genere.
+    pub open: &'a Open,
+    /// `None` = solo testo, tutto in vista e senza niente da premere (ciò che l'utente approva).
+    pub media: Option<Media<'a>>,
 }
 
 impl Ctx<'_> {
     pub fn is_open(&self, first: usize, default: bool) -> bool {
-        self.open.get(&first).copied().unwrap_or(default)
+        self.open.is(Fold::Row(first), default)
     }
 }
 
@@ -127,14 +197,19 @@ pub struct Builder<'a> {
     /// Scorrimento orizzontale dei riquadri nel blocco di prima.
     scroll: Vec<f32>,
     pub style: Style,
+    /// Riga che si sta costruendo e sezioni `<details>` incontrate finora.
+    first: usize,
+    sections: usize,
+    /// Il testo sta ancora arrivando.
+    growing: bool,
 }
 
 impl<'a> Builder<'a> {
     pub(super) fn new(cx: &'a Ctx<'a>, old: Option<&Block>) -> Self {
-        let style = Style::message();
+        let style = cx.media.map_or_else(Style::message, |m| Style::drawn(m.dark));
         let scroll = old.map_or(Vec::new(), |b| b.doc.regions.iter().map(|g| g.scroll).collect());
         let block = Block { doc: Doc::new(cx.r, style.code_pt * cx.zoom), ..Block::default() };
-        Self { cx, block, y: 0.0, scroll, style }
+        Self { cx, block, y: 0.0, scroll, style, first: 0, sections: 0, growing: false }
     }
 
     pub(super) fn finish(mut self) -> (Block, f32) {
@@ -207,10 +282,29 @@ impl<'a> Builder<'a> {
         self.block.doc.pieces.push(Piece { text, body, x: at.x, y: at.y, w: at.w, h: at.h, ink, join, region: None, code: Vec::new(), links: Vec::new(), toggle: None });
     }
 
+    /// Costruisce con `f` un testo che forse sta ancora arrivando.
+    pub(super) fn growing(&mut self, growing: bool, f: impl FnOnce(&mut Self)) {
+        let before = std::mem::replace(&mut self.growing, growing);
+        f(self);
+        self.growing = before;
+    }
+
     /// Markdown a partire da `self.y`, che avanza.
     pub fn markdown(&mut self, nodes: &[Node], x: f32, w: f32, ink: Paint) {
-        let at = Place { x, y: self.y, w: w.max(1.0), zoom: self.cx.zoom, ink, base: Path::new(""), open: &[], scroll: &self.scroll };
+        let (from, mark) = (self.sections, self.block.doc.pieces.len());
+        let open = if self.cx.media.is_some() { sections(nodes, self.first, from, self.cx.open) } else { Vec::new() };
+        let base = self.cx.media.map_or(Path::new(""), |m| m.base);
+        let hold = hold(nodes, self.growing);
+        let at = Place { x, y: self.y, w: w.max(1.0), zoom: self.cx.zoom, ink, base, open: &open, scroll: &self.scroll, hold };
         self.y = self.block.doc.markdown(self.cx.r, nodes, &self.style, at);
+        self.sections += open.len();
+        // Il titolo di una sezione la apre e la chiude, freccia compresa.
+        let arrow = self.z(18.0);
+        let titles: Vec<(Rect, usize)> =
+            self.block.doc.pieces[mark..].iter().filter_map(|p| p.toggle.map(|i| (Rect::new(p.x - arrow, p.y, p.w + arrow, p.h), i))).collect();
+        for (r, i) in titles {
+            self.hot(r, Action::Toggle(Fold::Section(self.first, from + i), !open[i]), Look::Fill);
+        }
     }
 
     /// Riquadro con testo a passo fisso che va a capo (uscita di un comando, parametri); `self.y`
@@ -226,10 +320,17 @@ impl<'a> Builder<'a> {
         self.y += h + 2.0 * py;
     }
 
-    /// I link del testo diventano punti da premere come gli altri.
+    /// Link e immagini diventano punti da premere come gli altri.
     fn links(&mut self) {
         let doc = &self.block.doc;
         let mut found = Vec::new();
+        for p in doc.pics().filter(|p| p.img.is_some()) {
+            let action = match &p.link {
+                Some(link) => Action::Link(link.clone()),
+                None => Action::Picture(p.req.clone(), p.alt.clone()),
+            };
+            found.push(Hot { rects: vec![Rect::new(p.x, p.y, p.w, p.h)], region: None, action, look: Look::Link });
+        }
         for p in &doc.pieces {
             for (s, n, link) in &p.links {
                 let dx = doc.rscroll(p.region);
@@ -247,6 +348,8 @@ impl<'a> Builder<'a> {
 pub fn build(cx: &Ctx, item: &Item, old: Option<Block>) -> (Block, f32) {
     let mut b = Builder::new(cx, old.as_ref());
     let entries = &cx.entries[item.first..item.end];
+    b.first = item.first;
+    b.growing = matches!(entries[0].kind, EntryKind::Text { done: false, .. });
     match &entries[0].kind {
         EntryKind::User(m) => user(&mut b, m),
         EntryKind::Text { text, .. } => b.markdown(&markdown::parse(text.trim()), 0.0, cx.width, Paint::Fg),
@@ -254,6 +357,7 @@ pub fn build(cx: &Ctx, item: &Item, old: Option<Block>) -> (Block, f32) {
             let ms = ended.unwrap_or(entries[0].at).saturating_sub(entries[0].at);
             steps::thinking(&mut b, item.first, text, ms);
         }
+        EntryKind::Step(s) if s.step.kind == StepKind::Task => subagent_card::card(&mut b, item.first),
         EntryKind::Step(_) => steps::group(&mut b, item.first, entries),
         EntryKind::File(f) => file_card::card(&mut b, item.first, f),
         EntryKind::Plan { request, reply } => plan(&mut b, &request.text, reply.as_ref()),

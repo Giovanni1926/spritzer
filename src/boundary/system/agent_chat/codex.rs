@@ -20,7 +20,8 @@ use crate::entity::chat::{
     StepKind, StepStatus, Todo, TodoStatus, TurnEnd, Usage, UsageLimit, UserMessage,
 };
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use crate::entity::i18n::tr;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Prima versione con cui il protocollo è stato provato.
@@ -39,7 +40,17 @@ const TOOL_QUESTION: &str = "mcp_tool_call_approval";
 const INHERITED: [&str; 4] = ["CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"];
 
 /// Comandi di Codex che esistono solo nel suo terminale.
-const TERMINAL_ONLY: [&str; 9] = ["compact", "init", "logout", "mcp", "permissions", "resume", "review", "status", "theme"];
+const TERMINAL_ONLY: [&str; 4] = ["logout", "mcp", "status", "theme"];
+
+/// Comandi del suo terminale che qui si fanno dal protocollo: `/compact` è una richiesta, gli altri
+/// due sono, come là, istruzioni già scritte.
+const BUILT_IN: [(&str, &str, &str); 3] = [
+    ("compact", "Riassume la conversazione per liberare contesto", ""),
+    ("review", "Rilegge le modifiche non ancora committate", "[istruzioni]"),
+    ("init", "Scrive AGENTS.md con le istruzioni per gli agenti", ""),
+];
+const REVIEW: &str = "Review the current code changes (staged, unstaged, and untracked files) and provide prioritized, actionable findings. Do not modify any file.";
+const INIT: &str = "Generate a file named AGENTS.md that serves as a contributor guide for this repository: project structure, build, test and development commands, coding style, testing and commit guidelines. Keep it concise, specific to this repository, under 400 words. If AGENTS.md already exists, do not overwrite it: say so and stop.";
 
 /// Riga di avvio e adattatore per una conversazione con Codex.
 pub fn launch(options: &StartOptions) -> Result<(Launch, Box<dyn Adapter>), ChatError> {
@@ -214,6 +225,8 @@ struct Codex {
     open: HashMap<String, Value>,
     /// Subagenti: thread e passo che li ha creati.
     agents: Vec<(String, String)>,
+    /// Comandi ancora in corso alla fine del loro turno.
+    left: HashSet<String>,
     requests: Vec<Request>,
     /// Token prodotti nel thread prima di questo turno.
     tokens_before: Option<u64>,
@@ -251,6 +264,7 @@ impl Codex {
             has_status: false,
             open: HashMap::new(),
             agents: Vec::new(),
+            left: HashSet::new(),
             requests: Vec::new(),
             tokens_before: None,
             limits: [None, None],
@@ -421,6 +435,13 @@ impl Codex {
             let description = short.unwrap_or(text(s, "description")).to_string();
             commands.push(SlashCommand { name: name.to_string(), description, skill: true, ..SlashCommand::default() });
         }
+        for (name, description, hint) in BUILT_IN {
+            // Una skill con lo stesso nome è una scelta dell'utente: vince.
+            if !commands.iter().any(|c| c.name == name) {
+                let hint = Some(tr(hint).to_string()).filter(|h| !h.is_empty());
+                commands.push(SlashCommand { name: name.to_string(), description: tr(description).to_string(), hint, ..SlashCommand::default() });
+            }
+        }
         add_terminal(&mut commands, TERMINAL_ONLY.into_iter());
         io.events.push(ChatEvent::Commands { commands });
     }
@@ -475,9 +496,22 @@ impl Codex {
 
     /// Messaggio dell'utente: le immagini le legge Codex dal percorso, gli altri file restano nel
     /// testo. Una skill scelta con `/` si chiama con `$`, come nel terminale di Codex.
+    /// Comando di [`BUILT_IN`] a inizio messaggio e ciò che lo segue.
+    fn built_in<'a>(&self, text: &'a str) -> Option<(&'static str, &'a str)> {
+        let line = text.trim().strip_prefix('/')?;
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let (name, ..) = BUILT_IN.into_iter().find(|(n, ..)| *n == word)?;
+        (!self.skills.iter().any(|(s, _)| s == name)).then_some((name, rest.trim()))
+    }
+
     fn user_input(&self, message: &UserMessage) -> Vec<Value> {
         let mut words = message.text.clone();
         let mut input = Vec::new();
+        match self.built_in(&message.text) {
+            Some(("review", rest)) => words = format!("{REVIEW}\n\n{rest}").trim_end().to_string(),
+            Some(("init", rest)) => words = format!("{INIT}\n\n{rest}").trim_end().to_string(),
+            _ => {}
+        }
         let first = words.strip_prefix('/').and_then(|w| w.split_whitespace().next());
         if let Some((name, path)) = first.and_then(|n| self.skills.iter().find(|(s, _)| s == n)) {
             input.push(json!({ "type": "skill", "name": name, "path": path }));
@@ -614,7 +648,7 @@ impl Codex {
         self.waiting_plan = None;
         self.interrupting = false;
         self.has_status = false;
-        self.open.clear();
+        self.left.extend(self.open.drain().filter(|(_, item)| item["type"] == "commandExecution").map(|(id, _)| id));
     }
 
     /// Indicazione dell'utente insieme a un rifiuto: entra nel turno in corso.
@@ -786,6 +820,13 @@ impl Codex {
         let whole = |t: String| Some(t).filter(|t| !t.is_empty());
         match (text(item, "type"), parent.is_none()) {
             ("agentMessage", true) => return io.events.push(ChatEvent::TextDone { item: id, text: whole(text(item, "text").into()) }),
+            ("agentMessage", false) => {
+                let said = text(item, "text").trim();
+                if let Some(parent) = parent.filter(|_| !said.is_empty()) {
+                    io.events.push(ChatEvent::StepOutput { id: parent, text: format!("{said}\n\n"), replace: false });
+                }
+                return;
+            }
             ("reasoning", true) => {
                 let joined = |k: &str| lines(&item[k]).join("\n\n");
                 let summary = whole(joined("summary")).or_else(|| whole(joined("content")));
@@ -811,6 +852,7 @@ impl Codex {
         }
         self.note_agents(item);
         self.open.remove(&id);
+        self.left.remove(&id);
         if item["type"] == "subAgentActivity" {
             // È solo l'annuncio: il subagente lavora ancora.
             return;
@@ -1046,6 +1088,10 @@ impl Codex {
 }
 
 impl Adapter for Codex {
+    fn holds(&self) -> bool {
+        !self.left.is_empty()
+    }
+
     fn start(&mut self, io: &mut Io) {
         let client = json!({ "name": "spritzer", "title": "Spritzer", "version": env!("CARGO_PKG_VERSION") });
         let capabilities = json!({ "experimentalApi": true, "requestAttestation": false });
@@ -1065,6 +1111,11 @@ impl Adapter for Codex {
         match cmd {
             ChatCommand::Send { message } => match &self.phase {
                 Phase::Starting => self.held.push(message),
+                Phase::Ready if matches!(self.built_in(&message.text), Some(("compact", _))) => {
+                    self.begin_turn();
+                    self.status(Some("Riassumo la conversazione"), io);
+                    self.ask(Asked::Turn, "thread/compact/start", json!({ "threadId": self.thread }), io);
+                }
                 Phase::Ready => {
                     let input = self.user_input(&message);
                     self.start_turn(input, io);

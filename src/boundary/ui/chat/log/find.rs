@@ -3,7 +3,7 @@
 //! finché la barra resta aperta. Il conto di ogni riga si tiene: a ogni frammento che arriva si
 //! rifà solo quella cambiata.
 
-use super::super::block::{self, Block, Ctx};
+use super::super::block::{self, Block, Ctx, Media, Open};
 use super::super::plain::{self, Measure, Part};
 use super::super::track::Track;
 use super::Log;
@@ -17,12 +17,12 @@ use std::collections::{HashMap, HashSet};
 /// Occorrenza in una riga: (pezzo, inizio in UTF-16).
 type Hit = (usize, u32);
 
-/// Occorrenze di una riga, chiusa e aperta.
+/// Occorrenze di una riga com'è adesso e aperta per intero.
 struct Row {
     sig: u64,
-    closed: Vec<Hit>,
-    /// `None` se la riga non si apre; con com'è quando l'utente non dice niente.
-    opened: Option<(Vec<Hit>, bool)>,
+    shown: Vec<Hit>,
+    /// `None` se non ha niente da aprire.
+    whole: Option<Vec<Hit>>,
 }
 
 pub struct Find {
@@ -35,8 +35,8 @@ pub struct Find {
     hits: Vec<(usize, usize, u32)>,
     cur: usize,
     /// Scelte dell'utente più le righe aperte dalla ricerca.
-    pub(super) open: HashMap<usize, bool>,
-    forced: HashSet<usize>,
+    pub(super) open: Open,
+    pub(super) forced: HashSet<usize>,
     /// Righe aperte dalla ricerca che l'utente ha richiuso.
     pub(super) dismissed: HashSet<usize>,
     /// L'occorrenza corrente va portata in vista.
@@ -85,8 +85,15 @@ pub(super) fn reveal(track: &mut Track<Block>, cx: &Ctx, (first, piece, off): (u
 }
 
 impl Log {
+    /// Una riga ha cambiato aspetto senza che cambiasse la conversazione: va ricontata.
+    pub(super) fn recount(&mut self, first: usize) {
+        if let Some(f) = &mut self.marks.find {
+            f.rows.remove(&first);
+        }
+    }
+
     /// Righe aperte o chiuse da mostrare: con la ricerca, anche quelle che ha aperto lei.
-    pub(super) fn open_rows(&self) -> &HashMap<usize, bool> {
+    pub(super) fn open_rows(&self) -> &Open {
         self.marks.find.as_ref().map_or(&self.open, |f| &f.open)
     }
 
@@ -136,44 +143,34 @@ impl Log {
     }
 
     /// Riconta le occorrenze delle righe cambiate e decide quali aprire.
-    pub(super) fn refresh_find(&mut self, r: &Renderer, entries: &[Entry], width: f32, zoom: f32) {
+    pub(super) fn refresh_find(&mut self, r: &Renderer, entries: &[Entry], width: f32, zoom: f32, media: Media) {
         let Some(f) = &mut self.marks.find else { return };
         if f.key != (width, zoom) {
             f.rows.clear();
             f.key = (width, zoom);
         }
-        let m = Measure { r, width, zoom };
+        let m = Measure { r, width, zoom, media: Some(media) };
         f.hits.clear();
         let mut forced = HashSet::new();
-        let mut open = self.open.clone();
         for item in self.items.list() {
-            if f.rows.get(&item.first).is_none_or(|row| row.sig != item.sig) {
-                let closed = hits_of(&f.searcher, &plain::parts(&m, entries, item, false));
-                let opened = plain::openable(entries, item).map(|default| (hits_of(&f.searcher, &plain::parts(&m, entries, item, true)), default));
-                f.rows.insert(item.first, Row { sig: item.sig, closed, opened });
+            let row = f.rows.entry(item.first).or_insert_with(|| Row { sig: !item.sig, shown: Vec::new(), whole: None });
+            if row.sig != item.sig {
+                let count = |open: &Open| hits_of(&f.searcher, &plain::parts(&m, entries, item, open));
+                let whole = plain::folds(entries, item).then(|| count(&Open::default().with_whole(HashSet::from([item.first]))));
+                *row = Row { sig: item.sig, shown: count(&self.open), whole };
             }
-            let Some(row) = f.rows.get(&item.first) else { continue };
-            let mut hits = &row.closed;
-            if let Some((all, default)) = &row.opened {
-                if all.len() > row.closed.len() && !f.dismissed.contains(&item.first) {
-                    forced.insert(item.first);
-                    open.insert(item.first, true);
-                }
-                if open.get(&item.first).copied().unwrap_or(*default) {
-                    hits = all;
-                }
+            let whole = row.whole.as_ref().filter(|w| w.len() > row.shown.len() && !f.dismissed.contains(&item.first));
+            if whole.is_some() {
+                forced.insert(item.first);
             }
             let room = MAX_MATCHES.saturating_sub(f.hits.len());
-            f.hits.extend(hits.iter().take(room).map(|&(p, o)| (item.first, p, o)));
+            f.hits.extend(whole.unwrap_or(&row.shown).iter().take(room).map(|&(p, o)| (item.first, p, o)));
         }
         for &first in forced.symmetric_difference(&f.forced) {
-            let shown = self.track.index(first).and_then(|i| self.track.slots()[i].block.as_ref()).map(|b| b.open);
-            if shown.is_some_and(|o| o != forced.contains(&first)) {
-                self.track.stale(first);
-            }
+            self.track.stale(first);
         }
+        f.open = self.open.with_whole(forced.clone());
         f.forced = forced;
-        f.open = open;
         f.cur = f.cur.min(f.hits.len().saturating_sub(1));
     }
 

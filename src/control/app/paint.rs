@@ -70,6 +70,8 @@ struct PanesView {
     area: Rect,
     rects: Vec<(PaneId, Rect)>,
     focus: PaneId,
+    /// Tema delle conversazioni.
+    chat_theme: &'static Theme,
     /// La tastiera è del pane con il focus, non dell'editor o di un pannello.
     keyboard: bool,
     multi: bool,
@@ -451,6 +453,7 @@ impl App {
             .map(|(id, _)| (*id, self.pane_state_color(self.theme, *id, self.panes.get(id).and_then(|p| p.state.as_deref()))))
             .collect();
         PanesView {
+            chat_theme: self.chat_theme,
             area,
             focus: tab.layout.focus,
             keyboard: self.ime_target(),
@@ -691,6 +694,8 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
     let (focus, multi, drop_pane) = (v.focus, v.multi, v.drop_pane);
     for (id, r) in rects {
         let Some(p) = panes.get(id) else { continue };
+        // Le conversazioni hanno un tema loro, cornice e intestazione comprese.
+        let t = if p.chat().is_some() { v.chat_theme } else { t };
         let name = names.iter().find(|(i, _)| i == id).map_or("shell", |(_, n)| n.as_str());
         let editing = renaming.as_ref().filter(|(i, _, _)| i == id).map(|(_, t, s)| (t.as_str(), *s));
         let deck_view = (Some(*id) == *deck).then(|| (deck_labels.as_slice(), deck_ids.iter().position(|p| p == id).unwrap_or(0)));

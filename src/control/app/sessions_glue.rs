@@ -301,7 +301,7 @@ impl App {
     }
 
     /// Nuovo terminale che riprende la sessione (o ne fa un fork) nella sua cartella.
-    fn open_session(&mut self, s: &SessionInfo, fork: bool) {
+    pub(super) fn open_session(&mut self, s: &SessionInfo, fork: bool) {
         if !fork && s.active_pid.is_some() {
             self.status_msg = crate::entity::i18n::tr("sessione attiva in un terminale fuori da spritzer: ripresa in un nuovo terminale").to_string();
         }

@@ -164,7 +164,7 @@ impl Doc {
     fn file(&self) -> Option<&Path> {
         match self {
             Doc::Editor(e) => e.file(),
-            Doc::Image(v) => Some(&v.path),
+            Doc::Image(v) => v.file(),
             Doc::Pdf(v) => Some(&v.path),
             Doc::Diff(v) => Some(&v.path),
         }
@@ -174,7 +174,7 @@ impl Doc {
     fn open_doc(&self) -> Option<OpenDoc> {
         match self {
             Doc::Editor(e) => editor_doc(e),
-            Doc::Image(v) => Some(image_doc(v)),
+            Doc::Image(v) => image_doc(v),
             Doc::Pdf(v) => Some(pdf_doc(v)),
             Doc::Diff(v) => Some(diff_doc(v)),
         }
@@ -287,10 +287,12 @@ fn editor_doc(e: &Editor) -> Option<OpenDoc> {
     Some(OpenDoc { path: e.path.clone(), kind, view: e.view_state() })
 }
 
-fn image_doc(v: &ImageViewer) -> OpenDoc {
+/// `None` per ciò che non è un file: non si ritrova alla riapertura.
+fn image_doc(v: &ImageViewer) -> Option<OpenDoc> {
+    v.file()?;
     let (scroll_x, scroll_y) = v.scroll();
     let view = ViewState { scroll_x, scroll_y, ..ViewState::default() };
-    OpenDoc { path: v.path.clone(), kind: DocKind::Image, view }
+    Some(OpenDoc { path: v.path.clone(), kind: DocKind::Image, view })
 }
 
 fn pdf_doc(v: &PdfViewer) -> OpenDoc {
@@ -1506,7 +1508,7 @@ impl Explorer {
             return editor_doc(e);
         }
         if let Some(v) = &self.image {
-            return Some(image_doc(v));
+            return image_doc(v);
         }
         if let Some(v) = &self.pdf {
             return Some(pdf_doc(v));
@@ -2671,6 +2673,14 @@ impl Explorer {
 
     /// Click su un link locale dell'anteprima Markdown: il file si apre come dall'albero, la
     /// cartella si espande e si seleziona nell'albero.
+    /// Immagine o diagramma di un testo Markdown nel visore delle immagini, in una scheda sua.
+    pub fn open_picture(&mut self, req: &crate::boundary::system::md_assets::Request, name: &str) {
+        let v = ImageViewer::of(req, name);
+        if !self.reveal_tab(&TabKey::file(&v.path)) {
+            self.push_tab(Doc::Image(v));
+        }
+    }
+
     fn open_local_target(&mut self, t: &crate::entity::text::md_link::LocalTarget) {
         if t.is_dir {
             self.tree.expand_path(&t.path);
@@ -3547,9 +3557,13 @@ impl Explorer {
         let mut opened = d == Drag::Row && self.finish_row_drag();
         if d == Drag::Preview
             && let Some(e) = self.editor.as_mut()
-            && let Some(t) = e.preview_mouse_up()
+            && let Some(f) = e.preview_mouse_up()
         {
-            self.open_local_target(&t);
+            match f {
+                preview::Follow::Local(t) => self.open_local_target(&t),
+                preview::Follow::Picture(req, name) => self.open_picture(&req, &name),
+                preview::Follow::Url(_) => {}
+            }
             opened = true;
         }
         if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {

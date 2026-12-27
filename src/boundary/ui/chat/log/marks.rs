@@ -135,14 +135,8 @@ impl Log {
 
     // ---------- testo ----------
 
-    fn measure<'a>(&self, r: &'a Renderer) -> Option<Measure<'a>> {
-        self.key.as_ref().map(|k| Measure { r, width: k.width, zoom: k.zoom })
-    }
-
-    /// La riga è mostrata aperta (scelta dell'utente, ricerca o regola del suo genere).
-    fn row_open(&self, entries: &[crate::entity::chat::Entry], item: &Item) -> bool {
-        let chosen = self.open_rows().get(&item.first).copied();
-        plain::openable(entries, item).is_some_and(|default| chosen.unwrap_or(default))
+    fn measure<'a>(&'a self, r: &'a Renderer) -> Option<Measure<'a>> {
+        self.key.as_ref().map(|k| Measure { r, width: k.width, zoom: k.zoom, media: Some(k.media()) })
     }
 
     /// Seleziona tutta la conversazione, anche le righe mai impaginate.
@@ -153,7 +147,7 @@ impl Log {
         if last.end > entries.len() {
             return;
         }
-        let parts = plain::parts(&m, entries, last, self.row_open(entries, last));
+        let parts = plain::parts(&m, entries, last, self.open_rows());
         let end = (last.first, parts.len().saturating_sub(1), parts.last().map_or(0, |p| utf16_len(&p.text)));
         self.marks.sel = Some(((head.first, 0, 0), end));
     }
@@ -169,7 +163,7 @@ impl Log {
         let mut before: Option<&Item> = None;
         for item in items[from..].iter().take_while(|i| i.first <= b.0 && i.end <= entries.len()) {
             let shown = self.block(item.first);
-            for (n, part) in plain::parts(&m, entries, item, self.row_open(entries, item)).iter().enumerate() {
+            for (n, part) in plain::parts(&m, entries, item, self.open_rows()).iter().enumerate() {
                 let len = utf16_len(&part.text);
                 // Un nome accorciato a schermo si copia intero.
                 let mut b = b;

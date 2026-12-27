@@ -12,22 +12,24 @@
 //! molte conversazioni non avvia nulla. Prima lo avviano solo gesti dell'utente che hanno bisogno
 //! dei suoi elenchi ([`App::chat_warm`]).
 
-use super::panes::PaneState;
+use super::panes::{PaneBody, PaneState};
 use super::{App, GAP};
 use crate::boundary::system::agent_chat::{self, ChatSession, SessionMcp, StartOptions};
 use crate::boundary::system::chat_store::{ChatFile, Unsaved};
 use crate::boundary::system::trust;
 use crate::boundary::ui::chat::View;
+use crate::boundary::ui::chat::log::Scene;
 use crate::boundary::ui::chat::composer::Composing;
 use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
 use crate::boundary::ui::header;
 use crate::control::workspace::Program;
 use crate::entity::chat::options;
-use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversation, Engine, ErrorKind, Outcome, Recorded, TurnEnd, UserMessage};
+use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversation, Engine, EntryKind, ErrorKind, Outcome, Recorded, StepStatus, TurnEnd, UserMessage};
 use crate::entity::config::Config;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::{PaneId, Rect};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Agente di una conversazione nuova, finché non lo si sceglie all'apertura (#253).
 pub(super) const DEFAULT_ENGINE: Engine = Engine::Claude;
@@ -40,6 +42,8 @@ const WHEEL_STEP: f32 = 60.0;
 pub(super) enum ChatLink {
     Normal,
     Delegate { parent: PaneId, run: String, agent: String, task: String },
+    /// Pane che segue un subagente della conversazione `parent`: `step` è il passo che l'ha avviato.
+    Subagent { parent: PaneId, step: String },
 }
 
 /// Conversazione aperta in un pane.
@@ -56,6 +60,10 @@ pub(super) struct ChatPane {
     pub(super) file: ChatFile,
     /// Chat normale o pane che mostra la conversazione di un delegato.
     pub(super) link: ChatLink,
+    /// Eventi visti all'ultimo controllo e da quando non ne arrivano: per spegnere l'agente a riposo.
+    quiet: Option<(u64, Instant)>,
+    /// Agente messo a riposo che si sta ancora chiudendo.
+    resting: Option<std::thread::JoinHandle<()>>,
     /// Ultimo errore di scrittura, da mostrare.
     unsaved: Option<String>,
 }
@@ -66,7 +74,7 @@ impl ChatPane {
     pub(super) fn open(engine: Engine, mut file: ChatFile, events: Vec<Recorded>) -> Self {
         let (conversation, added) = Conversation::restore(events);
         file.hold(added);
-        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, unsaved: None }
+        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, quiet: None, resting: None, unsaved: None }
     }
 
     /// Pane che mostra la conversazione di un delegato: il processo e i messaggi stanno nel hub
@@ -87,19 +95,38 @@ impl ChatPane {
             start: Default::default(),
             file: ChatFile::default(),
             link: ChatLink::Delegate { parent, run, agent, task },
+            quiet: None,
+            resting: None,
             unsaved: None,
         }
     }
 
+    /// Pane che segue un subagente: si legge soltanto, gli messaggia chi l'ha avviato.
+    pub(super) fn open_subagent(engine: Engine, conversation: Conversation, parent: PaneId, step: String) -> Self {
+        let mut chat = Self::open(engine, ChatFile::default(), Vec::new());
+        chat.view.read_only = true;
+        Self { conversation, link: ChatLink::Subagent { parent, step }, ..chat }
+    }
+
+    /// Il pane mostra la conversazione di qualcun altro (un delegato o un subagente): non ha un
+    /// agente suo e non si salva.
     pub(super) fn is_delegate(&self) -> bool {
-        matches!(self.link, ChatLink::Delegate { .. })
+        self.link != ChatLink::Normal
+    }
+
+    /// Subagente seguito da questo pane: conversazione che l'ha avviato e id del passo.
+    pub(super) fn subagent_link(&self) -> Option<(PaneId, &str)> {
+        match &self.link {
+            ChatLink::Subagent { parent, step } => Some((*parent, step.as_str())),
+            _ => None,
+        }
     }
 
     /// Conversazione delegante e id della delega, se questo è il pane di un delegato.
     pub(super) fn delegate_link(&self) -> Option<(PaneId, &str)> {
         match &self.link {
             ChatLink::Delegate { parent, run, .. } => Some((*parent, run.as_str())),
-            ChatLink::Normal => None,
+            ChatLink::Normal | ChatLink::Subagent { .. } => None,
         }
     }
 
@@ -115,6 +142,7 @@ impl ChatPane {
             return false;
         }
         self.engine = engine;
+        self.file.restart(engine);
         self.session = None;
         self.conversation = Conversation::default();
         self.start = Default::default();
@@ -163,8 +191,44 @@ impl ChatPane {
         self.session.is_some()
     }
 
+    /// Spegne l'agente se non serve da [`IDLE`]: riparte da solo, e riprende la sessione, al
+    /// prossimo messaggio. `true` se l'ha spento.
+    fn rest(&mut self, now: Instant) -> bool {
+        let changes = self.conversation.changes();
+        let since = match self.quiet {
+            Some((seen, at)) if seen == changes => at,
+            _ => now,
+        };
+        self.quiet = Some((changes, since));
+        let Some(session) = &self.session else { return false };
+        // Chi sta scrivendo sta per averne bisogno.
+        let wanted = self.view.composer.has_content();
+        if wanted || now.duration_since(since) < IDLE || !can_rest(&self.conversation) || session.holds() {
+            return false;
+        }
+        // Una sessione senza messaggi finisce con il suo agente.
+        if session.unused() {
+            self.conversation.forget_session();
+        }
+        let session = self.session.take();
+        let close = move || {
+            session.map(ChatSession::finish);
+        };
+        self.resting = std::thread::Builder::new().name("chat-rest".into()).stack_size(128 << 10).spawn(close).ok();
+        true
+    }
+
+    /// Aspetta che l'agente messo a riposo sia chiuso: la stessa sessione non può stare in due
+    /// processi. Di solito è finito da un pezzo.
+    fn await_rest(&mut self) {
+        if let Some(t) = self.resting.take() {
+            let _ = t.join();
+        }
+    }
+
     /// Chiude l'agente e aspetta che sia finito (#255). `false` se è ancora vivo.
     pub(super) fn stop_agent(&mut self) -> bool {
+        self.await_rest();
         self.session.take().is_none_or(ChatSession::finish)
     }
 
@@ -248,6 +312,25 @@ pub(super) fn state_of(a: Activity) -> Option<&'static str> {
 }
 
 /// Riga di comando con cui avviare l'agente.
+/// Ogni quanto si guarda se un agente è a riposo, e dopo quanto lo si spegne: è lui che occupa la
+/// memoria (centinaia di MB), non la conversazione.
+pub(super) const IDLE_TIMER: usize = 0x4346;
+const IDLE_CHECK_MS: u32 = 30_000;
+const IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// Niente in corso né in attesa, e la sessione si può riprendere (o non è ancora cominciata).
+fn can_rest(conv: &Conversation) -> bool {
+    let running = |e: &crate::entity::chat::Entry| match &e.kind {
+        EntryKind::Step(s) => s.status == StepStatus::Running,
+        EntryKind::Delegate(c) => c.is_active(),
+        _ => false,
+    };
+    conv.turn_started().is_none()
+        && conv.pending().is_empty()
+        && (conv.entries().is_empty() || (conv.options().resume && conv.session().is_some()))
+        && !conv.entries().iter().any(running)
+}
+
 pub(super) fn command_of(engine: Engine, config: &Config) -> String {
     match engine {
         Engine::Claude => config.claude_command.trim(),
@@ -348,13 +431,93 @@ impl App {
             }
             self.chat_changed(id);
         }
+        self.chat_models_arrived();
+        self.chat_watch_idle();
         // Un file toccato dal delegante può essere in comune con il delegato (#263).
         self.delegate_sync();
+        self.subagents_follow();
+    }
+
+    /// Il timer del riposo gira solo se c'è un agente acceso.
+    fn chat_watch_idle(&mut self) {
+        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running));
+        if on != self.chat_idle_on {
+            self.chat_idle_on = on;
+            if on {
+                self.win.set_timer(IDLE_TIMER, IDLE_CHECK_MS);
+            } else {
+                self.win.kill_timer(IDLE_TIMER);
+            }
+        }
+    }
+
+    /// Spegne gli agenti delle conversazioni a riposo.
+    pub(super) fn chat_idle_tick(&mut self) {
+        let now = Instant::now();
+        for p in self.panes.values_mut() {
+            if let Some(chat) = p.chat_mut() {
+                chat.rest(now);
+            }
+        }
+        self.chat_watch_idle();
+    }
+
+    /// I pane dei subagenti seguono la conversazione che li ha avviati.
+    fn subagents_follow(&mut self) {
+        let fresh: Vec<(PaneId, Conversation)> = self
+            .panes
+            .iter()
+            .filter_map(|(id, p)| {
+                let chat = p.chat()?;
+                let (parent, step) = chat.subagent_link()?;
+                let parent = self.panes.get(&parent)?.chat()?;
+                Some((*id, parent.conversation.task_conversation(step, parent.engine.name(), Some(chat.conversation.changes()))?))
+            })
+            .collect();
+        for (id, conversation) in fresh {
+            let state = state_of(conversation.activity()).map(str::to_string);
+            let Some(p) = self.panes.get_mut(&id) else { continue };
+            p.state = state;
+            if let Some(chat) = p.chat_mut() {
+                chat.conversation = conversation;
+            }
+            self.invalidate();
+        }
+    }
+
+    /// «Apri in un pane» dalla scheda di un subagente: lo segue accanto, o va al pane già aperto.
+    pub(super) fn subagent_open_pane(&mut self, parent: PaneId, step: &str) {
+        // Dal pane di un subagente: quelli avviati da lui stanno nella stessa conversazione.
+        let parent = self.panes.get(&parent).and_then(PaneState::chat).and_then(ChatPane::subagent_link).map_or(parent, |(p, _)| p);
+        let open = |p: &PaneState| p.chat().and_then(ChatPane::subagent_link) == Some((parent, step));
+        if let Some(id) = self.panes.iter().find(|(_, p)| open(p)).map(|(id, _)| *id) {
+            self.reveal(id);
+            return;
+        }
+        let Some(p) = self.panes.get(&parent) else { return };
+        let Some(chat) = p.chat() else { return };
+        let (engine, cwd) = (chat.engine, p.cwd.clone());
+        let Some(conversation) = chat.conversation.task_conversation(step, engine.name(), None) else { return };
+        let state = state_of(conversation.activity()).map(str::to_string);
+        let chat = ChatPane::open_subagent(engine, conversation, parent, step.to_string());
+        let mut pane = PaneState::new(PaneBody::Chat(Box::new(chat)), Program::Chat(engine), cwd, None);
+        pane.state = state;
+        let id = self.alloc_id();
+        self.panes.insert(id, pane);
+        let axis = self.split_axis(parent);
+        self.place_new_pane(parent, axis, id);
+        self.set_focus(id);
+        self.relayout();
+        self.save();
+        self.invalidate();
     }
 
     /// Manda al motore i comandi di `outcome`, avviandolo se serve.
     fn chat_settle(&mut self, id: PaneId, outcome: Outcome) {
         let sends = outcome.commands.iter().any(|c| matches!(c, ChatCommand::Send { .. }));
+        if sends && let Some(chat) = self.chat_mut(id) {
+            chat.await_rest();
+        }
         let starts = sends && self.panes.get(&id).and_then(PaneState::chat).is_some_and(|c| c.session.is_none());
         let mcp = if starts { self.delegate_session_mcp(id) } else { None };
         let elsewhere = if sends { self.chat_elsewhere(id) } else { None };
@@ -381,6 +544,9 @@ impl App {
     pub(super) fn chat_warm(&mut self, id: PaneId) -> bool {
         if self.panes.get(&id).and_then(PaneState::chat).is_some_and(ChatPane::is_delegate) {
             return false;
+        }
+        if let Some(chat) = self.chat_mut(id) {
+            chat.await_rest();
         }
         if let Some(e) = self.chat_elsewhere(id) {
             self.status_msg = e.message;
@@ -479,11 +645,15 @@ impl App {
         self.chat_cards_hidden(&shown.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();
+        let (dark, text) = (self.chat_theme.is_dark(), Some(self.config.chat_font_size).filter(|p| *p > 0.0));
         for (id, rect) in shown {
             self.chat_sync_start(id);
             let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
-            if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
+            let Some(p) = self.panes.get_mut(&id) else { continue };
+            let cwd = p.cwd.clone();
+            if let Some(chat) = p.chat_mut() {
                 chat.view.covered = covered;
+                chat.view.log.scene = Scene { base: PathBuf::from(&cwd), dark, text };
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
                 if !chat.is_delegate() {
                     chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
@@ -606,6 +776,23 @@ mod tests {
         event(&mut c, ChatEvent::Session { id: None, title: Some("Carrello".into()), version: None });
         assert_eq!(c.name(None), "Carrello");
         assert_eq!(c.name(Some("mio")), "mio");
+    }
+
+    /// L'agente si spegne solo se non c'è niente in corso e la sessione si può riprendere.
+    #[test]
+    fn a_riposo_solo_se_non_si_perde_niente() {
+        let mut c = chat();
+        assert!(can_rest(&c.conversation), "acceso solo per gli elenchi");
+        c.conversation.send(UserMessage::text("ciao"), 1);
+        assert!(!can_rest(&c.conversation), "sta lavorando");
+        event(&mut c, ChatEvent::TurnEnded { end: TurnEnd::Completed });
+        assert!(!can_rest(&c.conversation), "non si sa se riprende");
+        event(&mut c, ChatEvent::Session { id: Some("s1".into()), title: None, version: None });
+        event(&mut c, ChatEvent::Options { options: crate::entity::chat::AgentOptions { resume: true, ..Default::default() } });
+        assert!(can_rest(&c.conversation));
+        event(&mut c, ChatEvent::Step { step: crate::entity::chat::Step { id: "t".into(), ..Default::default() } });
+        assert!(!can_rest(&c.conversation), "un passo in secondo piano è ancora in corso");
+        assert!(!c.rest(Instant::now()), "senza agente non c'è niente da spegnere");
     }
 
     /// L'agente non parte: l'errore si legge nel registro, il turno si chiude e si può riscrivere.

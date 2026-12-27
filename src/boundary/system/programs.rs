@@ -51,6 +51,20 @@ pub struct Detected {
     pub wsl: Vec<Distro>,
 }
 
+impl Detected {
+    /// Esito per l'agente di una conversazione.
+    pub fn of(&self, engine: crate::entity::chat::Engine) -> &Found {
+        use crate::entity::chat::Engine;
+        match engine {
+            Engine::Claude => &self.claude,
+            Engine::Codex => &self.codex,
+            Engine::Copilot => &self.copilot,
+            Engine::Opencode => &self.opencode,
+            Engine::Antigravity => &self.antigravity,
+        }
+    }
+}
+
 static DETECTED: OnceLock<Detected> = OnceLock::new();
 
 /// Risultato del rilevamento, `None` finché il thread non ha finito.

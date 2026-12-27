@@ -120,6 +120,9 @@ tocca: messaggio con riga e motivo.
 - Immagini locali e remote (anche badge SVG), blocchi HTML dei README (`<p align="center">`,
   `<a><img></a>`), diagrammi Mermaid.
 - Selezione e copia del testo (anche celle e codice), ricerca con `Ctrl+F`.
+- Un click su un diagramma o su un'immagine lo apre in una scheda del [visore
+  immagini](#immagini), con zoom, minimappa e trascinamento; se l'immagine è dentro un link si
+  segue il link.
 - Un click su un link a un file o a una cartella esistente apre la destinazione: il percorso può
   essere relativo alla cartella del file `.md` (anche con `..`), assoluto o `file://`, con `%20` e
   simili e con `/` o `\`. Un file si apre in una tab dell'editor (riusa quella già aperta), le
@@ -134,6 +137,10 @@ tocca: messaggio con riga e motivo.
 
 - PNG, JPEG, GIF, WebP, BMP, ICO, SVG… aperte dall'albero: all'apertura l'immagine è adattata
   all'area (mai ingrandita oltre il 100%).
+- Nello stesso visore si guardano i diagrammi e le immagini cliccati nell'anteprima Markdown o in
+  una [conversazione](conversazioni.md#messaggi). Un'immagine del disco è la scheda del suo file; i
+  diagrammi e le immagini che non sono file del disco hanno una scheda che non si ritrova alla
+  riapertura di Spritzer.
 - Zoom proprio del visualizzatore, reale in percentuale: 100% = un pixel dell'immagine per pixel
   DIP, da 10% a 800%. `Ctrl+=`/`Ctrl+-` cambiano lo zoom di un'immagine alla volta e `Ctrl+0` la
   riadatta all'area; editor, anteprima e terminali non cambiano.

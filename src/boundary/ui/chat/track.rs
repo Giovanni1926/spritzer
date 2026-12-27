@@ -115,6 +115,13 @@ impl<B> Track<B> {
         }
     }
 
+    /// Il blocco `first` va rifatto perché è arrivata un'immagine: chi segue il fondo ci resta.
+    pub fn redo(&mut self, first: usize) {
+        if let Some(i) = self.index(first) {
+            self.slots[i].stale = true;
+        }
+    }
+
     /// Allinea i blocchi alle righe `items`, le cui prime `kept` sono rimaste com'erano; `tail` è
     /// l'altezza di ciò che segue l'ultimo blocco (0 = niente). `build` impagina una riga (riceve il
     /// blocco di prima, se c'è) e ne dà l'altezza.

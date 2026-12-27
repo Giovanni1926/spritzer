@@ -8,8 +8,9 @@
   della categoria e dell'impostazione e guarda anche la descrizione della categoria e il testo di
   aiuto delle impostazioni (es. «scorrimento» trova Scrollback), evidenziando le parole trovate
   nel nome e nell'aiuto:
-  - Aspetto: tema dell'app, tema del terminale, tema dell'editor, font, lingua;
-  - Dimensioni del testo: le quattro grandezze (sotto);
+  - Aspetto: tema dell'app, tema del terminale, tema dell'editor, tema delle conversazioni, font,
+    lingua;
+  - Dimensioni del testo: le cinque grandezze (sotto);
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
   - Agenti e consumo: barra del consumo, piani Claude e Codex;
@@ -140,27 +141,29 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 ## Temi
 
 53 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ). In
-Impostazioni › Aspetto ci sono tre righe: «Tema dell'app», «Tema del terminale» e «Tema
-dell'editor».
+Impostazioni › Aspetto ci sono quattro righe: «Tema dell'app», «Tema del terminale», «Tema
+dell'editor» e «Tema delle conversazioni».
 
 - Ogni riga apre un menu con tutto il catalogo diviso in sezioni «Scuri» e «Chiari»,
   indipendentemente dalla luminosità del tema dell'app; i menu lunghi scorrono con rotella o
   frecce e i titoli dei gruppi non si scelgono.
-- Nei menu di terminale ed editor, in cima c'è «Segui il tema dell'app»: la chiave resta vuota
-  e il tema eredita quello dell'app. Cambiando il tema dell'app si aggiornano anche terminale
-  ed editor che lo seguono (quelli con un tema esplicito restano i loro).
+- Nei menu di terminale, editor e conversazioni, in cima c'è «Segui il tema dell'app» (il
+  predefinito): la chiave resta vuota e il tema eredita quello dell'app. Cambiando il tema
+  dell'app si aggiornano anche terminale, editor e conversazioni che lo seguono (quelli con un
+  tema esplicito restano i loro).
 - Muovendosi su una voce l'anteprima si applica subito a ciò che quel tema controlla: per
-  «Tema dell'app» l'interfaccia (insieme a barra del titolo, menu e finestre) e i temi
-  terminale ed editor che seguono l'app; per «Tema del terminale» i terminali aperti; per
-  «Tema dell'editor» l'editor aperto. Esc o l'uscita dal menu senza scelta ripristina il tema
+  «Tema dell'app» l'interfaccia (insieme a barra del titolo, menu e finestre) e i temi di
+  terminale, editor e conversazioni che seguono l'app; per «Tema del terminale» i terminali
+  aperti; per «Tema dell'editor» l'editor aperto; per «Tema delle conversazioni» le
+  conversazioni, intestazione compresa. Esc o l'uscita dal menu senza scelta ripristina il tema
   di prima.
 - Scegliere un tema scrive in `%APPDATA%\spritzer\config.toml` la chiave corrispondente
-  (`theme`, `terminal_theme` o `editor_theme`) col nome del tema; «Segui il tema dell'app»
-  lascia vuota la chiave di terminale o editor.
+  (`theme`, `terminal_theme`, `editor_theme` o `chat_theme`) col nome del tema; «Segui il tema
+  dell'app» lascia vuota la chiave di terminale, editor o conversazioni.
 
 In `config.toml` il tema dell'app si sceglie con `theme` (un nome sconosciuto ricade sul
-predefinito, Catppuccin Mocha). Le chiavi `terminal_theme` e `editor_theme` vuote seguono il
-tema dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il
+predefinito, Catppuccin Mocha). Le chiavi `terminal_theme`, `editor_theme` e `chat_theme` vuote
+seguono il tema dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il
 tema dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
 
 Il tema del terminale vale per lo sfondo, il testo, il cursore, la selezione e i 16 colori ANSI
@@ -222,6 +225,9 @@ tradotta, compresi browser, overlay delle annotazioni e messaggi di `spritzer st
 - «Testo dei terminali» (`font_size`, anche `Ctrl+=`/`Ctrl+-`/`Ctrl+0` su un terminale) e font
   monospazio.
 - «Testo dell'editor» (`editor_zoom`, 50–300%).
+- «Testo delle conversazioni» (`chat_font_size`, 6–36 pt; predefinito «Come i terminali», cioè
+  0). Con una conversazione a fuoco `Ctrl+=`/`Ctrl+-` cambiano solo questo e `Ctrl+0` torna a
+  quello dei terminali.
 - «Icone dell'interfaccia» (`icon_scale`, 80–150%): vale per tutte le icone dei comandi, che
   crescono o diminuiscono restando centrate nel loro pulsante senza cambiarne la zona cliccabile.
 - «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, Agenti, Sessioni

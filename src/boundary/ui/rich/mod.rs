@@ -11,10 +11,10 @@
 
 mod markdown;
 
-pub use markdown::{Place, Style, details_open};
+pub use markdown::{Place, Style, details_open, shown_image};
 
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
-use crate::boundary::system::md_assets::Request;
+use crate::boundary::system::md_assets::{self, Request};
 use crate::entity::geom::{Color, Raster, Rect};
 use crate::entity::style::tones;
 use crate::entity::text::buffer::{TAB, char_cols};
@@ -120,6 +120,8 @@ pub struct Pic {
     pub img: Option<Arc<Raster>>,
     pub failed: bool,
     pub alt: String,
+    /// Destinazione di un'immagine dentro un link: il click va lì invece che nel visore.
+    pub link: Option<String>,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -302,6 +304,8 @@ pub struct Doc {
     pub code_adv: f32,
     pub code_h: f32,
     pub inline_code: InlineCode,
+    /// Blocchi di codice e diagrammi: dove stanno e il loro sorgente.
+    pub codes: Vec<(Rect, String)>,
 }
 
 impl Default for Doc {
@@ -317,6 +321,7 @@ impl Default for Doc {
             code_adv: 8.0,
             code_h: 16.0,
             inline_code: InlineCode { fill: Paint::Surface(1.0), inset: 0.0 },
+            codes: Vec::new(),
         }
     }
 }
@@ -374,6 +379,24 @@ impl Doc {
             }
         };
         Some((i, off.min(len)))
+    }
+
+    /// Immagine o diagramma già disegnato sotto il punto.
+    pub fn pic_at(&self, dx: f32, dy: f32) -> Option<&Pic> {
+        self.pics().find(|p| p.img.is_some() && dx >= p.x && dx <= p.x + p.w && dy >= p.y && dy <= p.y + p.h)
+    }
+
+    /// Immagini e diagrammi, pronti o no.
+    pub fn pics(&self) -> impl Iterator<Item = &Pic> {
+        self.decos.iter().filter_map(|(d, _)| match d {
+            Deco::Pic(p) => Some(p),
+            _ => None,
+        })
+    }
+
+    /// Un'immagine che era in preparazione è pronta o è fallita: va reimpaginato.
+    pub fn assets_changed(&self) -> bool {
+        self.pics().any(|p| p.img.is_none() && !p.failed && !matches!(md_assets::get(&p.req), md_assets::State::Loading))
     }
 
     /// Link o `<details>` sotto il punto (solo se il punto è proprio sul testo).

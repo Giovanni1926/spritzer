@@ -193,6 +193,7 @@ impl Conversation {
             c.fold(event.clone(), last);
             added.push(Recorded { at: last, event });
         }
+        c.stop_steps(last);
         c.pending.clear();
         c.rules.clear();
         c.allow_all = false;
@@ -204,10 +205,26 @@ impl Conversation {
         (c, added)
     }
 
+    /// Conversazione da leggere soltanto, fatta di blocchi già pronti. `end` è `None` se il lavoro,
+    /// cominciato a `started`, è ancora in corso.
+    pub(super) fn reading(entries: Vec<Entry>, changes: u64, title: String, started: u64, end: Option<TurnEnd>) -> Self {
+        let turn = end.is_none().then_some(Turn { started, first: 0 });
+        Self { entries, changes, title: Some(title), turn, last_end: end, ..Self::default() }
+    }
+
     // ---------- lettura ----------
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// Una delega o un subagente è al lavoro: la sua scheda mostra il tempo che passa.
+    pub fn has_timers(&self) -> bool {
+        self.entries.iter().any(|e| match &e.kind {
+            EntryKind::Delegate(c) => c.is_active(),
+            EntryKind::Step(s) => s.status == StepStatus::Running && (s.step.kind == StepKind::Task || s.step.parent.is_some()),
+            _ => false,
+        })
     }
 
     /// Cresce a ogni evento applicato: con lo stesso valore i blocchi sono gli stessi.
@@ -518,6 +535,16 @@ impl Conversation {
         out
     }
 
+    /// «Consenti tutto» scelto fra i permessi: l'agente lavora davvero, quindi non resta a
+    /// pianificare.
+    pub fn choose_allow_all(&mut self, now: u64) -> Outcome {
+        let mut out = if self.mode == PermissionMode::Plan { self.set_mode(PermissionMode::Ask, now) } else { Outcome::default() };
+        let more = self.allow_all_permissions(now);
+        out.commands.extend(more.commands);
+        out.events.extend(more.events);
+        out
+    }
+
     pub fn set_model(&mut self, model: &str, now: u64) -> Outcome {
         let mut out = Outcome::default();
         self.record(ChatEvent::Selected { model: Some(model.into()), effort: None, mode: None }, now, &mut out);
@@ -532,7 +559,9 @@ impl Conversation {
         out
     }
 
+    /// Sceglie la modalità dei permessi; spegne «Consenti tutto».
     pub fn set_mode(&mut self, mode: PermissionMode, now: u64) -> Outcome {
+        self.allow_all = false;
         let mut out = Outcome::default();
         self.record(ChatEvent::Selected { model: None, effort: None, mode: Some(mode) }, now, &mut out);
         out.commands.push(ChatCommand::SetMode { mode });
@@ -718,6 +747,7 @@ impl Conversation {
                 }
                 self.pending.clear();
                 self.end_turn(TurnEnd::Failed, at);
+                self.stop_steps(at);
                 if code != Some(0) {
                     self.last_end = Some(TurnEnd::Failed);
                 }
@@ -830,6 +860,23 @@ impl Conversation {
         self.usage.turn_tokens = None;
     }
 
+    /// Il processo non c'è più: ciò che era in corso, anche in secondo piano, è interrotto.
+    fn stop_steps(&mut self, at: u64) {
+        for e in &mut self.entries {
+            if let EntryKind::Step(s) = &mut e.kind
+                && s.status == StepStatus::Running
+            {
+                (s.status, s.ended) = (StepStatus::Interrupted, Some(at));
+                e.rev += 1;
+            }
+        }
+    }
+
+    /// La sessione dell'agente non esiste più: il prossimo messaggio ne comincia un'altra.
+    pub fn forget_session(&mut self) {
+        self.session = None;
+    }
+
     fn end_turn(&mut self, end: TurnEnd, at: u64) {
         // Con Esc premuto mentre il turno finiva da sé la coda si ferma lo stesso.
         if end != TurnEnd::Completed || self.interrupting {
@@ -850,6 +897,8 @@ impl Conversation {
                     *ended = Some(at);
                     true
                 }
+                // Un subagente può continuare dopo il turno: finisce quando lo dice l'agente.
+                EntryKind::Step(s) if end == TurnEnd::Completed && (s.step.kind == StepKind::Task || s.step.parent.is_some()) => false,
                 EntryKind::Step(s) if s.status == StepStatus::Running => {
                     s.status = if end == TurnEnd::Completed { StepStatus::Done } else { StepStatus::Interrupted };
                     s.ended = Some(at);
@@ -1305,6 +1354,43 @@ mod tests {
         assert_eq!(r.entries().len(), c.entries().len() + 1);
         r.send(UserMessage::text("tre"), 8);
         assert!(matches!(&r.entries().last().unwrap().kind, EntryKind::User(m) if m.id == "u3"), "gli id non si ripetono");
+    }
+
+    #[test]
+    fn allow_all_is_chosen_and_dropped_like_a_mode() {
+        let mut c = chat();
+        c.set_mode(PermissionMode::Plan, 1);
+        let out = c.choose_allow_all(2);
+        assert_eq!(out.commands, [ChatCommand::SetMode { mode: PermissionMode::Ask }], "non resta a pianificare");
+        assert!(c.allow_all());
+        c.send(UserMessage::text("vai"), 3);
+        assert_eq!(c.apply(permission("p1", "git push && rm x"), 4).commands, [ChatCommand::Answer { id: "p1".into(), reply: Reply::Allow }]);
+        c.set_mode(PermissionMode::Ask, 5);
+        assert!(!c.allow_all() && c.apply(permission("p2", "git push"), 6).commands.is_empty(), "torna a chiedere");
+        // Anche una richiesta già aperta passa.
+        assert_eq!(c.choose_allow_all(7).commands, [ChatCommand::Answer { id: "p2".into(), reply: Reply::Allow }]);
+    }
+
+    /// Il passo di un subagente in secondo piano continua dopo il turno; se l'agente esce, o alla
+    /// riapertura, non resta in corso per sempre.
+    #[test]
+    fn background_steps_end_with_the_agent() {
+        let status = |c: &Conversation| c.entries().iter().filter_map(|e| if let EntryKind::Step(s) = &e.kind { Some((s.status, s.ended)) } else { None }).collect::<Vec<_>>();
+        let running = (StepStatus::Running, None);
+        let mut c = chat();
+        let mut log = Vec::new();
+        log.extend(c.send(UserMessage::text("vai"), 1).events);
+        let task = Step { id: "t".into(), kind: StepKind::Task, title: "cerca".into(), ..Default::default() };
+        log.extend(c.apply(ChatEvent::Step { step: task }, 2).events);
+        log.extend(c.apply(end(TurnEnd::Completed), 3).events);
+        let child = Step { id: "x".into(), kind: StepKind::Read, title: "a.rs".into(), parent: Some("t".into()), ..Default::default() };
+        log.extend(c.apply(ChatEvent::Step { step: child }, 4).events);
+        assert_eq!(status(&c), [running, running]);
+        let file: String = log.iter().map(|r| r.to_line() + "\n").collect();
+        let (back, _) = Conversation::restore(Recorded::parse(&file));
+        assert_eq!(status(&back), [(StepStatus::Interrupted, Some(4)); 2]);
+        c.apply(ChatEvent::Exited { code: Some(0), stderr: String::new() }, 9);
+        assert_eq!(status(&c), [(StepStatus::Interrupted, Some(9)); 2]);
     }
 
     #[test]

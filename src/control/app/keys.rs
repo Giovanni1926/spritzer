@@ -637,6 +637,19 @@ impl App {
             self.invalidate();
             return;
         }
+        // Con una conversazione a fuoco cambia solo il suo testo; Ctrl+0 lo riporta a quello dei
+        // terminali.
+        if self.focused_chat().is_some() {
+            self.set_chat_text(match a {
+                Action::FontBigger => self.chat_text() + 1.0,
+                Action::FontSmaller => (self.chat_text() - 1.0).max(1.0),
+                _ => 0.0,
+            });
+            self.status_msg = crate::entity::i18n::fill("testo delle conversazioni: {} pt", &[&format!("{:.0}", self.chat_text())]);
+            let _ = self.config.save();
+            self.invalidate();
+            return;
+        }
         let size = match a {
             Action::FontBigger => self.renderer.font_size() + 1.0,
             Action::FontSmaller => self.renderer.font_size() - 1.0,
