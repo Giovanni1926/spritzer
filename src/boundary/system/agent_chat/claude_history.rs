@@ -63,7 +63,7 @@ impl Reader {
         self.at = v["timestamp"].as_str().and_then(millis).unwrap_or(0).max(before);
         match text(&v, "type") {
             "assistant" => self.assistant(v, before),
-            "user" => {
+            "user" if by_user(&v) => {
                 let results: Vec<Value> = v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result").cloned().collect();
                 if results.is_empty() {
                     self.user(&v["message"]["content"]);
@@ -75,8 +75,11 @@ impl Reader {
                 self.adapt(v, before);
             }
             // Messaggio mandato mentre l'agente lavorava.
-            "attachment" if v["attachment"]["type"] == "queued_command" && v["attachment"]["commandMode"] == "prompt" => {
-                self.user(&v["attachment"]["prompt"]);
+            "attachment" => {
+                let a = &v["attachment"];
+                if a["type"] == "queued_command" && a["commandMode"] == "prompt" && by_user(a) {
+                    self.user(&a["prompt"]);
+                }
             }
             _ => {}
         }
@@ -164,6 +167,12 @@ impl Reader {
             }
         }
     }
+}
+
+/// La riga viene dall'utente: messaggi di altri agenti e notifiche hanno la stessa forma, ma
+/// `isMeta` o un'altra origine. Le versioni vecchie l'origine non la scrivono.
+fn by_user(v: &Value) -> bool {
+    v["isMeta"] != true && v["origin"]["kind"].as_str().is_none_or(|k| k == "human")
 }
 
 /// Parole e immagini di un messaggio scritto dall'utente; vuoto se l'ha scritto Claude Code.
@@ -301,6 +310,30 @@ mod tests {
         let (_, images) = said(&json!([{ "type": "image", "source": { "media_type": "image/png", "data": "" } }]));
         assert_eq!(images[0].path, "image.png");
         assert!(history("", "C:\\p").is_empty());
+    }
+
+    /// Le voci in coda portano anche messaggi di altri agenti e notifiche; un formato sconosciuto
+    /// si salta e il resto si legge.
+    #[test]
+    fn only_the_user_queues_messages() {
+        let queued = |sec, mode: &str, more: Value, prompt: Value| {
+            let mut a = json!({ "type": "queued_command", "commandMode": mode, "prompt": prompt });
+            a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            at(sec, json!({ "type": "attachment", "attachment": a }))
+        };
+        let human = json!({ "humanTurn": true, "origin": { "kind": "human" } });
+        let c = open(&[
+            user(1, "uno".into()),
+            queued(2, "prompt", human.clone(), "due".into()),
+            queued(3, "prompt", human.clone(), json!([{ "type": "image", "source": { "media_type": "image/png" } }, { "type": "text", "text": "tre" }])),
+            queued(4, "prompt", json!({ "isMeta": true, "origin": { "kind": "peer" } }), "da un agente".into()),
+            queued(5, "task-notification", json!({}), "notifica".into()),
+            queued(6, "prompt", human, json!({ "nuovo": "formato" })),
+            at(7, json!({ "type": "attachment", "attachment": "altro \"queued_command\"" })),
+            at(8, json!({ "type": "user", "origin": { "kind": "task-notification" }, "message": { "content": "notifica" } })),
+            user(9, "quattro".into()),
+        ]);
+        assert_eq!(c.sent_texts(), ["uno", "due", "tre", "quattro"]);
     }
 
     #[test]

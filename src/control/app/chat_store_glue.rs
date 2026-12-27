@@ -14,10 +14,11 @@ use crate::boundary::system::chat_store::{self, ChatFile};
 use crate::boundary::system::sessions::{self, SessionInfo, agent_key};
 use crate::boundary::system::usage::Agent;
 use crate::control::workspace::Program;
-use crate::entity::chat::{ChatError, ChatEvent, Engine, ErrorKind, Recorded, missed};
+use crate::entity::chat::{ChatError, ChatEvent, Engine, EntryKind, ErrorKind, Recorded, missed};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::SystemTime;
 
 /// Motore delle conversazioni per l'agente di una sessione.
@@ -71,7 +72,7 @@ impl App {
         let Some(p) = self.panes.get(&id) else { return };
         let Some(chat) = p.chat() else { return };
         let (engine, c) = (chat.engine, &chat.conversation);
-        let text = c.sent_texts().last().map(|t| t.to_string()).unwrap_or_default();
+        let last = c.entries().iter().rev().find_map(|e| if let EntryKind::User(m) = &e.kind { Some(m.clone()) } else { None });
         let selected = ChatEvent::Selected { model: c.model().map(Into::into), effort: c.effort().map(Into::into), mode: Some(c.mode()) };
         let (cwd, events) = (p.cwd.clone(), vec![Recorded { at: now_ms(), event: selected }]);
         let new = self.new_pane_at(Some(cwd), true, |app, id, cwd| {
@@ -80,8 +81,11 @@ impl App {
             app.chat_put(id, cwd.to_string(), engine, file, events);
             Ok(())
         });
-        if let Some(new) = new {
-            self.chat_insert(new, &text);
+        if let (Some(chat), Some(m)) = (new.and_then(|id| self.chat_mut(id)), last) {
+            // Non passa da `chat_insert`: un messaggio che comincia con `/` avvierebbe l'agente.
+            chat.view.composer.insert(&m.text);
+            m.attachments.into_iter().filter(|a| Path::new(&a.path).is_file()).for_each(|a| chat.view.composer.attached.add(a));
+            self.chat_draft_later();
         }
     }
 

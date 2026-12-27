@@ -561,6 +561,21 @@ mod tests {
         assert_eq!(click(&mut log, &Action::NewChat), Some(Action::NewChat));
     }
 
+    /// Il file di un allegato può sparire: il messaggio resta e lo dice.
+    #[test]
+    fn a_missing_attachment_leaves_the_message_readable() {
+        use crate::entity::chat::Attachment;
+        let image = |path: &str| Attachment { path: path.into(), mime: "image/png".into() };
+        let r = renderer();
+        let mut c = Conversation::default();
+        let attachments = vec![image("C:\\manca-davvero\\schermo.png"), image("image.png")];
+        c.send(UserMessage { attachments, ..UserMessage::text("guarda qui") }, 1);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let t = &texts(&log)[0];
+        assert!(t.starts_with("guarda qui") && t.contains("schermo.png (") && t.ends_with("), image.png"), "{t}");
+    }
+
     #[test]
     fn a_recorded_turn_becomes_rows_and_cards() {
         let r = renderer();

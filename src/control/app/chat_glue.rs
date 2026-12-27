@@ -9,7 +9,8 @@
 //! Apertura, salvataggio dei messaggi e ripresa delle sessioni sono in `chat_store_glue.rs`.
 //!
 //! Il processo dell'agente parte al primo messaggio, non all'apertura del pane: riaprire l'app con
-//! molte conversazioni non avvia nulla.
+//! molte conversazioni non avvia nulla. Prima lo avviano solo gesti dell'utente che hanno bisogno
+//! dei suoi elenchi ([`App::chat_warm`]).
 
 use super::panes::PaneState;
 use super::{App, GAP};
@@ -29,6 +30,7 @@ use std::path::PathBuf;
 
 /// Agente di una conversazione nuova, finché non lo si sceglie all'apertura (#253).
 pub(super) const DEFAULT_ENGINE: Engine = Engine::Claude;
+const TAKEN: &str = "Questa conversazione è aperta in un'altra finestra di Spritzer: continua lì";
 /// Scorrimento per uno scatto della rotella (120 unità), in DIP.
 const WHEEL_STEP: f32 = 60.0;
 
@@ -81,12 +83,17 @@ impl ChatPane {
         self.session.is_some()
     }
 
-    /// Avvia l'agente senza mandare niente, perché dichiari i suoi elenchi (#249). Se non parte
-    /// l'errore non si mostra: lo dirà il primo messaggio.
-    pub(super) fn warm(&mut self, open: impl FnOnce(&Conversation) -> Result<ChatSession, ChatError>) {
+    /// Avvia l'agente senza mandare niente, perché dichiari i suoi elenchi. Se non parte l'errore
+    /// non si mostra: lo dirà il primo messaggio. `false` se la conversazione è di un'altra
+    /// finestra.
+    fn warm(&mut self, open: impl FnOnce(&Conversation) -> Result<ChatSession, ChatError>) -> bool {
         if self.session.is_none() {
+            if matches!(self.file.hold_open(), Err(Unsaved::Taken)) {
+                return false;
+            }
             self.session = open(&self.conversation).ok();
         }
+        true
     }
 
     /// Unico punto da cui passa ciò che succede nella conversazione: `outcome.events` si salvano,
@@ -99,7 +106,7 @@ impl ChatPane {
             // Prima il file: se la conversazione va avanti altrove l'agente non deve ripartire qui.
             let taken = !self.save();
             let opened = if taken {
-                Err(ChatError::new(ErrorKind::Other, "Questa conversazione è aperta in un'altra finestra di Spritzer: continua lì"))
+                Err(ChatError::new(ErrorKind::Other, TAKEN))
             } else {
                 open(&self.conversation)
             };
@@ -255,14 +262,24 @@ impl App {
         }
     }
 
-    /// [`ChatPane::warm`] del pane `id`.
-    pub(super) fn chat_warm(&mut self, id: PaneId) {
+    /// Avvia l'agente del pane `id` senza mandare niente, per conoscere modelli, comandi e capacità
+    /// (#248, #249). Solo per un gesto dell'utente, mai all'apertura del pane. `false`, con il
+    /// motivo nella barra di stato, se la sessione è già aperta altrove.
+    pub(super) fn chat_warm(&mut self, id: PaneId) -> bool {
+        if let Some(e) = self.chat_elsewhere(id) {
+            self.status_msg = e.message;
+            return false;
+        }
         let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        let Some(p) = self.panes.get_mut(&id) else { return true };
         let cwd = p.cwd.clone();
-        let Some(chat) = p.chat_mut() else { return };
+        let Some(chat) = p.chat_mut() else { return true };
         let engine = chat.engine;
-        chat.warm(|conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
+        let ours = chat.warm(|conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
+        if !ours {
+            self.status_msg = tr(TAKEN).to_string();
+        }
+        ours
     }
 
     /// Azione dell'utente sulla conversazione del pane `id` (messaggio, interruzione, risposta a
@@ -280,17 +297,6 @@ impl App {
         if let Some(chat) = self.chat_mut(id) {
             chat.view.log.scroll_to_end();
         }
-    }
-
-    /// Avvia l'agente senza mandare niente, per conoscere comandi e capacità (#248). Un errore
-    /// si vedrà al primo messaggio.
-    pub(super) fn chat_wake_agent(&mut self, id: PaneId) {
-        let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
-        let Some(p) = self.panes.get_mut(&id) else { return };
-        let cwd = p.cwd.clone();
-        let Some(chat) = p.chat_mut().filter(|c| c.session.is_none()) else { return };
-        let options = start_options(chat.engine, &chat.conversation, config, &cwd);
-        chat.session = agent_chat::open(id.0, chat.engine, &options, job, inbox.clone()).ok();
     }
 
     /// Ferma il turno in corso. `false` se l'agente non sta lavorando.
@@ -471,10 +477,24 @@ mod tests {
         let mut other = ChatPane::open(Engine::Claude, file, events);
         assert_eq!((other.state(), other.conversation.entries()), (Some("error"), c.conversation.entries()));
         let out = other.conversation.send(UserMessage::text("due"), 3);
+        assert!(!other.warm(|_| panic!("aperta altrove")));
         other.settle(out, 4, |_| panic!("aperta altrove"));
         assert_eq!(other.state(), Some("error"));
         drop((c, other));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Riaprire non avvia nulla; un gesto che vuole gli elenchi avvia una volta sola, senza errori
+    /// nel registro.
+    #[test]
+    fn a_conversazione_riaperta_l_agente_resta_spento() {
+        let mut c = chat();
+        let events = c.conversation.send(UserMessage::text("ciao"), 1).events;
+        let mut back = ChatPane::open(Engine::Claude, ChatFile::default(), events);
+        assert!(!back.running() && !back.turn_open());
+        let before = back.conversation.entries().len();
+        assert!(back.warm(|_| Err(ChatError::new(ErrorKind::NotInstalled, "manca"))));
+        assert_eq!((back.running(), back.conversation.entries().len()), (false, before));
     }
 
     /// Senza messaggi da mandare il processo non parte.

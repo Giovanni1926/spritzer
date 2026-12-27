@@ -574,6 +574,7 @@ static EN: &[(&str, &str)] = &[
     ("righe: {}", "lines: {}"),
     ("Compito da {}", "Task from {}"),
     ("Allegati: {}", "Attachments: {}"),
+    ("{} (non c'è più)", "{} (no longer there)"),
     ("Piano", "Plan"),
     ("Piano approvato", "Plan approved"),
     ("Piano da rivedere", "Plan to be revised"),

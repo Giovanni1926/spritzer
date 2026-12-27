@@ -217,6 +217,12 @@ impl ChatFile {
         Ok(())
     }
 
+    /// Prende il file senza scriverci, prima di avviare l'agente a conversazione ferma. Una
+    /// conversazione che non ha ancora un file non è di nessun altro.
+    pub fn hold_open(&mut self) -> Result<(), Unsaved> {
+        if self.len == 0 { Ok(()) } else { self.claim() }
+    }
+
     /// Apre il file in scrittura, se è ancora com'era quando lo si è letto.
     fn claim(&mut self) -> Result<(), Unsaved> {
         let Some((dir, id)) = self.at.as_ref().filter(|_| self.file.is_none()) else { return Ok(()) };
@@ -297,7 +303,7 @@ fn modified(p: &Path) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::{Conversation, PermissionMode, Reply, Rule, TurnEnd, UserMessage};
+    use crate::entity::chat::{Attachment, Conversation, EntryKind, PermissionMode, Reply, Rule, TurnEnd, UserMessage};
 
     /// Cartella di prova, cancellata alla fine.
     struct Temp(PathBuf);
@@ -364,6 +370,7 @@ mod tests {
         let mut f = t.create();
         let id = f.id().unwrap().to_string();
         f.flush().unwrap();
+        f.hold_open().unwrap();
         assert!(!t.0.exists(), "una conversazione mai usata non lascia file");
         f.append([user("ciao"), piece("Ec")]);
         f.flush().unwrap();
@@ -449,6 +456,7 @@ mod tests {
         first.flush().unwrap();
         let (mut second, events) = t.open(&id);
         assert_eq!(events.len(), 1, "leggerla si può");
+        assert!(matches!(second.hold_open(), Err(Unsaved::Taken)));
         second.append([user("due")]);
         assert!(matches!(second.flush(), Err(Unsaved::Taken)));
         first.append([user("tre")]);
@@ -456,6 +464,27 @@ mod tests {
         drop(first);
         assert!(matches!(second.flush(), Err(Unsaved::Taken)), "l'altra è andata avanti: qui mancano dei messaggi");
         assert_eq!(t.open(&id).1, [user("uno"), user("tre")]);
+    }
+
+    /// Gli allegati di un messaggio mandato e di uno in coda, e le scelte delle tendine.
+    #[test]
+    fn attachments_and_choices_come_back() {
+        let t = Temp::new("allegati");
+        let mut f = t.create();
+        let id = f.id().unwrap().to_string();
+        let image = |name: &str| Attachment { path: format!("C:\\manca\\{name}.png"), mime: "image/png".into() };
+        let mut c = Conversation::default();
+        f.append(c.set_model("grande", 1).events);
+        f.append(c.set_effort("high", 1).events);
+        f.append(c.set_mode(PermissionMode::AcceptEdits, 1).events);
+        f.append(c.send(UserMessage { attachments: vec![image("a")], ..UserMessage::text("guarda") }, 2).events);
+        f.append(c.send(UserMessage { attachments: vec![image("b")], ..UserMessage::text("") }, 3).events);
+        f.flush().unwrap();
+        drop(f);
+        let (c, _) = Conversation::restore(t.open(&id).1);
+        assert_eq!((c.model(), c.effort(), c.mode()), (Some("grande"), Some("high"), PermissionMode::Ask));
+        assert!(c.entries().iter().any(|e| matches!(&e.kind, EntryKind::User(m) if m.attachments == [image("a")])));
+        assert_eq!((&c.queue()[0].message.attachments, c.queue()[0].held), (&vec![image("b")], true));
     }
 
     #[test]

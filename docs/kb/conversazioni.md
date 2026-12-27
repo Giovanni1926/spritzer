@@ -191,7 +191,11 @@ Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali.
 
 - Le conversazioni aperte tornano con i messaggi, lo stato, il modello scelto e la coda, che è ferma.
   L'agente parte e riprende la sua sessione solo con il primo messaggio.
+  Lo avviano prima, come in una conversazione nuova, solo `/`, un'immagine allegata o una tendina,
+  se gli elenchi dell'agente non si conoscono ancora.
 - Un turno in corso alla chiusura è segnato «Interrotto».
+- Degli allegati si salva il percorso, non l'immagine: se il file non c'è più il messaggio lo dice
+  accanto al nome.
 - Permessi in attesa e «consenti sempre» non tornano. Nemmeno le modalità che accettano le modifiche o
   decidono da sole: si riparte da quella che chiede. «Pianifica» resta.
 - Se la sessione dell'agente non esiste più, al primo messaggio appare l'errore con «Continua in una
