@@ -11,23 +11,28 @@
 //! `entity::chat::delegation::decide_permission` senza mai fermarsi ad aspettare l'utente.
 
 use super::App;
-use super::panes::PaneState;
+use super::chat_glue::ChatPane;
+use super::panes::{PaneBody, PaneState};
 use crate::boundary::cli::mcp::delegate::{BridgeCommand, BridgeEvent, DelegateServer, SlotInfo};
 use crate::boundary::cli::mcp::SUBCOMMAND as MCP_SUBCOMMAND;
 use crate::boundary::platform::pty::Job;
+use crate::boundary::platform::sound;
 use crate::boundary::system::agent_chat::{self, ChatInbox, ChatSession, SessionMcp, StartOptions};
 use crate::boundary::system::project_agents as disk;
 use crate::boundary::system::trust;
 use crate::control::input::{Wake, Waker};
+use crate::control::workspace::Program;
 use crate::entity::chat::delegation::{
-    self, CheckError, DelegateDecision, DelegateOutcome, CODEX_TOOL_TIMEOUT_SEC, ENV_ADDR, ENV_TOKEN, FLAG_DELEGATE, MCP_SERVER,
+    self, CheckError, DelegateCard, DelegateDecision, DelegateOutcome, DelegateStatus, CODEX_TOOL_TIMEOUT_SEC, ENV_ADDR,
+    ENV_TOKEN, FLAG_DELEGATE, MCP_SERVER,
 };
 use crate::entity::chat::project_agents::ProjectAgent;
 use crate::entity::chat::{
-    ChatError, ChatEvent, Conversation, Engine, ErrorKind, PermissionMode, Reply, Rule, TurnEnd, UserMessage,
+    ChatError, ChatEvent, Conversation, Engine, EntryKind, ErrorKind, Pending, PermissionMode, Reply, Rule, TurnEnd, UserMessage,
 };
 use crate::entity::config::Config;
 use crate::entity::layout::PaneId;
+use crate::entity::onboarding::HintEvent;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
@@ -52,6 +57,8 @@ pub struct ParentView {
     pub rules: Vec<Rule>,
     pub trust_file: Option<PathBuf>,
     pub book_file: Option<PathBuf>,
+    /// Id delle deleghe già presenti nella conversazione: i nuovi non li riusano (#262).
+    pub existing_delegates: Vec<String>,
 }
 
 /// Errore leggibile da mostrare all'utente nella conversazione delegante.
@@ -118,6 +125,7 @@ struct Slot {
 struct DelegateRun {
     id: String,
     agent: ProjectAgent,
+    task: String,
     parent_mode: PermissionMode,
     cwd: PathBuf,
     conversation: Conversation,
@@ -126,6 +134,14 @@ struct DelegateRun {
     /// Indice del primo blocco del turno corrente in `conversation.entries()`.
     turn_from: usize,
     turn_started: Instant,
+    /// Inizio e fine Unix della delega, per la durata nella scheda (#262).
+    started_at: u64,
+    ended_at: Option<u64>,
+    /// Stato mostrato nella scheda (#262).
+    state: DelegateStatus,
+    /// Resoconto e dettaglio dell'ultimo turno chiuso (#262).
+    report: Option<String>,
+    detail: Option<String>,
     status: Option<String>,
     last_error: Option<ChatError>,
     denials: Vec<String>,
@@ -198,6 +214,10 @@ fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Fina
     let text = delegation::format_finished(&run.id, &run.agent.name, run.agent.engine, outcome, &files, detail.as_deref(), &report, can_continue);
     run.last_result = Some(text.clone());
     run.status = None;
+    run.state = DelegateStatus::from_outcome(outcome);
+    run.ended_at = Some(now_ms().max(run.started_at));
+    run.report = Some(report);
+    run.detail = detail;
     if let Some(w) = run.waiter.take() {
         let _ = w.send(BridgeEvent::Done { text: text.clone(), is_error: false });
     }
@@ -235,6 +255,35 @@ fn stop_run(run: &mut DelegateRun, keys: &mut HashMap<u32, u32>, note: &str) -> 
         let _ = run.conversation.apply(ChatEvent::TurnEnded { end: TurnEnd::Interrupted }, now);
     }
     finalize_run(run, TurnEnd::Interrupted, Some(note))
+}
+
+/// Scheda della delega ricavata dallo stato vivo del run (#262).
+fn run_card(run: &DelegateRun) -> DelegateCard {
+    let mut card = DelegateCard::new(&run.id, &run.agent.name, run.agent.engine, &run.task, run.started_at);
+    card.status = if run.state.active() && run.conversation.pending().iter().any(|p| matches!(p, Pending::Permission(_))) {
+        DelegateStatus::WaitingPermission
+    } else {
+        run.state
+    };
+    card.ended_at = run.ended_at;
+    card.tokens = run.conversation.usage().turn_tokens.filter(|n| *n > 0);
+    card.steps = delegation::delegate_steps(run.conversation.entries());
+    card.report = run.report.clone();
+    card.detail = run.detail.clone();
+    card.files = delegation::touched_files(run.conversation.entries());
+    card
+}
+
+/// Stato del pane di un delegato dall'attività della sua conversazione.
+pub(super) fn delegate_pane_state(conv: &Conversation) -> Option<String> {
+    match conv.activity() {
+        crate::entity::chat::Activity::New => None,
+        crate::entity::chat::Activity::Working => Some("working".into()),
+        crate::entity::chat::Activity::Waiting => Some("blocked".into()),
+        crate::entity::chat::Activity::Done => Some("done".into()),
+        crate::entity::chat::Activity::Interrupted => Some("idle".into()),
+        crate::entity::chat::Activity::Failed => Some("error".into()),
+    }
 }
 
 impl DelegateHub {
@@ -400,11 +449,14 @@ impl DelegateHub {
                 }
             }
         }
-        if let Some(end) = turn_end {
+        // Se c'erano messaggi in coda il turno è ripartito subito: la delega non è ancora finita.
+        if let Some(end) = turn_end.filter(|_| run.conversation.turn_started().is_none()) {
             let fin = finalize_run(run, end, None);
             if let Some(error) = fin.notice {
                 notices.push(Notice { pane, error });
             }
+        } else if run.conversation.turn_started().is_some() && run.state != DelegateStatus::WaitingPermission {
+            run.state = DelegateStatus::Running;
         }
         if let Some((code, stderr)) = exited {
             if let Some(session) = run.session.take() {
@@ -515,8 +567,13 @@ impl DelegateHub {
                 reply_done(reply, "La conversazione delegante non è più aperta.", true);
                 return;
             };
-            slot.next_run += 1;
-            format!("d{}", slot.next_run)
+            loop {
+                slot.next_run += 1;
+                let id = format!("d{}", slot.next_run);
+                if !parent.existing_delegates.contains(&id) {
+                    break id;
+                }
+            }
         };
         let mode = delegation::delegate_start_mode(parent.mode, agent.engine);
         let options = StartOptions {
@@ -540,9 +597,10 @@ impl DelegateHub {
         };
         let mut conversation = Conversation::new(mode);
         let turn_from = conversation.entries().len();
+        let started_at = now_ms();
         let out = conversation.send(
             UserMessage { text: task.to_string(), from: Some(parent.caller.name().to_string()), ..Default::default() },
-            now_ms(),
+            started_at,
         );
         for cmd in out.commands {
             session.command(cmd);
@@ -551,6 +609,7 @@ impl DelegateHub {
         let run = DelegateRun {
             id: run_id,
             agent,
+            task: task.to_string(),
             parent_mode: parent.mode,
             cwd: parent.cwd,
             conversation,
@@ -558,6 +617,11 @@ impl DelegateHub {
             key: Some(key),
             turn_from,
             turn_started: Instant::now(),
+            started_at,
+            ended_at: None,
+            state: DelegateStatus::Running,
+            report: None,
+            detail: None,
             status: None,
             last_error: None,
             denials: Vec::new(),
@@ -660,6 +724,11 @@ impl DelegateHub {
         run.denials.clear();
         run.last_result = None;
         run.status = None;
+        run.state = DelegateStatus::Running;
+        run.ended_at = None;
+        run.report = None;
+        run.detail = None;
+        run.started_at = now;
         run.turn_from = turn_from;
         run.turn_started = Instant::now();
         let out = run.conversation.send(
@@ -731,6 +800,137 @@ impl DelegateHub {
         }
         let fin = stop_run(run, &mut self.keys, "fermato con `delegate_stop`");
         reply_done(reply, fin.text, false);
+    }
+
+    /// Scheda della delega della conversazione `pane` (l'ultima avviata), se c'è.
+    pub fn card(&self, pane: u32) -> Option<DelegateCard> {
+        self.slots.get(&pane).and_then(|s| s.run.as_ref()).map(run_card)
+    }
+
+    /// Schede di tutte le deleghe vive, per conversazione delegante (#262).
+    pub fn cards(&self) -> Vec<(u32, DelegateCard)> {
+        self.slots
+            .iter()
+            .filter_map(|(pane, slot)| slot.run.as_ref().map(|run| (*pane, run_card(run))))
+            .collect()
+    }
+
+    /// Conversazione del delegato `id` della conversazione `pane`, se il processo è ancora in
+    /// memoria (#262).
+    pub fn conversation(&self, pane: u32, id: &str) -> Option<&Conversation> {
+        let run = self.slots.get(&pane)?.run.as_ref()?;
+        (run.id == id).then_some(&run.conversation)
+    }
+
+    /// «Ferma» dalla scheda o dal campo del pane del delegato. `true` se c'era un turno in corso.
+    pub fn stop_ui(&mut self, pane: u32, id: &str) -> bool {
+        let Some(slot) = self.slots.get_mut(&pane) else { return false };
+        let Some(run) = slot.run.as_mut() else { return false };
+        if run.id != id || run.conversation.turn_started().is_none() {
+            return false;
+        }
+        let _ = stop_run(run, &mut self.keys, "fermato dall'utente");
+        true
+    }
+
+    /// Messaggio scritto dall'utente nel pane del delegato (#262): resta nella chat del delegato e
+    /// entra nel resoconto quando il turno (o la coda) finisce. Se il delegato lavora, va in coda;
+    /// se è fermo, riprende la sessione.
+    pub fn user_message(
+        &mut self,
+        pane: u32,
+        id: &str,
+        text: &str,
+        config: &Config,
+        job: Option<&Job>,
+        parent: &ParentView,
+    ) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Il messaggio per il delegato è vuoto.".to_string());
+        }
+        let (run_id, needs_open, agent, cwd, mode, resume) = {
+            let Some(run) = self.slots.get(&pane).and_then(|s| s.run.as_ref()) else {
+                return Err("Nessuna delega in questa conversazione.".to_string());
+            };
+            if run.id != id {
+                return Err(format!("La delega «{id}» non è più quella attiva."));
+            }
+            if run.session.is_none() && !trust::is_trusted(parent.trust_file.as_deref(), &run.cwd) {
+                return Err("La cartella del progetto non è più fidata in Spritzer: non si può riprendere il delegato.".to_string());
+            }
+            (
+                run.id.clone(),
+                run.session.is_none(),
+                run.agent.clone(),
+                run.cwd.clone(),
+                run.conversation.mode(),
+                run.conversation.session().map(str::to_string),
+            )
+        };
+        if needs_open {
+            let options = StartOptions {
+                trusted: true,
+                command: super::chat_glue::command_of(agent.engine, config),
+                cwd: cwd.clone(),
+                resume,
+                model: agent.model.clone().filter(|m| !m.is_empty()),
+                effort: agent.effort.clone().filter(|e| !e.is_empty()),
+                mode,
+                mcp: None,
+            };
+            match self.open_session(agent.engine, &options, job) {
+                Ok((session, key)) => {
+                    let old_key = {
+                        let Some(run) = self.slots.get_mut(&pane).and_then(|s| s.run.as_mut()) else { return Ok(()) };
+                        if run.id != run_id {
+                            return Err(format!("La delega «{id}» non è più quella attiva."));
+                        }
+                        run.session = Some(session);
+                        run.key.replace(key)
+                    };
+                    if let Some(old) = old_key {
+                        self.keys.remove(&old);
+                    }
+                    self.keys.insert(key, pane);
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "Impossibile riprendere il delegato «{}» ({}): {}",
+                        agent.name,
+                        agent.engine.name(),
+                        err.message
+                    ));
+                }
+            }
+        }
+        let now = now_ms();
+        let Some(run) = self.slots.get_mut(&pane).and_then(|s| s.run.as_mut()) else {
+            return Err("Nessuna delega in questa conversazione.".to_string());
+        };
+        if run.id != run_id {
+            return Err(format!("La delega «{id}» non è più quella attiva."));
+        }
+        if run.conversation.turn_started().is_none() {
+            run.last_error = None;
+            run.denials.clear();
+            run.last_result = None;
+            run.status = None;
+            run.state = DelegateStatus::Running;
+            run.ended_at = None;
+            run.report = None;
+            run.detail = None;
+            run.started_at = now;
+            run.turn_from = run.conversation.entries().len();
+            run.turn_started = Instant::now();
+        }
+        let out = run.conversation.send(UserMessage::text(text), now);
+        if let Some(session) = &run.session {
+            for cmd in out.commands {
+                session.command(cmd);
+            }
+        }
+        Ok(())
     }
 
     fn handle_still_working(&mut self, token: &str, id: Option<String>, reply: Sender<(String, bool)>) {
@@ -805,7 +1005,50 @@ fn pane_off(tabs: &[crate::control::workspace::Tab], id: PaneId, fallback: &BTre
         .unwrap_or_else(|| fallback.clone())
 }
 
+/// Pane già aperto per la delega `run` della conversazione `parent` (#262).
+fn find_delegate_pane(panes: &HashMap<PaneId, PaneState>, parent: PaneId, run: &str) -> Option<PaneId> {
+    panes.iter().find_map(|(id, p)| {
+        let (pa, r) = p.chat()?.delegate_link()?;
+        (pa == parent && r == run).then_some(*id)
+    })
+}
+
+/// Vista della conversazione delegante `id` al momento della chiamata.
+fn parent_view(
+    panes: &HashMap<PaneId, PaneState>,
+    tabs: &[crate::control::workspace::Tab],
+    id: PaneId,
+    trust_file: Option<PathBuf>,
+    book_file: Option<PathBuf>,
+) -> Option<ParentView> {
+    let p = panes.get(&id)?;
+    let chat = p.chat()?;
+    let existing_delegates = chat
+        .conversation
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntryKind::Delegate(card) => Some(card.id.clone()),
+            _ => None,
+        })
+        .collect();
+    Some(ParentView {
+        caller: chat.engine,
+        cwd: PathBuf::from(&p.cwd),
+        off: pane_off(tabs, id, &chat.start.project.off),
+        mode: chat.conversation.mode(),
+        rules: chat.conversation.rules().to_vec(),
+        trust_file,
+        book_file,
+        existing_delegates,
+    })
+}
+
 impl App {
+    fn parent_view_of(&self, id: PaneId) -> Option<ParentView> {
+        parent_view(&self.panes, &self.tabs, id, trust::path(), disk::book_path())
+    }
+
     fn parent_slot_info(&self, id: PaneId) -> Option<SlotInfo> {
         let p = self.panes.get(&id)?;
         let chat = p.chat()?;
@@ -834,15 +1077,41 @@ impl App {
         }
     }
 
-    /// La chat si chiude (o passa al terminale, o perde la fiducia): si ferma il delegato e si
-    /// revoca il token.
+    /// La chat si chiude (o passa al terminale, o perde la fiducia): la scheda della delega in
+    /// corso diventa «Interrotta», si ferma il delegato e si revoca il token.
     pub(super) fn delegate_close_pane(&mut self, id: PaneId) {
+        if self.is_delegate_pane(id) {
+            return;
+        }
+        if let Some(mut card) = self.delegate.card(id.0)
+            && card.is_active()
+        {
+            let now = now_ms();
+            card.interrupt_at(now);
+            if let Some(chat) = self.chat_mut(id) {
+                let out = chat.conversation.apply(ChatEvent::Delegate { card }, now);
+                chat.file.append(out.events);
+                chat.save();
+            }
+        }
+        let linked: Vec<PaneId> = self
+            .panes
+            .iter()
+            .filter_map(|(pid, p)| {
+                let (parent, _) = p.chat()?.delegate_link()?;
+                (parent == id).then_some(*pid)
+            })
+            .collect();
         self.delegate.close(id.0);
+        for pane in linked {
+            self.remove_pane(pane);
+        }
     }
 
     /// Il delegante è stato interrotto: si ferma anche il delegato.
     pub(super) fn delegate_interrupt_pane(&mut self, id: PaneId) {
         self.delegate.interrupt(id.0);
+        self.delegate_sync();
     }
 
     /// All'uscita dell'app.
@@ -857,23 +1126,13 @@ impl App {
             let trust_file = trust::path();
             let book_file = disk::book_path();
             delegate.pump(config, job.as_ref(), &mut |pane| {
-                let id = PaneId(pane);
-                let p = panes.get(&id)?;
-                let chat = p.chat()?;
-                Some(ParentView {
-                    caller: chat.engine,
-                    cwd: PathBuf::from(&p.cwd),
-                    off: pane_off(tabs, id, &chat.start.project.off),
-                    mode: chat.conversation.mode(),
-                    rules: chat.conversation.rules().to_vec(),
-                    trust_file: trust_file.clone(),
-                    book_file: book_file.clone(),
-                })
+                parent_view(panes, tabs, PaneId(pane), trust_file.clone(), book_file.clone())
             })
         };
         for notice in notices {
             self.delegate_notify(notice.pane, notice.error);
         }
+        self.delegate_sync();
     }
 
     fn delegate_notify(&mut self, pane: u32, error: ChatError) {
@@ -882,6 +1141,169 @@ impl App {
             return;
         }
         self.chat_act(id, |c, now| c.apply(ChatEvent::Error { error }, now));
+    }
+
+    /// Allinea le schede nelle conversazioni deleganti e i pane dei delegati allo stato del hub.
+    pub(super) fn delegate_sync(&mut self) {
+        let cards = self.delegate.cards();
+        for (pane, card) in cards {
+            let id = PaneId(pane);
+            let Some(prev) = self.panes.get(&id).and_then(PaneState::chat).map(|chat| {
+                chat.conversation.entries().iter().rev().find_map(|e| match &e.kind {
+                    EntryKind::Delegate(c) if c.id == card.id => Some(c.clone()),
+                    _ => None,
+                })
+            }) else {
+                continue;
+            };
+            if prev.as_ref() == Some(&card) {
+                continue;
+            }
+            self.chat_act(id, |c, now| c.apply(ChatEvent::Delegate { card: card.clone() }, now));
+            if delegation::delegate_alerts(prev.as_ref().map(|c| c.status), card.status) {
+                self.delegate_alert(id);
+            }
+        }
+        // I pane aperti dei delegati seguono la conversazione viva.
+        let snapshots: Vec<(PaneId, Conversation)> = self
+            .panes
+            .iter()
+            .filter_map(|(id, p)| {
+                let (parent, run) = p.chat()?.delegate_link()?;
+                Some((*id, self.delegate.conversation(parent.0, run)?.clone()))
+            })
+            .collect();
+        let mut redraw = false;
+        for (id, conv) in snapshots {
+            let Some(p) = self.panes.get_mut(&id) else { continue };
+            let state = delegate_pane_state(&conv);
+            if p.state != state {
+                p.state = state;
+                redraw = true;
+            }
+            if let Some(chat) = p.chat_mut()
+                && (chat.conversation.changes() != conv.changes() || chat.conversation.entries() != conv.entries())
+            {
+                chat.conversation = conv;
+                redraw = true;
+            }
+        }
+        if redraw {
+            self.invalidate();
+        }
+    }
+
+    /// Una delega chiede un permesso: solo qui suona e lampeggia la taskbar (#262).
+    fn delegate_alert(&mut self, parent: PaneId) {
+        let watching = self.tabs[self.active].layout.focus == parent && self.win.is_foreground();
+        let audible = !(self.config.sound_only_unfocused && watching);
+        self.win.flash_if_background();
+        if audible {
+            sound::play(&self.config.sound_blocked);
+        }
+        self.fire_hint(HintEvent::FirstBlocked);
+    }
+
+    /// «Apri» dalla scheda: porta il delegato in un pane accanto, o va a quello già aperto (#262).
+    pub(super) fn delegate_open_pane(&mut self, parent: PaneId, run: &str) {
+        if let Some(existing) = find_delegate_pane(&self.panes, parent, run) {
+            self.reveal(existing);
+            return;
+        }
+        let Some(card) = self.panes.get(&parent).and_then(PaneState::chat).and_then(|chat| {
+            chat.conversation.entries().iter().rev().find_map(|e| match &e.kind {
+                EntryKind::Delegate(c) if c.id == run => Some(c.clone()),
+                _ => None,
+            })
+        }) else {
+            return;
+        };
+        let caller = self.panes.get(&parent).and_then(PaneState::chat).map_or_else(String::new, |c| c.engine.name().to_string());
+        let snapshot = self
+            .delegate
+            .conversation(parent.0, run)
+            .cloned()
+            .unwrap_or_else(|| delegation::card_conversation(&card, &caller));
+        let cwd = self.panes.get(&parent).map(|p| p.cwd.clone()).unwrap_or_default();
+        let id = self.alloc_id();
+        let chat = ChatPane::open_delegate(card.engine, snapshot, parent, run.to_string(), card.agent.clone(), card.task.clone());
+        let state = delegate_pane_state(&chat.conversation);
+        let mut pane = PaneState::new(PaneBody::Chat(Box::new(chat)), Program::Chat(card.engine), cwd, None);
+        pane.state = state;
+        self.panes.insert(id, pane);
+        let axis = self.split_axis(parent);
+        self.place_new_pane(parent, axis, id);
+        self.set_focus(id);
+        self.relayout();
+        self.save();
+        self.invalidate();
+    }
+
+    /// «Ferma» dalla scheda della delega.
+    pub(super) fn delegate_stop_card(&mut self, parent: PaneId, run: &str) {
+        if self.delegate.stop_ui(parent.0, run) {
+            self.delegate_sync();
+            self.invalidate();
+        }
+    }
+
+    /// Testo scritto nel campo del pane di un delegato: va al delegato, non alla chat locale.
+    pub(super) fn delegate_submit_pane(&mut self, id: PaneId) {
+        let Some(chat) = self.chat_mut(id) else { return };
+        if !chat.view.composer.attached.is_empty() {
+            self.status_msg = "Il delegato non riceve allegati: toglili o scrivi testo.".to_string();
+            self.invalidate();
+            return;
+        }
+        let Some(text) = chat.view.composer.take() else { return };
+        if text.trim().is_empty() {
+            return;
+        }
+        self.delegate_send_from_pane(id, &text);
+    }
+
+    /// Manda al delegato il testo scritto nel suo pane.
+    pub(super) fn delegate_send_from_pane(&mut self, id: PaneId, text: &str) {
+        let Some((parent, run)) = self.delegate_pane_link(id) else { return };
+        let Some(view) = self.parent_view_of(parent) else {
+            self.status_msg = "La conversazione delegante non è più aperta.".to_string();
+            self.invalidate();
+            return;
+        };
+        match self.delegate.user_message(parent.0, &run, text, &self.config, self.job.as_ref(), &view) {
+            Ok(()) => {
+                self.delegate_sync();
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.log.scroll_to_end();
+                }
+                self.invalidate();
+            }
+            Err(e) => {
+                self.status_msg = e;
+                self.invalidate();
+            }
+        }
+    }
+
+    /// Esc o il pulsante di arresto nel pane del delegato: ferma la delega.
+    pub(super) fn delegate_stop_from_pane(&mut self, id: PaneId) -> bool {
+        let Some((parent, run)) = self.delegate_pane_link(id) else { return false };
+        if self.delegate.stop_ui(parent.0, &run) {
+            self.delegate_sync();
+            self.invalidate();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Click sulla riga del delegato in colonna Agenti: porta alla sua scheda nella chat.
+    pub(super) fn open_delegate_card(&mut self, parent: PaneId, run: &str) {
+        let found = self.chat_mut(parent).is_some_and(|chat| chat.view.log.reveal_delegate(&chat.conversation, run));
+        if found {
+            self.reveal(parent);
+            self.invalidate();
+        }
     }
 }
 
@@ -930,6 +1352,34 @@ mod tests {
         tabs[0].settings.agents_off = off.clone();
         assert_eq!(pane_off(&tabs, PaneId(1), &fallback), off);
         assert_eq!(pane_off(&tabs, PaneId(2), &fallback), fallback);
+    }
+
+    #[test]
+    fn il_pane_di_un_delegato_si_trova_per_delegante_e_id() {
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Claude, "Commenta orders.ts", 1_000);
+        card.finish(DelegateOutcome::Finished, Some("Fatto.".into()), None, Vec::new(), 5_000);
+        let conv = delegation::card_conversation(&card, "Claude Code");
+        assert_eq!(delegate_pane_state(&conv).as_deref(), Some("done"));
+        let active = {
+            let mut c = Conversation::new(PermissionMode::Ask);
+            c.send(UserMessage::text("lavora"), 1);
+            c
+        };
+        assert_eq!(delegate_pane_state(&active).as_deref(), Some("working"));
+        let chat = ChatPane::open_delegate(
+            Engine::Claude,
+            conv,
+            PaneId(3),
+            "d1".into(),
+            "documentatore".into(),
+            "Commenta orders.ts".into(),
+        );
+        let pane = PaneState::new(PaneBody::Chat(Box::new(chat)), Program::Chat(Engine::Claude), String::new(), None);
+        let mut panes = HashMap::new();
+        panes.insert(PaneId(7), pane);
+        assert_eq!(find_delegate_pane(&panes, PaneId(3), "d1"), Some(PaneId(7)));
+        assert_eq!(find_delegate_pane(&panes, PaneId(3), "d2"), None);
+        assert_eq!(find_delegate_pane(&panes, PaneId(4), "d1"), None);
     }
 
     #[test]

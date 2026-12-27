@@ -148,8 +148,10 @@ pub fn status_look(t: &Theme, s: SubStatus) -> (Option<char>, &'static str, u32)
     use crate::entity::style::glyph;
     match s {
         SubStatus::Running => (None, "al lavoro", t.warn),
+        SubStatus::Waiting => (Some(glyph::WARNING), "chiede un permesso", t.err),
         SubStatus::Done => (Some(glyph::CHECK_MARK), "completato", t.ok),
         SubStatus::Failed => (Some(glyph::ERROR), "fallito", t.err),
+        SubStatus::Stopped => (None, "interrotto", t.muted),
     }
 }
 

@@ -17,6 +17,7 @@ pub mod block;
 pub mod cards;
 pub mod composer;
 mod copy;
+mod delegate_card;
 mod file_card;
 pub mod input;
 pub mod log;

@@ -231,6 +231,14 @@ fn main() {
             let config = Config::default();
             let (cwd, trust_file, book_file) = (options.cwd.clone(), trust_file.clone(), book_file.clone());
             let off = BTreeSet::new();
+            let existing_delegates: Vec<String> = chat
+                .entries()
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    EntryKind::Delegate(card) => Some(card.id.clone()),
+                    _ => None,
+                })
+                .collect();
             let notices = hub.pump(&config, job.as_ref(), &mut |_| {
                 Some(ParentView {
                     caller: engine,
@@ -240,6 +248,7 @@ fn main() {
                     rules: chat.rules().to_vec(),
                     trust_file: Some(trust_file.clone()),
                     book_file: Some(book_file.clone()),
+                    existing_delegates: existing_delegates.clone(),
                 })
             });
             for notice in notices {

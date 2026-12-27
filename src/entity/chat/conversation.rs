@@ -1,5 +1,6 @@
 //! Stato di una conversazione: ciò che la vista disegna e le regole su coda, permessi e turni.
 
+use super::delegation::DelegateCard;
 use super::*;
 
 /// Uscita tenuta per ogni passo, in byte: oltre si butta l'inizio.
@@ -34,6 +35,8 @@ pub enum EntryKind {
     Error(ChatError),
     /// Il turno si è chiuso prima della fine (interrotto o fallito).
     Stopped(TurnEnd),
+    /// Scheda di una delega a un agente del progetto (#262).
+    Delegate(DelegateCard),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,6 +165,21 @@ impl Conversation {
             let end = Recorded { at: last, event: ChatEvent::TurnEnded { end: TurnEnd::Interrupted } };
             c.fold(end.event.clone(), last);
             added.push(end);
+        }
+        // Una delega in corso alla chiusura non riparte: la scheda torna «Interrotta».
+        let active: Vec<DelegateCard> = c
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Delegate(card) if card.is_active() => Some(card.clone()),
+                _ => None,
+            })
+            .collect();
+        for mut card in active {
+            card.interrupt_at(last);
+            let event = ChatEvent::Delegate { card };
+            c.fold(event.clone(), last);
+            added.push(Recorded { at: last, event });
         }
         c.pending.clear();
         c.rules.clear();
@@ -585,6 +603,13 @@ impl Conversation {
                 match self.find(0, same) {
                     Some(EntryKind::File(f)) => *f = change,
                     _ => self.push(EntryKind::File(change), at),
+                }
+            }
+            ChatEvent::Delegate { card } => {
+                let same = |k: &mut EntryKind| matches!(k, EntryKind::Delegate(c) if c.id == card.id);
+                match self.find(0, same) {
+                    Some(EntryKind::Delegate(c)) => *c = card,
+                    _ => self.push(EntryKind::Delegate(card), at),
                 }
             }
             ChatEvent::Permission { request } => self.ask(Pending::Permission(request)),

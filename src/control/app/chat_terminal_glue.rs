@@ -91,6 +91,7 @@ impl App {
     pub(super) fn header_switch(&self, id: PaneId) -> Option<Switch> {
         let p = self.panes.get(&id)?;
         match p.chat() {
+            Some(chat) if chat.is_delegate() => None,
             Some(chat) => terminal_program(chat.engine, None).map(|_| Switch::ToTerminal),
             None => p.back.as_ref().map(|_| Switch::ToChat),
         }
@@ -111,6 +112,9 @@ impl App {
     /// Chiude l'agente della conversazione del pane `id` e apre lì il terminale con la stessa
     /// sessione. `true` se il terminale è aperto.
     pub(super) fn chat_to_terminal(&mut self, id: PaneId) -> bool {
+        if self.is_delegate_pane(id) {
+            return false;
+        }
         if let Some(e) = self.chat_elsewhere(id) {
             self.status_msg = e.message;
             self.invalidate();

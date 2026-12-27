@@ -250,6 +250,8 @@ impl App {
             },
             Some(Action::Copy(text)) => self.chat_copy_text(&text),
             Some(Action::NewChat) => self.chat_continue_new(id),
+            Some(Action::DelegateOpen(run)) => self.delegate_open_pane(id, &run),
+            Some(Action::DelegateStop(run)) => self.delegate_stop_card(id, &run),
             // Li ha già eseguiti il registro.
             Some(Action::Toggle(_) | Action::End) | None => {}
         }

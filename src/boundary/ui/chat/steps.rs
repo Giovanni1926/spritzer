@@ -17,7 +17,7 @@ pub(super) const INDENT: f32 = 22.0;
 pub(super) const MAX_LINES: usize = 200;
 pub(super) const MAX_BYTES: usize = 16 * 1024;
 
-fn icon(kind: StepKind) -> char {
+pub(super) fn icon(kind: StepKind) -> char {
     match kind {
         StepKind::Read | StepKind::Other => glyph::DOCUMENT,
         StepKind::Search => glyph::SEARCH,

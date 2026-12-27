@@ -42,6 +42,10 @@ pub enum Action {
     End,
     /// Pulsante «Copia»: il testo da mettere negli appunti.
     Copy(String),
+    /// «Apri» la conversazione del delegato in un pane accanto (#262).
+    DelegateOpen(String),
+    /// «Ferma» la delega in corso (#262).
+    DelegateStop(String),
 }
 
 /// Come si mostra un punto sotto il mouse.
@@ -168,8 +172,19 @@ impl<'a> Builder<'a> {
     /// in `x` invece di cominciarci. Restituisce la larghezza.
     #[allow(clippy::too_many_arguments)]
     pub fn label(&mut self, text: &str, x: f32, y: f32, h: f32, max_w: f32, right: bool, ink: Paint, join: &'static str) -> f32 {
+        self.label_as(text, x, y, h, max_w, right, false, ink, join)
+    }
+
+    /// Come [`Self::label`], in grassetto.
+    #[allow(clippy::too_many_arguments)]
+    pub fn strong(&mut self, text: &str, x: f32, y: f32, h: f32, max_w: f32, right: bool, ink: Paint, join: &'static str) -> f32 {
+        self.label_as(text, x, y, h, max_w, right, true, ink, join)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn label_as(&mut self, text: &str, x: f32, y: f32, h: f32, max_w: f32, right: bool, bold: bool, ink: Paint, join: &'static str) -> f32 {
         let size = self.z(self.style.body);
-        let Some((text, layout, w)) = fit(self.cx.r, text, size, max_w) else { return 0.0 };
+        let Some((text, layout, w)) = fit_as(self.cx.r, text, size, bold, max_w) else { return 0.0 };
         let line = size * self.style.line;
         let lh = layout.line_spacing(line);
         let x = if right { x - w } else { x };
@@ -262,6 +277,7 @@ pub fn build(cx: &Ctx, item: &Item, old: Option<Block>) -> (Block, f32) {
             let text = tr(if *end == TurnEnd::Interrupted { "Interrotto" } else { "Non completato" });
             b.y += b.para(text, 0.0, cx.width, b.z(b.style.body), false, Paint::Muted);
         }
+        EntryKind::Delegate(card) => super::delegate_card::card(&mut b, item.first, card),
     }
     b.links();
     let (mut block, h) = b.finish();
@@ -283,6 +299,7 @@ pub fn guess(entries: &[Entry], item: &Item, width: f32, zoom: f32) -> f32 {
         EntryKind::Question { request, .. } => request.questions.len() as f32 * 48.0,
         EntryKind::Step(_) | EntryKind::Thinking { .. } => steps::ROW_H,
         EntryKind::Error(_) | EntryKind::Stopped(_) => 20.0,
+        EntryKind::Delegate(card) => super::delegate_card::guess(card),
     };
     h * zoom
 }
@@ -410,13 +427,24 @@ pub fn cut_cols(text: &str, max: usize) -> String {
 }
 
 /// Testo dell'interfaccia su una riga, accorciato finché sta in `max_w`: testo, layout e larghezza.
+#[cfg(test)]
 fn fit(r: &Renderer, text: &str, size: f32, max_w: f32) -> Option<(String, crate::boundary::platform::gfx::TextLayout, f32)> {
+    fit_as(r, text, size, false, max_w)
+}
+
+fn fit_as(
+    r: &Renderer,
+    text: &str,
+    size: f32,
+    bold: bool,
+    max_w: f32,
+) -> Option<(String, crate::boundary::platform::gfx::TextLayout, f32)> {
     let mut text = text.to_string();
     loop {
         if text.is_empty() || max_w <= 0.0 {
             return None;
         }
-        let (layout, _) = r.text_layout(&text, UI_FONT, size, false, 100_000.0, false, &[])?;
+        let (layout, _) = r.text_layout(&text, UI_FONT, size, bold, 100_000.0, false, &[])?;
         let (_, w) = layout.widths();
         if w <= max_w {
             return Some((text, layout, w));

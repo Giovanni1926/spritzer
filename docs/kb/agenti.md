@@ -104,6 +104,11 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 - Sotto ogni agente i suoi subagent, letti dai transcript: stato (● al lavoro, ✓, ✗),
   descrizione e attività corrente; piegabili ▸/▾ (aperti mentre uno lavora), contatore nella
   striscia ridotta.
+- Sotto la conversazione che ha delegato, se c'è una delega a un agente del progetto, compare una
+  riga con il nome del delegato, il motore e lo stato (al lavoro, chiede un permesso, finito,
+  interrotto, errore); resta visibile anche finita finché non si piega la riga dell'agente. Un
+  click porta alla scheda della delega nella conversazione. Le deleghe non suonano a fine lavoro:
+  avvisano (taskbar e suono di attesa) solo quando chiedono un permesso.
 - Click su un subagent: dettaglio con tipo, stato, durata, strumenti, inizio del prompt, ultima
   attività e «Apri transcript» (Invio apre, Esc o click fuori chiude).
 

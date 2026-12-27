@@ -264,6 +264,10 @@ impl App {
     /// `now` non aspetta la fine del turno. A campo vuoto e agente fermo fa ripartire la coda
     /// rimasta da un'interruzione, che non parte da sola.
     fn chat_submit(&mut self, id: PaneId, now: bool) {
+        if self.is_delegate_pane(id) {
+            self.delegate_submit_pane(id);
+            return;
+        }
         if let Some(edited) = self.chat_save_edit(id) {
             if now && self.chat_may_send(id) {
                 if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
@@ -593,8 +597,9 @@ impl App {
         }
         self.chat_save_all();
         self.chat_input.restored.clear();
-        // Un terminale nato da una conversazione tiene la bozza per il ritorno.
-        let of = |p: &PaneState| p.chat().map(draft).or_else(|| p.back.as_ref().map(|b| b.draft.clone()));
+        // Un terminale nato da una conversazione tiene la bozza per il ritorno. I pane dei delegati
+        // non si salvano nel layout: la loro bozza non serve.
+        let of = |p: &PaneState| p.chat().filter(|c| !c.is_delegate()).map(draft).or_else(|| p.back.as_ref().map(|b| b.draft.clone()));
         let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, of(p)?))).filter(|(_, d)| !d.is_empty()).collect();
         if now == self.chat_input.saved {
             return;
@@ -613,7 +618,15 @@ impl App {
 
     /// Da chiamare a ogni frame: i secondi avanzano solo se un agente a vista sta lavorando.
     pub(super) fn chat_sync_clock(&mut self) {
-        let busy = |id: &PaneId| self.panes.get(id).and_then(PaneState::chat).is_some_and(|c| c.conversation.turn_started().is_some());
+        let busy = |id: &PaneId| {
+            self.panes.get(id).and_then(PaneState::chat).is_some_and(|c| {
+                c.conversation.turn_started().is_some()
+                    || c.conversation
+                        .entries()
+                        .iter()
+                        .any(|e| matches!(&e.kind, crate::entity::chat::EntryKind::Delegate(card) if card.is_active()))
+            })
+        };
         let want = self.shown().rects(self.pane_area(), GAP).iter().any(|(id, _)| busy(id));
         if want != self.chat_input.clock_on {
             self.chat_input.clock_on = want;

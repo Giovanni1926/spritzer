@@ -35,6 +35,13 @@ const TAKEN: &str = "Questa conversazione è aperta in un'altra finestra di Spri
 /// Scorrimento per uno scatto della rotella (120 unità), in DIP.
 const WHEEL_STEP: f32 = 60.0;
 
+/// Chi è il soggetto di una conversazione: una chat normale o il pane di un delegato (#262).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ChatLink {
+    Normal,
+    Delegate { parent: PaneId, run: String, agent: String, task: String },
+}
+
 /// Conversazione aperta in un pane.
 pub(super) struct ChatPane {
     pub(super) engine: Engine,
@@ -47,6 +54,8 @@ pub(super) struct ChatPane {
     pub(super) start: super::new_chat_glue::Start,
     /// Messaggi sul disco.
     pub(super) file: ChatFile,
+    /// Chat normale o pane che mostra la conversazione di un delegato.
+    pub(super) link: ChatLink,
     /// Ultimo errore di scrittura, da mostrare.
     unsaved: Option<String>,
 }
@@ -57,7 +66,41 @@ impl ChatPane {
     pub(super) fn open(engine: Engine, mut file: ChatFile, events: Vec<Recorded>) -> Self {
         let (conversation, added) = Conversation::restore(events);
         file.hold(added);
-        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, unsaved: None }
+        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, unsaved: None }
+    }
+
+    /// Pane che mostra la conversazione di un delegato: il processo e i messaggi stanno nel hub
+    /// (`chat_delegate_glue.rs`), qui se ne tiene solo l'istantanea da disegnare e il campo.
+    pub(super) fn open_delegate(
+        engine: Engine,
+        conversation: Conversation,
+        parent: PaneId,
+        run: String,
+        agent: String,
+        task: String,
+    ) -> Self {
+        Self {
+            engine,
+            conversation,
+            session: None,
+            view: View::default(),
+            start: Default::default(),
+            file: ChatFile::default(),
+            link: ChatLink::Delegate { parent, run, agent, task },
+            unsaved: None,
+        }
+    }
+
+    pub(super) fn is_delegate(&self) -> bool {
+        matches!(self.link, ChatLink::Delegate { .. })
+    }
+
+    /// Conversazione delegante e id della delega, se questo è il pane di un delegato.
+    pub(super) fn delegate_link(&self) -> Option<(PaneId, &str)> {
+        match &self.link {
+            ChatLink::Delegate { parent, run, .. } => Some((*parent, run.as_str())),
+            ChatLink::Normal => None,
+        }
     }
 
     /// Conversazione vuota che non si salva.
@@ -93,9 +136,16 @@ impl ChatPane {
         }
     }
 
-    /// Nome del pane: quello dato dall'utente, il titolo della conversazione o l'agente.
+    /// Nome del pane: quello dato dall'utente, il titolo della conversazione o l'agente. Nel pane
+    /// di un delegato è il nome dell'agente del progetto.
     pub(super) fn name(&self, custom: Option<&str>) -> String {
-        custom.map(str::to_string).or_else(|| self.conversation.title()).unwrap_or_else(|| self.engine.name().to_string())
+        if let Some(custom) = custom {
+            return custom.to_string();
+        }
+        if let ChatLink::Delegate { agent, .. } = &self.link {
+            return agent.clone();
+        }
+        self.conversation.title().unwrap_or_else(|| self.engine.name().to_string())
     }
 
     /// Stato per intestazione, tab, colonna Agenti e suoni, con i nomi degli stati dei terminali.
@@ -327,6 +377,9 @@ impl App {
     /// (#248, #249). Solo per un gesto dell'utente, mai all'apertura del pane. `false`, con il
     /// motivo nella barra di stato, se la sessione è già aperta altrove.
     pub(super) fn chat_warm(&mut self, id: PaneId) -> bool {
+        if self.panes.get(&id).and_then(PaneState::chat).is_some_and(ChatPane::is_delegate) {
+            return false;
+        }
         if let Some(e) = self.chat_elsewhere(id) {
             self.status_msg = e.message;
             return false;
@@ -354,6 +407,9 @@ impl App {
     /// Azione dell'utente sulla conversazione del pane `id` (messaggio, interruzione, risposta a
     /// una richiesta, modello…): la applica, la manda al motore e aggiorna ciò che si vede.
     pub(super) fn chat_act(&mut self, id: PaneId, act: impl FnOnce(&mut Conversation, u64) -> Outcome) {
+        if self.is_delegate_pane(id) {
+            return;
+        }
         let Some(chat) = self.chat_mut(id) else { return };
         let outcome = act(&mut chat.conversation, now_ms());
         self.chat_settle(id, outcome);
@@ -362,6 +418,10 @@ impl App {
 
     /// Manda un messaggio (in coda se l'agente lavora) e riporta il registro in fondo.
     pub(super) fn chat_send(&mut self, id: PaneId, message: UserMessage) {
+        if self.delegate_pane_link(id).is_some() {
+            self.delegate_send_from_pane(id, &message.text);
+            return;
+        }
         self.chat_act(id, |c, now| c.send(message, now));
         if let Some(chat) = self.chat_mut(id) {
             chat.view.log.scroll_to_end();
@@ -370,6 +430,9 @@ impl App {
 
     /// Ferma il turno in corso. `false` se l'agente non sta lavorando.
     pub(super) fn chat_interrupt(&mut self, id: PaneId) -> bool {
+        if self.delegate_pane_link(id).is_some() {
+            return self.delegate_stop_from_pane(id);
+        }
         if self.panes.get(&id).and_then(PaneState::chat).is_none_or(|c| c.conversation.turn_started().is_none()) {
             return false;
         }
@@ -378,9 +441,22 @@ impl App {
         true
     }
 
+    /// Un pane che mostra la conversazione di un delegato: (delegante, id della delega).
+    pub(super) fn delegate_pane_link(&self, id: PaneId) -> Option<(PaneId, String)> {
+        self.panes.get(&id)?.chat()?.delegate_link().map(|(p, r)| (p, r.to_string()))
+    }
+
+    pub(super) fn is_delegate_pane(&self, id: PaneId) -> bool {
+        self.panes.get(&id).and_then(PaneState::chat).is_some_and(ChatPane::is_delegate)
+    }
+
     /// La conversazione è cambiata: stato (con suoni e lampeggio della taskbar), titolo, barra
     /// consumo e ridisegno.
     fn chat_changed(&mut self, id: PaneId) {
+        if self.is_delegate_pane(id) {
+            self.invalidate();
+            return;
+        }
         let Some(state) = self.panes.get(&id).and_then(PaneState::chat).map(ChatPane::state) else { return };
         self.set_state(id, state.map(str::to_string));
         self.chat_draft_later();
@@ -407,7 +483,9 @@ impl App {
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
                 chat.view.covered = covered;
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
-                chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
+                if !chat.is_delegate() {
+                    chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
+                }
             }
         }
         self.chat_search_sync();
@@ -682,5 +760,20 @@ mod tests {
         c.shut(3);
         assert!(!c.turn_open() && !c.running());
         assert_eq!(c.conversation.queue().iter().map(|q| q.message.text.as_str()).collect::<Vec<_>>(), ["due"]);
+    }
+
+    #[test]
+    fn il_pane_del_delegato_e_una_vista_senza_processo() {
+        use crate::entity::chat::delegation::{DelegateCard, DelegateOutcome, card_conversation};
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta orders.ts", 1_000);
+        card.finish(DelegateOutcome::Finished, Some("Fatto.".into()), None, Vec::new(), 5_000);
+        let conv = card_conversation(&card, "Claude Code");
+        let pane = ChatPane::open_delegate(Engine::Copilot, conv, PaneId(3), "d1".into(), "documentatore".into(), "Commenta orders.ts".into());
+        assert!(pane.is_delegate());
+        assert_eq!(pane.delegate_link(), Some((PaneId(3), "d1")));
+        assert_eq!(pane.name(None), "documentatore");
+        assert_eq!(pane.name(Some("mio")), "mio");
+        assert!(pane.session.is_none() && pane.file.id().is_none(), "nessun processo né file dei messaggi");
+        assert!(pane.conversation.entries().iter().any(|e| matches!(&e.kind, EntryKind::User(m) if m.from.as_deref() == Some("Claude Code"))));
     }
 }

@@ -195,7 +195,11 @@ impl App {
 
     /// Agenti nella sidebar (pane con `app` o `state`): per tab, in ordine di layout.
     pub(super) fn sidebar_entries(&self) -> Vec<(usize, PaneId)> {
-        let is_agent = |p: &PaneId| self.panes.get(p).is_some_and(|s| s.app().is_some() || s.state.is_some());
+        let is_agent = |p: &PaneId| {
+            self.panes
+                .get(p)
+                .is_some_and(|s| !s.chat().is_some_and(|c| c.is_delegate()) && (s.app().is_some() || s.state.is_some()))
+        };
         self.tabs
             .iter()
             .enumerate()
