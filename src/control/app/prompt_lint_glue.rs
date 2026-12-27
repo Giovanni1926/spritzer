@@ -96,6 +96,7 @@ impl App {
             Some(usage::Agent::Codex) => Some("codex"),
             Some(usage::Agent::OpenCode) => Some("opencode"),
             Some(usage::Agent::Copilot) => Some("copilot"),
+            Some(usage::Agent::Antigravity) => Some("antigravity"),
             None => pane.and_then(|p| p.app()),
         };
         let facts = dest.and_then(|id| self.prompt_facts(id));

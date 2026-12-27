@@ -12,18 +12,18 @@
 //!
 //! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, altrimenti
 //! si rifiuta; alle domande si risponde con la prima opzione. `--trust` dichiara fidata la cartella
-//! (senza, l'agente non parte). `--list` non manda messaggi: avvia l'agente, stampa sessione,
-//! modelli, modalità e comandi, e chiude (nessun turno, nessun consumo).
-//! `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`, `--resume ID`, `--cwd DIR`,
-//! `--command CMD`, `--speed N` (finto), `--interrupt-after MS`, `--timeout S` (predefinito 120).
+//! (senza, Claude Code, Codex e opencode non partono). `--list` non manda niente: aspetta che l'agente dica
+//! modelli e comandi ed esce, senza consumare (codice 0, 1 se dà un errore). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
+//! `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto), `--interrupt-after MS`,
+//! `--timeout S` (predefinito 120).
 //!
 //! Codice di uscita: 0 se l'ultimo turno è finito, 1 se è fallito o interrotto, 2 per un uso
 //! sbagliato, 3 a tempo scaduto.
 
 use spritzer::boundary::platform::pty::Job;
-use spritzer::boundary::system::agent_chat::{ChatInbox, ChatSession, StartOptions, fake, open};
+use spritzer::boundary::system::agent_chat::{ChatInbox, StartOptions, fake, open, open_recording};
 use spritzer::control::input::Waker;
-use spritzer::entity::chat::{Activity, Answer, ChatError, ChatEvent, Conversation, Engine, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
+use spritzer::entity::chat::{Activity, Answer, ChatError, Conversation, Engine, EntryKind, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -46,7 +46,8 @@ fn main() {
     let Some(agent) = args.next() else { usage("manca l'agente") };
     let mut options = StartOptions { cwd: std::env::current_dir().unwrap_or_default(), ..Default::default() };
     let (mut messages, mut allow, mut always, mut speed) = (Vec::new(), false, false, 1.0);
-    let (mut interrupt_after, mut timeout, mut list) = (None, 120, false);
+    let mut list = false;
+    let (mut interrupt_after, mut timeout) = (None, 120);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
             messages.push(a);
@@ -95,7 +96,11 @@ fn main() {
     })));
     let job = Job::new().ok();
     let session = match agent.strip_prefix("fake=") {
-        Some(file) => fake::launch(file, speed, &options.cwd).and_then(|(l, a)| ChatSession::start(0, &l, a, job.as_ref(), inbox.clone())),
+        Some(file) => {
+            // La registrazione non esegue nulla del progetto.
+            options.trusted = true;
+            open_recording(0, file, speed, &options, job.as_ref(), inbox.clone())
+        }
         None => match Engine::from_id(&agent) {
             Some(engine) => {
                 if options.command.is_empty() {
@@ -123,23 +128,19 @@ fn main() {
         }
     };
     if list {
-        let (start, mut ready) = (Instant::now(), None);
-        // I comandi arrivano poco dopo gli elenchi.
-        while ready.is_none_or(|t: Instant| t.elapsed() < Duration::from_secs(1)) && start.elapsed() < Duration::from_secs(timeout) {
+        let start = Instant::now();
+        let ready = |c: &Conversation| !c.options().models.is_empty() && !c.slash_commands().is_empty();
+        while !ready(&chat) && start.elapsed() < Duration::from_secs(timeout) {
             let _ = wake.recv_timeout(Duration::from_millis(100));
             for (_, ev) in inbox.drain() {
-                if matches!(ev, ChatEvent::Options { .. } | ChatEvent::Error { .. } | ChatEvent::Exited { .. }) {
-                    ready = Some(Instant::now());
-                }
                 done(chat.apply(ev, now()));
             }
+            if chat.entries().iter().any(|e| matches!(e.kind, EntryKind::Error(_))) {
+                break;
+            }
         }
-        let o = chat.options();
-        eprintln!("{} modelli, modalità {:?}, {} comandi, in uso {:?} {:?} {:?}", o.models.len(), o.modes, chat.slash_commands().len(), chat.model(), chat.effort(), chat.mode());
-        // Il drop chiude l'agente con calma, come quando si chiude il pane.
-        drop(session);
-        std::thread::sleep(Duration::from_secs(2));
-        std::process::exit(if o.modes.is_empty() { 1 } else { 0 });
+        session.stop();
+        std::process::exit(if ready(&chat) { 0 } else { 1 });
     }
     for m in messages {
         done(chat.send(UserMessage::text(m), now()));

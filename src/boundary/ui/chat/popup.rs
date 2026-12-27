@@ -106,6 +106,11 @@ impl Menu {
         self.popup = Some(popup);
     }
 
+    /// L'elenco o la proposta sono aperti: `Esc`, `Invio` e frecce sono loro.
+    pub fn takes_keys(&self) -> bool {
+        self.popup.is_some() || self.visible_notice().is_some()
+    }
+
     fn visible_notice(&self) -> Option<&str> {
         self.notice.as_deref().filter(|_| !self.dismissed && self.popup.is_none())
     }

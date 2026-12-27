@@ -288,6 +288,7 @@ impl App {
             // Doppio click sul testo: selezione di parola (la gesture conta i click).
             self.selection_press(x, y);
             self.chat_log_press(x, y);
+            self.chat_log_word(x, y);
         }
     }
 
@@ -515,6 +516,7 @@ impl App {
                 HeaderBtn::Close => self.close_pane(id),
                 HeaderBtn::Background => self.background_pane(id),
                 HeaderBtn::Restart => self.env_restart_one(id),
+                HeaderBtn::Switch => self.header_switch_click(id),
             }
             return true;
         }

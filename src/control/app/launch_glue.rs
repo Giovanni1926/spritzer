@@ -19,6 +19,7 @@ fn program_of(term: &Term) -> Program {
         Kind::Codex => Program::Codex,
         Kind::OpenCode => Program::OpenCode,
         Kind::Copilot => Program::Copilot,
+        Kind::Antigravity => Program::Antigravity,
         Kind::Wsl(distro) => Program::Wsl(distro),
         Kind::Ssh(name) => Program::Ssh(name),
         Kind::Command(command) => Program::Template { name: command.clone(), command },

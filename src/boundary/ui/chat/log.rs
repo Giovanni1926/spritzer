@@ -10,13 +10,16 @@
 //! - dopo l'ultimo blocco c'è posto per la coda ([`Log::tail_rect`]): ciò che si muove mentre
 //!   l'agente ragiona sta lì, fuori dai blocchi, e si può ridisegnare da solo.
 
+mod find;
+mod marks;
+
 use super::block::{self, Action, Block, Ctx, Look};
 use super::track::{PAD_TOP, Track};
-use super::{column, steps};
+use super::{column, spritz};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
 use crate::entity::chat::items::Items;
-use crate::entity::chat::{Conversation, Engine, EntryKind};
+use crate::entity::chat::{Conversation, Engine, Entry, EntryKind};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::style::{FONT_BODY, RADIUS_CONTROL, RADIUS_POPUP, glyph, tones};
@@ -48,10 +51,27 @@ enum Spot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Press {
     Spot { spot: Spot, x: f32, y: f32 },
+    /// Si sta selezionando del testo.
+    Select { anchor: marks::Point },
+    /// Pulsante «Copia»: (riga, riquadro).
+    Copy((usize, usize)),
     /// Barra verticale: scarto dal bordo del pollice.
     Bar { off: f32 },
     /// Barra orizzontale di un riquadro.
     HBar { first: usize, region: usize, off: f32 },
+}
+
+/// Blocchi da mostrare: domande e piano che aspettano in fondo sono nella scheda sopra il campo e
+/// arrivano qui con la risposta.
+fn settled(conv: &Conversation) -> &[Entry] {
+    let waits = |id: &str| conv.pending().iter().any(|p| p.id() == id);
+    let in_card = |e: &Entry| match &e.kind {
+        EntryKind::Plan { request, reply: None } => waits(&request.id),
+        EntryKind::Question { request, reply: None } => waits(&request.id),
+        _ => false,
+    };
+    let entries = conv.entries();
+    &entries[..entries.iter().rposition(|e| !in_card(e)).map_or(0, |i| i + 1)]
 }
 
 /// Da cosa dipende l'impaginazione, oltre che dai messaggi.
@@ -78,6 +98,8 @@ pub struct Log {
     zoom: f32,
     /// Altezza della coda (0 = niente).
     tail: f32,
+    /// Il ragionamento in corso, mostrato nella coda.
+    reasoning: Option<spritz::Reasoning>,
     /// L'ultimo blocco è una risposta che sta arrivando.
     live: bool,
     end_button: Option<Rect>,
@@ -86,6 +108,8 @@ pub struct Log {
     press: Option<Press>,
     /// Ultima posizione del mouse, per la barra di scorrimento.
     mouse: Option<(f32, f32)>,
+    /// Selezione, ricerca e pulsante «Copia».
+    marks: marks::Marks,
     /// Blocchi impaginati finora.
     #[cfg(test)]
     built: usize,
@@ -106,27 +130,41 @@ impl Log {
             self.key = Some(key);
         }
         (self.seen, self.moved, self.area, self.zoom) = (seen, false, area, zoom);
-        let entries = conv.entries();
-        self.tail = if conv.thinking_since().is_some() { steps::ROW_H * zoom } else { 0.0 };
+        let entries = settled(conv);
+        self.reasoning = conv.thinking_since().map(|since| spritz::Reasoning::follow(self.reasoning, since));
+        self.tail = self.reasoning.map_or(0.0, |_| spritz::height(zoom, r.dpi / 96.0));
         self.live = matches!(entries.last().map(|e| &e.kind), Some(EntryKind::Text { done: false, .. }));
         let kept = self.items.update(entries);
-        let cx = Ctx { r, entries, width, zoom, open: &self.open };
+        self.refresh_find(r, entries, width, zoom);
+        let reveal = self.take_reveal();
+        let open = self.marks.find.as_ref().map_or(&self.open, |f| &f.open);
+        let cx = Ctx { r, entries, width, zoom, open };
         #[cfg(test)]
         let built = &mut self.built;
-        self.track.update(
-            self.items.list(),
-            kept,
-            area.h,
-            self.tail,
-            |i| block::guess(entries, i, width, zoom),
-            |i, old| {
-                #[cfg(test)]
-                {
-                    *built += 1;
-                }
-                block::build(&cx, i, old)
-            },
-        );
+        let (items, tail) = (self.items.list(), self.tail);
+        // Cambia il contatore dei test.
+        #[allow(unused_mut)]
+        let mut update = |track: &mut Track<Block>, kept: usize| {
+            track.update(
+                items,
+                kept,
+                area.h,
+                tail,
+                |i| block::guess(entries, i, width, zoom),
+                |i, old| {
+                    #[cfg(test)]
+                    {
+                        *built += 1;
+                    }
+                    block::build(&cx, i, old)
+                },
+            );
+        };
+        update(&mut self.track, kept);
+        if let Some(at) = reveal {
+            find::reveal(&mut self.track, &cx, at);
+            update(&mut self.track, items.len());
+        }
         let away = !self.track.scroll.follow && area.h > 3.0 * END_H;
         self.end_button = away.then(|| {
             let w = (r.ui_text_width_sized(tr("Vai in fondo"), FONT_BODY, false) + 42.0).min(area.w);
@@ -134,6 +172,7 @@ impl Log {
         });
         // Sotto il mouse fermo può essere arrivato altro.
         self.hover = self.mouse.and_then(|(x, y)| self.spot_at(x, y));
+        self.marks.over = self.mouse.and_then(|(x, y)| self.copy_at(x, y));
     }
 
     // ---------- scorrimento ----------
@@ -224,11 +263,17 @@ impl Log {
         (self.tail > 0.0).then(|| Rect::new(x, y, column(self.area).w, self.tail))
     }
 
+    /// La coda si vede, almeno in parte.
+    pub fn tail_visible(&self) -> bool {
+        let a = self.area;
+        a.w > 0.0 && a.h > 0.0 && self.tail_rect().is_some_and(|r| r.y < a.y + a.h && r.y + r.h > a.y)
+    }
+
     // ---------- mouse ----------
 
     /// Il punto è su qualcosa che si preme (cursore a manina).
     pub fn hand_at(&self, x: f32, y: f32) -> bool {
-        self.spot_at(x, y).is_some()
+        self.copy_hit(x, y).is_some() || self.spot_at(x, y).is_some()
     }
 
     /// Movimento del mouse; `true` se c'è da ridisegnare.
@@ -245,13 +290,31 @@ impl Log {
                 g.scroll = g.scroll_for_thumb(x - ox - g.x - off);
                 return g.scroll != before;
             }
+            Some(Press::Select { anchor }) => {
+                self.mouse = Some((x, y));
+                self.select_from(anchor, x, y);
+                return true;
+            }
+            // Trascinare da un punto da premere seleziona il testo.
+            Some(Press::Spot { spot: Spot::Hot { .. }, x: x0, y: y0 }) if (x - x0).abs() + (y - y0).abs() > SLOP => {
+                if let Some(anchor) = self.point_at(x0, y0) {
+                    self.press = Some(Press::Select { anchor });
+                    self.mouse = Some((x, y));
+                    self.select_from(anchor, x, y);
+                    return true;
+                }
+            }
             _ => {}
         }
         let near = |m: Option<(f32, f32)>| self.bar().is_some_and(|b| m.is_some_and(|(x, y)| b.near_thumb(x, y)));
         let bar = near(self.mouse) != near(Some((x, y)));
+        let before = self.mouse;
         self.mouse = Some((x, y));
         let hover = self.spot_at(x, y);
-        let changed = hover != self.hover;
+        let over = self.copy_at(x, y);
+        let on_copy = |o: Option<(usize, usize)>, m: Option<(f32, f32)>| o.and_then(|(f, i)| self.copy_rect(f, i)).zip(m).is_some_and(|(r, (x, y))| r.contains(x, y));
+        let changed = hover != self.hover || over != self.marks.over || on_copy(over, before) != on_copy(over, Some((x, y)));
+        self.marks.over = over;
         self.hover = hover;
         changed || bar
     }
@@ -259,13 +322,18 @@ impl Log {
     /// Il mouse è uscito; `true` se c'è da ridisegnare.
     pub fn mouse_leave(&mut self) -> bool {
         let bar = self.mouse.take().is_some_and(|(x, y)| self.bar().is_some_and(|b| b.near_thumb(x, y)));
-        self.hover.take().is_some() || bar
+        let copy = self.marks.over.take().is_some();
+        self.hover.take().is_some() || copy || bar
     }
 
     /// Tasto sinistro premuto; `true` se il registro aspetta il rilascio.
     pub fn mouse_down(&mut self, x: f32, y: f32) -> bool {
         self.focus = None;
         self.press = None;
+        if let Some(at) = self.copy_hit(x, y) {
+            self.press = Some(Press::Copy(at));
+            return true;
+        }
         let spot = self.spot_at(x, y);
         if spot != Some(Spot::End)
             && let Some(bar) = self.bar()
@@ -280,6 +348,7 @@ impl Log {
             return self.press.is_some();
         }
         if let Some(spot) = spot {
+            self.marks.sel = None;
             self.press = Some(Press::Spot { spot, x, y });
             return true;
         }
@@ -292,6 +361,11 @@ impl Log {
             let off = if rel >= thumb && rel <= thumb + g.thumb_w() { rel - thumb } else { g.thumb_w() / 2.0 };
             g.scroll = g.scroll_for_thumb(rel - off);
             self.press = Some(Press::HBar { first, region, off });
+        } else if self.area.contains(x, y)
+            && let Some(anchor) = self.point_at(x, y)
+        {
+            self.marks.sel = None;
+            self.press = Some(Press::Select { anchor });
         }
         self.press.is_some()
     }
@@ -299,7 +373,11 @@ impl Log {
     /// Tasto rilasciato: un click su un punto lo attiva. Restituisce ciò che il registro non sa
     /// fare da solo.
     pub fn mouse_up(&mut self, x: f32, y: f32) -> Option<Action> {
-        let Some(Press::Spot { spot, x: x0, y: y0 }) = self.press.take() else { return None };
+        let (spot, x0, y0) = match self.press.take() {
+            Some(Press::Spot { spot, x, y }) => (spot, x, y),
+            Some(Press::Copy(at)) => return self.copy_action(at).filter(|_| self.copy_hit(x, y) == Some(at)),
+            _ => return None,
+        };
         if (x - x0).abs() + (y - y0).abs() > SLOP {
             return None;
         }
@@ -329,6 +407,9 @@ impl Log {
         // Se è aperta lo si vede da ciò che mostra: la regola predefinita cambia da riga a riga.
         let Some(open) = self.block(first).map(|b| b.open) else { return };
         self.open.insert(first, !open);
+        if let Some(f) = &mut self.marks.find {
+            f.dismissed.insert(first);
+        }
         self.track.stale(first);
         self.moved = true;
     }
@@ -358,7 +439,8 @@ impl Log {
         if self.track.slots().last().is_none_or(|s| s.item.end > entries.len()) {
             return;
         }
-        let cx = Ctx { r, entries, width, zoom, open: &self.open };
+        let open = self.marks.find.as_ref().map_or(&self.open, |f| &f.open);
+        let cx = Ctx { r, entries, width, zoom, open };
         let current = match self.focus {
             Some(Spot::Hot { first, index }) => self.track.index(first).map(|i| (i, index)),
             _ => None,
@@ -446,6 +528,7 @@ impl Log {
         if let Some(bar) = self.bar() {
             bar.draw(d, t, self.mouse);
         }
+        self.draw_copy(d, t);
         if let Some(r) = self.end_button {
             self.draw_end(d, t, r);
         }
@@ -465,7 +548,7 @@ impl Log {
         let top = self.area.y - oy;
         let mut paper = b.doc.paper(ox, oy, top, top + self.area.h);
         paper.under(d, t);
-        // Qui, fra gli sfondi e il testo, vanno occorrenze trovate e selezione (`Paper::mark`).
+        self.draw_marks(&mut paper, d, t, first, b, focused);
         paper.text(d, t, t);
         let hot = match self.press {
             Some(Press::HBar { first: f, region, .. }) if f == first => Some(region),
@@ -486,9 +569,8 @@ impl Log {
 
     /// Coda del registro mentre l'agente ragiona.
     fn draw_tail(&self, d: &mut Draw, t: &Theme, r: Rect) {
-        let z = self.zoom;
-        d.glyph(glyph::THOUGHT, r.x, r.y, 14.0 * z, r.h, 13.0 * z, hex(t.muted));
-        d.ui_text_sized(tr("Ragiona…"), r.x + 22.0 * z, r.y, (r.w - 22.0 * z).max(0.0), r.h, hex(t.muted), FONT * z, false);
+        let Some(what) = self.reasoning else { return };
+        spritz::draw(d, t, r, self.zoom, what, super::now_ms(), d.r.animations_enabled());
     }
 
     fn draw_end(&self, d: &mut Draw, t: &Theme, r: Rect) {
@@ -547,6 +629,50 @@ mod tests {
         let (x, y) = (r.x + 2.0, r.cy());
         assert!(log.mouse_down(x, y));
         log.mouse_up(x, y)
+    }
+
+    /// Domande e piano in attesa stanno nella scheda: nel registro compaiono con la risposta.
+    #[test]
+    fn what_waits_in_a_card_is_not_repeated() {
+        use crate::entity::chat::{PlanRequest, Reply};
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("pianifica"), 0);
+        let mut log = Log::default();
+        c.apply(ChatEvent::Plan { request: PlanRequest { id: "p".into(), text: "Un **piano**".into() } }, 1);
+        log.layout(&r, AREA, &c);
+        assert_eq!(texts(&log), ["pianifica"]);
+        c.answer("p", Reply::Deny { message: Some("più corto".into()) }, None, 2);
+        log.layout(&r, AREA, &c);
+        let t = texts(&log);
+        assert!(t.len() == 2 && t[1].contains("Un piano") && t[1].contains("più corto"), "{t:?}");
+    }
+
+    #[test]
+    fn a_lost_session_offers_a_new_conversation() {
+        use crate::entity::chat::{ChatError, ErrorKind};
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("ciao"), 1);
+        c.apply(ChatEvent::Error { error: ChatError::new(ErrorKind::SessionLost, "Persa") }, 2);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        assert_eq!(click(&mut log, &Action::NewChat), Some(Action::NewChat));
+    }
+
+    /// Il file di un allegato può sparire: il messaggio resta e lo dice.
+    #[test]
+    fn a_missing_attachment_leaves_the_message_readable() {
+        use crate::entity::chat::Attachment;
+        let image = |path: &str| Attachment { path: path.into(), mime: "image/png".into() };
+        let r = renderer();
+        let mut c = Conversation::default();
+        let attachments = vec![image("C:\\manca-davvero\\schermo.png"), image("image.png")];
+        c.send(UserMessage { attachments, ..UserMessage::text("guarda qui") }, 1);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let t = &texts(&log)[0];
+        assert!(t.starts_with("guarda qui") && t.contains("schermo.png (") && t.ends_with("), image.png"), "{t}");
     }
 
     #[test]
@@ -633,7 +759,8 @@ mod tests {
         let mut log = Log::default();
         log.layout(&r, AREA, &c);
         let tail = log.tail_rect().unwrap();
-        assert!(tail.y > 40.0 && tail.h == steps::ROW_H && tail.x == column(AREA).x);
+        assert!(tail.y > 40.0 && tail.h == 48.0 && tail.x == column(AREA).x);
+        assert!(log.tail_visible());
         c.apply(ChatEvent::Text { item: "m".into(), text: "Eccomi".into() }, 3);
         log.layout(&r, AREA, &c);
         assert!(log.tail_rect().is_none() && log.live);

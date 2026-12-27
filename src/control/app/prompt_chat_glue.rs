@@ -210,6 +210,11 @@ impl App {
             self.prompt_chat_paste(dest, text);
             return false;
         }
+        // Senza fiducia il prompt resta nella finestra e la conversazione fa la domanda (#253).
+        if !self.chat_may_send(dest) {
+            return false;
+        }
+        self.chat_apply_pending(dest);
         let Some(chat) = self.prompt_chat(dest) else { return false };
         let (busy, conv) = (chat.turn_open(), &chat.conversation);
         // Gli stessi blocchi del campo: comandi da terminale e modelli che non leggono immagini.
@@ -246,6 +251,8 @@ impl App {
         }
         let next = pasted_field(&chat.view.composer.text(), taken.as_deref(), text);
         chat.view.composer.set_text(&next);
+        // Una scheda aperta non deve prendere come risposta il prossimo tasto.
+        chat.view.cards.hold();
         self.prompt.chat.forget_origin();
         self.chat_draft_later();
         self.invalidate();

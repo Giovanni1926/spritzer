@@ -24,7 +24,8 @@ fn status(conv: &Conversation, now: u64) -> Option<Status> {
     let (state, label) = match conv.activity() {
         Activity::Working if conv.is_interrupting() => (Some("working"), tr("Si sta fermando…").to_string()),
         Activity::Working => (Some("working"), conv.status().map_or_else(|| tr("Al lavoro").to_string(), |s| tr_str(s).to_string())),
-        Activity::Waiting => (Some("blocked"), tr("In attesa di una tua risposta").to_string()),
+        // Con la scheda a vista questa riga non c'è: si legge solo se la scheda non ci sta.
+        Activity::Waiting => (Some("blocked"), tr("Aspetta una tua risposta: ingrandisci il pane").to_string()),
         Activity::New | Activity::Done | Activity::Interrupted | Activity::Failed => match conv.queue().len() {
             0 => return None,
             n => (None, fill("messaggi in coda: {}", &[&n.to_string()])),

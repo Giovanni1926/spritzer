@@ -7,10 +7,10 @@
 //!
 //! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248).
 //!
-//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250) sono
-//! voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
+//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250, in
+//! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
-use super::chat_glue::ChatPane;
+use super::chat_glue::{ChatPane, now_ms};
 use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
 use super::{App, GAP};
@@ -22,7 +22,7 @@ use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
 use crate::entity::chat::options::Setting;
-use crate::entity::chat::{Attachment, Draft, Drafts, Engine, UserMessage};
+use crate::entity::chat::{Attachment, Draft, Drafts, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
@@ -128,19 +128,19 @@ fn message(text: String, attachments: Vec<Attachment>) -> UserMessage {
 }
 
 /// Bozza di una conversazione: ciò che l'utente ha scritto e non è ancora partito.
-fn draft(chat: &ChatPane) -> Draft {
+pub(super) fn draft(chat: &ChatPane) -> Draft {
     let c = &chat.view.composer;
-    Draft::of(c.own_text(), &chat.conversation, c.editing().map(|id| (id, c.text())))
+    Draft::of(c.own_text(), c.editing().map(|id| (id, c.text())))
 }
 
-/// Conversazione di un pane che si apre, con la bozza lasciata lì.
-fn with_draft(engine: Engine, draft: Option<Draft>) -> ChatPane {
-    let mut chat = ChatPane::new(engine);
-    if let Some(d) = draft {
-        chat.conversation = d.conversation();
-        chat.view.composer.insert(&d.text);
+/// Rimette la bozza nella conversazione che si riapre. Il messaggio che si stava riscrivendo resta
+/// in coda, fermo, con il testo a cui si era arrivati.
+fn put_draft(chat: &mut ChatPane, d: Draft, now: u64) {
+    chat.view.composer.insert(&d.text);
+    if let Some(m) = d.edit {
+        let out = chat.conversation.edit_queued(&m.id, &m.text, now);
+        chat.file.append(out.events);
     }
-    chat
 }
 
 /// Click di fila nello stesso punto, compreso quello di adesso.
@@ -165,6 +165,11 @@ impl App {
             self.invalidate();
             return Some(true);
         }
+        if self.chat_start_key(id, chord) {
+            self.eat_char();
+            self.invalidate();
+            return Some(true);
+        }
         let Some(k) = key(chord) else { return Some(false) };
         self.note_input();
         blink::input();
@@ -172,7 +177,9 @@ impl App {
             Key::Send { now } => self.chat_submit(id, now),
             Key::Esc => self.chat_escape(id),
             Key::Page { up } => {
-                self.chat_scroll_page(up);
+                if !self.chat_card_page(id, up) {
+                    self.chat_scroll_page(up);
+                }
             }
             Key::Copy => {
                 self.copy_selection();
@@ -208,7 +215,10 @@ impl App {
             Key::Delete { word } => c.delete(word),
             Key::Undo => c.undo(),
             Key::Redo => c.redo(),
-            Key::SelectAll => c.select_all(),
+            Key::SelectAll => {
+                chat.view.log.clear_selection();
+                c.select_all();
+            }
             Key::Go(m, select) => {
                 // Su, giù, inizio e fine riga vanno a righe di schermo: serve il testo di adesso.
                 c.sync(&self.renderer);
@@ -248,20 +258,28 @@ impl App {
     /// rimasta da un'interruzione, che non parte da sola.
     fn chat_submit(&mut self, id: PaneId, now: bool) {
         if let Some(edited) = self.chat_save_edit(id) {
-            if now {
+            if now && self.chat_may_send(id) {
                 self.chat_act(id, |c, at| c.send_queued_now(&edited, at));
             }
             return;
         }
-        if self.chat_send_blocked(id) {
+        // Senza fiducia nella cartella il testo resta nel campo (#253). Con niente da mandare
+        // `Invio` fa il suo (le cose da fare).
+        let something = self.chat_mut(id).is_some_and(|c| c.view.composer.has_content() || !c.conversation.queue().is_empty());
+        if something && !self.chat_may_send(id) {
             return;
         }
+        if self.chat_send_blocked(id) || self.chat_card_enter(id, now) {
+            return;
+        }
+        self.chat_apply_pending(id);
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
         let text = chat.view.composer.take();
         let attachments = chat.view.composer.attached.take();
         if text.is_some() || !attachments.is_empty() {
             self.chat_send(id, message(text.unwrap_or_default(), attachments));
+            self.chat_remember(id);
             if busy && now {
                 self.chat_act(id, |c, at| {
                     let last = c.queue().last().map(|q| q.message.id.clone()).unwrap_or_default();
@@ -272,19 +290,27 @@ impl App {
             && let Some(first) = chat.conversation.queue().first().map(|q| q.message.id.clone())
         {
             self.chat_queue_now(id, &first);
+        } else if !now {
+            // Niente da mandare: Invio apre o chiude le cose da fare.
+            chat.view.toggle_todos(&chat.conversation);
         }
     }
 
-    /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti interrompe il
-    /// turno, altrimenti toglie la selezione.
+    /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti risponde alla
+    /// scheda aperta, altrimenti interrompe il turno, altrimenti chiude le cose da fare o toglie la
+    /// selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
+        } else if self.chat_card_escape(id) {
+            // La scheda ha già risposto, o non accetta ancora tasti.
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
+            && !chat.view.close_todos()
         {
             chat.view.composer.deselect();
+            chat.view.log.clear_selection();
         }
     }
 
@@ -322,6 +348,9 @@ impl App {
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.
     fn chat_queue_now(&mut self, id: PaneId, msg: &str) {
+        if !self.chat_may_send(id) {
+            return;
+        }
         if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) {
             self.chat_save_edit(id);
         }
@@ -355,6 +384,7 @@ impl App {
             let extend = self.mods.shift;
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
             chat.view.composer.sync(&self.renderer);
+            chat.view.log.clear_selection();
             chat.view.press_text(x, y, count, extend);
             self.chat_menu_sync(id);
             return Some(Some(id));
@@ -369,7 +399,13 @@ impl App {
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
             Part::Cleaner => self.chat_prompt_cleaner(id),
-            Part::Option(setting) => self.chat_open_options(id, setting),
+            Part::Option(setting) => {
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.start.set_anchor(None);
+                }
+                self.chat_open_options(id, setting)
+            }
+            Part::Start(target) => self.chat_start_press(id, target),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();
                 match row {
@@ -378,12 +414,18 @@ impl App {
                     RowPart::SendNow => self.chat_queue_now(id, &msg),
                 }
             }
+            Part::Card(act) => self.chat_card_click(id, act),
             Part::Attach => self.chat_pick_attachment(id),
             Part::Unattach(i) => {
                 self.chat_mut(id)?.view.composer.attached.remove(i);
             }
             // I click sul menu li prende prima `chat_popup_click`.
             Part::Text | Part::Menu(_) => {}
+            Part::Todos => {
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.toggle_todos(&chat.conversation);
+                }
+            }
         }
         self.chat_draft_later();
         Some(None)
@@ -420,6 +462,9 @@ impl App {
 
     /// Rotella sul campo o sulla coda di una conversazione, se hanno qualcosa da scorrere.
     pub(super) fn chat_input_wheel(&mut self, id: PaneId, x: f32, y: f32, delta: i32) -> bool {
+        if self.mods.shift && self.chat_card_side_wheel(x, y, -(delta as f32) / 2.0) {
+            return true;
+        }
         let Some(chat) = self.chat_mut(id) else { return false };
         let used = chat.view.wheel_input(x, y, delta, &chat.conversation);
         if used {
@@ -448,7 +493,7 @@ impl App {
     }
 
     pub(super) fn chat_tooltip(&self, x: f32, y: f32) -> Option<(Rect, String)> {
-        let (_, part, r) = self.chat_part_at(x, y)?;
+        let (id, part, r) = self.chat_part_at(x, y)?;
         let text = match part {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
@@ -457,21 +502,24 @@ impl App {
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
+            Part::Card(act) => return self.panes.get(&id)?.chat()?.view.cards.tip(act).map(|t| (r, t)),
             Part::Option(Setting::Mode) => "Permessi",
             Part::Option(Setting::Model) => "Modello",
             Part::Option(Setting::Effort) => "Livello di ragionamento",
             Part::Attach => "Allega un file",
             Part::Unattach(_) => "Togli l'allegato",
-            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) => return None,
+            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) => return None,
+            Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
         };
         Some((r, tr(text).to_string()))
     }
 
     // ---------- appunti ----------
 
-    /// Copia la selezione del campo; `None` se il pane con il focus è un terminale.
+    /// Copia la selezione del campo o del registro; `None` se il pane con il focus è un terminale.
     pub(super) fn chat_copy(&mut self) -> Option<bool> {
-        let Some(text) = self.focused_chat()?.view.composer.selected() else { return Some(false) };
+        self.focused_chat()?;
+        let Some(text) = self.chat_selected_text() else { return Some(false) };
         if !clipboard::set_text(&text) {
             self.status_msg = tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
             self.invalidate();
@@ -479,19 +527,35 @@ impl App {
         Some(true)
     }
 
-    /// Seleziona tutto il testo del campo; `false` se il pane con il focus è un terminale.
+    /// `Ctrl+Shift+A`: seleziona tutta la conversazione (`Ctrl+A` nel campo seleziona il suo testo);
+    /// `false` se il pane con il focus è un terminale.
     pub(super) fn chat_select_all(&mut self) -> bool {
         let id = self.tabs[self.active].layout.focus;
-        let Some(chat) = self.chat_mut(id) else { return false };
-        chat.view.composer.select_all();
+        let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) else { return false };
+        chat.view.composer.deselect();
+        chat.view.log.select_all(&self.renderer, &chat.conversation);
         true
     }
 
     // ---------- bozze ----------
 
-    /// Conversazione per il pane `id` che si apre, con la bozza lasciata lì.
-    pub(super) fn chat_pane(&mut self, id: PaneId, engine: Engine) -> ChatPane {
-        with_draft(engine, self.chat_input.restored.remove(&id.0))
+    /// Mette nella conversazione del pane `id`, che si apre, la bozza lasciata lì.
+    pub(super) fn chat_restore_draft(&mut self, id: PaneId, chat: &mut ChatPane) {
+        if let Some(d) = self.chat_input.restored.remove(&id.0) {
+            put_draft(chat, d, now_ms());
+        }
+    }
+
+    /// Bozza del pane `id` che torna alla conversazione: la prende [`App::chat_restore_draft`].
+    pub(super) fn chat_keep_restored(&mut self, id: PaneId, d: Draft) {
+        if !d.is_empty() {
+            self.chat_input.restored.insert(id.0, d);
+        }
+    }
+
+    /// Bozza lasciata in un pane che si riapre come terminale.
+    pub(super) fn chat_take_restored(&mut self, id: PaneId) -> Draft {
+        self.chat_input.restored.remove(&id.0).unwrap_or_default()
     }
 
     /// Qualcosa può essere cambiato nei campi o nelle code: si scrive fra poco, una volta sola.
@@ -502,15 +566,18 @@ impl App {
         }
     }
 
-    /// Scrive le bozze di tutte le conversazioni aperte, se sono cambiate. Lo chiama anche il
-    /// salvataggio del layout: chiuso un pane la sua bozza sparisce, e a ripristino finito quelle
+    /// Scrive i messaggi in attesa e le bozze di tutte le conversazioni aperte, se sono cambiate.
+    /// Lo chiama anche il salvataggio del layout: chiuso un pane la sua bozza sparisce, e a ripristino finito quelle
     /// non riprese non servono più.
     pub(super) fn chat_draft_flush(&mut self) {
         if std::mem::take(&mut self.chat_input.draft_armed) {
             self.win.kill_timer(DRAFT_TIMER);
         }
+        self.chat_save_all();
         self.chat_input.restored.clear();
-        let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, draft(p.chat()?)))).filter(|(_, d)| !d.is_empty()).collect();
+        // Un terminale nato da una conversazione tiene la bozza per il ritorno.
+        let of = |p: &PaneState| p.chat().map(draft).or_else(|| p.back.as_ref().map(|b| b.draft.clone()));
+        let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, of(p)?))).filter(|(_, d)| !d.is_empty()).collect();
         if now == self.chat_input.saved {
             return;
         }
@@ -544,6 +611,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boundary::system::chat_store::ChatFile;
+    use crate::entity::chat::Engine;
     use std::time::Duration;
 
     #[test]
@@ -578,18 +647,18 @@ mod tests {
     fn la_bozza_torna_nel_pane() {
         let mut c = ChatPane::new(Engine::Claude);
         assert!(draft(&c).is_empty());
-        c.conversation.send(UserMessage::text("uno"), 1);
-        c.conversation.send(UserMessage::text("due"), 2);
+        let mut events = c.conversation.send(UserMessage::text("uno"), 1).events;
+        events.extend(c.conversation.send(UserMessage::text("due"), 2).events);
         c.view.composer.insert("a metà\nfrase");
         let id = c.conversation.queue()[0].message.id.clone();
         assert!(c.conversation.start_edit(&id));
         c.view.composer.start_edit(&id, "due");
         c.view.composer.insert(" bis");
-        let back = with_draft(Engine::Claude, Some(draft(&c)));
+        let mut back = ChatPane::open(Engine::Claude, ChatFile::default(), events);
+        put_draft(&mut back, draft(&c), 3);
         assert_eq!(back.view.composer.text(), "a metà\nfrase");
         let queue: Vec<_> = back.conversation.queue().iter().map(|q| (q.message.text.as_str(), q.held)).collect();
         assert_eq!(queue, [("due bis", true)]);
         assert_eq!(back.conversation.turn_started(), None);
-        assert!(with_draft(Engine::Claude, None).view.composer.is_empty());
     }
 }

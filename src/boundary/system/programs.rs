@@ -1,5 +1,5 @@
 //! Programmi avviabili nelle shell: rilevamento all'avvio delle CLI degli agenti (Claude Code,
-//! Codex, opencode, GitHub Copilot CLI) e delle distribuzioni WSL, elenco delle voci per i menu `+`/`▾` e per il launcher
+//! Codex, opencode, GitHub Copilot CLI, Antigravity CLI) e delle distribuzioni WSL, elenco delle voci per i menu `+`/`▾` e per il launcher
 //! (`Ctrl+B Spazio`), template dell'utente (`[[templates]]` in `config.toml`).
 //!
 //! Il rilevamento gira su un thread a parte una volta sola all'avvio e il risultato resta in
@@ -44,6 +44,7 @@ pub struct Detected {
     pub codex: Found,
     pub opencode: Found,
     pub copilot: Found,
+    pub antigravity: Found,
     /// `bash.exe` di Git for Windows, se installato.
     pub git_bash: Option<PathBuf>,
     /// Vuota se WSL non è installato o non ha distribuzioni.
@@ -60,11 +61,12 @@ pub fn detected() -> Option<&'static Detected> {
 /// Avvia il rilevamento su un thread a parte (una volta sola; le chiamate successive non fanno nulla).
 pub fn start_detection(config: &Config) {
     static STARTED: std::sync::Once = std::sync::Once::new();
-    let (claude, codex, opencode, copilot) = (
+    let (claude, codex, opencode, copilot, antigravity) = (
         config.claude_command.clone(),
         config.codex_command.clone(),
         config.opencode_command.clone(),
         config.copilot_command.clone(),
+        config.antigravity_command.clone(),
     );
     STARTED.call_once(move || {
         let _ = std::thread::Builder::new().name("rilevamento-programmi".into()).spawn(move || {
@@ -74,6 +76,7 @@ pub fn start_detection(config: &Config) {
                 codex: locate(&codex, &dirs),
                 opencode: locate(&opencode, &dirs),
                 copilot: locate(&copilot, &dirs),
+                antigravity: locate(&antigravity, &dirs),
                 git_bash: git_bash(),
                 wsl: wsl_distros(),
             };
@@ -116,7 +119,7 @@ pub fn first_token(cmd: &str) -> &str {
 }
 
 /// Cartelle d'installazione note delle CLI fuori dal PATH (npm globale, installer nativo di
-/// Claude Code, winget, scoop, pnpm, Volta, bun, cargo).
+/// Claude Code, winget, scoop, pnpm, Volta, bun, cargo, installer di Antigravity).
 fn install_dirs() -> Vec<PathBuf> {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let mut v = Vec::new();
@@ -129,7 +132,7 @@ fn install_dirs() -> Vec<PathBuf> {
         }
     }
     if let Some(l) = env("LOCALAPPDATA") {
-        for sub in ["Microsoft\\WinGet\\Links", "pnpm", "Volta\\bin"] {
+        for sub in ["Microsoft\\WinGet\\Links", "pnpm", "Volta\\bin", "agy\\bin"] {
             v.push(l.join(sub));
         }
     }
@@ -234,7 +237,8 @@ pub fn resolve_command(cmd: &str, found: Option<&Found>) -> String {
     format!("{p}{rest}")
 }
 
-/// Riga di comando dell'agente indicato (`claude`, `codex`, `opencode`, `copilot`), tenendo
+/// Riga di comando dell'agente indicato (`claude`, `codex`, `opencode`, `copilot`,
+/// `antigravity`), tenendo
 /// conto del rilevamento.
 pub fn agent_command(cmd: &str, agent: &str) -> String {
     let found = detected().and_then(|d| match agent {
@@ -242,6 +246,7 @@ pub fn agent_command(cmd: &str, agent: &str) -> String {
         "codex" => Some(&d.codex),
         "opencode" => Some(&d.opencode),
         "copilot" => Some(&d.copilot),
+        "antigravity" => Some(&d.antigravity),
         _ => None,
     });
     resolve_command(cmd, found)
@@ -256,6 +261,7 @@ pub fn app_from_command(cmd: &str) -> Option<&'static str> {
         "codex" => Some("codex"),
         "opencode" => Some("opencode"),
         "copilot" => Some("copilot"),
+        "agy" => Some("antigravity"),
         _ => None,
     }
 }
@@ -531,6 +537,7 @@ pub fn programs_from(det: Option<&Detected>) -> Vec<Launchable> {
         base(Program::Codex, "Codex", Icon::Codex, det.map(|d| &d.codex)),
         base(Program::OpenCode, "opencode", Icon::OpenCode, det.map(|d| &d.opencode)),
         base(Program::Copilot, "GitHub Copilot", Icon::Copilot, det.map(|d| &d.copilot)),
+        base(Program::Antigravity, "Antigravity", Icon::Antigravity, det.map(|d| &d.antigravity)),
     ];
     // Sandbox Linux: unkernel incluso nell'app, gira nel WebView2 (sempre disponibile).
     v.push(Launchable {
@@ -610,6 +617,21 @@ pub fn template_cwd(tpl: &str, ws_cwd: &str, home: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `agy` fuori dal PATH si trova nella cartella del suo installer e si avvia col percorso.
+    #[test]
+    fn antigravity_found_in_installer_folder() {
+        let dir = PathBuf::from(r"C:\Users\a b\AppData\Local\agy\bin");
+        let exe = dir.join("agy.exe");
+        let found = search("agy", &[], std::slice::from_ref(&dir), &[".exe".into()], &|p| p == exe);
+        assert_eq!(found, Found::At(exe.clone()));
+        assert_eq!(resolve_command("agy --continue", Some(&found)), format!("\"{}\" --continue", exe.display()));
+        assert_eq!(app_from_command("agy --continue"), Some("antigravity"));
+        assert_eq!(app_from_command(&format!("\"{}\"", exe.display())), Some("antigravity"));
+        if std::env::var_os("LOCALAPPDATA").is_some() {
+            assert!(install_dirs().iter().any(|d| d.ends_with("agy\\bin")));
+        }
+    }
 
     #[test]
     fn command_lines_are_split_outside_quotes() {
@@ -700,18 +722,19 @@ mod tests {
     fn program_list_follows_detection() {
         // Rilevamento non ancora pronto: tutto disponibile, nessuna WSL.
         let v = programs_from(None);
-        assert_eq!(v.len(), 7);
+        assert_eq!(v.len(), 8);
         assert!(v.iter().all(|l| l.enabled && l.note.is_empty()));
         let det = Detected {
             claude: Found::InPath,
             codex: Found::Missing,
             opencode: Found::InPath,
             copilot: Found::Missing,
+            antigravity: Found::At(PathBuf::from("C:\\agy\\bin\\agy.exe")),
             git_bash: None,
             wsl: vec![Distro { name: "Ubuntu".into(), default: true }, Distro { name: "Debian".into(), default: false }],
         };
         let v = programs_from(Some(&det));
-        assert_eq!(v.len(), 9);
+        assert_eq!(v.len(), 10);
         assert_eq!((&v[1].program, v[1].enabled, v[1].note.as_str()), (&Program::GitBash, false, NOT_INSTALLED));
         assert!(v[2].enabled);
         assert!(!v[3].enabled);
@@ -719,9 +742,10 @@ mod tests {
         assert!(v[4].enabled);
         assert_eq!((&v[4].program, &v[5].program), (&Program::OpenCode, &Program::Copilot));
         assert!(!v[5].enabled);
-        assert_eq!((&v[6].program, v[6].enabled), (&Program::Sandbox, true));
-        assert_eq!(v[7].program, Program::Wsl("Ubuntu".into()));
-        assert_eq!((v[7].note.as_str(), full_label(&v[8]).as_str()), ("predefinita", "WSL · Debian"));
+        assert_eq!((&v[6].program, v[6].label.as_str(), v[6].enabled), (&Program::Antigravity, "Antigravity", true));
+        assert_eq!((&v[7].program, v[7].enabled), (&Program::Sandbox, true));
+        assert_eq!(v[8].program, Program::Wsl("Ubuntu".into()));
+        assert_eq!((v[8].note.as_str(), full_label(&v[9]).as_str()), ("predefinita", "WSL · Debian"));
         let det = Detected { git_bash: Some(PathBuf::from("C:\\Git\\bin\\bash.exe")), ..det };
         assert!(programs_from(Some(&det))[1].enabled);
         // Prefisso stabile: le voci base restano negli stessi indici.

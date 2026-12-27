@@ -92,7 +92,7 @@ Come `wt.exe`: `spritzer -w <cartella> -t <programma> …`
 - `-w`/`--workspace <cartella>` apre (o riusa) il workspace della cartella e lo rende attivo;
   ogni `-w` inizia un nuovo gruppo.
 - `-t`/`--terminal <programma>`, ripetibile: `pwsh`, `cmd`, `claude`, `codex`, `opencode`,
-  `copilot`, `wsl[:distro]`, `ssh:<connessione>` o una riga di comando tra virgolette; senza `-w`
+  `copilot`, `agy` (o `antigravity`), `wsl[:distro]`, `ssh:<connessione>` o una riga di comando tra virgolette; senza `-w`
   vale la cartella corrente.
 - Opzioni del terminale appena indicato: `-d`/`--dir <cartella>`, `--title <nome>`, `--bg` (in
   background).

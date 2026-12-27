@@ -85,11 +85,12 @@ pub fn agent_label(a: Agent) -> &'static str {
         Agent::Codex => "Codex",
         Agent::OpenCode => "opencode",
         Agent::Copilot => "GitHub Copilot",
+        Agent::Antigravity => "Antigravity",
     }
 }
 
 /// Tempo trascorso, breve («5 min», «3 g fa», …).
-fn age_text(now: i64, modified: i64) -> String {
+pub fn age_text(now: i64, modified: i64) -> String {
     if now - modified > 2 * 86_400 {
         crate::entity::i18n::fill("{} g fa", &[&((now - modified) / 86_400).to_string()])
     } else {

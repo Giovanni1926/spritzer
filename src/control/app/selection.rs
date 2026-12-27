@@ -264,7 +264,7 @@ impl App {
     /// Un testo lungo da incollare in un pane agente passa comunque dalla proposta di Prompt
     /// Cleaner, anche se l'agente cattura il mouse (#139).
     pub(super) fn right_button(&mut self, x: f32, y: f32) -> bool {
-        if self.chat_right(x, y) {
+        if self.chat_right(x, y) || self.chat_log_right(x, y) {
             return true;
         }
         if let Some(id) = self.mouse_forward_target(x, y)

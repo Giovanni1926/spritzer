@@ -79,11 +79,11 @@ impl App {
     }
 
     /// Impronte attuali per ogni agente (indice in `Target::AGENTS`).
-    fn env_current(&self) -> [u64; 4] {
+    fn env_current(&self) -> [u64; 5] {
         Target::AGENTS.map(|t| self.config.agent_env.fingerprint(t, &agent_env::process_env))
     }
 
-    fn env_is_outdated(p: &PaneState, cur: &[u64; 4]) -> bool {
+    fn env_is_outdated(p: &PaneState, cur: &[u64; 5]) -> bool {
         agent_env::outdated(p.env_fp, |t| Target::AGENTS.iter().position(|a| *a == t).map_or(0, |i| cur[i]))
     }
 
@@ -674,13 +674,16 @@ impl App {
         let ws_key = self.tabs.iter().find(|tab| tab.contains(id)).map(|tab| tab.key.clone());
         // Il drop termina il processo; gli eventi già in coda del vecchio processo (uscita
         // compresa) si scartano qui, prima che lo stesso id torni in uso.
-        self.panes.remove(&id);
+        let back = self.panes.remove(&id).and_then(|p| p.back);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         // L'agente riparte con lo stesso id di pane: i prompt in coda li riprende l'utente.
         self.prompt_queue_stop(id);
         self.drain_inbox();
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.back = back;
+                }
                 if let Some(key) = ws_key {
                     crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 }
@@ -734,6 +737,8 @@ mod tests {
     #[test]
     fn only_agents_get_variables() {
         assert_eq!(program_target(&Program::Claude), Some(Target::Claude));
+        assert_eq!(program_target(&Program::Antigravity), Some(Target::Antigravity));
+        assert_eq!(program_target(&Program::Template { name: "t".into(), command: "agy --mode plan".into() }), Some(Target::Antigravity));
         assert_eq!(program_target(&Program::Resume { agent: "codex".into(), id: "x".into(), fork: false }), Some(Target::Codex));
         assert_eq!(program_target(&Program::Template { name: "t".into(), command: "opencode --x".into() }), Some(Target::OpenCode));
         for p in [Program::Shell, Program::GitBash, Program::Wsl("Ubuntu".into()), Program::Sandbox, Program::Ssh("h".into()), Program::Chat(crate::entity::chat::Engine::Claude)] {

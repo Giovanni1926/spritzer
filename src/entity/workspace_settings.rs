@@ -35,6 +35,9 @@ pub struct WorkspaceSettings {
     /// normalizzata (regola ed estratto) di ciascuna nota.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub prompt_notes_ignored: BTreeSet<NoteKey>,
+    /// Scelte dell'ultima conversazione del workspace, con cui partono quelle nuove (#253).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::entity::chat::start::lenient")]
+    pub last_chat: Option<crate::entity::chat::start::LastChat>,
 }
 
 impl WorkspaceSettings {
@@ -46,6 +49,7 @@ impl WorkspaceSettings {
             && self.budget.is_empty()
             && self.spell_ignored.is_empty()
             && self.prompt_notes_ignored.is_empty()
+            && self.last_chat.is_none()
     }
 
     /// La regola del lint del prompt è spenta in questo workspace.

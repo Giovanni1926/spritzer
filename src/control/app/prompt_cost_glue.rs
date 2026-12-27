@@ -170,6 +170,8 @@ impl App {
             usage::Agent::Codex if self.config.codex_plan == "api" => Err(NoEstimate::ApiKey),
             usage::Agent::Codex => quota(Plan::Codex),
             usage::Agent::Copilot => Ok(Tariff::Premium { multiplier: 1.0 }),
+            // Irraggiungibile: per Antigravity non c'è barra consumo (nessun dato).
+            usage::Agent::Antigravity => Err(NoEstimate::UnknownPrice),
             usage::Agent::OpenCode => match opencode_currency(&snap.model) {
                 Currency::ProviderTokens(provider) => {
                     Ok(Tariff::ProviderTokens { provider, cache_read_ratio: DEFAULT_CACHE_READ_RATIO })
