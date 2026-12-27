@@ -479,7 +479,7 @@ mod tests {
         assert!(check_render_size(8_001, 5_000).is_err());
         assert!(check_render_size(u32::MAX, 1).is_err());
         let err = check_render_size(0, 10).unwrap_err();
-        assert!(err.contains("maggiore di zero"), "{err}");
+        assert!(err.contains("maggiori di zero"), "{err}");
         let err = check_render_size(8_001, 5_000).unwrap_err();
         assert!(err.contains("troppo grande"), "{err}");
     }
@@ -553,7 +553,7 @@ mod tests {
         });
         assert_eq!((second.w, second.h), (200, 259));
 
-        assert!(doc.render_page(0, 0, 100).unwrap_err().contains("maggiore di zero"));
+        assert!(doc.render_page(0, 0, 100).unwrap_err().contains("maggiori di zero"));
         assert!(doc.render_page(0, 10_000, 10_000).unwrap_err().contains("troppo grande"));
         assert!(doc.render_page(9, 100, 100).unwrap_err().contains("non presente"));
     }
