@@ -19,6 +19,7 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
+use crate::entity::chat::options::Setting;
 use crate::entity::chat::{Draft, Drafts, Engine, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
@@ -347,6 +348,7 @@ impl App {
                 self.chat_interrupt(id);
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
+            Part::Option(setting) => self.chat_open_options(id, setting),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();
                 match row {
@@ -428,6 +430,9 @@ impl App {
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
+            Part::Option(Setting::Mode) => "Permessi",
+            Part::Option(Setting::Model) => "Modello",
+            Part::Option(Setting::Effort) => "Livello di ragionamento",
             Part::Text | Part::Queue(_, RowPart::Text) => return None,
         };
         Some((r, tr(text).to_string()))
