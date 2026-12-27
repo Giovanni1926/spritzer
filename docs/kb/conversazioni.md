@@ -58,5 +58,7 @@ non è fra le destinazioni di Prompt Cleaner.
 
 ## Cosa si salva
 
-`layout.json` ricorda il pane e il suo agente (`"program": {"chat": "claude"}`), non i messaggi né
-il testo non inviato: alla riapertura la conversazione è vuota.
+`layout.json` ricorda il pane e il suo agente, non i messaggi né il testo non inviato: alla
+riapertura la conversazione è vuota. Una versione di Spritzer senza conversazioni (fino alla 0.2.3)
+apre al suo posto una shell; quando risalva il layout, il pane resta una shell anche per le versioni
+nuove.
