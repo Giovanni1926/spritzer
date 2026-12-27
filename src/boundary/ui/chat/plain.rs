@@ -34,6 +34,7 @@ pub fn openable(entries: &[Entry], item: &Item) -> Option<bool> {
         EntryKind::Thinking { text, .. } => (!text.trim().is_empty()).then_some(false),
         EntryKind::Step(head) => (row.len() > 1 || steps::has_detail(head)).then_some(false),
         EntryKind::File(f) => (file_card::lines(f) > 0).then(|| file_card::opens(f)),
+        EntryKind::Delegate(card) => Some(card.opens()),
         _ => None,
     }
 }
@@ -104,6 +105,23 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: bool) -> Vec<Par
         EntryKind::Stopped(end) => {
             let text = tr(if *end == TurnEnd::Interrupted { "Interrotto" } else { "Non completato" });
             push(&mut out, text.to_string(), "\n");
+        }
+        EntryKind::Delegate(card) => {
+            push(&mut out, format!("{} · {}", card.agent, card.engine.name()), "\n");
+            push(&mut out, tr(card.status.label()).to_string(), " ");
+            if !card.task.trim().is_empty() {
+                push(&mut out, card.task.trim().to_string(), "\n");
+            }
+            if open && card.is_active() {
+                for step in &card.steps {
+                    push(&mut out, format!("{} {}", tr(verb(step.kind, false)), step.title), "\n");
+                }
+            }
+            if let Some(report) = card.report.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+                if open || !card.is_active() {
+                    markdown_parts(&markdown::parse(report), &mut out);
+                }
+            }
         }
     }
     out

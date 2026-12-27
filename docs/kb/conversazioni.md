@@ -378,6 +378,32 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   conversazione vale solo per la sessione di quella chat, con un proprio segreto, e non c'è nei
   terminali.
 
+### La scheda della delega
+
+Nella chat che ha delegato compare una scheda con il nome dell'agente, il motore e il compito,
+lo stato, la durata e i token consumati. Mentre lavora è aperta e mostra i passi del delegato che
+arrivano dal vivo, con i pulsanti **Ferma** (ferma subito la delega) e **Apri**. Un click sul
+titolo la apre o la chiude.
+
+- A lavoro finito la scheda si richiude da sola e mostra in breve il resoconto; un click la riapre
+  con il resoconto intero, i file toccati e l'eventuale errore. Esiti: al lavoro, chiede un
+  permesso, finito, interrotto, errore, rifiutato.
+- **Apri** mette la conversazione del delegato in un pane accanto, senza interrompere chi ha
+  delegato. In alto c'è il compito come «Compito da …» (il nome dell'agente delegante), poi i
+  passi e le risposte del delegato; si può scrivere nel suo campo. Il messaggio scritto lì va al
+  delegato: se sta lavorando aspetta il turno successivo, altrimenti riprende la sua sessione;
+  ciò che risponde resta nella sua chat ed entra nel resoconto consegnato al delegante. Chiudere
+  quel pane non ferma il lavoro: la delega continua e si può riaprire con **Apri** (se è già in un
+  pane, **Apri** porta lì).
+- Nella colonna **Agenti** il delegato compare come riga sotto chi ha delegato, con il suo stato e
+  il motore; un click porta alla sua scheda nella chat, non apre il pane. Le deleghe non suonano
+  né fanno lampeggiare la taskbar a fine lavoro o per un errore: avvisano solo quando il delegato
+  chiede un permesso.
+- Le schede tornano alla riapertura di Spritzer con i messaggi della conversazione. Una delega
+  ancora in corso alla chiusura risulta **Interrotta** e il suo processo non riparte da solo; si
+  può rileggere il resoconto e i passi dalla scheda (con **Apri** si vede la conversazione
+  salvata, senza avviare un agente).
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,

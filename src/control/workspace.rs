@@ -861,18 +861,20 @@ impl AgentRow {
     }
 }
 
-/// Riga di un subagent: stato, descrizione e cosa sta facendo.
+/// Riga di un subagent o di un delegato: stato, descrizione e cosa sta facendo. Per un delegato
+/// `delegate` è l'id della sua scheda nella conversazione delegante (#262).
 pub struct SubRow {
     pub status: SubStatus,
     pub title: String,
     pub activity: String,
+    pub delegate: Option<String>,
 }
 
 impl SubRow {
     pub fn from_subagent(s: &Subagent) -> Self {
         let title = if s.description.is_empty() { s.kind.clone() } else { s.description.clone() };
         let activity = if s.last_tool.is_empty() { s.kind.clone() } else { s.last_tool.clone() };
-        SubRow { status: s.status, title, activity }
+        SubRow { status: s.status, title, activity, delegate: None }
     }
 }
 
@@ -886,7 +888,7 @@ pub struct AgentShape {
 /// Righe dei subagent aperte: la scelta dell'utente (▸/▾) se c'è, altrimenti aperte finché
 /// almeno uno lavora.
 pub fn subs_open(choice: Option<bool>, statuses: impl IntoIterator<Item = SubStatus>) -> bool {
-    choice.unwrap_or_else(|| statuses.into_iter().any(|s| s == SubStatus::Running))
+    choice.unwrap_or_else(|| statuses.into_iter().any(|s| matches!(s, SubStatus::Running | SubStatus::Waiting)))
 }
 
 /// Testo accorciato con «…» finché `measure` non sta in `w`.
@@ -1253,7 +1255,7 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     d.ui_text(&initial(&a.title), r.x + 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
                     // Subagent: solo un piccolo contatore (in colore «al lavoro» se uno gira).
                     if !a.subs.is_empty() {
-                        let running = a.subs.iter().any(|s| s.status == SubStatus::Running);
+                        let running = a.subs.iter().any(|s| matches!(s.status, SubStatus::Running | SubStatus::Waiting));
                         let n = if a.subs.len() > 9 { "+".to_string() } else { a.subs.len().to_string() };
                         d.fill_round(r.x + 30.0, y + 1.0, 12.0, 12.0, 6.0, hex(if running { t.warn } else { t.surface }));
                         d.ui_text(&n, r.x + 32.5, y - 1.0, 10.0, 14.0, hex(if running { t.base } else { t.fg }));
@@ -1283,8 +1285,10 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                 let sr = Rect::new(r.x + es(28.0), y + es(2.0), es(12.0), es(18.0));
                 match s.status {
                     SubStatus::Running => d.ellipse(sr.cx(), sr.cy(), 3.0, 3.0, hex(t.warn), None),
+                    SubStatus::Waiting => widgets::icon(d, glyph::WARNING, sr, Size::Header, hex(t.err)),
                     SubStatus::Done => widgets::icon(d, glyph::CHECK_MARK, sr, Size::Header, hex(t.ok)),
                     SubStatus::Failed => widgets::icon(d, glyph::ERROR, sr, Size::Header, hex(t.err)),
+                    SubStatus::Stopped => d.ellipse(sr.cx(), sr.cy(), 3.0, 3.0, hex(t.muted), None),
                 }
                 let (x0, w) = (r.x + es(42.0), (r.w - es(42.0) - 8.0).max(0.0));
                 let rr = d.r;
@@ -1798,6 +1802,8 @@ mod tests {
         assert!(!subs_open(None, finished));
         assert!(!subs_open(Some(false), running));
         assert!(subs_open(Some(true), finished));
+        assert!(subs_open(None, [SubStatus::Waiting]), "un permesso in attesa tiene aperte le righe");
+        assert!(!subs_open(None, [SubStatus::Stopped]));
         assert!(!subs_open(None, []));
     }
 

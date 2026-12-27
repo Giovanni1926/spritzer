@@ -261,7 +261,9 @@ impl App {
         let same: Vec<PaneId> = self
             .panes
             .iter()
-            .filter(|(_, p)| p.chat().is_some() && trust::folder_key(Path::new(&p.cwd)).as_ref() == Some(&key))
+            .filter(|(_, p)| {
+                p.chat().is_some_and(|c| !c.is_delegate()) && trust::folder_key(Path::new(&p.cwd)).as_ref() == Some(&key)
+            })
             .map(|(id, _)| *id)
             .collect();
         for id in same {

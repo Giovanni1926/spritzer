@@ -46,6 +46,7 @@ pub enum Paint {
     Hover,
     /// Bordi e separatori (`tones().border`).
     Border,
+    Warn,
     Ok,
     Err,
     /// Fondo delle righe aggiunte e tolte di un diff.
@@ -74,6 +75,7 @@ pub fn paint(p: Paint, t: &Theme) -> Color {
         Paint::Alert(k, a) => hex(alert_color(k, t)).with_alpha(a),
         Paint::Hover => hex(tones(t).hover_pane),
         Paint::Border => hex(tones(t).border),
+        Paint::Warn => hex(t.warn),
         Paint::Ok => hex(t.ok),
         Paint::Err => hex(t.err),
         Paint::Added => hex(t.ok).with_alpha(0.15),

@@ -215,6 +215,11 @@ impl App {
         if !self.panes.contains_key(&id) {
             return;
         }
+        // Chiudere il pane di un delegato non ferma il lavoro: sparisce solo la vista.
+        if self.is_delegate_pane(id) {
+            self.remove_pane(id);
+            return;
+        }
         let (title, text) = self.close_texts(id);
         let ok = self.confirm_busy(&[id], title, "Chiudi", |what| crate::entity::i18n::fill(text, &[what]));
         if ok {

@@ -81,6 +81,12 @@ struct Key {
     zoom: f32,
     family: String,
     lang: Lang,
+    /// Secondo corrente, solo mentre una scheda di delega lavora: la durata avanza.
+    tick: u64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 #[derive(Default)]
@@ -110,6 +116,8 @@ pub struct Log {
     mouse: Option<(f32, f32)>,
     /// Selezione, ricerca e pulsante «Copia».
     marks: marks::Marks,
+    /// Blocco da portare in vista alla prossima disposizione (riga che comincia da `first`).
+    reveal: Option<usize>,
     /// Blocchi impaginati finora.
     #[cfg(test)]
     built: usize,
@@ -119,7 +127,9 @@ impl Log {
     pub fn layout(&mut self, r: &Renderer, area: Rect, conv: &Conversation) {
         let width = column(area).w;
         let zoom = (r.font_size() / BASE_PT).clamp(0.7, 3.0);
-        let key = Key { width, zoom, family: r.font_family().to_string(), lang: lang() };
+        let active_delegate = conv.entries().iter().any(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.is_active()));
+        let tick = if active_delegate { now_ms() / 1000 } else { 0 };
+        let key = Key { width, zoom, family: r.font_family().to_string(), lang: lang(), tick };
         let same = self.key.as_ref() == Some(&key);
         let seen = Some((conv.changes(), area));
         if same && !self.moved && self.seen == seen {
@@ -165,6 +175,15 @@ impl Log {
             find::reveal(&mut self.track, &cx, at);
             update(&mut self.track, items.len());
         }
+        if let Some(first) = self.reveal.take()
+            && let Some(i) = self.track.index(first)
+        {
+            self.track.ensure(i, |item, old| block::build(&cx, item, old));
+            let y = self.track.slots()[i].y;
+            let max = self.track.scroll.max;
+            self.track.scroll.pos = (y - PAD_TOP).clamp(0.0, max);
+            self.track.scroll.follow = false;
+        }
         let away = !self.track.scroll.follow && area.h > 3.0 * END_H;
         self.end_button = away.then(|| {
             let w = (r.ui_text_width_sized(tr("Vai in fondo"), FONT_BODY, false) + 42.0).min(area.w);
@@ -198,6 +217,18 @@ impl Log {
     pub fn scroll_to_end(&mut self) {
         self.track.scroll.follow = true;
         self.moved = true;
+    }
+
+    /// Apre la scheda della delega `id` e la porta in vista. `false` se non c'è nella conversazione.
+    pub fn reveal_delegate(&mut self, conv: &Conversation, id: &str) -> bool {
+        let Some(index) = conv.entries().iter().position(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.id == id)) else {
+            return false;
+        };
+        self.open.insert(index, true);
+        self.reveal = Some(index);
+        self.track.stale(index);
+        self.moved = true;
+        true
     }
 
     /// Scorre di lato la tabella, il codice o il diff sotto il punto; `true` se si è mosso.

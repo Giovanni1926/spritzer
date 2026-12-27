@@ -278,6 +278,7 @@ impl App {
             panes: self
                 .panes
                 .iter()
+                .filter(|(_, p)| !p.chat().is_some_and(|c| c.is_delegate()))
                 .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.persisted(), chat: p.chat().and_then(|c| c.file.id()).or_else(|| p.back.as_ref().and_then(|b| b.file.as_deref())).map(str::to_string) }))
                 .collect(),
             names: self.names.iter().map(|(id, n)| (id.0.to_string(), n.clone())).collect(),

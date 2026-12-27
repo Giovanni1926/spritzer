@@ -2,6 +2,7 @@
 //! registrate. I nomi JSON sono anche il formato dei file salvati: si aggiungono campi (con
 //! `#[serde(default)]`) e varianti, non si rinominano quelli che ci sono.
 
+use super::delegation::DelegateCard;
 use super::{Answer, FileDiff, PermissionRequest, PlanRequest, QuestionRequest, Rule};
 use serde::{Deserialize, Serialize};
 
@@ -442,6 +443,10 @@ pub enum ChatEvent {
     },
     /// Modifica fatta a un file.
     File { change: FileChange },
+
+    /// *(locale)* Scheda di una delega a un agente del progetto (#262): creata o aggiornata per
+    /// `card.id`. Si salva con i messaggi della conversazione delegante.
+    Delegate { card: DelegateCard },
 
     /// L'agente aspetta un permesso.
     Permission { request: PermissionRequest },

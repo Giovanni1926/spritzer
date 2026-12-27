@@ -7,8 +7,8 @@
 
 use super::project_agents::{self, Book, Parsed, ProjectAgent};
 use super::{
-    ChangeKind, ChatEvent, Engine, Entry, EntryKind, FileChange, FileRef, Pending, PermissionKind, PermissionMode, PermissionRequest,
-    Rule, StepKind, StepStatus, TurnEnd,
+    ChangeKind, ChatEvent, Conversation, Engine, Entry, EntryKind, FileChange, FileRef, Pending, PermissionKind, PermissionMode,
+    PermissionRequest, Rule, Step, StepKind, StepStatus, TurnEnd, UserMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -469,7 +469,8 @@ pub fn decide_outcome(turn_end: Option<TurnEnd>, interrupted: bool, has_error: b
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TouchedKind {
     Added,
     Modified,
@@ -488,10 +489,226 @@ impl TouchedKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TouchedFile {
     pub path: String,
     pub kind: TouchedKind,
+}
+
+// ---------- scheda della delega nella chat (#262) ----------
+
+/// Stato della delega mostrato nella scheda e nella colonna Agenti.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DelegateStatus {
+    #[default]
+    Running,
+    /// Aspetta una risposta dell'utente (permesso) prima di proseguire.
+    WaitingPermission,
+    Finished,
+    Interrupted,
+    Error,
+    Rejected,
+}
+
+impl DelegateStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Running => "al lavoro",
+            Self::WaitingPermission => "chiede un permesso",
+            Self::Finished => "finito",
+            Self::Interrupted => "interrotto",
+            Self::Error => "errore",
+            Self::Rejected => "rifiutato",
+        }
+    }
+
+    /// La delega sta lavorando o aspetta un permesso.
+    pub fn active(self) -> bool {
+        matches!(self, Self::Running | Self::WaitingPermission)
+    }
+
+    pub fn from_outcome(outcome: DelegateOutcome) -> Self {
+        match outcome {
+            DelegateOutcome::Finished => Self::Finished,
+            DelegateOutcome::Interrupted => Self::Interrupted,
+            DelegateOutcome::Error => Self::Error,
+            DelegateOutcome::Rejected => Self::Rejected,
+        }
+    }
+}
+
+/// Passo del delegato come appare nella scheda (titolo breve, esito ed esito dello stato).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DelegateStep {
+    pub kind: StepKind,
+    pub title: String,
+    pub status: StepStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+/// Scheda della delega nella conversazione delegante: tutto ciò che serve a disegnarla e a
+/// ritrovarla alla riapertura. Il processo del delegato non si riavvia: una delega attiva alla
+/// chiusura torna come [`DelegateStatus::Interrupted`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DelegateCard {
+    pub id: String,
+    pub agent: String,
+    pub engine: Engine,
+    pub task: String,
+    pub status: DelegateStatus,
+    pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
+    /// Token consumati nell'ultimo turno, se l'agente li dichiara.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<DelegateStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<TouchedFile>,
+}
+
+impl Default for DelegateCard {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            agent: String::new(),
+            engine: Engine::Claude,
+            task: String::new(),
+            status: DelegateStatus::Running,
+            started_at: 0,
+            ended_at: None,
+            tokens: None,
+            steps: Vec::new(),
+            report: None,
+            detail: None,
+            files: Vec::new(),
+        }
+    }
+}
+
+impl DelegateCard {
+    pub fn new(id: &str, agent: &str, engine: Engine, task: &str, at: u64) -> Self {
+        Self {
+            id: id.to_string(),
+            agent: agent.to_string(),
+            engine,
+            task: task.to_string(),
+            status: DelegateStatus::Running,
+            started_at: at,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.status.active()
+    }
+
+    /// Durata in millisecondi: fino alla fine o, se lavora ancora, fino a `now`.
+    pub fn duration_ms(&self, now: u64) -> u64 {
+        let end = self.ended_at.unwrap_or(now);
+        end.saturating_sub(self.started_at)
+    }
+
+    /// La scheda nasce aperta mentre lavora e richiusa quando il lavoro è finito.
+    pub fn opens(&self) -> bool {
+        self.is_active()
+    }
+
+    /// Segna la delega interrotta (per esempio alla chiusura di Spritzer o della conversazione).
+    pub fn interrupt_at(&mut self, at: u64) {
+        if !self.is_active() {
+            return;
+        }
+        self.status = DelegateStatus::Interrupted;
+        self.ended_at = Some(at.max(self.started_at));
+        for step in &mut self.steps {
+            if step.status == StepStatus::Running {
+                step.status = StepStatus::Interrupted;
+            }
+        }
+    }
+
+    /// Chiude la scheda con l'esito finale e il resoconto prodotto.
+    pub fn finish(
+        &mut self,
+        outcome: DelegateOutcome,
+        report: Option<String>,
+        detail: Option<String>,
+        files: Vec<TouchedFile>,
+        at: u64,
+    ) {
+        self.status = DelegateStatus::from_outcome(outcome);
+        self.ended_at = Some(at.max(self.started_at));
+        self.report = report;
+        self.detail = detail;
+        self.files = files;
+    }
+}
+
+/// Passi del delegato ricavati dalla sua conversazione, per la scheda e la colonna Agenti.
+pub fn delegate_steps(entries: &[Entry]) -> Vec<DelegateStep> {
+    entries
+        .iter()
+        .filter_map(|e| {
+            let EntryKind::Step(s) = &e.kind else { return None };
+            let title = if !s.step.title.trim().is_empty() {
+                truncate_one_line(&s.step.title, 120)
+            } else if !s.step.files.is_empty() {
+                s.step.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ")
+            } else {
+                "...".to_string()
+            };
+            Some(DelegateStep {
+                kind: s.step.kind,
+                title,
+                status: s.status,
+                summary: s.summary.as_deref().map(|x| truncate_one_line(x, 120)),
+            })
+        })
+        .collect()
+}
+
+/// Le deleghe avvisano solo quando chiedono un permesso: mai a fine lavoro o per un errore.
+pub fn delegate_alerts(prev: Option<DelegateStatus>, next: DelegateStatus) -> bool {
+    next == DelegateStatus::WaitingPermission && prev != Some(DelegateStatus::WaitingPermission)
+}
+
+/// Conversazione da mostrare nel pane del delegato quando il processo non è più in memoria (per
+/// esempio dopo la riapertura): il compito, i passi salvati e il resoconto, senza avviare nulla.
+pub fn card_conversation(card: &DelegateCard, caller: &str) -> Conversation {
+    let at = card.started_at.max(1);
+    let mut c = Conversation::new(PermissionMode::Ask);
+    let message = UserMessage { text: card.task.clone(), from: Some(caller.to_string()), ..Default::default() };
+    let _ = c.send(message, at);
+    for (i, step) in card.steps.iter().enumerate() {
+        let id = format!("{}-s{}", card.id, i + 1);
+        let title = if step.title.trim().is_empty() { "..." } else { step.title.trim() }.to_string();
+        let _ = c.apply(ChatEvent::Step { step: Step { id: id.clone(), kind: step.kind, title, ..Default::default() } }, at);
+        let status = if step.status == StepStatus::Running { StepStatus::Interrupted } else { step.status };
+        let _ = c.apply(ChatEvent::StepDone { id, status, summary: step.summary.clone(), output: None, exit_code: None }, at);
+    }
+    let end_at = card.ended_at.unwrap_or(at);
+    if let Some(report) = card.report.as_deref().filter(|r| !r.trim().is_empty()) {
+        let _ = c.apply(ChatEvent::TextDone { item: "resoconto".into(), text: Some(report.to_string()) }, end_at);
+    }
+    if !card.is_active() {
+        let end = match card.status {
+            DelegateStatus::Error | DelegateStatus::Rejected => TurnEnd::Failed,
+            DelegateStatus::Interrupted => TurnEnd::Interrupted,
+            _ => TurnEnd::Completed,
+        };
+        let _ = c.apply(ChatEvent::TurnEnded { end }, end_at);
+    }
+    c
 }
 
 fn kind_of(c: &ChangeKind) -> TouchedKind {
@@ -943,5 +1160,121 @@ mod tests {
         assert_eq!(delegate_start_mode(PermissionMode::Auto, Engine::Claude), PermissionMode::Auto);
         assert_eq!(delegate_start_mode(PermissionMode::Auto, Engine::Codex), PermissionMode::Auto);
         assert_eq!(delegate_start_mode(PermissionMode::Plan, Engine::Claude), PermissionMode::Ask);
+    }
+
+    #[test]
+    fn scheda_della_delega_stati_durata_consumo_e_interruzione() {
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta orders.ts", 1_000);
+        assert_eq!(card.status, DelegateStatus::Running);
+        assert!(card.is_active() && card.opens());
+        assert_eq!(card.duration_ms(43_000), 42_000);
+        card.tokens = Some(2_100);
+        card.steps = vec![DelegateStep {
+            kind: StepKind::Read,
+            title: "orders.ts".into(),
+            status: StepStatus::Running,
+            summary: Some("64 righe".into()),
+        }];
+        let files = vec![TouchedFile { path: "src/orders.ts".into(), kind: TouchedKind::Modified }];
+        card.finish(DelegateOutcome::Finished, Some("Fatto.".into()), Some("solo commenti".into()), files.clone(), 59_000);
+        assert_eq!(card.status, DelegateStatus::Finished);
+        assert!(!card.is_active() && !card.opens(), "a lavoro finito si richiude");
+        assert_eq!(card.duration_ms(99_000), 58_000);
+        assert_eq!(card.report.as_deref(), Some("Fatto."));
+        assert_eq!(card.files, files);
+        // Una scheda ancora attiva alla riapertura/chiusura diventa «Interrotta».
+        let mut live = DelegateCard::new("d2", "revisore", Engine::Codex, "Rileggi", 5_000);
+        live.steps = vec![DelegateStep { kind: StepKind::Read, title: "a.rs".into(), status: StepStatus::Running, summary: None }];
+        live.interrupt_at(8_000);
+        assert_eq!((live.status, live.ended_at), (DelegateStatus::Interrupted, Some(8_000)));
+        assert_eq!(live.steps[0].status, StepStatus::Interrupted);
+        // Una scheda già finita non cambia.
+        let mut done = live.clone();
+        done.status = DelegateStatus::Finished;
+        let before = done.clone();
+        done.interrupt_at(9_000);
+        assert_eq!(done, before);
+        // Round trip nei file della chat.
+        let event = ChatEvent::Delegate { card: card.clone() };
+        let line = crate::entity::chat::Recorded { at: 59_000, event: event.clone() }.to_line();
+        assert_eq!(crate::entity::chat::Recorded::from_line(&line).unwrap().event, event);
+    }
+
+    #[test]
+    fn passi_e_resoconto_dalla_conversazione_e_scheda_riaperta() {
+        let mut conv = Conversation::new(PermissionMode::Ask);
+        conv.send(UserMessage { text: "Commenta".into(), from: Some("Claude Code".into()), ..Default::default() }, 1_000);
+        conv.apply(ChatEvent::Usage { usage: super::super::Usage { turn_tokens: Some(1_200), ..Default::default() } }, 1_100);
+        conv.apply(
+            ChatEvent::Step {
+                step: Step { id: "s1".into(), kind: StepKind::Read, title: "src/orders.ts".into(), ..Default::default() },
+            },
+            1_200,
+        );
+        conv.apply(
+            ChatEvent::StepDone { id: "s1".into(), status: StepStatus::Done, summary: Some("64 righe".into()), output: None, exit_code: None },
+            1_300,
+        );
+        let steps = delegate_steps(conv.entries());
+        assert_eq!(steps.len(), 1);
+        assert_eq!((steps[0].kind, steps[0].status, steps[0].summary.as_deref()), (StepKind::Read, StepStatus::Done, Some("64 righe")));
+        assert_eq!(conv.usage().turn_tokens, Some(1_200));
+
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta", 1_000);
+        card.steps = steps;
+        card.finish(DelegateOutcome::Finished, Some("Ho commentato tre funzioni.".into()), None, Vec::new(), 59_000);
+        let back = card_conversation(&card, "Claude Code");
+        assert!(matches!(&back.entries()[0].kind, EntryKind::User(m) if m.from.as_deref() == Some("Claude Code") && m.text == "Commenta"));
+        assert!(back.entries().iter().any(|e| matches!(&e.kind, EntryKind::Step(s) if s.step.title == "src/orders.ts")));
+        assert!(back.entries().iter().any(|e| matches!(&e.kind, EntryKind::Text { text, .. } if text == "Ho commentato tre funzioni.")));
+        assert_eq!(back.activity(), super::super::Activity::Done);
+        assert_eq!(back.turn_started(), None);
+    }
+
+    #[test]
+    fn le_deleghe_avvisano_solo_quando_chiedono_un_permesso() {
+        assert!(!delegate_alerts(None, DelegateStatus::Running));
+        assert!(!delegate_alerts(Some(DelegateStatus::Running), DelegateStatus::Finished));
+        assert!(!delegate_alerts(Some(DelegateStatus::Running), DelegateStatus::Error));
+        assert!(!delegate_alerts(Some(DelegateStatus::Running), DelegateStatus::Interrupted));
+        assert!(delegate_alerts(Some(DelegateStatus::Running), DelegateStatus::WaitingPermission));
+        assert!(!delegate_alerts(Some(DelegateStatus::WaitingPermission), DelegateStatus::WaitingPermission));
+        assert!(!delegate_alerts(Some(DelegateStatus::WaitingPermission), DelegateStatus::Finished));
+    }
+
+    #[test]
+    fn una_delega_in_corso_alla_riapertura_torna_interrotta() {
+        use crate::entity::chat::{ChatEvent as E, Recorded};
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta", 1_000);
+        card.tokens = Some(300);
+        let events = vec![
+            Recorded { at: 1_000, event: E::User { message: UserMessage::text("fai la cosa") } },
+            Recorded { at: 1_100, event: E::Delegate { card } },
+            Recorded { at: 2_000, event: E::TurnEnded { end: TurnEnd::Completed } },
+        ];
+        let (restored, added) = Conversation::restore(events.clone());
+        let card = restored
+            .entries()
+            .iter()
+            .find_map(|e| match &e.kind {
+                EntryKind::Delegate(c) => Some(c),
+                _ => None,
+            })
+            .expect("scheda tornata");
+        assert_eq!(card.status, DelegateStatus::Interrupted);
+        assert_eq!(card.ended_at, Some(2_000));
+        assert_eq!(card.tokens, Some(300));
+        assert!(added.iter().any(|r| matches!(&r.event, E::Delegate { card } if card.status == DelegateStatus::Interrupted)));
+        // Una delega già finita resta finita e non aggiunge eventi.
+        let mut done = DelegateCard::new("d2", "revisore", Engine::Codex, "Rileggi", 1_000);
+        done.finish(DelegateOutcome::Finished, Some("ok".into()), None, Vec::new(), 2_000);
+        let events = vec![
+            Recorded { at: 1_000, event: E::User { message: UserMessage::text("fai") } },
+            Recorded { at: 1_100, event: E::Delegate { card: done.clone() } },
+            Recorded { at: 2_000, event: E::TurnEnded { end: TurnEnd::Completed } },
+        ];
+        let (restored, added) = Conversation::restore(events);
+        assert!(added.iter().all(|r| !matches!(r.event, E::Delegate { .. })));
+        assert!(restored.entries().iter().any(|e| matches!(&e.kind, EntryKind::Delegate(c) if c == &done)));
     }
 }
