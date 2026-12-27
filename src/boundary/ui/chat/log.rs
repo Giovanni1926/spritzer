@@ -1,248 +1,730 @@
-//! Registro dei messaggi di una conversazione: impaginazione, scorrimento e disegno.
+//! Registro dei messaggi di una conversazione: cosa si vede, scorrimento, mouse, tastiera e disegno.
 //!
-//! Punto di innesto di #244: per ora ogni blocco è testo semplice ([`plain`]), senza Markdown,
-//! schede dei file né passi che si aprono. Restano validi la cache dei blocchi (posizione
-//! nell'elenco e `rev`), il disegno dei soli blocchi visibili e lo scorrimento che segue la
-//! risposta solo se si è già in fondo.
+//! Le righe le raggruppa [`Items`] (`src/entity/chat/items.rs`), il loro aspetto è in `block.rs`,
+//! quali impaginare e dove stanno in [`Track`]. Qui si tiene insieme il tutto:
+//! - a ogni evento si reimpagina solo la riga cambiata, e solo se è in vista; se non è cambiato
+//!   niente la disposizione non fa nulla;
+//! - i punti da premere ([`Hot`](super::block::Hot)) si raggiungono col mouse o con la tastiera; ciò
+//!   che riguarda solo il registro (aprire una riga, andare in fondo) si fa qui, il resto torna a
+//!   chi possiede la vista come [`Action`];
+//! - dopo l'ultimo blocco c'è posto per la coda ([`Log::tail_rect`]): ciò che si muove mentre
+//!   l'agente ragiona sta lì, fuori dai blocchi, e si può ridisegnare da solo.
 
-use super::{UI_FONT, column};
-use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, hex};
-use crate::boundary::ui::scrollbar::{self, Bar};
-use crate::entity::chat::{Conversation, Engine, EntryKind, StepStatus, TurnEnd};
+use super::block::{self, Action, Block, Ctx, Look};
+use super::track::{PAD_TOP, Track};
+use super::{column, steps};
+use crate::boundary::platform::gfx::{Draw, Renderer, hex};
+use crate::boundary::ui::scrollbar::{Bar, Hit};
+use crate::entity::chat::items::Items;
+use crate::entity::chat::{Conversation, Engine, EntryKind};
 use crate::entity::geom::Rect;
-use crate::entity::i18n::{fill, tr, tr_str};
-use crate::entity::style::{RADIUS_POPUP, tones};
+use crate::entity::i18n::{Lang, fill, lang, tr};
+use crate::entity::style::{FONT_BODY, RADIUS_CONTROL, RADIUS_POPUP, glyph, tones};
 use crate::entity::theme::Theme;
+use std::collections::HashMap;
 
 const FONT: f32 = 13.0;
-const PAD_TOP: f32 = 16.0;
-const PAD_BOTTOM: f32 = 20.0;
-/// Spazio fra un blocco e il successivo.
-const GAP: f32 = 12.0;
-/// Riquadro del messaggio dell'utente.
-const BOX_X: f32 = 12.0;
-const BOX_Y: f32 = 8.0;
-/// Distanza dal fondo entro cui lo scorrimento segue ancora la risposta.
-const STICK: f32 = 4.0;
+/// Dimensione predefinita del font dei terminali (punti): lì i messaggi hanno la grandezza normale.
+const BASE_PT: f32 = 11.0;
 /// Larghezza della barra di scorrimento.
 const BAR_W: f32 = 10.0;
+/// Pulsante «Vai in fondo».
+const END_H: f32 = 28.0;
+const END_GAP: f32 = 8.0;
+/// Quanti blocchi si guardano al massimo cercando il prossimo punto con la tastiera.
+const FOCUS_REACH: usize = 200;
+/// Spostamento oltre il quale una pressione non è più un click.
+const SLOP: f32 = 4.0;
 
-/// Aspetto di un blocco.
+/// Punto del registro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    /// Messaggio dell'utente, nel suo riquadro.
-    User,
-    /// Risposta dell'agente.
-    Agent,
-    /// Ragionamento, passi, modifiche ai file.
-    Muted,
-    Error,
+enum Spot {
+    /// Numero `index` della riga che comincia dal blocco `first`.
+    Hot { first: usize, index: usize },
+    End,
 }
 
-/// Testo semplice di un blocco.
-pub fn plain(kind: &EntryKind) -> (Tone, String) {
-    match kind {
-        EntryKind::User(m) => (Tone::User, m.text.trim_end().to_string()),
-        EntryKind::Text { text, .. } => (Tone::Agent, text.trim_end().to_string()),
-        EntryKind::Thinking { ended, .. } => (Tone::Muted, tr(if ended.is_some() { "Ragionamento" } else { "Ragiona…" }).to_string()),
-        EntryKind::Step(s) => {
-            let mark = match s.status {
-                StepStatus::Running => "…",
-                StepStatus::Done => "✓",
-                StepStatus::Failed | StepStatus::Denied => "×",
-                StepStatus::Interrupted => "–",
-            };
-            let summary = s.summary.as_deref().map(|t| format!(" · {t}")).unwrap_or_default();
-            (Tone::Muted, format!("{mark} {}{summary}", s.step.title))
-        }
-        EntryKind::File(f) => (Tone::Muted, fill("Modificato {}", &[&f.path])),
-        EntryKind::Plan { request, .. } => (Tone::Agent, request.text.trim_end().to_string()),
-        EntryKind::Question { request, .. } => (Tone::Agent, request.questions.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join("\n")),
-        EntryKind::Error(e) => {
-            let detail = e.detail.as_deref().map(|d| format!("\n{}", d.trim())).unwrap_or_default();
-            (Tone::Error, format!("{}{detail}", tr_str(&e.message)))
-        }
-        EntryKind::Stopped(end) => (Tone::Muted, tr(if *end == TurnEnd::Interrupted { "Interrotto" } else { "Non completato" }).to_string()),
-    }
-}
-
-/// Blocco già impaginato.
-struct Block {
-    rev: u32,
-    tone: Tone,
-    text: Option<TextLayout>,
-    /// Inizio e altezza nel contenuto (che comincia da 0).
-    y: f32,
-    h: f32,
-}
-
-/// Posizione di scorrimento: segue il fondo finché l'utente non si sposta in su.
+/// Pressione del mouse in corso.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Scroll {
-    pos: f32,
-    follow: bool,
-    /// Scorrimento massimo e altezza visibile dell'ultima disposizione.
-    max: f32,
-    view: f32,
+enum Press {
+    Spot { spot: Spot, x: f32, y: f32 },
+    /// Barra verticale: scarto dal bordo del pollice.
+    Bar { off: f32 },
+    /// Barra orizzontale di un riquadro.
+    HBar { first: usize, region: usize, off: f32 },
 }
 
-impl Default for Scroll {
-    fn default() -> Self {
-        Self { pos: 0.0, follow: true, max: 0.0, view: 0.0 }
-    }
-}
-
-impl Scroll {
-    fn fit(&mut self, content: f32, view: f32) {
-        self.view = view;
-        self.max = (content - view).max(0.0);
-        self.pos = if self.follow { self.max } else { self.pos.clamp(0.0, self.max) };
-        self.follow |= self.max - self.pos <= STICK;
-    }
-
-    /// Sposta di `dy`; `true` se è cambiato qualcosa.
-    fn by(&mut self, dy: f32) -> bool {
-        let before = self.pos;
-        self.pos = (self.pos + dy).clamp(0.0, self.max);
-        self.follow = self.max - self.pos <= STICK;
-        self.pos != before
-    }
+/// Da cosa dipende l'impaginazione, oltre che dai messaggi.
+#[derive(Clone, Debug, PartialEq)]
+struct Key {
+    width: f32,
+    zoom: f32,
+    family: String,
+    lang: Lang,
 }
 
 #[derive(Default)]
 pub struct Log {
-    blocks: Vec<Block>,
-    /// Larghezza della colonna con cui sono impaginati i blocchi.
-    width: f32,
-    scroll: Scroll,
+    items: Items,
+    track: Track<Block>,
+    /// Righe aperte (`true`) o chiuse dall'utente.
+    open: HashMap<usize, bool>,
+    key: Option<Key>,
+    /// Conversazione e area dell'ultima disposizione.
+    seen: Option<(u64, Rect)>,
+    /// Scorrimento o righe aperte sono cambiati dopo l'ultima disposizione.
+    moved: bool,
+    area: Rect,
+    zoom: f32,
+    /// Altezza della coda (0 = niente).
+    tail: f32,
+    /// L'ultimo blocco è una risposta che sta arrivando.
+    live: bool,
+    end_button: Option<Rect>,
+    hover: Option<Spot>,
+    focus: Option<Spot>,
+    press: Option<Press>,
+    /// Ultima posizione del mouse, per la barra di scorrimento.
+    mouse: Option<(f32, f32)>,
+    /// Blocchi impaginati finora.
+    #[cfg(test)]
+    built: usize,
 }
 
 impl Log {
     pub fn layout(&mut self, r: &Renderer, area: Rect, conv: &Conversation) {
         let width = column(area).w;
-        if width != self.width {
-            self.width = width;
-            self.blocks.clear();
+        let zoom = (r.font_size() / BASE_PT).clamp(0.7, 3.0);
+        let key = Key { width, zoom, family: r.font_family().to_string(), lang: lang() };
+        let same = self.key.as_ref() == Some(&key);
+        let seen = Some((conv.changes(), area));
+        if same && !self.moved && self.seen == seen {
+            return;
         }
-        self.blocks.truncate(conv.entries().len());
-        let mut y = PAD_TOP;
-        for (i, e) in conv.entries().iter().enumerate() {
-            if self.blocks.get(i).is_none_or(|b| b.rev != e.rev) {
-                let (tone, text) = plain(&e.kind);
-                let (dx, dy) = if tone == Tone::User { (BOX_X, BOX_Y) } else { (0.0, 0.0) };
-                let laid = r.text_layout(&text, UI_FONT, FONT, false, (width - 2.0 * dx).max(1.0), true, &[]);
-                let h = laid.as_ref().map_or(0.0, |(_, h)| h + 2.0 * dy);
-                let block = Block { rev: e.rev, tone, text: laid.map(|(l, _)| l), y, h };
-                match self.blocks.get_mut(i) {
-                    Some(b) => *b = block,
-                    None => self.blocks.push(block),
+        if !same {
+            self.track.stale_all();
+            self.key = Some(key);
+        }
+        (self.seen, self.moved, self.area, self.zoom) = (seen, false, area, zoom);
+        let entries = conv.entries();
+        self.tail = if conv.thinking_since().is_some() { steps::ROW_H * zoom } else { 0.0 };
+        self.live = matches!(entries.last().map(|e| &e.kind), Some(EntryKind::Text { done: false, .. }));
+        let kept = self.items.update(entries);
+        let cx = Ctx { r, entries, width, zoom, open: &self.open };
+        #[cfg(test)]
+        let built = &mut self.built;
+        self.track.update(
+            self.items.list(),
+            kept,
+            area.h,
+            self.tail,
+            |i| block::guess(entries, i, width, zoom),
+            |i, old| {
+                #[cfg(test)]
+                {
+                    *built += 1;
                 }
-            }
-            let b = &mut self.blocks[i];
-            b.y = y;
-            y += b.h + GAP;
-        }
-        self.scroll.fit(y - GAP + PAD_BOTTOM, area.h);
+                block::build(&cx, i, old)
+            },
+        );
+        let away = !self.track.scroll.follow && area.h > 3.0 * END_H;
+        self.end_button = away.then(|| {
+            let w = (r.ui_text_width_sized(tr("Vai in fondo"), FONT_BODY, false) + 42.0).min(area.w);
+            Rect::new(area.x + (area.w - w) / 2.0, area.y + area.h - END_H - END_GAP, w, END_H)
+        });
+        // Sotto il mouse fermo può essere arrivato altro.
+        self.hover = self.mouse.and_then(|(x, y)| self.spot_at(x, y));
+    }
+
+    // ---------- scorrimento ----------
+
+    fn scroll_to(&mut self, y: f32) -> bool {
+        let moved = self.track.scroll.to(y);
+        self.moved |= moved;
+        moved
     }
 
     /// Sposta il registro di `dy` DIP (positivo verso il fondo); `true` se si è mosso.
     pub fn scroll_by(&mut self, dy: f32) -> bool {
-        self.scroll.by(dy)
+        self.scroll_to(self.track.scroll.pos + dy)
     }
 
     /// Una pagina in su o in giù.
     pub fn scroll_page(&mut self, up: bool) -> bool {
-        let step = (self.scroll.view * 0.9).max(1.0);
-        self.scroll.by(if up { -step } else { step })
+        let step = (self.track.scroll.view * 0.9).max(1.0);
+        self.scroll_by(if up { -step } else { step })
     }
 
     /// Torna in fondo e ricomincia a seguire la risposta.
     pub fn scroll_to_end(&mut self) {
-        self.scroll.follow = true;
-        self.scroll.pos = self.scroll.max;
+        self.track.scroll.follow = true;
+        self.moved = true;
     }
 
-    pub fn draw(&self, d: &mut Draw, t: &Theme, area: Rect, engine: Engine) {
+    /// Scorre di lato la tabella, il codice o il diff sotto il punto; `true` se si è mosso.
+    pub fn scroll_side(&mut self, x: f32, y: f32, dx: f32) -> bool {
+        let Some((first, bx, by)) = self.block_at(x, y) else { return false };
+        let Some(b) = self.track.block_mut(first) else { return false };
+        let Some(g) = b.doc.region_at(bx, by).and_then(|i| b.doc.regions.get_mut(i)) else { return false };
+        let before = g.scroll;
+        g.scroll = (g.scroll + dx).clamp(0.0, g.max_scroll());
+        g.scroll != before
+    }
+
+    fn bar(&self) -> Option<Bar> {
+        let a = self.area;
+        Bar::new(true, Rect::new(a.x + a.w - BAR_W, a.y, BAR_W, a.h), a.h, self.track.scroll.max, self.track.scroll.pos)
+    }
+
+    // ---------- posizioni ----------
+
+    /// Angolo in alto a sinistra di un blocco nella finestra.
+    fn origin(&self, slot_y: f32) -> (f32, f32) {
+        (column(self.area).x, self.area.y + slot_y - self.track.scroll.pos)
+    }
+
+    /// Riga sotto il punto della finestra, con il punto nelle coordinate del suo blocco.
+    fn block_at(&self, x: f32, y: f32) -> Option<(usize, f32, f32)> {
+        if !self.area.contains(x, y) {
+            return None;
+        }
+        let cy = y - self.area.y + self.track.scroll.pos;
+        let s = self.track.slots()[self.track.range(cy, cy)].first()?;
+        let (ox, oy) = self.origin(s.y);
+        Some((s.item.first, x - ox, y - oy))
+    }
+
+    fn spot_at(&self, x: f32, y: f32) -> Option<Spot> {
+        if self.end_button.is_some_and(|r| r.contains(x, y)) {
+            return Some(Spot::End);
+        }
+        if self.bar().is_some_and(|b| b.on_track(x, y)) {
+            return None;
+        }
+        let (first, bx, by) = self.block_at(x, y)?;
+        let index = self.block(first)?.hot_at(bx, by)?;
+        Some(Spot::Hot { first, index })
+    }
+
+    fn block(&self, first: usize) -> Option<&Block> {
+        self.track.slots()[self.track.index(first)?].block.as_ref()
+    }
+
+    fn action(&self, spot: Spot) -> Option<Action> {
+        match spot {
+            Spot::End => Some(Action::End),
+            Spot::Hot { first, index } => Some(self.block(first)?.hots.get(index)?.action.clone()),
+        }
+    }
+
+    /// Spazio della coda nella finestra, sotto l'ultimo blocco: c'è mentre l'agente ragiona. Può
+    /// stare in parte o del tutto fuori vista.
+    pub fn tail_rect(&self) -> Option<Rect> {
+        let (x, y) = self.origin(self.track.end());
+        (self.tail > 0.0).then(|| Rect::new(x, y, column(self.area).w, self.tail))
+    }
+
+    // ---------- mouse ----------
+
+    /// Il punto è su qualcosa che si preme (cursore a manina).
+    pub fn hand_at(&self, x: f32, y: f32) -> bool {
+        self.spot_at(x, y).is_some()
+    }
+
+    /// Movimento del mouse; `true` se c'è da ridisegnare.
+    pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
+        match self.press {
+            Some(Press::Bar { off }) => {
+                let Some(to) = self.bar().map(|b| b.drag(off, x, y)) else { return false };
+                return self.scroll_to(to);
+            }
+            Some(Press::HBar { first, region, off }) => {
+                let ox = column(self.area).x;
+                let Some(g) = self.track.block_mut(first).and_then(|b| b.doc.regions.get_mut(region)) else { return false };
+                let before = g.scroll;
+                g.scroll = g.scroll_for_thumb(x - ox - g.x - off);
+                return g.scroll != before;
+            }
+            _ => {}
+        }
+        let near = |m: Option<(f32, f32)>| self.bar().is_some_and(|b| m.is_some_and(|(x, y)| b.near_thumb(x, y)));
+        let bar = near(self.mouse) != near(Some((x, y)));
+        self.mouse = Some((x, y));
+        let hover = self.spot_at(x, y);
+        let changed = hover != self.hover;
+        self.hover = hover;
+        changed || bar
+    }
+
+    /// Il mouse è uscito; `true` se c'è da ridisegnare.
+    pub fn mouse_leave(&mut self) -> bool {
+        let bar = self.mouse.take().is_some_and(|(x, y)| self.bar().is_some_and(|b| b.near_thumb(x, y)));
+        self.hover.take().is_some() || bar
+    }
+
+    /// Tasto sinistro premuto; `true` se il registro aspetta il rilascio.
+    pub fn mouse_down(&mut self, x: f32, y: f32) -> bool {
+        self.focus = None;
+        self.press = None;
+        let spot = self.spot_at(x, y);
+        if spot != Some(Spot::End)
+            && let Some(bar) = self.bar()
+            && let Some(hit) = bar.press(x, y)
+        {
+            match hit {
+                Hit::Thumb { off } => self.press = Some(Press::Bar { off }),
+                Hit::Track { forward } => {
+                    self.scroll_to(bar.page(forward));
+                }
+            }
+            return self.press.is_some();
+        }
+        if let Some(spot) = spot {
+            self.press = Some(Press::Spot { spot, x, y });
+            return true;
+        }
+        if let Some((first, bx, by)) = self.block_at(x, y)
+            && let Some(b) = self.track.block_mut(first)
+            && let Some(region) = b.doc.hbar_at(bx, by)
+        {
+            let g = &mut b.doc.regions[region];
+            let (rel, thumb) = (bx - g.x, g.thumb_x());
+            let off = if rel >= thumb && rel <= thumb + g.thumb_w() { rel - thumb } else { g.thumb_w() / 2.0 };
+            g.scroll = g.scroll_for_thumb(rel - off);
+            self.press = Some(Press::HBar { first, region, off });
+        }
+        self.press.is_some()
+    }
+
+    /// Tasto rilasciato: un click su un punto lo attiva. Restituisce ciò che il registro non sa
+    /// fare da solo.
+    pub fn mouse_up(&mut self, x: f32, y: f32) -> Option<Action> {
+        let Some(Press::Spot { spot, x: x0, y: y0 }) = self.press.take() else { return None };
+        if (x - x0).abs() + (y - y0).abs() > SLOP {
+            return None;
+        }
+        self.activate(spot)
+    }
+
+    pub fn mouse_cancel(&mut self) {
+        self.press = None;
+    }
+
+    fn activate(&mut self, spot: Spot) -> Option<Action> {
+        match self.action(spot)? {
+            Action::Toggle(first) => {
+                self.toggle(first);
+                None
+            }
+            Action::End => {
+                self.scroll_to_end();
+                (self.focus, self.hover) = (None, None);
+                None
+            }
+            other => Some(other),
+        }
+    }
+
+    fn toggle(&mut self, first: usize) {
+        // Se è aperta lo si vede da ciò che mostra: la regola predefinita cambia da riga a riga.
+        let Some(open) = self.block(first).map(|b| b.open) else { return };
+        self.open.insert(first, !open);
+        self.track.stale(first);
+        self.moved = true;
+    }
+
+    // ---------- tastiera ----------
+
+    pub fn has_focus(&self) -> bool {
+        self.focus.is_some()
+    }
+
+    /// Lascia il punto scelto con la tastiera; `true` se ce n'era uno.
+    pub fn blur(&mut self) -> bool {
+        self.focus.take().is_some()
+    }
+
+    /// Attiva il punto scelto con la tastiera.
+    pub fn press_focus(&mut self) -> Option<Action> {
+        self.activate(self.focus?)
+    }
+
+    /// Passa al punto precedente (`back`) o successivo e lo porta in vista. Andando avanti oltre
+    /// l'ultimo si torna al campo.
+    pub fn focus_step(&mut self, r: &Renderer, conv: &Conversation, back: bool) {
+        let Some(key) = &self.key else { return };
+        let (width, zoom, entries) = (key.width, key.zoom, conv.entries());
+        // Arrivano eventi fra un frame e l'altro: le righe sono quelle dell'ultima disposizione.
+        if self.track.slots().last().is_none_or(|s| s.item.end > entries.len()) {
+            return;
+        }
+        let cx = Ctx { r, entries, width, zoom, open: &self.open };
+        let current = match self.focus {
+            Some(Spot::Hot { first, index }) => self.track.index(first).map(|i| (i, index)),
+            _ => None,
+        };
+        let seen = self.track.visible();
+        // Blocco da cui cominciare e punto da cui ripartire al suo interno.
+        let (mut i, mut from) = match current {
+            Some((i, k)) => (i as isize, Some(k)),
+            None if back => (seen.end as isize - 1, None),
+            None => (seen.start as isize, None),
+        };
+        for _ in 0..FOCUS_REACH {
+            if i < 0 {
+                return;
+            }
+            if i as usize >= self.track.slots().len() {
+                self.focus = None;
+                return;
+            }
+            let at = i as usize;
+            self.track.ensure(at, |item, old| block::build(&cx, item, old));
+            let count = self.track.slots()[at].block.as_ref().map_or(0, |b| b.hots.len());
+            let next = match (from.take(), back) {
+                (Some(k), true) => k.checked_sub(1),
+                (Some(k), false) => Some(k + 1).filter(|k| *k < count),
+                (None, true) => count.checked_sub(1),
+                (None, false) => (count > 0).then_some(0),
+            };
+            if let Some(index) = next {
+                self.focus = Some(Spot::Hot { first: self.track.slots()[at].item.first, index });
+                self.reveal(at, index);
+                return;
+            }
+            i += if back { -1 } else { 1 };
+        }
+    }
+
+    fn reveal(&mut self, slot: usize, index: usize) {
+        self.moved = true;
+        let s = &self.track.slots()[slot];
+        let Some(r) = s.block.as_ref().and_then(|b| b.hots.get(index)?.rects.first().copied()) else { return };
+        let (top, bottom) = (s.y + r.y, s.y + r.y + r.h);
+        let (pos, view) = (self.track.scroll.pos, self.track.scroll.view);
+        // In basso c'è il pulsante «Vai in fondo».
+        let below = END_H + 2.0 * END_GAP;
+        if top < pos + PAD_TOP {
+            self.scroll_to(top - PAD_TOP);
+        } else if bottom > pos + view - below {
+            self.scroll_to(bottom - view + below);
+        }
+    }
+
+    // ---------- disegno ----------
+
+    /// `focused`: la tastiera è in questa conversazione.
+    pub fn draw(&self, d: &mut Draw, t: &Theme, area: Rect, engine: Engine, focused: bool) {
         if area.h <= 0.0 {
             return;
         }
         let col = column(area);
         d.push_clip(area.x, area.y, area.w, area.h);
-        if self.blocks.is_empty() {
+        if self.track.slots().is_empty() && self.tail == 0.0 {
             let text = fill("Scrivi il primo messaggio a {}.", &[engine.name()]);
             let w = d.r.ui_text_width_sized(&text, FONT, false).min(col.w);
             d.ui_text_sized(&text, col.x + (col.w - w) / 2.0, area.y + area.h / 2.0 - 10.0, w + 2.0, 20.0, hex(t.muted), FONT, false);
         }
-        for b in &self.blocks {
-            let y = area.y + b.y - self.scroll.pos;
-            if y + b.h < area.y {
-                continue;
+        let seen = self.track.visible();
+        for s in &self.track.slots()[seen] {
+            if let Some(b) = &s.block {
+                self.draw_block(d, t, s.item.first, b, self.origin(s.y), focused);
             }
-            if y > area.y + area.h {
-                break;
-            }
-            let Some(text) = &b.text else { continue };
-            let color = match b.tone {
-                Tone::User | Tone::Agent => t.fg,
-                Tone::Muted => t.muted,
-                Tone::Error => t.err,
-            };
-            if b.tone == Tone::User {
-                d.fill_round(col.x, y, col.w, b.h, RADIUS_POPUP, hex(tones(t).hover_pane));
-                d.layout(text, col.x + BOX_X, y + BOX_Y, hex(color));
-            } else {
-                d.layout(text, col.x, y, hex(color));
-            }
+        }
+        if self.live
+            && let Some(s) = self.track.slots().last()
+            && let Some(c) = s.block.as_ref().and_then(Block::caret)
+        {
+            let (ox, oy) = self.origin(s.y);
+            let h = (14.0 * self.zoom).min(c.h);
+            d.fill(ox + c.x + 2.0, oy + c.y + (c.h - h) / 2.0, c.w * self.zoom, h, hex(t.terminal.cursor));
+        }
+        if let Some(r) = self.tail_rect() {
+            self.draw_tail(d, t, r);
         }
         d.pop_clip();
-        let track = Rect::new(area.x + area.w - BAR_W, area.y, BAR_W, area.h);
-        if let Some(bar) = scrollbar::Bar::new(true, track, area.h, self.scroll.max, self.scroll.pos) {
-            Bar::draw(&bar, d, t, None);
+        if let Some(bar) = self.bar() {
+            bar.draw(d, t, self.mouse);
         }
+        if let Some(r) = self.end_button {
+            self.draw_end(d, t, r);
+        }
+    }
+
+    fn draw_block(&self, d: &mut Draw, t: &Theme, first: usize, b: &Block, (ox, oy): (f32, f32), focused: bool) {
+        let of = |spot: Option<Spot>| match spot {
+            Some(Spot::Hot { first: f, index }) if f == first => b.hots.get(index),
+            _ => None,
+        };
+        let hover = of(self.hover);
+        if let Some(h) = hover.filter(|h| h.look == Look::Fill) {
+            for r in b.hot_rects(h) {
+                d.fill_round(ox + r.x, oy + r.y, r.w, r.h, RADIUS_CONTROL, hex(tones(t).hover_pane));
+            }
+        }
+        let top = self.area.y - oy;
+        let mut paper = b.doc.paper(ox, oy, top, top + self.area.h);
+        paper.under(d, t);
+        // Qui, fra gli sfondi e il testo, vanno occorrenze trovate e selezione (`Paper::mark`).
+        paper.text(d, t, t);
+        let hot = match self.press {
+            Some(Press::HBar { first: f, region, .. }) if f == first => Some(region),
+            _ => None,
+        };
+        paper.bars(d, t, hot);
+        if let Some(h) = hover.filter(|h| h.look == Look::Underline) {
+            for r in b.hot_rects(h) {
+                d.fill(ox + r.x, oy + r.y + r.h - 2.0, r.w, 1.0, hex(t.fg));
+            }
+        }
+        if let Some(h) = of(self.focus).filter(|_| focused) {
+            for r in b.hot_rects(h) {
+                d.outline_round(ox + r.x - 1.5, oy + r.y - 0.5, r.w + 3.0, r.h + 1.0, RADIUS_CONTROL, hex(t.accent), 1.0);
+            }
+        }
+    }
+
+    /// Coda del registro mentre l'agente ragiona.
+    fn draw_tail(&self, d: &mut Draw, t: &Theme, r: Rect) {
+        let z = self.zoom;
+        d.glyph(glyph::THOUGHT, r.x, r.y, 14.0 * z, r.h, 13.0 * z, hex(t.muted));
+        d.ui_text_sized(tr("Ragiona…"), r.x + 22.0 * z, r.y, (r.w - 22.0 * z).max(0.0), r.h, hex(t.muted), FONT * z, false);
+    }
+
+    fn draw_end(&self, d: &mut Draw, t: &Theme, r: Rect) {
+        let o = tones(t);
+        let hover = self.hover == Some(Spot::End);
+        d.fill_round(r.x, r.y, r.w, r.h, RADIUS_POPUP, hex(if hover { o.hover_raised } else { o.raised }));
+        d.outline_round(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, RADIUS_POPUP, hex(o.border_strong), 1.0);
+        d.glyph(glyph::DOWN, r.x + 10.0, r.y, 12.0, r.h, 10.0, hex(t.fg));
+        d.ui_text_sized(tr("Vai in fondo"), r.x + 28.0, r.y, (r.w - 30.0).max(0.0), r.h, hex(t.fg), FONT_BODY, false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::{ChatError, ChatEvent, ErrorKind, UserMessage};
+    use crate::entity::chat::{ChatEvent, Recorded, Step, StepKind, StepStatus, TurnEnd, UserMessage};
+    use std::time::{Duration, Instant};
 
-    /// Il testo provvisorio dei blocchi viene dal modello, con il suo tono.
-    #[test]
-    fn testo_dei_blocchi() {
+    const AREA: Rect = Rect { x: 0.0, y: 0.0, w: 760.0, h: 700.0 };
+
+    fn renderer() -> Renderer {
+        Renderer::new(96.0, "Consolas", BASE_PT).unwrap()
+    }
+
+    fn fixture() -> Conversation {
+        let file = include_str!("../../../../tests/fixtures/chat/turno.jsonl");
         let mut c = Conversation::default();
-        c.send(UserMessage::text("Ciao\n"), 1);
-        c.apply(ChatEvent::Text { item: "m1".into(), text: "Eccomi".into() }, 2);
-        c.apply(ChatEvent::Error { error: ChatError::new(ErrorKind::Process, "Guasto").detail(" riga ") }, 3);
+        for l in file.lines().filter(|l| !l.trim().is_empty()) {
+            let r: Recorded = serde_json::from_str(l).unwrap();
+            c.apply(r.event, r.at);
+        }
+        c
+    }
+
+    /// Testo di ogni riga, pezzi separati da `|`.
+    fn texts(log: &Log) -> Vec<String> {
+        let text = |b: &Block| b.doc.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("|");
+        log.track.slots().iter().map(|s| s.block.as_ref().map_or(String::new(), text)).collect()
+    }
+
+    fn spot(log: &Log, action: &Action) -> Rect {
+        let col = column(log.area);
+        for s in log.track.slots() {
+            let Some(b) = &s.block else { continue };
+            if let Some(h) = b.hots.iter().find(|h| h.action == *action) {
+                let r = b.hot_rects(h).next().unwrap();
+                return Rect::new(col.x + r.x, log.area.y + s.y - log.track.scroll.pos + r.y, r.w, r.h);
+            }
+        }
+        panic!("manca {action:?}");
+    }
+
+    fn click(log: &mut Log, action: &Action) -> Option<Action> {
+        let r = spot(log, action);
+        // Vicino all'inizio: più in là ci può essere sopra un altro punto.
+        let (x, y) = (r.x + 2.0, r.cy());
+        assert!(log.mouse_down(x, y));
+        log.mouse_up(x, y)
+    }
+
+    #[test]
+    fn a_recorded_turn_becomes_rows_and_cards() {
+        let r = renderer();
+        let c = fixture();
+        let mut log = Log::default();
+        log.layout(&r, Rect { h: 5000.0, ..AREA }, &c);
+        let t = texts(&log);
+        assert!(t[0].starts_with("Collega i codici sconto"), "{t:#?}");
+        assert_eq!(t[1], "Ragionamento|2,1 s");
+        assert_eq!(t[3], "Letti|cart.ts, discounts.ts|90 righe");
+        assert_eq!(t[4], "Cercato|applyDiscount|1 risultato");
+        assert!(t[6].starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{}", t[6]);
+        assert!(t[7].starts_with("tests/cart.test.ts|Apri diff|+6|"), "{}", t[7]);
+        assert_eq!(t[8], "Eseguito|npm test -- --reporter=dot|27 test passati · 5,7 s");
+        assert!(t[9].contains("Codice|Carrello|Sconto|Totale|WELCOME10|48,00 €"), "{}", t[9]);
+        assert_eq!(t.len(), 10);
+        assert!(!log.live && log.tail == 0.0 && log.end_button.is_none());
+    }
+
+    #[test]
+    fn rows_open_with_a_click_and_files_are_handed_over() {
+        let r = renderer();
+        let c = fixture();
+        let mut log = Log::default();
+        let area = Rect { h: 5000.0, ..AREA };
+        log.layout(&r, area, &c);
+        let steps = log.track.slots()[3].item.first;
+        assert_eq!(click(&mut log, &Action::Toggle(steps)), None);
+        log.layout(&r, area, &c);
+        assert!(texts(&log)[3].contains("src/discounts.ts"), "{}", texts(&log)[3]);
+        click(&mut log, &Action::Toggle(steps));
+        log.layout(&r, area, &c);
+        assert_eq!(texts(&log)[3], "Letti|cart.ts, discounts.ts|90 righe");
+        let file = Action::File { path: "src/cart.ts".into(), line: Some(2) };
+        assert_eq!(click(&mut log, &file), Some(file.clone()), "alla riga modificata");
+        let diff = Action::Diff("src/cart.ts".into());
+        assert_eq!(click(&mut log, &diff), Some(diff.clone()));
+        // Trascinare non è un click.
+        let at = spot(&log, &diff);
+        log.mouse_down(at.cx(), at.cy());
+        assert_eq!(log.mouse_up(at.cx() + 30.0, at.cy()), None);
+        // Una scheda aperta da sé si chiude al primo click.
+        let card = log.track.slots()[6].item.first;
+        click(&mut log, &Action::Toggle(card));
+        log.layout(&r, area, &c);
+        assert_eq!(texts(&log)[6], "src/cart.ts|Apri diff|+4|−1");
+    }
+
+    #[test]
+    fn the_keyboard_reaches_every_point_and_goes_back() {
+        let r = renderer();
+        let c = fixture();
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let mut seen = Vec::new();
+        loop {
+            let before = log.focus;
+            log.focus_step(&r, &c, true);
+            log.layout(&r, AREA, &c);
+            if log.focus == before {
+                break;
+            }
+            let Some(Spot::Hot { first, .. }) = log.focus else { panic!() };
+            seen.push(log.action(log.focus.unwrap()).unwrap());
+            let s = &log.track.slots()[log.track.index(first).unwrap()];
+            assert!(s.y + s.h >= log.track.scroll.pos && s.y <= log.track.scroll.pos + AREA.h, "in vista");
+        }
+        assert!(seen.contains(&Action::Diff("src/cart.ts".into())), "{seen:?}");
+        assert!(matches!(seen.last(), Some(Action::Toggle(_))), "il primo punto è il ragionamento");
+        for _ in 0..seen.len() {
+            log.focus_step(&r, &c, false);
+        }
+        assert!(!log.has_focus(), "oltre l'ultimo si torna al campo");
+    }
+
+    #[test]
+    fn while_it_thinks_there_is_room_after_the_messages() {
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("ciao"), 1);
+        c.apply(ChatEvent::Thinking { item: "t".into(), text: "uhm".into() }, 2);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let tail = log.tail_rect().unwrap();
+        assert!(tail.y > 40.0 && tail.h == steps::ROW_H && tail.x == column(AREA).x);
+        c.apply(ChatEvent::Text { item: "m".into(), text: "Eccomi".into() }, 3);
+        log.layout(&r, AREA, &c);
+        assert!(log.tail_rect().is_none() && log.live);
+        let caret = log.track.slots().last().unwrap().block.as_ref().unwrap().caret().unwrap();
+        assert!(caret.x > 20.0);
         c.apply(ChatEvent::TurnEnded { end: TurnEnd::Interrupted }, 4);
-        let all: Vec<_> = c.entries().iter().map(|e| plain(&e.kind)).collect();
-        assert_eq!(all[0], (Tone::User, "Ciao".into()));
-        assert_eq!(all[1], (Tone::Agent, "Eccomi".into()));
-        assert_eq!(all[2], (Tone::Error, "Guasto\nriga".into()));
+        log.layout(&r, AREA, &c);
+        assert!(!log.live && texts(&log).last().unwrap() == "Interrotto");
+    }
+
+    /// Conversazione di `turns` turni con testo, passi e codice.
+    fn long(turns: usize) -> Conversation {
+        let mut c = Conversation::default();
+        for n in 0..turns {
+            let at = n as u64 * 1000;
+            c.send(UserMessage::text(format!("Domanda {n}: come si fa a sistemare questo pezzo di codice?")), at);
+            for k in 0..2 {
+                let id = format!("s{n}-{k}");
+                c.apply(ChatEvent::Step { step: Step { id: id.clone(), kind: StepKind::Read, title: format!("src/file{k}.rs"), ..Default::default() } }, at);
+                c.apply(ChatEvent::StepDone { id, status: StepStatus::Done, summary: Some("40 righe".into()), output: None, exit_code: None }, at);
+            }
+            let text = format!("Risposta **{n}** con `codice`, [un link](https://example.com) e un elenco:\n\n- uno\n- due\n\n```rust\nfn f{n}() {{}}\n```\n");
+            c.apply(ChatEvent::Text { item: "m".into(), text }, at);
+            c.apply(ChatEvent::TurnEnded { end: TurnEnd::Completed }, at);
+        }
+        c
+    }
+
+    /// 6000 messaggi: aprire, ricevere un frammento e stare fermi costano come in una chat corta.
+    /// I tempi si leggono con `--nocapture`; i limiti sono larghi perché la suite gira in debug.
+    #[test]
+    fn thousands_of_messages_cost_like_a_few() {
+        let r = renderer();
+        let mut c = long(3000);
+        let mut log = Log::default();
+        let open = Instant::now();
+        log.layout(&r, AREA, &c);
+        let open = open.elapsed();
+        assert!(log.built < 40, "aprendo: {}", log.built);
+
+        c.send(UserMessage::text("ancora"), 9_000_000);
+        log.layout(&r, AREA, &c);
+        let from = log.built;
+        let mut slowest = Duration::ZERO;
+        let stream = Instant::now();
+        for i in 0..300 {
+            c.apply(ChatEvent::Text { item: "m".into(), text: format!("parola{i} ") }, 9_000_001);
+            let one = Instant::now();
+            log.layout(&r, AREA, &c);
+            slowest = slowest.max(one.elapsed());
+        }
+        let stream = stream.elapsed();
+        assert_eq!(log.built - from, 300, "un blocco per frammento");
+
+        let still = log.built;
+        let idle = Instant::now();
+        for _ in 0..1000 {
+            log.layout(&r, AREA, &c);
+        }
+        let idle = idle.elapsed();
+        assert_eq!(log.built, still, "a riposo niente");
+        assert!(!log.mouse_move(5.0, 5.0) && !log.mouse_move(6.0, 6.0), "il mouse sul vuoto non ridisegna");
+
+        let wheel = Instant::now();
+        for _ in 0..300 {
+            log.scroll_by(-60.0);
+            log.layout(&r, AREA, &c);
+        }
+        let wheel = wheel.elapsed();
+        assert!(log.end_button.is_some());
+        println!("apertura {open:?} · frammento {:?} (peggiore {slowest:?}) · a riposo {:?} · scatto di rotella {:?}", stream / 300, idle / 1000, wheel / 300);
+        assert!(stream / 300 < Duration::from_millis(16), "{stream:?}");
     }
 
     #[test]
-    fn segue_il_fondo_solo_se_ci_si_e_gia() {
-        let mut s = Scroll::default();
-        s.fit(100.0, 200.0);
-        assert_eq!((s.pos, s.max), (0.0, 0.0), "ci sta tutto");
-        s.fit(500.0, 200.0);
-        assert_eq!(s.pos, 300.0, "segue la risposta");
-        assert!(s.by(-100.0));
-        s.fit(700.0, 200.0);
-        assert_eq!(s.pos, 200.0, "chi ha scorso in su resta lì");
-        assert!(s.by(9999.0) && !s.by(10.0));
-        s.fit(900.0, 200.0);
-        assert_eq!(s.pos, 700.0, "tornato in fondo riprende a seguire");
-    }
-
-    #[test]
-    fn il_contenuto_piu_corto_riporta_in_vista() {
-        let mut s = Scroll::default();
-        s.fit(900.0, 200.0);
-        s.by(-300.0);
-        s.fit(250.0, 200.0);
-        assert_eq!(s.pos, 50.0);
-        assert!(s.follow);
+    fn a_wider_pane_and_a_bigger_font_lay_out_again() {
+        let mut r = renderer();
+        let c = fixture();
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let (h, built) = (log.track.scroll.max, log.built);
+        log.layout(&r, Rect { w: 320.0, ..AREA }, &c);
+        assert!(log.built > built && log.track.scroll.max > h, "più stretto, più lungo");
+        let narrow = texts(&log);
+        assert!(narrow.iter().any(|t| t.starts_with("src/cart.ts|+4|−1")), "nel pane stretto resta il nome: {narrow:#?}");
+        r.set_font_size(16.5).unwrap();
+        let built = log.built;
+        log.layout(&r, AREA, &c);
+        assert!(log.built > built && log.zoom == 1.5);
+        for (w, h) in [(0.0, 0.0), (12.0, 9.0), (60.0, 40.0), (120.0, 90.0)] {
+            log.layout(&r, Rect { w, h, ..AREA }, &c);
+        }
     }
 }

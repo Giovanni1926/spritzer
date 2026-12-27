@@ -15,6 +15,7 @@ pub mod import_picker;
 pub mod index_queue;
 pub mod launcher;
 pub mod menu;
+pub mod rich;
 pub mod scrollbar;
 pub mod shortcuts;
 pub mod structure;

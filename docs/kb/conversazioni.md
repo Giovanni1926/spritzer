@@ -30,10 +30,33 @@ alto, il campo per scrivere in basso.
 
 ## Messaggi
 
-- I messaggi sono testo semplice: il Markdown non viene interpretato e di ogni passaggio
-  dell'agente si vede una riga.
-- La rotella e `Shift+PgSu`/`Shift+PgGiù` scorrono. In fondo il pane segue i messaggi nuovi; se si
-  è risaliti resta fermo dov'è.
+- I messaggi dell'utente stanno in un riquadro, con gli allegati per nome. Le risposte sono in
+  Markdown: titoli, elenchi, tabelle, link, codice colorato. Le immagini non si scaricano: resta il
+  loro link. Il testo appare mentre arriva, con un cursore in fondo.
+- Ogni cosa che fa l'agente è una riga con l'esito a destra: «Letti cart.ts, discounts.ts · 90
+  righe», «Eseguito npm test · 27 test passati · 3,1 s». I passi vicini dello stesso tipo stanno
+  nella stessa riga; quelli di un subagente sono rientrati sotto il suo. Un click sulla riga mostra
+  percorsi, comando intero, parametri e uscita (le ultime 200 righe, al massimo 16 KB).
+- Mentre l'agente ragiona in fondo c'è «Ragiona…»; poi resta la riga «Ragionamento 12 s», che si
+  apre se l'agente ne ha dato il testo.
+- Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce aperto
+  fino a 30 righe, chiuso oltre; mostra al massimo 1000 righe.
+- Un click sul nome di un file lo apre nell'editor (nel riquadro di una modifica, alla prima riga
+  cambiata). «Apri diff» apre la vista diff del file rispetto a git; in un pane stretto non c'è.
+  Da qui non si annullano le modifiche.
+- I link del testo: le pagine web si aprono come quelle dei terminali (browser interno o di
+  sistema), i file del progetto nell'editor, anche con la riga (`src/cart.ts:12`,
+  `src/cart.ts#L12`). Altri tipi di link non si aprono.
+- La grandezza del testo segue quella del font dei terminali.
+- La rotella, la barra a destra e `Shift+PgSu`/`Shift+PgGiù` scorrono. In fondo il pane segue i
+  messaggi nuovi; se si è risaliti resta fermo dov'è e compare «Vai in fondo». Aprire una riga la
+  lascia dov'è. Codice, tabelle e differenze larghe scorrono di lato con la loro barra, la rotella
+  orizzontale o `Shift`+rotella.
+- Con la tastiera: `Alt+↑` e `Alt+↓` passano da un punto all'altro (righe da aprire, file, link),
+  `Alt+Invio` lo attiva, `Alt+Fine` va in fondo. Con il campo vuoto valgono anche `Invio` per
+  attivarlo, `Tab` e `Shift+Tab` per spostarsi ed `Esc` per tornare al campo; se nel campo c'è del
+  testo questi tasti restano suoi, ed `Esc` con l'agente al lavoro lo interrompe. Scrivere o cliccare
+  nel campo toglie il punto scelto.
 - Le richieste dell'agente (permessi, domande, piani) si leggono ma non si può ancora rispondere: si
   può solo interrompere con `Esc`.
 

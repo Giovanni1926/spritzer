@@ -42,6 +42,12 @@ impl Explorer {
         }
     }
 
+    /// Vista diff di `path` in una tab sua (o la tab che c'è già), con la tastiera.
+    pub fn show_diff(&mut self, path: &Path) {
+        self.open_diff(path);
+        self.focus = true;
+    }
+
     /// Documenti non salvati dentro la cartella `root` del workspace: file modificati (a vista o
     /// in altre tab) e console momentanee (in tab o messe via). Il testo è l'istantanea del buffer
     /// (`Buffer::snapshot`: non si ricopia se non è cambiato).

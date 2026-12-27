@@ -1,21 +1,25 @@
 //! Conversazione con un agente dentro un pane (#243): disposizione delle sue parti e disegno.
 //!
-//! Il pane si divide in fasce, calcolate solo da [`parts`]: il registro dei messaggi ([`log`]), la
-//! riga di stato ([`status`]), i messaggi in coda ([`queue`]) e il campo per scrivere
-//! ([`composer`]). Le schede (#250) e le cose da fare (#251) sono altre fasce fra registro e campo.
-//! Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano attraverso il
-//! modello ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`). Il mouse nella
-//! parte bassa è in [`input`].
+//! Il pane si divide in fasce, calcolate solo da [`parts`]: il registro dei messaggi ([`log`], con
+//! i blocchi in [`block`]), la riga di stato ([`status`]), i messaggi in coda ([`queue`]) e il campo
+//! per scrivere ([`composer`]). Le schede (#250) e le cose da fare (#251) sono altre fasce fra
+//! registro e campo. Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano
+//! attraverso il modello ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`). Il
+//! mouse nella parte bassa è in [`input`].
 //!
 //! A ogni frame prima si dispone ([`View::layout`], che misura il testo con il `Renderer`), poi si
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
 //! misure dell'ultima disposizione.
 
+pub mod block;
 pub mod composer;
+mod file_card;
 pub mod input;
 pub mod log;
 pub mod queue;
 mod status;
+mod steps;
+mod track;
 pub mod usage;
 
 use crate::boundary::platform::gfx::{Draw, Renderer};
@@ -127,16 +131,21 @@ impl View {
         self.parts
     }
 
+    /// `Invio`, `Esc` e `Tab` sono del registro: c'è un punto scelto lì e il campo è vuoto.
+    pub fn log_has_keys(&self) -> bool {
+        self.log.has_focus() && !self.composer.has_text() && self.composer.editing().is_none()
+    }
+
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
-        self.log.draw(d, t, p.log, engine);
+        self.log.draw(d, t, p.log, engine, focused);
         status::draw(d, t, p.status, conv, self.composer.has_text(), now_ms());
         let hover = match self.hover {
             Some(input::Part::Queue(i, part)) => Some((i, part)),
             _ => None,
         };
         self.queue.draw(d, t, conv, hover);
-        self.composer.draw(d, t, p.composer, engine, conv, focused);
+        self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);

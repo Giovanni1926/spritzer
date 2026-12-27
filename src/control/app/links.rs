@@ -85,18 +85,23 @@ impl App {
         let url = h.url.clone();
         let cwd = self.panes.get(&h.pane).map(|p| p.cwd.clone()).unwrap_or_default();
         self.set_focus(h.pane);
+        self.open_url(&url, &cwd);
+        true
+    }
+
+    /// Apre una pagina nel browser interno o in quello di sistema, secondo le impostazioni.
+    pub(super) fn open_url(&self, url: &str, cwd: &str) {
         match self.config.link_routing.as_str() {
-            "internal" => crate::boundary::platform::browser::open(&url, &cwd),
-            "external" => crate::boundary::platform::browser::open_external(&url),
+            "internal" => crate::boundary::platform::browser::open(url, cwd),
+            "external" => crate::boundary::platform::browser::open_external(url),
             _ => {
-                if crate::boundary::platform::browser::should_open_internal(&url) {
-                    crate::boundary::platform::browser::open(&url, &cwd);
+                if crate::boundary::platform::browser::should_open_internal(url) {
+                    crate::boundary::platform::browser::open(url, cwd);
                 } else {
-                    crate::boundary::platform::browser::open_external(&url);
+                    crate::boundary::platform::browser::open_external(url);
                 }
             }
         }
-        true
     }
 }
 

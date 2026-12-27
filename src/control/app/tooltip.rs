@@ -41,7 +41,7 @@ pub(super) struct Tip {
 
 impl App {
     /// Il punto è di un menu, di un pannello aperto o di un trascinamento, non di ciò che sta sotto.
-    fn pointer_taken(&self, x: f32, y: f32) -> bool {
+    pub(super) fn pointer_taken(&self, x: f32, y: f32) -> bool {
         let overlay = self.menu.is_some()
             || self.launcher.is_some()
             || self.ws_picker.is_some()

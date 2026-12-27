@@ -150,6 +150,11 @@ pub const GLOBE: char = '\u{E774}';
 pub const LOCK: char = '\u{E72E}';
 pub const LIGHTBULB: char = '\u{E82F}';
 pub const WARNING: char = '\u{E7BA}';
+/// Passi di un agente in una conversazione: file letto, eliminazione, subagente, ragionamento.
+pub const DOCUMENT: char = '\u{E8A5}';
+pub const DELETE: char = '\u{E74D}';
+pub const PEOPLE: char = '\u{E716}';
+pub const THOUGHT: char = '\u{EA80}';
 
 /// Freccia dell'albero e delle sezioni: `ChevronDownSmall` se aperta, `ChevronRightSmall` se no.
 pub fn tree_arrow(open: bool) -> char {

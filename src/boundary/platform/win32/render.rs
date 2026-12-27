@@ -1034,6 +1034,17 @@ impl TextLayout {
         }
     }
 
+    /// Dà a ogni riga l'altezza `line` DIP, qualunque font contenga. Restituisce la nuova altezza.
+    pub fn line_spacing(&self, line: f32) -> f32 {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_LINE_SPACING_METHOD_UNIFORM;
+        unsafe {
+            // Linea di base al 72% della riga: il testo resta centrato a occhio.
+            let _ = self.0.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, line * 0.72);
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if self.0.GetMetrics(&mut m).is_ok() { m.height } else { line }
+        }
+    }
+
     /// Posizione (unità UTF-16) più vicina al punto, relativo all'origine del layout: dopo il
     /// carattere se il punto ne cade nella metà destra.
     pub fn hit(&self, x: f32, y: f32) -> u32 {

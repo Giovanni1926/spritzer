@@ -110,6 +110,8 @@ struct Turn {
 #[derive(Clone, Debug, Default)]
 pub struct Conversation {
     entries: Vec<Entry>,
+    /// Eventi applicati finora: se è lo stesso di prima non è cambiato niente.
+    changes: u64,
     pending: Vec<Pending>,
     queue: Queue,
     rules: Vec<Rule>,
@@ -169,6 +171,11 @@ impl Conversation {
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// Cresce a ogni evento applicato: con lo stesso valore i blocchi sono gli stessi.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// Richieste in attesa, dalla più vecchia: se ne mostra una alla volta.
@@ -481,6 +488,7 @@ impl Conversation {
 
     /// Unico punto che cambia lo stato: la usano gli eventi dal vivo e quelli riletti.
     fn fold(&mut self, event: ChatEvent, at: u64) {
+        self.changes += 1;
         match event {
             ChatEvent::Session { id, title, version } => {
                 self.session = id.or(self.session.take());
