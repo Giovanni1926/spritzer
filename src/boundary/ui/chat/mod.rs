@@ -149,6 +149,8 @@ impl View {
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);
+            let over = self.hover == Some(input::Part::Cleaner);
+            self.composer.draw_cleaner(d, t, composer::cleaner_rect(p.tools), over);
         }
     }
 }

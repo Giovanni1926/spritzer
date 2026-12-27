@@ -145,6 +145,7 @@ impl App {
         if self.explorer.edit_prompt_text(snap.console, "") {
             self.explorer.clear_prompt_templates(snap.console);
             self.prompt.attach.clear();
+            self.prompt.chat.forget_origin();
             self.prompt_draft_sent("");
             self.prompt_analyze_now();
         }

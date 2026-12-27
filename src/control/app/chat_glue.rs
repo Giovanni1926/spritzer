@@ -208,6 +208,7 @@ impl App {
         let Some(state) = self.panes.get(&id).and_then(PaneState::chat).map(ChatPane::state) else { return };
         self.set_state(id, state.map(str::to_string));
         self.chat_draft_later();
+        self.prompt_chat_changed(id);
         if self.tabs[self.active].layout.focus == id {
             self.update_title();
             self.chat_usage_changed();

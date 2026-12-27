@@ -31,7 +31,7 @@ impl App {
         let tab = &self.tabs[self.active];
         let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let page = page_names(tab, |p| self.pane_name(p));
-        let prompt_ok = self.is_agent_pane(pane);
+        let prompt_ok = self.is_prompt_target(pane);
         let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
         self.open_menu(menu, MenuCtx::Header(pane), x, y);
     }

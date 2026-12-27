@@ -33,6 +33,8 @@ const LINE_H: f32 = 18.0;
 const BUTTON_W: f32 = 32.0;
 const BUTTON_H: f32 = 24.0;
 const BUTTON_PAD: f32 = 6.0;
+/// Pulsanti con la sola icona a sinistra nella riga degli strumenti.
+const ICON_BUTTON_W: f32 = 28.0;
 /// Riga degli strumenti sotto il testo.
 pub const TOOLS_H: f32 = BUTTON_H + BUTTON_PAD;
 /// Altezza del campo con una riga sola, senza la riga degli strumenti.
@@ -604,6 +606,20 @@ impl Composer {
         }
     }
 
+    /// La matita che apre Prompt Cleaner.
+    pub(super) fn draw_cleaner(&self, d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let o = tones(t);
+        let enabled = self.editing.is_none();
+        if let Some(bg) = glyph::button_fill(&o, t.fg, glyph::Zone::Raised, enabled && hover, enabled && hover && d.primary_down()) {
+            d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(bg));
+        }
+        let color = if !enabled { o.disabled } else if hover { t.fg } else { t.muted };
+        d.glyph(glyph::EDIT, r.x, r.y, r.w, r.h, ICON_M, hex(color));
+    }
+
     /// Pulsante «manda», «interrompi» o «salva» nella riga degli strumenti.
     pub(super) fn draw_button(&self, d: &mut Draw, t: &Theme, r: Rect, conv: &Conversation, hover: bool) {
         let o = tones(t);
@@ -624,6 +640,14 @@ impl Composer {
         };
         d.glyph(icon, r.x, r.y, r.w, r.h, ICON_M, hex(fg));
     }
+}
+
+/// Zona della matita a sinistra nella riga degli strumenti: il secondo posto, dopo la graffetta
+/// (#248). Vuota se la riga non c'è o è troppo stretta.
+pub(super) fn cleaner_rect(tools: Rect) -> Rect {
+    let x = tools.x + BUTTON_PAD + ICON_BUTTON_W;
+    let w = ICON_BUTTON_W.min((button_rect(tools).x - x).max(0.0));
+    Rect::new(x, tools.y, w, BUTTON_H.min(tools.h))
 }
 
 /// Zona del pulsante nella riga degli strumenti `tools`; vuota se la riga non c'è.

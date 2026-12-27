@@ -109,6 +109,7 @@ mod prompt_glue;
 mod keys;
 mod mouse;
 mod panes;
+mod prompt_chat_glue;
 mod prompt_destination_glue;
 mod workspaces;
 mod geometry;

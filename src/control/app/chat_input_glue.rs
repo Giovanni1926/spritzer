@@ -347,6 +347,7 @@ impl App {
                 self.chat_interrupt(id);
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
+            Part::Cleaner => self.chat_prompt_cleaner(id),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();
                 match row {
@@ -425,6 +426,7 @@ impl App {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
             Part::Button(Button::Save) => "Salva il messaggio in coda (Invio)",
+            Part::Cleaner => "Apri in Prompt Cleaner",
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",

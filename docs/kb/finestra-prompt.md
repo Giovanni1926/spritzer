@@ -9,6 +9,12 @@
   è l'ultima scelta a mano nello stesso workspace (se quel pane ha ancora lo stesso agente),
   altrimenti l'ultimo pane agente con il focus nella tab corrente; se la destinazione ricordata non
   si riconosce più, la barra chiede di sceglierne una dall'elenco invece di indovinare.
+- Si apre anche dalla matita sotto il campo di una [conversazione](conversazioni.md), con quella
+  chat come destinazione. Le conversazioni della tab stanno fra le destinazioni accanto ai pane
+  agente, nel menu con agente, titolo e stato; con l'agente al lavoro il prompt entra nella coda
+  della conversazione. Stime e consigli (contesto, cache, costo, note) usano agente, modello e
+  contesto che la conversazione comunica. «Incolla senza inviare» porta il testo nel campo della
+  chat. Il piano a passi vale solo per gli agenti nei terminali.
 - Si stacca in una finestra separata («Stacca in una finestra») e si chiude senza inviare tenendo
   il testo, che resta anche come bozza dopo il riavvio.
 - «Apri in Prompt Cleaner» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come

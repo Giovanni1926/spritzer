@@ -82,6 +82,15 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
   quadrato che lo interrompe; mentre si modifica un messaggio in coda è una spunta che lo salva.
 - Il testo incollato va nel campo e non parte da solo.
 
+### Prompt Cleaner
+
+La matita nella riga sotto il testo apre [Prompt Cleaner](finestra-prompt.md) con questa
+conversazione come destinazione e con ciò che è scritto nel campo. Il campo resta com'è finché non
+si invia: poi si svuota (`Ctrl+Z` lo riporta), a meno che nel frattempo non sia stato cambiato.
+Chiudere Prompt Cleaner senza inviare non tocca niente. Se la finestra aveva già un altro testo,
+quello del campo lo sostituisce (`Ctrl+Z` nella finestra lo riporta); con un file `.prompt.md`
+collegato si aggiunge in fondo. La matita è spenta mentre si modifica un messaggio in coda.
+
 ### Riga di stato
 
 Sopra il campo: che cosa fa l'agente, da quanto e con quanti token («Al lavoro 18 s · 1,2k token»)
@@ -103,8 +112,7 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 
 ## Cosa non vale per una conversazione
 
-Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali. Una conversazione
-non è fra le destinazioni di Prompt Cleaner.
+Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali.
 
 ## Cosa si salva
 

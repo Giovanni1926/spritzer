@@ -507,6 +507,7 @@ static EN: &[(&str, &str)] = &[
     ("Invio salva · Esc annulla", "Enter saves · Esc cancels"),
     ("Invio manda il primo in coda", "Enter sends the first queued one"),
     ("Invia (Invio)", "Send (Enter)"),
+    ("il campo sta modificando un messaggio in coda: salvalo o annulla, poi riprova", "the field is editing a queued message: save or cancel it, then try again"),
     ("Interrompi l'agente (Esc)", "Stop the agent (Esc)"),
     ("Salva il messaggio in coda (Invio)", "Save the queued message (Enter)"),
     ("Interrompi l'agente e invia ora", "Stop the agent and send now"),

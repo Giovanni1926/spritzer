@@ -5,7 +5,7 @@
 //! voci di [`Part`].
 
 use super::View;
-use super::composer::{Button, button_rect};
+use super::composer::{Button, button_rect, cleaner_rect};
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
 use crate::entity::geom::Rect;
@@ -19,6 +19,8 @@ pub enum Part {
     Text,
     /// Pulsante del campo.
     Button(Button),
+    /// Matita: porta il testo in Prompt Cleaner (#252).
+    Cleaner,
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
 }
@@ -31,6 +33,11 @@ impl View {
         if button.contains(x, y) {
             let (b, enabled) = self.composer.button(conv);
             return enabled.then_some((Part::Button(b), button));
+        }
+        let pencil = cleaner_rect(p.tools);
+        if pencil.contains(x, y) {
+            // Mentre si riscrive un messaggio in coda il campo non è il proprio testo.
+            return self.composer.editing().is_none().then_some((Part::Cleaner, pencil));
         }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));
@@ -86,6 +93,14 @@ mod tests {
         let at = |v: &View, conv: &Conversation, (x, y): (f32, f32)| v.part_at(x, y, conv).map(|(p, _)| p);
         assert_eq!(at(&v, &conv, (c.x + 20.0, c.y + 15.0)), Some(Part::Text));
         assert_eq!(at(&v, &conv, button), None, "niente da mandare");
+        let t = v.parts().tools;
+        let pencil = cleaner_rect(t);
+        let mid = (pencil.x + pencil.w / 2.0, pencil.y + pencil.h / 2.0);
+        assert!(pencil.x + pencil.w < button_rect(t).x);
+        assert_eq!(at(&v, &conv, mid), Some(Part::Cleaner), "anche a campo vuoto");
+        v.composer.start_edit("u1", "in coda");
+        assert_eq!(at(&v, &conv, mid), None, "nel campo c'è il messaggio in coda");
+        v.composer.end_edit();
         assert_eq!(at(&v, &conv, (c.x + 20.0, 100.0)), None, "registro");
         conv.send(UserMessage::text("uno"), 1);
         assert_eq!(at(&v, &conv, button), Some(Part::Button(Button::Stop)));
