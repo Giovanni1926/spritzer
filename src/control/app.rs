@@ -427,7 +427,7 @@ impl App {
         // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
         let touch_docs = matches!(
             ev,
-            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files | Wake::Editor)
+            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Pdf | Wake::Files | Wake::Editor)
                 | Event::Timer(FS_TIMER)
                 | Event::KeyDown { .. }
                 | Event::Char { .. }
@@ -526,6 +526,8 @@ impl App {
             Wake::Prose => self.prompt_prose_arrived(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
+            // Documento o pagina PDF pronta (o errore): si ridisegna; la vista è #268.
+            Wake::Pdf => self.invalidate(),
             Wake::Api => {
                 self.explorer.on_api_reply();
                 self.invalidate();
