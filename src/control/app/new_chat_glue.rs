@@ -493,6 +493,7 @@ mod tests {
             [
                 (Engine::Claude, true, Installed::Yes),
                 (Engine::Codex, false, Installed::Yes),
+                (Engine::Copilot, false, Installed::No),
                 (Engine::Opencode, false, Installed::No),
                 (Engine::Antigravity, false, Installed::No),
             ]
@@ -502,6 +503,9 @@ mod tests {
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
         assert!(d.agents.iter().any(|a| a.engine == Engine::Codex && a.selected));
         assert!(d.agents.iter().any(|a| a.engine == Engine::Claude && !a.selected));
+        let chat = ChatPane::new(Engine::Copilot);
+        let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
+        assert!(d.agents.iter().any(|a| a.engine == Engine::Copilot && a.selected));
         let chat = ChatPane::new(Engine::Opencode);
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
         assert!(d.agents.iter().any(|a| a.engine == Engine::Opencode && a.selected));
@@ -525,6 +529,9 @@ mod tests {
         assert_eq!(installed(Engine::Antigravity, Some(&agy_only)), Installed::Yes);
         assert_eq!(installed(Engine::Opencode, Some(&agy_only)), Installed::No);
         assert_eq!(installed(Engine::Antigravity, Some(&opencode_only)), Installed::No);
+        let copilot_only = programs::Detected { copilot: programs::Found::InPath, ..detected(false, false) };
+        assert_eq!(installed(Engine::Copilot, Some(&copilot_only)), Installed::Yes);
+        assert_eq!(installed(Engine::Copilot, Some(&opencode_only)), Installed::No);
         assert_eq!(installed(Engine::Claude, None), Installed::Checking);
     }
 
@@ -537,7 +544,7 @@ mod tests {
         let antigravity = LastChat { engine: Engine::Antigravity, ..last(None) };
         assert_eq!(start_engine(Some(&antigravity)), Engine::Antigravity);
         let copilot = LastChat { engine: Engine::Copilot, ..last(None) };
-        assert_eq!(start_engine(Some(&copilot)), Engine::Claude, "senza motore si torna a Claude Code");
+        assert_eq!(start_engine(Some(&copilot)), Engine::Copilot);
         assert_eq!(start_engine(None), Engine::Claude);
     }
 

@@ -244,6 +244,7 @@ fn install_command(engine: Engine) -> Option<&'static str> {
     match engine {
         Engine::Claude => Some(tr("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer.")),
         Engine::Codex => Some(tr("Per installare Codex, in PowerShell: npm install -g @openai/codex — poi riavvia Spritzer.")),
+        Engine::Copilot => Some(tr("Per installare GitHub Copilot, in PowerShell: npm install -g @github/copilot — poi riavvia Spritzer.")),
         Engine::Opencode => Some(tr("Per installare opencode, in PowerShell: npm install -g @opencode/cli — poi riavvia Spritzer.")),
         _ => None,
     }
@@ -588,7 +589,8 @@ mod tests {
         assert!(codex.contains("npm install -g @openai/codex"), "{codex}");
         let opencode = install_command(Engine::Opencode).unwrap();
         assert!(opencode.contains("npm install -g @opencode/cli"), "{opencode}");
-        assert_eq!(install_command(Engine::Copilot), None);
+        let copilot = install_command(Engine::Copilot).unwrap();
+        assert!(copilot.contains("npm install -g @github/copilot"), "{copilot}");
         assert_eq!(install_command(Engine::Antigravity), None);
         assert_eq!(icon(Engine::Antigravity), Icon::Antigravity);
         assert_eq!(icon(Engine::Opencode), Icon::OpenCode);

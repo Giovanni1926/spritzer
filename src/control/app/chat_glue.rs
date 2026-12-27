@@ -564,6 +564,7 @@ mod tests {
     fn opzioni_di_avvio() {
         let config = Config {
             codex_command: " codex --x ".into(),
+            copilot_command: " copilot --x ".into(),
             opencode_command: " opencode -x ".into(),
             antigravity_command: " agy --sandbox ".into(),
             ..Default::default()
@@ -574,6 +575,8 @@ mod tests {
         assert_eq!((o.command.as_str(), o.cwd, o.resume, o.mode), ("codex --x", PathBuf::from("C:\\p"), None, PermissionMode::Plan));
         let o = start_options(Engine::Opencode, &c, &config, "C:\\p", None);
         assert_eq!((o.command.as_str(), o.mode), ("opencode -x", PermissionMode::Plan));
+        let o = start_options(Engine::Copilot, &c, &config, "C:\\p", None);
+        assert_eq!((o.command.as_str(), o.mode), ("copilot --x", PermissionMode::Plan));
         let o = start_options(Engine::Antigravity, &c, &config, "C:\\p", None);
         assert_eq!((o.command.as_str(), o.mode), ("agy --sandbox", PermissionMode::Plan));
         let empty = Config { antigravity_command: "   ".into(), ..Default::default() };

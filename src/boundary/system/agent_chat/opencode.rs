@@ -62,6 +62,7 @@ pub static PROFILE: Profile = Profile {
         ("subagent", Special::Task),
         ("websearch", Special::Harmless),
     ],
+    terminal_commands: &[],
     child_meta: "opencode/child-session",
     retry_meta: "opencode/retry",
 };

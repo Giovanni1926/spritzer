@@ -510,6 +510,7 @@ static EN: &[(&str, &str)] = &[
     ("installato", "installed"),
     ("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer.", "To install Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — then restart Spritzer."),
     ("Per installare Codex, in PowerShell: npm install -g @openai/codex — poi riavvia Spritzer.", "To install Codex, in PowerShell: npm install -g @openai/codex — then restart Spritzer."),
+    ("Per installare GitHub Copilot, in PowerShell: npm install -g @github/copilot — poi riavvia Spritzer.", "To install GitHub Copilot, in PowerShell: npm install -g @github/copilot — then restart Spritzer."),
     ("Per installare opencode, in PowerShell: npm install -g @opencode/cli — poi riavvia Spritzer.", "To install opencode, in PowerShell: npm install -g @opencode/cli — then restart Spritzer."),
     ("Ti fidi di questa cartella?", "Do you trust this folder?"),
     ("il nome è vuoto", "the name is empty"),
@@ -3038,6 +3039,19 @@ static EN: &[(&str, &str)] = &[
     (
         "La variabile OPENCODE_CONFIG_CONTENT non è un oggetto JSON: correggila o toglila",
         "The OPENCODE_CONFIG_CONTENT variable is not a JSON object: fix it or remove it",
+    ),
+    // Profilo GitHub Copilot (src/boundary/system/agent_chat/copilot.rs).
+    (
+        "Conferma di fidarti di questa cartella prima di avviare GitHub Copilot: può eseguire gli hook e i server MCP del progetto",
+        "Confirm that you trust this folder before starting GitHub Copilot: it can run the project's hooks and MCP servers",
+    ),
+    (
+        "GitHub Copilot CLI è troppo vecchio per le conversazioni: aggiornalo con «copilot update»",
+        "GitHub Copilot CLI is too old for conversations: update it with \"copilot update\"",
+    ),
+    (
+        "Accesso a GitHub Copilot mancante o scaduto: aprilo nel terminale e usa «copilot login»",
+        "GitHub Copilot sign-in missing or expired: open it in the terminal and use \"copilot login\"",
     ),
 ];
 

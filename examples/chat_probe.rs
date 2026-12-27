@@ -129,7 +129,12 @@ fn main() {
     };
     if list {
         let start = Instant::now();
-        let ready = |c: &Conversation| !c.options().models.is_empty() && !c.slash_commands().is_empty();
+        // Alcuni agenti non dichiarano modelli (Copilot con un solo modello): basta un'opzione
+        // qualsiasi oltre ai comandi.
+        let ready = |c: &Conversation| {
+            let o = c.options();
+            (!o.models.is_empty() || !o.modes.is_empty() || o.images) && !c.slash_commands().is_empty()
+        };
         while !ready(&chat) && start.elapsed() < Duration::from_secs(timeout) {
             let _ = wake.recv_timeout(Duration::from_millis(100));
             for (_, ev) in inbox.drain() {

@@ -367,6 +367,7 @@ static STRICT: Profile = Profile {
     protected: &[],
     provider_in_name: false,
     tools: &[],
+    terminal_commands: &[],
     child_meta: "",
     retry_meta: "",
 };
