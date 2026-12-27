@@ -22,7 +22,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::entity::chat::delegation::FLAG_DELEGATE;
 use crate::entity::term::commands::{CommandLog, CommandRecord};
+
+pub mod delegate;
 
 pub const SUBCOMMAND: &str = "mcp";
 
@@ -46,8 +49,12 @@ già elencati nel contesto dei prompt mandati dal pane.";
 
 // ---------- lato agente: `spritzer.exe mcp` ----------
 
-pub fn run(arg: Option<&str>) {
-    if arg == Some("install") {
+pub fn run(args: &[String]) {
+    if args.iter().any(|a| a == FLAG_DELEGATE) {
+        delegate::run_stdio();
+        return;
+    }
+    if args.first().map(String::as_str) == Some("install") {
         install();
         return;
     }

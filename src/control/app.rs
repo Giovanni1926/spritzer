@@ -28,7 +28,9 @@ use std::time::Duration;
 
 mod browser_panel;
 mod chat_cards_glue;
+mod chat_delegate_glue;
 mod chat_glue;
+pub use chat_delegate_glue::{DelegateHub, Notice, ParentView};
 mod chat_input_glue;
 mod chat_log_glue;
 mod chat_menu_glue;
@@ -212,6 +214,8 @@ struct App {
     inbox: Arc<Inbox>,
     /// Eventi delle conversazioni con gli agenti (src/control/app/chat_glue.rs).
     chat_inbox: Arc<ChatInbox>,
+    /// Delega a un agente del progetto (#261): ponte MCP, token e sessioni dei delegati.
+    delegate: chat_delegate_glue::DelegateHub,
     /// La barra consumo mostra i dati di una conversazione (la striscia toglie spazio ai pane).
     chat_usage_shown: bool,
     /// Campi per scrivere delle conversazioni: click, bozze (src/control/app/chat_input_glue.rs).
@@ -390,6 +394,7 @@ impl Handler for App {
         // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console) e le
         // sessioni di monitoraggio SQL, infine il job (con l'App).
         self.inbox.close();
+        self.delegate_shutdown();
         self.panes.clear();
         crate::boundary::system::sql::sessions::close_all();
         crate::boundary::system::file_ops::cleanup_backups();
@@ -541,6 +546,7 @@ impl App {
             Wake::Sessions => self.on_sessions(),
             Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
             Wake::Chat => self.drain_chats(),
+            Wake::Delegate => self.delegate_wake(),
             // File caricati in background (editor o diff): si applicano e si ridisegna.
             Wake::Editor => {
                 self.explorer.on_file_loads();

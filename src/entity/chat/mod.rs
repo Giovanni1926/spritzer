@@ -11,6 +11,7 @@
 
 pub mod commands;
 mod conversation;
+pub mod delegation;
 mod diff;
 mod draft;
 mod event;

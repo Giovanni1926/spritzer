@@ -157,6 +157,35 @@ fn launch_passes_the_choices_as_single_arguments() {
 }
 
 #[test]
+fn il_server_mcp_di_delega_resta_privato_della_sessione_e_non_chiede_permessi() {
+    let mcp = SessionMcp {
+        name: "spritzer_delegate".into(),
+        command: PathBuf::from("spritzer.exe"),
+        args: vec!["mcp".into(), "--delegate".into()],
+        env: vec![("SPRITZER_DELEGATE_TOKEN".into(), "tok".into())],
+        tool_timeout_sec: 300,
+    };
+    let o = StartOptions { mcp: Some(mcp.clone()), ..options() };
+    let (l, adapter) = launch(&o).unwrap();
+    let arg = l.args.iter().find(|a| a.starts_with("--mcp-config=")).expect("--mcp-config");
+    let file = PathBuf::from(arg.strip_prefix("--mcp-config=").unwrap());
+    let body: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(body["mcpServers"]["spritzer_delegate"]["command"], "spritzer.exe");
+    assert_eq!(body["mcpServers"]["spritzer_delegate"]["args"], json!(["mcp", "--delegate"]));
+    assert_eq!(body["mcpServers"]["spritzer_delegate"]["env"]["SPRITZER_DELEGATE_TOKEN"], "tok");
+    drop(adapter);
+    assert!(!file.exists(), "il file temporaneo si cancella alla chiusura dell'adattatore");
+
+    let mut c = Chat::new(&o);
+    c.message(presentation());
+    c.sent.clear();
+    c.user("vai");
+    c.message(permission("d1", "mcp__spritzer_delegate__delegate", json!({ "agent": "a", "task": "b" })));
+    assert!(c.chat.pending().is_empty(), "nessuna richiesta di permesso in più");
+    assert_eq!(c.verdicts().last().unwrap()["behavior"], "allow");
+}
+
+#[test]
 fn versions_are_compared_by_number() {
     assert!(is_supported("2.1.358") && is_supported("2.10.0") && is_supported("3.0.0-beta.1"));
     assert!(!is_supported("2.1.99") && !is_supported("1.9.999") && !is_supported("") && !is_supported("boh"));

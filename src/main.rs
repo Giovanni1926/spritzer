@@ -22,8 +22,8 @@ fn main() {
         Some(statusline::SUBCOMMAND) => statusline::run(),
         // Bridge hook di Claude Code (src/boundary/cli/hook.rs): stato "attende input" verso la finestra.
         Some(hook::SUBCOMMAND) => hook::run(args.get(1).map(String::as_str)),
-        // Server MCP su stdio per gli agenti (src/boundary/cli/mcp.rs): comanda il browser di debug.
-        Some(mcp::SUBCOMMAND) => mcp::run(args.get(1).map(String::as_str)),
+        // Server MCP su stdio per gli agenti (src/boundary/cli/mcp.rs): browser di debug o delega (--delegate).
+        Some(mcp::SUBCOMMAND) => mcp::run(&args[1..]),
         // Agente finto delle conversazioni (src/boundary/system/agent_chat/fake.rs): rilegge un file
         // di eventi registrati, per prove e schermate.
         Some(fake::SUBCOMMAND) => std::process::exit(fake::run(&args[1..])),

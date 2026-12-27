@@ -5,6 +5,7 @@
 use super::super::opencode::PROFILE;
 use super::*;
 use crate::entity::chat::{Activity, Conversation, EntryKind, Outcome, Pending, Rule, StepState};
+use std::path::PathBuf;
 
 const AVVIO: &str = include_str!("../../../../tests/fixtures/chat/opencode-avvio.jsonl");
 const FLASH: &str = "deepseek/deepseek-flash";
@@ -203,6 +204,43 @@ fn a_folder_must_be_trusted_and_the_command_cannot_skip_permissions() {
     for command in ["opencode --auto", "opencode \"--auto\"", "opencode --auto=true"] {
         assert_eq!(kind(StartOptions { command: command.into(), ..options() }), Some(ErrorKind::Other), "{command}");
     }
+}
+
+#[test]
+fn il_server_mcp_di_delega_va_nel_session_new_e_non_chiede_permessi() {
+    let mcp = SessionMcp {
+        name: "spritzer_delegate".into(),
+        command: PathBuf::from("spritzer.exe"),
+        args: vec!["mcp".into(), "--delegate".into()],
+        env: vec![("SPRITZER_DELEGATE_ADDR".into(), "127.0.0.1:1".into())],
+        tool_timeout_sec: 300,
+    };
+    let o = StartOptions { mcp: Some(mcp), ..options() };
+    let mut c = Chat::new(&o);
+    c.message(recorded(0));
+    let new = c.calls.iter().find(|m| m["method"] == "session/new").expect("session/new");
+    assert_eq!(
+        new["params"]["mcpServers"],
+        json!([{
+            "name": "spritzer_delegate",
+            "command": "spritzer.exe",
+            "args": ["mcp", "--delegate"],
+            "env": [{ "name": "SPRITZER_DELEGATE_ADDR", "value": "127.0.0.1:1" }],
+        }])
+    );
+    (1..3).for_each(|n| c.message(recorded(n)));
+    c.user("vai");
+    c.sent.clear();
+    let call = json!({
+        "toolCallId": "d1",
+        "title": "delegate",
+        "kind": "other",
+        "name": "spritzer_delegate_delegate",
+        "rawInput": { "agent": "a", "task": "b" },
+    });
+    c.message(permission(call));
+    assert!(c.chat.pending().is_empty(), "nessuna richiesta di permesso in più");
+    assert_eq!(c.answers(), [&chosen("once")]);
 }
 
 #[test]

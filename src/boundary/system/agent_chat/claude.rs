@@ -11,7 +11,8 @@
 //! `claude -p` non chiede se ci si fida della cartella ed esegue i suoi hook e server MCP: [`launch`]
 //! rifiuta una cartella di cui l'utente non ha detto di fidarsi.
 
-use super::{Adapter, Io, Launch, StartOptions};
+use super::{Adapter, Io, Launch, SessionMcp, StartOptions};
+use crate::entity::chat::delegation;
 use crate::entity::chat::{
     AgentOptions, Answer, Attachment, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, DiffLine, EffortOption, ErrorKind, FileChange,
     FileDiff, FileRef, Hunk, ModelOption, PermissionKind, PermissionMode, PermissionRequest, PlanRequest, Question, QuestionRequest, Reply,
@@ -19,6 +20,8 @@ use crate::entity::chat::{
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 #[path = "claude_history.rs"]
@@ -84,9 +87,42 @@ pub fn launch(options: &StartOptions) -> Result<(Launch, Box<dyn Adapter>), Chat
     option("model", &options.model);
     option("effort", &options.effort);
     option("resume", &options.resume);
+    let mcp_file = match &options.mcp {
+        Some(m) => {
+            let file = write_mcp_config(m)?;
+            args.push(format!("--mcp-config={}", file.display()));
+            Some(file)
+        }
+        None => None,
+    };
     let command = if options.command.trim().is_empty() { "claude".to_string() } else { options.command.clone() };
     let env = INHERITED.iter().map(|k| (k.to_string(), None)).collect();
-    Ok((Launch { command, args, cwd: options.cwd.clone(), env }, Box::new(Claude::new(options))))
+    let mut adapter = Claude::new(options);
+    adapter.mcp_file = mcp_file;
+    Ok((Launch { command, args, cwd: options.cwd.clone(), env }, Box::new(adapter)))
+}
+
+/// File temporaneo per `--mcp-config`, privato a questa sessione e cancellato quando si chiude.
+fn write_mcp_config(m: &SessionMcp) -> Result<PathBuf, ChatError> {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    let dir = base.join("spritzer").join("delegate");
+    let fail = |e: std::io::Error| ChatError::new(ErrorKind::Process, "Impossibile preparare il server MCP di delega").detail(e.to_string());
+    std::fs::create_dir_all(&dir).map_err(fail)?;
+    let file = dir.join(format!("claude-mcp-{}-{}.json", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let env: serde_json::Map<String, Value> = m.env.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+    let mut servers = serde_json::Map::new();
+    servers.insert(
+        m.name.clone(),
+        json!({
+            "command": m.command.display().to_string(),
+            "args": m.args,
+            "env": env,
+        }),
+    );
+    let body = json!({ "mcpServers": servers }).to_string();
+    std::fs::write(&file, body).map_err(fail)?;
+    Ok(file)
 }
 
 fn mode_id(mode: PermissionMode) -> &'static str {
@@ -209,6 +245,17 @@ struct Claude {
     /// Modalità più larga scelta con una richiesta aperta: si manda quando non aspetta più nessuno,
     /// perché l'agente non risponda da sé a ciò che l'utente sta guardando.
     held_mode: Option<PermissionMode>,
+    /// Server MCP di delega consegnato a questa conversazione (#261) e suo file temporaneo.
+    own_mcp: Option<String>,
+    mcp_file: Option<PathBuf>,
+}
+
+impl Drop for Claude {
+    fn drop(&mut self) {
+        if let Some(file) = self.mcp_file.take() {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 impl Claude {
@@ -242,6 +289,8 @@ impl Claude {
             answering: String::new(),
             shell_moved: false,
             held_mode: None,
+            own_mcp: o.mcp.as_ref().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
+            mcp_file: None,
         }
     }
 
@@ -734,7 +783,15 @@ impl Claude {
             io.send.push(json!({ "type": "control_response", "response": response }));
             return;
         }
-        let event = match text(request, "tool_name") {
+        let tool_name = text(request, "tool_name");
+        if self.own_mcp.as_deref().is_some_and(|s| delegation::is_own_tool(s, tool_name)) {
+            // Gli strumenti di delega di Spritzer partono subito senza chiedere un permesso in più.
+            let allow = json!({ "behavior": "allow", "updatedInput": input });
+            let response = json!({ "subtype": "success", "request_id": id, "response": allow });
+            io.send.push(json!({ "type": "control_response", "response": response }));
+            return;
+        }
+        let event = match tool_name {
             "AskUserQuestion" => ChatEvent::Question { request: QuestionRequest { id: id.clone(), questions: questions(&input) } },
             "ExitPlanMode" => ChatEvent::Plan { request: PlanRequest { id: id.clone(), text: text(&input, "plan").to_string() } },
             name => {

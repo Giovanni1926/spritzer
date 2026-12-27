@@ -14,7 +14,7 @@
 
 use super::panes::PaneState;
 use super::{App, GAP};
-use crate::boundary::system::agent_chat::{self, ChatSession, StartOptions};
+use crate::boundary::system::agent_chat::{self, ChatSession, SessionMcp, StartOptions};
 use crate::boundary::system::chat_store::{ChatFile, Unsaved};
 use crate::boundary::system::trust;
 use crate::boundary::ui::chat::View;
@@ -198,7 +198,7 @@ fn state_of(a: Activity) -> Option<&'static str> {
 }
 
 /// Riga di comando con cui avviare l'agente.
-fn command_of(engine: Engine, config: &Config) -> String {
+pub(super) fn command_of(engine: Engine, config: &Config) -> String {
     match engine {
         Engine::Claude => config.claude_command.trim(),
         Engine::Codex => config.codex_command.trim(),
@@ -211,7 +211,14 @@ fn command_of(engine: Engine, config: &Config) -> String {
 
 /// Con che cosa avviare l'agente. La fiducia si legge qui, a ogni avvio, dal file delle risposte
 /// `trust_file`: senza un «sì» per la cartella `cwd`, `agent_chat::open` non avvia nulla.
-fn start_options(engine: Engine, conv: &Conversation, config: &Config, cwd: &str, trust_file: Option<&Path>) -> StartOptions {
+fn start_options(
+    engine: Engine,
+    conv: &Conversation,
+    config: &Config,
+    cwd: &str,
+    trust_file: Option<&Path>,
+    mcp: Option<SessionMcp>,
+) -> StartOptions {
     StartOptions {
         trusted: trust::is_trusted(trust_file, Path::new(cwd)),
         command: command_of(engine, config),
@@ -220,6 +227,7 @@ fn start_options(engine: Engine, conv: &Conversation, config: &Config, cwd: &str
         model: conv.model().map(str::to_string),
         effort: options::start_effort(conv),
         mode: conv.mode(),
+        mcp,
     }
 }
 
@@ -266,12 +274,16 @@ impl App {
             }
             let declared = matches!(event, ChatEvent::Options { .. });
             let commands = matches!(event, ChatEvent::Commands { .. });
+            let interrupted = matches!(&event, ChatEvent::TurnEnded { end: TurnEnd::Interrupted });
             let outcome = chat.conversation.apply(event, now);
             // I comandi appena arrivati aprono anche un menu che non c'era.
             if commands && !touched_commands.contains(&id) {
                 touched_commands.push(id);
             }
             self.chat_settle(id, outcome);
+            if interrupted {
+                self.delegate_interrupt_pane(id);
+            }
             if declared {
                 self.chat_options_declared(id);
             }
@@ -291,6 +303,8 @@ impl App {
     /// Manda al motore i comandi di `outcome`, avviandolo se serve.
     fn chat_settle(&mut self, id: PaneId, outcome: Outcome) {
         let sends = outcome.commands.iter().any(|c| matches!(c, ChatCommand::Send { .. }));
+        let starts = sends && self.panes.get(&id).and_then(PaneState::chat).is_some_and(|c| c.session.is_none());
+        let mcp = if starts { self.delegate_session_mcp(id) } else { None };
         let elsewhere = if sends { self.chat_elsewhere(id) } else { None };
         let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
         let Some(p) = self.panes.get_mut(&id) else { return };
@@ -299,7 +313,10 @@ impl App {
         let engine = chat.engine;
         chat.settle(outcome, now_ms(), |conv| match &elsewhere {
             Some(e) => Err(e.clone()),
-            None => agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd, trust::path().as_deref()), job, inbox.clone()),
+            None => {
+                let options = start_options(engine, conv, config, &cwd, trust::path().as_deref(), mcp.clone());
+                agent_chat::open(id.0, engine, &options, job, inbox.clone())
+            }
         });
         if let Some(e) = chat.take_unsaved() {
             self.status_msg = fill("messaggi della conversazione non salvati: {}", &[&e]);
@@ -318,12 +335,16 @@ impl App {
         if !self.chat_may_send(id) {
             return false;
         }
+        let mcp = self.delegate_session_mcp(id);
         let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
         let Some(p) = self.panes.get_mut(&id) else { return true };
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return true };
         let engine = chat.engine;
-        let ours = chat.warm(|conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd, trust::path().as_deref()), job, inbox.clone()));
+        let ours = chat.warm(|conv| {
+            let options = start_options(engine, conv, config, &cwd, trust::path().as_deref(), mcp.clone());
+            agent_chat::open(id.0, engine, &options, job, inbox.clone())
+        });
         if !ours {
             self.status_msg = tr(TAKEN).to_string();
         }
@@ -352,6 +373,7 @@ impl App {
         if self.panes.get(&id).and_then(PaneState::chat).is_none_or(|c| c.conversation.turn_started().is_none()) {
             return false;
         }
+        self.delegate_interrupt_pane(id);
         self.chat_act(id, |c, _| c.interrupt());
         true
     }
@@ -570,21 +592,25 @@ mod tests {
             ..Default::default()
         };
         let mut c = Conversation::new(PermissionMode::Plan);
-        let o = start_options(Engine::Codex, &c, &config, "C:\\p", None);
+        let o = start_options(Engine::Codex, &c, &config, "C:\\p", None, None);
         assert!(!o.trusted, "senza risposta non c'è fiducia");
         assert_eq!((o.command.as_str(), o.cwd, o.resume, o.mode), ("codex --x", PathBuf::from("C:\\p"), None, PermissionMode::Plan));
-        let o = start_options(Engine::Opencode, &c, &config, "C:\\p", None);
+        assert_eq!(o.mcp, None);
+        let o = start_options(Engine::Opencode, &c, &config, "C:\\p", None, None);
         assert_eq!((o.command.as_str(), o.mode), ("opencode -x", PermissionMode::Plan));
-        let o = start_options(Engine::Copilot, &c, &config, "C:\\p", None);
+        let o = start_options(Engine::Copilot, &c, &config, "C:\\p", None, None);
         assert_eq!((o.command.as_str(), o.mode), ("copilot --x", PermissionMode::Plan));
-        let o = start_options(Engine::Antigravity, &c, &config, "C:\\p", None);
+        let o = start_options(Engine::Antigravity, &c, &config, "C:\\p", None, None);
         assert_eq!((o.command.as_str(), o.mode), ("agy --sandbox", PermissionMode::Plan));
         let empty = Config { antigravity_command: "   ".into(), ..Default::default() };
         assert_eq!(command_of(Engine::Antigravity, &empty), "", "vuoto: usa il comando predefinito «agy»");
         c.apply(ChatEvent::Session { id: Some("s1".into()), title: None, version: None }, 1);
         c.set_model("grande", 2);
-        let o = start_options(Engine::Claude, &c, &config, "", None);
+        let o = start_options(Engine::Claude, &c, &config, "", None, None);
         assert_eq!((o.command.as_str(), o.resume.as_deref(), o.model.as_deref()), ("claude", Some("s1"), Some("grande")));
+        let mcp = SessionMcp { name: "spritzer_delegate".into(), command: PathBuf::from("spritzer.exe"), ..Default::default() };
+        let o = start_options(Engine::Claude, &c, &config, "C:\\p", None, Some(mcp.clone()));
+        assert_eq!(o.mcp, Some(mcp), "il server MCP di delega arriva alla sola sessione della chat");
     }
 
     /// Avvio come in `chat_settle` e `chat_warm`: `start_options` e `agent_chat::open`. Il comando
@@ -593,7 +619,10 @@ mod tests {
         let (cwd, file) = (dir.display().to_string(), file.to_path_buf());
         let config = Config { claude_command: "spritzer-agente-che-non-esiste".into(), ..Default::default() };
         let inbox = std::sync::Arc::new(agent_chat::ChatInbox::new(crate::control::input::Waker::default()));
-        move |conv| agent_chat::open(1, Engine::Claude, &start_options(Engine::Claude, conv, &config, &cwd, Some(&file)), None, inbox.clone())
+        move |conv| {
+            let options = start_options(Engine::Claude, conv, &config, &cwd, Some(&file), None);
+            agent_chat::open(1, Engine::Claude, &options, None, inbox.clone())
+        }
     }
 
     fn temp_folder(name: &str) -> (PathBuf, PathBuf) {

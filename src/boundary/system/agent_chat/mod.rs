@@ -93,6 +93,18 @@ pub struct Launch {
     pub env: Vec<(String, Option<String>)>,
 }
 
+/// Server MCP consegnato alla sola sessione di una conversazione (#261), senza toccare i file di
+/// configurazione dell'utente. Nei terminali e nei delegati non c'è (`None`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionMcp {
+    pub name: String,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// Tetto di attesa di una chiamata allo strumento, in secondi (usato da Codex).
+    pub tool_timeout_sec: u64,
+}
+
 /// Scelte dell'utente per una conversazione, uguali per tutti i motori.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StartOptions {
@@ -107,6 +119,8 @@ pub struct StartOptions {
     /// L'utente si fida di questa cartella. I motori che eseguono hook e server MCP del progetto
     /// senza chiederlo non partono finché è falso ([`ErrorKind::Untrusted`]).
     pub trusted: bool,
+    /// Server MCP di sessione (delega di Spritzer); `None` per i delegati (un solo livello).
+    pub mcp: Option<SessionMcp>,
 }
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
@@ -189,11 +203,17 @@ fn tail(path: &Path, max: u64) -> io::Result<(String, bool)> {
 pub struct ChatInbox {
     queue: Mutex<VecDeque<(u32, ChatEvent)>>,
     waker: Waker,
+    wake: Wake,
 }
 
 impl ChatInbox {
     pub fn new(waker: Waker) -> Self {
-        Self { queue: Mutex::new(VecDeque::new()), waker }
+        Self::with_wake(waker, Wake::Chat)
+    }
+
+    /// Coda che sveglia la UI con un altro segnale (per esempio `Wake::Delegate` per i delegati).
+    pub fn with_wake(waker: Waker, wake: Wake) -> Self {
+        Self { queue: Mutex::new(VecDeque::new()), waker, wake }
     }
 
     pub fn push(&self, key: u32, events: Vec<ChatEvent>) {
@@ -212,7 +232,7 @@ impl ChatInbox {
         }
         drop(q);
         if wake {
-            self.waker.wake(Wake::Chat);
+            self.waker.wake(self.wake);
         }
     }
 
@@ -680,6 +700,16 @@ mod tests {
         assert_eq!(inbox.drain(), [(1, text("a", "xy")), (1, text("b", "zw")), (2, text("b", "!"))]);
         inbox.push(1, vec![ChatEvent::TurnStarted]);
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+        // Coda dei delegati: sveglia con Wake::Delegate.
+        let got = wakes.clone();
+        let waker = Waker::new(move |k| {
+            assert_eq!(k, Wake::Delegate);
+            got.fetch_add(1, Ordering::Relaxed);
+        });
+        let delegates = ChatInbox::with_wake(waker, Wake::Delegate);
+        delegates.push(1, vec![ChatEvent::TurnStarted]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
     }
 
     #[test]

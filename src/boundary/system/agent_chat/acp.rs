@@ -14,7 +14,8 @@
 //!   lettura o scrittura chiesta lo stesso a Spritzer si rifiuta.
 
 use super::claude::{add_terminal, image_data, inside, relative};
-use super::{Adapter, Io, Launch, StartOptions};
+use super::{Adapter, Io, Launch, SessionMcp, StartOptions};
+use crate::entity::chat::delegation;
 use crate::entity::chat::{
     AgentOptions, Answer, Attachment, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, EffortOption, Engine, ErrorKind, FileChange,
     FileDiff, FileRef, ModelOption, PermissionKind, PermissionMode, PermissionRequest, Question, QuestionRequest, Reply, SlashCommand, Step,
@@ -226,6 +227,8 @@ pub(super) struct Acp {
     block: Option<Block>,
     blocks: u64,
     has_status: bool,
+    /// Server MCP di sessione (delega di Spritzer, #261), passato a `session/new|resume|load`.
+    mcp: Option<SessionMcp>,
 }
 
 impl Acp {
@@ -270,6 +273,7 @@ impl Acp {
             block: None,
             blocks: 0,
             has_status: false,
+            mcp: o.mcp.clone(),
         }
     }
 
@@ -360,7 +364,16 @@ impl Acp {
         self.can_close = has(&sessions["close"]);
         let (resume, load) = (has(&sessions["resume"]), has(&caps["loadSession"]));
         self.declared = Some(AgentOptions { images: self.images, interrupt: true, resume: resume || load, ..AgentOptions::default() });
-        let mut params = json!({ "cwd": self.cwd, "mcpServers": [] });
+        let mcp_servers = match &self.mcp {
+            Some(m) => json!([{
+                "name": m.name,
+                "command": m.command.display().to_string(),
+                "args": m.args,
+                "env": m.env.iter().map(|(k, v)| json!({ "name": k, "value": v })).collect::<Vec<_>>(),
+            }]),
+            None => json!([]),
+        };
+        let mut params = json!({ "cwd": self.cwd, "mcpServers": mcp_servers });
         let method = match &self.resume {
             None => "session/new",
             Some(_) if !resume && !load => {
@@ -949,6 +962,14 @@ impl Acp {
             t = Tool { name: k.name.clone(), title: k.title.clone(), kind: k.kind.clone(), paths: k.paths.clone(), input: k.input.clone(), ..t };
         }
         Self::merge(&mut t, call);
+        let own_delegate = self.mcp.as_ref().is_some_and(|m| {
+            delegation::is_own_tool(&m.name, &t.name) || delegation::is_own_tool(&m.name, &t.title)
+        });
+        if own_delegate {
+            self.cleared.insert(tool);
+            io.send.push(verdict(&rpc, Some(allow)));
+            return;
+        }
         let what = self.what(&tool, &t);
         let meta = &call["_meta"][self.profile.child_meta];
         let child = !meta.is_null();
