@@ -11,9 +11,10 @@
 //! stderr i comandi mandati all'agente e lo stato finale.
 //!
 //! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, altrimenti
-//! si rifiuta; alle domande si risponde con la prima opzione. `--mode ask|accept_edits|plan|auto`,
-//! `--model M`, `--effort L`, `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto),
-//! `--interrupt-after MS`, `--timeout S` (predefinito 120).
+//! si rifiuta; alle domande si risponde con la prima opzione. `--trust` dichiara fidata la cartella
+//! (senza, Claude Code non parte). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
+//! `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto), `--interrupt-after MS`,
+//! `--timeout S` (predefinito 120).
 //!
 //! Codice di uscita: 0 se l'ultimo turno è finito, 1 se è fallito o interrotto, 2 per un uso
 //! sbagliato, 3 a tempo scaduto.
@@ -53,6 +54,10 @@ fn main() {
         if a == "--allow" || a == "--always" {
             allow = true;
             always |= a == "--always";
+            continue;
+        }
+        if a == "--trust" {
+            options.trusted = true;
             continue;
         }
         let Some(v) = args.next() else { usage(&format!("manca il valore di {a}")) };
