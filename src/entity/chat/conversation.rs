@@ -495,8 +495,11 @@ impl Conversation {
                 self.mode = mode.unwrap_or(self.mode);
             }
             ChatEvent::User { message } => {
-                // Un turno ancora aperto resta così solo nei file di un'app chiusa di colpo.
-                self.end_turn(TurnEnd::Interrupted, at);
+                // Un turno ancora aperto resta così solo nei file di un'app chiusa di colpo. A turno
+                // chiuso non c'è niente da interrompere: la coda non si deve fermare.
+                if self.turn.is_some() {
+                    self.end_turn(TurnEnd::Interrupted, at);
+                }
                 self.count_message(&message.id);
                 self.queue.remove(&message.id);
                 self.push(EntryKind::User(message), at);
@@ -874,6 +877,20 @@ mod tests {
         assert_eq!(sent(&c.apply(end(TurnEnd::Interrupted), 4)), ["tre"]);
         assert_eq!(c.queue().len(), 1);
         assert!(c.queue()[0].held);
+    }
+
+    #[test]
+    fn the_queue_empties_one_message_per_turn() {
+        let mut c = chat();
+        for (i, t) in ["uno", "due", "tre", "quattro"].iter().enumerate() {
+            c.send(UserMessage::text(*t), i as u64);
+        }
+        for (i, t) in ["due", "tre", "quattro"].iter().enumerate() {
+            assert_eq!(sent(&c.apply(end(TurnEnd::Completed), 10 + i as u64)), [*t]);
+            assert!(c.queue().iter().all(|q| !q.held), "quelli dopo partono ai turni seguenti");
+        }
+        assert!(c.queue().is_empty());
+        assert!(c.apply(end(TurnEnd::Completed), 20).commands.is_empty());
     }
 
     #[test]
