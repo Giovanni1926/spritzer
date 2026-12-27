@@ -4,7 +4,8 @@
 //!
 //! Aprire non avvia nulla: l'agente riparte, e riprende la sua sessione, con il primo messaggio.
 //! Ogni strada passa da [`App::chat_put`], anche con l'id di un pane che c'è già: per tornare dal
-//! terminale alla chat (#255) bastano i messaggi di [`session_events`] nello stesso pane.
+//! terminale alla chat (`chat_terminal_glue.rs`) bastano i messaggi di [`session_events`] nello
+//! stesso pane.
 
 use super::App;
 use super::chat_glue::{ChatPane, now_ms};
@@ -28,12 +29,12 @@ pub(super) fn chat_engine(agent: Agent) -> Option<Engine> {
 
 /// Eventi da aggiungere a quelli salvati (`saved`) per avere tutta la sessione: i messaggi
 /// scambiati fuori dalla chat e, se è nata altrove, il suo id e il titolo.
-fn session_events(saved: &[Recorded], history: Vec<Recorded>, session: &str, title: String) -> Vec<Recorded> {
+pub(super) fn session_events(saved: &[Recorded], history: Vec<Recorded>, session: &str, title: String) -> Vec<Recorded> {
     let known = saved.iter().any(|r| matches!(&r.event, ChatEvent::Session { id: Some(id), .. } if id == session));
     let mut new = missed(saved, history);
     if !known {
         let at = new.first().map_or_else(now_ms, |r| r.at);
-        let event = ChatEvent::Session { id: Some(session.to_string()), title: Some(title), version: None };
+        let event = ChatEvent::Session { id: Some(session.to_string()), title: Some(title).filter(|t| !t.is_empty()), version: None };
         new.insert(0, Recorded { at, event });
     }
     new
@@ -46,7 +47,9 @@ impl App {
     pub(super) fn chat_open_pane(&mut self, id: PaneId, cwd: String, engine: Engine, file: Option<&str>) {
         let dir = chat_store::dir();
         // Un layout modificato a mano può nominare lo stesso file due volte.
-        let open = |f: &str| self.panes.values().any(|p| p.chat().is_some_and(|c| c.file.id() == Some(f)));
+        let open = |f: &str| {
+            self.panes.values().any(|p| p.chat().is_some_and(|c| c.file.id() == Some(f)) || p.back.as_ref().is_some_and(|b| b.file.as_deref() == Some(f)))
+        };
         let (file, events) = match file.filter(|f| !open(f)) {
             Some(f) => ChatFile::open(dir, f, engine),
             None => (ChatFile::create(dir, engine), Vec::new()),

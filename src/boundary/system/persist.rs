@@ -17,8 +17,8 @@ pub struct SavedPane {
     pub cwd: String,
     #[serde(flatten, with = "compat")]
     pub program: Program,
-    /// File dei messaggi di una conversazione (`chat_store`). La 0.2.3 ignora i campi che non
-    /// conosce.
+    /// File dei messaggi di una conversazione (`chat_store`); in un terminale, della
+    /// conversazione da cui è stato aperto. La 0.2.3 ignora i campi che non conosce.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
 }

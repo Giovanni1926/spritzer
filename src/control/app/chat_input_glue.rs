@@ -128,7 +128,7 @@ fn message(text: String, attachments: Vec<Attachment>) -> UserMessage {
 }
 
 /// Bozza di una conversazione: ciò che l'utente ha scritto e non è ancora partito.
-fn draft(chat: &ChatPane) -> Draft {
+pub(super) fn draft(chat: &ChatPane) -> Draft {
     let c = &chat.view.composer;
     Draft::of(c.own_text(), c.editing().map(|id| (id, c.text())))
 }
@@ -528,6 +528,18 @@ impl App {
         }
     }
 
+    /// Bozza del pane `id` che torna alla conversazione: la prende [`App::chat_restore_draft`].
+    pub(super) fn chat_keep_restored(&mut self, id: PaneId, d: Draft) {
+        if !d.is_empty() {
+            self.chat_input.restored.insert(id.0, d);
+        }
+    }
+
+    /// Bozza lasciata in un pane che si riapre come terminale.
+    pub(super) fn chat_take_restored(&mut self, id: PaneId) -> Draft {
+        self.chat_input.restored.remove(&id.0).unwrap_or_default()
+    }
+
     /// Qualcosa può essere cambiato nei campi o nelle code: si scrive fra poco, una volta sola.
     pub(super) fn chat_draft_later(&mut self) {
         if !self.chat_input.draft_armed {
@@ -545,7 +557,9 @@ impl App {
         }
         self.chat_save_all();
         self.chat_input.restored.clear();
-        let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, draft(p.chat()?)))).filter(|(_, d)| !d.is_empty()).collect();
+        // Un terminale nato da una conversazione tiene la bozza per il ritorno.
+        let of = |p: &PaneState| p.chat().map(draft).or_else(|| p.back.as_ref().map(|b| b.draft.clone()));
+        let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, of(p)?))).filter(|(_, d)| !d.is_empty()).collect();
         if now == self.chat_input.saved {
             return;
         }

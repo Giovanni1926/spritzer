@@ -292,10 +292,17 @@ impl App {
         true
     }
 
-    /// Punto d'innesto di #255: aprire un terminale con l'agente per il comando `name`. Per ora si
-    /// dice come fare.
-    fn chat_open_in_terminal(&mut self, _id: PaneId, name: &str) {
-        self.status_msg = fill("«/{}» si usa nel terminale: apri l'agente in un terminale e scrivilo lì", &[name]);
+    /// «Apri nel terminale» per il comando `name`, che la chat non sa fare. Il comando non si
+    /// scrive né si esegue da sé.
+    fn chat_open_in_terminal(&mut self, id: PaneId, name: &str) {
+        if self.chat_to_terminal(id) {
+            self.status_msg = fill("Scrivi «/{}» nel terminale", &[name]);
+        }
+    }
+
+    /// La conversazione del pane è stata rifatta: l'agente si può riavviare per i suoi elenchi.
+    pub(super) fn chat_menu_forget(&mut self, id: PaneId) {
+        self.chat_input.menu.woken.remove(&id);
     }
 
     /// Ciò che è scritto non può partire: comando da terminale o immagini che il modello non

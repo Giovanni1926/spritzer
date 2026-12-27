@@ -79,6 +79,8 @@ struct PanesView {
     deck_ids: Vec<PaneId>,
     deck_labels: Vec<String>,
     header_hover: Option<(PaneId, HeaderBtn)>,
+    /// Pane con il pulsante per passare fra conversazione e terminale.
+    switches: Vec<(PaneId, header::Switch)>,
     /// Colore dello stato di ogni pane visibile (#104: può essere in transizione).
     states: Vec<(PaneId, Option<Color>)>,
     upload_view: Option<(PaneId, String, f32)>,
@@ -453,6 +455,7 @@ impl App {
             focus: tab.layout.focus,
             keyboard: self.ime_target(),
             multi: rects.len() > 1,
+            switches: rects.iter().filter_map(|(id, _)| Some((*id, self.header_switch(*id)?))).collect(),
             rects,
             names,
             renaming: self.rename.as_ref().map(|r| (r.id, r.text.clone(), r.selected)),
@@ -708,6 +711,7 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
             hover: header_hover.filter(|(p, _)| p == id).map(|(_, b)| b),
             deck: deck_view,
             restart: env_outdated.contains(id),
+            switch: v.switches.iter().find(|(pid, _)| pid == id).map(|(_, s)| *s),
         };
         header::draw(d, t, *r, &view);
         let b = header::body_rect(*r);

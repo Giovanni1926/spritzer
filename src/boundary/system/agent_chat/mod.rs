@@ -375,6 +375,16 @@ impl ChatSession {
         self.proc.kill_tree();
         self.proc.wait(Some(GRACE));
     }
+
+    /// Come il drop, ma aspetta: stdin chiuso, [`GRACE`] per salvare la sessione, poi a forza.
+    /// `false` se il processo è ancora vivo.
+    pub fn finish(self) -> bool {
+        self.shared.closed.store(true, Ordering::Relaxed);
+        let _ = self.lines.send(None);
+        self.proc.wait(Some(GRACE));
+        self.proc.kill_tree();
+        self.proc.wait(Some(GRACE)).is_some()
+    }
 }
 
 impl Drop for ChatSession {

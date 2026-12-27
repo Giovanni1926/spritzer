@@ -515,6 +515,7 @@ impl App {
                 HeaderBtn::Close => self.close_pane(id),
                 HeaderBtn::Background => self.background_pane(id),
                 HeaderBtn::Restart => self.env_restart_one(id),
+                HeaderBtn::Switch => self.header_switch_click(id),
             }
             return true;
         }
