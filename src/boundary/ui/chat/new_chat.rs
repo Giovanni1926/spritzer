@@ -244,6 +244,7 @@ fn install_command(engine: Engine) -> Option<&'static str> {
     match engine {
         Engine::Claude => Some(tr("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer.")),
         Engine::Codex => Some(tr("Per installare Codex, in PowerShell: npm install -g @openai/codex — poi riavvia Spritzer.")),
+        Engine::Opencode => Some(tr("Per installare opencode, in PowerShell: npm install -g @opencode/cli — poi riavvia Spritzer.")),
         _ => None,
     }
 }
@@ -585,6 +586,8 @@ mod tests {
         assert!(claude.contains("claude.ai/install.ps1"), "{claude}");
         let codex = install_command(Engine::Codex).unwrap();
         assert!(codex.contains("npm install -g @openai/codex"), "{codex}");
+        let opencode = install_command(Engine::Opencode).unwrap();
+        assert!(opencode.contains("npm install -g @opencode/cli"), "{opencode}");
         assert_eq!(install_command(Engine::Copilot), None);
         let mut d = data(Trust::Yes);
         d.agents = vec![

@@ -488,12 +488,15 @@ mod tests {
         let det = detected(true, true);
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
         let list: Vec<_> = d.agents.iter().map(|a| (a.engine, a.selected, a.installed)).collect();
-        assert_eq!(list, [(Engine::Claude, true, Installed::Yes), (Engine::Codex, false, Installed::Yes)]);
+        assert_eq!(list, [(Engine::Claude, true, Installed::Yes), (Engine::Codex, false, Installed::Yes), (Engine::Opencode, false, Installed::No)]);
         assert_eq!((d.folder.as_str(), d.trust, d.model.as_str(), d.effort), ("acme", Trust::Unasked, "Predefinito", None));
         let chat = ChatPane::new(Engine::Codex);
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
         assert!(d.agents.iter().any(|a| a.engine == Engine::Codex && a.selected));
         assert!(d.agents.iter().any(|a| a.engine == Engine::Claude && !a.selected));
+        let chat = ChatPane::new(Engine::Opencode);
+        let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
+        assert!(d.agents.iter().any(|a| a.engine == Engine::Opencode && a.selected));
     }
 
     #[test]
@@ -504,6 +507,9 @@ mod tests {
         let codex_only = detected(false, true);
         assert_eq!(installed(Engine::Claude, Some(&codex_only)), Installed::No);
         assert_eq!(installed(Engine::Codex, Some(&codex_only)), Installed::Yes);
+        let opencode_only = programs::Detected { opencode: programs::Found::InPath, ..detected(false, false) };
+        assert_eq!(installed(Engine::Opencode, Some(&opencode_only)), Installed::Yes);
+        assert_eq!(installed(Engine::Claude, Some(&opencode_only)), Installed::No);
         assert_eq!(installed(Engine::Claude, None), Installed::Checking);
     }
 
@@ -511,6 +517,8 @@ mod tests {
     fn l_agente_di_partenza_e_quello_dell_ultima_chat() {
         let codex = LastChat { engine: Engine::Codex, ..last(None) };
         assert_eq!(start_engine(Some(&codex)), Engine::Codex);
+        let opencode = LastChat { engine: Engine::Opencode, ..last(None) };
+        assert_eq!(start_engine(Some(&opencode)), Engine::Opencode);
         let copilot = LastChat { engine: Engine::Copilot, ..last(None) };
         assert_eq!(start_engine(Some(&copilot)), Engine::Claude, "senza motore si torna a Claude Code");
         assert_eq!(start_engine(None), Engine::Claude);

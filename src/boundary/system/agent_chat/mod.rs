@@ -12,9 +12,11 @@
 //! `Wake::Chat`), stderr, scrittore (la UI non aspetta mai un agente che non legge) e attesa della
 //! fine del processo. Un quinto, solo all'avvio, chiude un agente che non si presenta.
 
+pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod fake;
+pub mod opencode;
 
 use crate::boundary::platform::child::{self, Proc};
 use crate::boundary::platform::pty::Job;
@@ -36,6 +38,8 @@ const MAX_LINE: usize = 64 << 20;
 const MAX_STDERR: usize = 8 * 1024;
 /// Tempo lasciato all'agente per chiudersi da solo dopo la fine di stdin.
 const GRACE: Duration = Duration::from_millis(1500);
+/// Tempo per l'ultima richiesta di un adattatore ([`Adapter::closing`]) prima di chiudere stdin.
+const GOODBYE: Duration = Duration::from_millis(500);
 /// Stack dei thread che copiano soltanto byte.
 const SMALL_STACK: usize = 64 * 1024;
 /// Stack del lettore, che interpreta il JSON (annidato) e traduce gli eventi.
@@ -71,6 +75,8 @@ pub trait Adapter: Send {
     /// Processo finito da solo, prima di [`ChatEvent::Exited`]: per spiegare un errore che
     /// l'agente ha scritto solo su stderr.
     fn exited(&mut self, _stderr: &str, _io: &mut Io) {}
+    /// Spritzer sta per chiudere stdin: ultimo saluto. Gli eventi non li legge più nessuno.
+    fn closing(&mut self, _io: &mut Io) {}
 }
 
 /// Come avviare un agente.
@@ -103,7 +109,7 @@ pub struct StartOptions {
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
 pub fn has_engine(engine: Engine) -> bool {
-    matches!(engine, Engine::Claude | Engine::Codex)
+    matches!(engine, Engine::Claude | Engine::Codex | Engine::Opencode)
 }
 
 /// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
@@ -117,6 +123,7 @@ pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>,
         Some(fake) => fake?,
         None if engine == Engine::Claude => claude::launch(options)?,
         None if engine == Engine::Codex => codex::launch(options)?,
+        None if engine == Engine::Opencode => acp::launch(&opencode::PROFILE, options)?,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
     };
     ChatSession::start(key, &launch, adapter, job, inbox)
@@ -392,10 +399,19 @@ impl Drop for ChatSession {
         if self.shared.closed.swap(true, Ordering::Relaxed) {
             return;
         }
-        let _ = self.lines.send(None);
+        let mut goodbye = false;
+        self.shared.run(&self.lines, |a, io| {
+            a.closing(io);
+            goodbye = !io.send.is_empty();
+        });
         // Un thread a parte: lo scrittore può essere fermo su un agente che non legge.
-        let proc = self.proc.clone();
+        let (proc, lines) = (self.proc.clone(), self.lines.clone());
         let close = move || {
+            // Alcuni agenti escono appena stdin si chiude, senza finire l'ultima richiesta.
+            if goodbye {
+                proc.wait(Some(GOODBYE));
+            }
+            let _ = lines.send(None);
             proc.wait(Some(GRACE));
             proc.kill_tree();
         };
@@ -489,9 +505,9 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_and_codex_have_an_engine() {
+    fn only_claude_codex_and_opencode_have_an_engine() {
         let engines = [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity];
-        assert_eq!(engines.map(has_engine), [true, true, false, false, false]);
+        assert_eq!(engines.map(has_engine), [true, true, false, true, false]);
     }
 
     /// Senza fiducia non parte niente, per nessun agente (nemmeno quello finto).

@@ -12,7 +12,7 @@
 //!
 //! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, altrimenti
 //! si rifiuta; alle domande si risponde con la prima opzione. `--trust` dichiara fidata la cartella
-//! (senza, Claude Code e Codex non partono). `--list` non manda niente: aspetta che l'agente dica
+//! (senza, Claude Code, Codex e opencode non partono). `--list` non manda niente: aspetta che l'agente dica
 //! modelli e comandi ed esce, senza consumare (codice 0, 1 se dà un errore). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
 //! `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto), `--interrupt-after MS`,
 //! `--timeout S` (predefinito 120).
