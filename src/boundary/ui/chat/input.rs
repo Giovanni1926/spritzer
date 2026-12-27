@@ -21,6 +21,8 @@ pub enum Part {
     Button(Button),
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
+    /// Riga delle cose da fare.
+    Todos,
 }
 
 impl View {
@@ -35,6 +37,9 @@ impl View {
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));
         }
+        if let Some(r) = self.todos.part_at(x, y) {
+            return Some((Part::Todos, r));
+        }
         self.queue.part_at(x, y, conv).map(|(i, part, r)| (Part::Queue(i, part), r))
     }
 
@@ -43,10 +48,12 @@ impl View {
         std::mem::replace(&mut self.hover, part) != part
     }
 
-    /// Rotella sulla coda o sul testo del campo; `false` se deve scorrere il registro.
+    /// Rotella sulla coda, sulle cose da fare o sul testo del campo; `false` se deve scorrere il registro.
     pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
         if self.parts.composer.contains(x, y) {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
+        } else if self.parts.todos.contains(x, y) {
+            self.todos.wheel(delta > 0, conv)
         } else {
             self.parts.queue.contains(x, y) && self.queue.wheel(delta > 0, conv)
         }

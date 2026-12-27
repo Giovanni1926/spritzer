@@ -252,17 +252,21 @@ impl App {
             && let Some(first) = chat.conversation.queue().first().map(|q| q.message.id.clone())
         {
             self.chat_queue_now(id, &first);
+        } else if !now {
+            // Niente da mandare: Invio apre o chiude le cose da fare.
+            chat.view.toggle_todos(&chat.conversation);
         }
     }
 
     /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti interrompe il
-    /// turno, altrimenti toglie la selezione.
+    /// turno, altrimenti chiude le cose da fare o toglie la selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
+            && !chat.view.close_todos()
         {
             chat.view.composer.deselect();
         }
@@ -355,6 +359,11 @@ impl App {
                     RowPart::SendNow => self.chat_queue_now(id, &msg),
                 }
             }
+            Part::Todos => {
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.toggle_todos(&chat.conversation);
+                }
+            }
             Part::Text => {}
         }
         self.chat_draft_later();
@@ -428,6 +437,7 @@ impl App {
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
+            Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
             Part::Text | Part::Queue(_, RowPart::Text) => return None,
         };
         Some((r, tr(text).to_string()))

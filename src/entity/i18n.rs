@@ -512,6 +512,7 @@ static EN: &[(&str, &str)] = &[
     ("Interrompi l'agente e invia ora", "Stop the agent and send now"),
     ("Modifica il messaggio in coda", "Edit the queued message"),
     ("Togli dalla coda", "Remove from the queue"),
+    ("Elenco delle cose da fare (Invio a campo vuoto)", "To-do list (Enter on an empty field)"),
     ("testo delle conversazioni non salvato: {}", "conversation text not saved: {}"),
     ("«{}» aspetta una tua risposta.", "“{}” is waiting for your answer."),
     ("Ragionamento", "Reasoning"),
