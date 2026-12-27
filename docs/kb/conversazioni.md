@@ -171,6 +171,19 @@ Chiudere Prompt Cleaner senza inviare non tocca niente. Se la finestra aveva gi�
 quello del campo lo sostituisce (`Ctrl+Z` nella finestra lo riporta); con un file `.prompt.md`
 collegato si aggiunge in fondo. La matita è spenta mentre si modifica un messaggio in coda.
 
+### Cose da fare
+
+Se l'agente tiene un elenco di attività, sopra la riga di stato compare «2 di 5 · Aggiungo i test»:
+la voce in corso (o la prima da fare) e il suo posto nell'elenco.
+
+- Un click sulla riga, o `Invio` con il campo vuoto e niente in coda da mandare, apre l'elenco sopra
+  la riga: fatte con la spunta, in corso con il pallino pieno, da fare con il cerchio vuoto. Un altro
+  click o `Invio` lo richiude, come `Esc` quando l'agente non lavora.
+- Se ne vedono al massimo otto, meno in un pane basso: le altre con la rotella.
+- A turno finito la riga resta solo se qualcosa è rimasto da fare. Un elenco tutto fatto non
+  ricompare con il messaggio successivo.
+- In un pane molto basso la riga non c'è.
+
 ### Riga di stato
 
 Sopra il campo: che cosa fa l'agente, da quanto e con quanti token («Al lavoro 18 s · 1,2k token»)

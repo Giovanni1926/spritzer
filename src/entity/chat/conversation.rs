@@ -706,6 +706,10 @@ impl Conversation {
     }
 
     fn begin_turn(&mut self, at: u64) {
+        // Un elenco di cose da fare finito non riguarda il turno nuovo.
+        if self.todos.iter().all(|t| t.status == TodoStatus::Done) {
+            self.todos.clear();
+        }
         self.turn = Some(Turn { started: at, first: self.entries.len() });
         self.usage.turn_tokens = None;
     }

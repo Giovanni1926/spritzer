@@ -585,6 +585,8 @@ fn todo_lists_come_from_both_kinds_of_tools() {
     let got = run("d", "TaskUpdate", json!({ "taskId": "1", "status": "completed" }), json!({}));
     assert_eq!(got, [("leggi".into(), TodoStatus::Done), ("scrivi".into(), TodoStatus::Pending)]);
     assert_eq!(run("e", "TaskUpdate", json!({ "taskId": "2", "status": "deleted" }), json!({})).len(), 1);
+    // Un aggiornamento a un'attività sconosciuta (sessione ripresa) non svuota l'elenco.
+    assert_eq!(run("f", "TaskUpdate", json!({ "taskId": "9", "status": "completed" }), json!({})).len(), 1);
 }
 
 #[test]

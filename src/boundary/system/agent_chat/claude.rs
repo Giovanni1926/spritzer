@@ -684,7 +684,10 @@ impl Claude {
                 let status = text(&tool.input, "status");
                 if status == "deleted" {
                     self.tasks.retain(|(t, _)| *t != id);
-                } else if let Some((_, todo)) = self.tasks.iter_mut().find(|(t, _)| *t == id) {
+                } else {
+                    // Un'attività creata prima di riprendere la sessione non si conosce: l'elenco
+                    // che si ha resta com'è.
+                    let Some((_, todo)) = self.tasks.iter_mut().find(|(t, _)| *t == id) else { return };
                     if !status.is_empty() {
                         todo.status = todo_status(status);
                     }

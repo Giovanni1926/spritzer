@@ -1,8 +1,7 @@
 //! Mouse nella parte bassa della conversazione: che cosa c'è sotto il puntatore e che cosa si
 //! evidenzia. Le azioni le esegue `src/control/app/chat_input_glue.rs`.
 //!
-//! Cose da fare (#251) e strumenti del campo (#248, #249, #252) aggiungono qui le loro
-//! voci di [`Part`].
+//! Gli strumenti del campo (#248, #249, #252) aggiungono qui le loro voci di [`Part`].
 
 use super::View;
 use super::attach::attach_rect;
@@ -37,6 +36,8 @@ pub enum Part {
     Unattach(usize),
     /// Menu `/` e `@` o proposta del terminale.
     Menu(Hit),
+    /// Riga delle cose da fare.
+    Todos,
 }
 
 impl View {
@@ -75,6 +76,9 @@ impl View {
         if p.card.contains(x, y) {
             return self.cards.act_at(x, y).map(|(act, r)| (Part::Card(act), r));
         }
+        if let Some(r) = self.todos.part_at(x, y) {
+            return Some((Part::Todos, r));
+        }
         self.queue.part_at(x, y, conv).map(|(i, part, r)| (Part::Queue(i, part), r))
     }
 
@@ -83,7 +87,8 @@ impl View {
         std::mem::replace(&mut self.hover, part) != part
     }
 
-    /// Rotella sulla scheda, sulla coda o sul testo del campo; `false` se deve scorrere il registro.
+    /// Rotella sulla scheda, sulla coda, sulle cose da fare o sul testo del campo; `false` se deve
+    /// scorrere il registro.
     pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
         if self.menu.wheel(x, y, delta < 0) {
             true
@@ -91,6 +96,8 @@ impl View {
             self.cards.scroll_by(-(delta as f32) / 120.0 * WHEEL)
         } else if self.parts.composer.contains(x, y) {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
+        } else if self.parts.todos.contains(x, y) {
+            self.todos.wheel(delta > 0, conv)
         } else {
             self.parts.queue.contains(x, y) && self.queue.wheel(delta > 0, conv)
         }
