@@ -291,6 +291,8 @@ pub enum ErrorKind {
     Process,
     /// La sessione da riprendere non esiste più.
     SessionLost,
+    /// L'utente non ha ancora detto di fidarsi della cartella.
+    Untrusted,
     #[default]
     #[serde(other)]
     Other,

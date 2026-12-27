@@ -2710,6 +2710,31 @@ static EN: &[(&str, &str)] = &[
     ("Impossibile avviare l'agente", "Could not start the agent"),
     ("L'agente si è chiuso da solo", "The agent closed unexpectedly"),
     ("Risposta dell'agente non prevista", "Unexpected response from the agent"),
+    // Motore di Claude Code (src/boundary/system/agent_chat/claude.rs).
+    (
+        "Conferma di fidarti di questa cartella prima di avviare Claude Code: esegue gli hook e i server MCP del progetto",
+        "Confirm that you trust this folder before starting Claude Code: it runs the project's hooks and MCP servers",
+    ),
+    ("Claude Code non ha accettato il modello scelto", "Claude Code did not accept the chosen model"),
+    ("Claude Code non ha accettato la modalità scelta", "Claude Code did not accept the chosen mode"),
+    ("Claude Code non risponde: prova ad aprirlo nel terminale", "Claude Code is not responding: try opening it in the terminal"),
+    (
+        "Claude Code è troppo vecchio per le conversazioni: aggiornalo con «claude update»",
+        "Claude Code is too old for conversations: update it with \"claude update\"",
+    ),
+    (
+        "Claude Code risponde in un formato che questa versione di Spritzer non conosce",
+        "Claude Code replies in a format this version of Spritzer does not know",
+    ),
+    (
+        "Accesso a Claude Code mancante o scaduto: aprilo nel terminale e usa /login",
+        "Claude Code sign-in missing or expired: open it in the terminal and use /login",
+    ),
+    ("La sessione da riprendere non esiste più", "The session to resume no longer exists"),
+    ("Limite di utilizzo di Claude Code raggiunto", "Claude Code usage limit reached"),
+    ("Claude Code si è fermato per un errore", "Claude Code stopped because of an error"),
+    ("Riassumo la conversazione", "Summarizing the conversation"),
+    ("Il servizio non risponde: riprovo", "The service is not responding: retrying"),
 ];
 
 #[cfg(test)]
