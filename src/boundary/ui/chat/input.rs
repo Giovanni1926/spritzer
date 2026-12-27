@@ -8,6 +8,7 @@ use super::View;
 use super::composer::{Button, button_rect, cleaner_rect};
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
+use crate::entity::chat::options::Setting;
 use crate::entity::geom::Rect;
 
 /// Scorrimento del testo per uno scatto della rotella.
@@ -21,6 +22,8 @@ pub enum Part {
     Button(Button),
     /// Matita: porta il testo in Prompt Cleaner (#252).
     Cleaner,
+    /// Tendina sotto il campo (#249).
+    Option(Setting),
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
 }
@@ -38,6 +41,9 @@ impl View {
         if pencil.contains(x, y) {
             // Mentre si riscrive un messaggio in coda il campo non è il proprio testo.
             return self.composer.editing().is_none().then_some((Part::Cleaner, pencil));
+        }
+        if let Some((setting, r)) = self.options.at(x, y) {
+            return Some((Part::Option(setting), r));
         }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));

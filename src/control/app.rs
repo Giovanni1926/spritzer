@@ -30,6 +30,7 @@ mod browser_panel;
 mod chat_glue;
 mod chat_input_glue;
 mod chat_log_glue;
+mod chat_options_glue;
 mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
@@ -208,6 +209,8 @@ struct App {
     chat_usage_shown: bool,
     /// Campi per scrivere delle conversazioni: click, bozze (src/control/app/chat_input_glue.rs).
     chat_input: chat_input_glue::ChatInput,
+    /// Ultimi elenchi di modelli e modalità dichiarati dagli agenti (#249).
+    chat_catalog: crate::entity::chat::options::Catalog,
     /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
     job: Option<Job>,
     tabs: Vec<Tab>,

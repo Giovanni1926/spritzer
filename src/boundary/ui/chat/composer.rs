@@ -32,7 +32,7 @@ const LINE_H: f32 = 18.0;
 /// Pulsante in fondo alla riga degli strumenti e suo margine da destra e dal basso.
 const BUTTON_W: f32 = 32.0;
 const BUTTON_H: f32 = 24.0;
-const BUTTON_PAD: f32 = 6.0;
+pub(super) const BUTTON_PAD: f32 = 6.0;
 /// Pulsanti con la sola icona a sinistra nella riga degli strumenti.
 const ICON_BUTTON_W: f32 = 28.0;
 /// Riga degli strumenti sotto il testo.

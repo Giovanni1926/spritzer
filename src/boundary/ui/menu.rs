@@ -7,6 +7,9 @@
 //! client (si ribalta sopra il punto di apertura o a sinistra del genitore se non ci sta).
 //! Il menu non può uscire dalla finestra: accettato in cambio della semplicità. Una lista più
 //! alta della finestra scorre (rotella, frecce), con la barra di scorrimento a destra.
+//!
+//! Con [`MenuItem::search`] come prima voce la lista è un elenco con ricerca (#249): un campo fisso
+//! in cima, i caratteri filtrano (etichetta e testo a destra) e l'altezza è limitata.
 
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -24,6 +27,11 @@ const ARROW_W: f32 = 16.0;
 /// Spazio dell'icona a sinistra dell'etichetta (solo nelle liste che hanno almeno un'icona).
 const ICON_W: f32 = 22.0;
 const ICON_SIZE: f32 = 16.0;
+/// Campo di ricerca in cima agli elenchi con ricerca.
+const SEARCH_H: f32 = 34.0;
+/// Larghezza minima e altezza massima delle voci di un elenco con ricerca (mockup chat-agenti).
+const SEARCH_W: f32 = 320.0;
+const SEARCH_LIST_H: f32 = 264.0;
 
 pub use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
 
@@ -46,6 +54,8 @@ pub struct MenuItem {
     pub swatch: Option<(u32, u32)>,
     /// Titolo di un gruppo di voci: non si sceglie, scritto col colore d'accento.
     pub header: bool,
+    /// Segnaposto del campo di ricerca ([`MenuItem::search`]): non è una voce.
+    search: bool,
     /// Larghezze misurate di etichetta e scorciatoia (riempite da `OpenMenu::open`).
     tw: (f32, f32),
 }
@@ -81,6 +91,10 @@ impl MenuItem {
     }
     pub fn sub(label: &str, items: Vec<MenuItem>) -> Self {
         Self { label: crate::entity::i18n::tr_str(label).to_string(), enabled: true, submenu: items, ..Default::default() }
+    }
+    /// Come prima voce di un menu: ci si scrive per filtrare le altre.
+    pub fn search(placeholder: &str) -> Self {
+        Self { label: crate::entity::i18n::tr_str(placeholder).to_string(), search: true, ..Default::default() }
     }
     pub fn separator() -> Self {
         Self { separator: true, ..Default::default() }
@@ -119,15 +133,22 @@ struct Level {
     scroll: f32,
     /// Altezza di tutte le voci.
     content_h: f32,
+    /// Parte fissa sopra le voci (il campo di ricerca).
+    head: f32,
 }
 
 impl Level {
     fn new(path: Vec<usize>, rect: Rect, content_h: f32, sel: Option<usize>) -> Self {
-        Level { path, rect, sel, scroll: 0.0, content_h }
+        Level { path, rect, sel, scroll: 0.0, content_h, head: 0.0 }
+    }
+
+    /// Altezza visibile delle voci.
+    fn list_h(&self) -> f32 {
+        self.rect.h - self.head
     }
 
     fn max_scroll(&self) -> f32 {
-        (self.content_h - self.rect.h).max(0.0)
+        (self.content_h - self.list_h()).max(0.0)
     }
 }
 
@@ -139,6 +160,25 @@ pub struct OpenMenu {
     /// Il menu si è aperto in su (ribaltato sopra il punto): lo scostamento di comparsa va
     /// verso il basso (#104).
     opens_up: bool,
+    search: Option<Search>,
+}
+
+/// Ricerca di un elenco: testo scritto e tutte le voci, da cui si filtra.
+struct Search {
+    placeholder: String,
+    query: String,
+    all: Vec<MenuItem>,
+}
+
+/// Voci di `all` che contengono ogni parola di `query`; se nessuna, una riga che lo dice.
+fn filtered(all: &[MenuItem], query: &str) -> Vec<MenuItem> {
+    let found: Vec<MenuItem> = all.iter().filter(|it| super::launcher::matches(&format!("{} {}", it.label, it.shortcut), query)).cloned().collect();
+    if found.is_empty() {
+        let mut none = MenuItem::new(0, "Nessun risultato").disabled();
+        none.tw = all.first().map_or((0.0, 0.0), |i| i.tw);
+        return vec![none];
+    }
+    found
 }
 
 // ---------- geometria (pura) ----------
@@ -230,11 +270,81 @@ impl OpenMenu {
     /// la larghezza di un testo nel font dell'interfaccia.
     pub fn open(menu: Menu, ax: f32, ay: f32, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Self {
         let mut root = menu.items;
+        let placeholder = root.first().filter(|i| i.search).map(|i| i.label.clone());
+        if placeholder.is_some() {
+            root.remove(0);
+        }
         measure_tree(&mut root, measure);
-        let (w, full) = list_size(&root);
-        let h = fit_h(full, bounds);
+        let (mut w, full) = list_size(&root);
+        let (mut h, mut head) = (fit_h(full, bounds), 0.0);
+        let search = placeholder.map(|placeholder| {
+            head = SEARCH_H;
+            w = w.max(SEARCH_W).min(bounds.0);
+            h = head + full.min(SEARCH_LIST_H).min((bounds.1 - 8.0 - head).max(ITEM_H * 3.0));
+            Search { placeholder, query: String::new(), all: root.clone() }
+        });
         let (x, y) = place_root(ax, ay, w, h, bounds);
-        Self { root, levels: vec![Level::new(vec![], Rect::new(x, y, w, h), full, None)], bounds, opens_up: ay + h > bounds.1 }
+        let mut level = Level::new(vec![], Rect::new(x, y, w, h), full, None);
+        level.head = head;
+        if search.is_some() {
+            level.sel = root.iter().position(MenuItem::selectable);
+        }
+        Self { root, levels: vec![level], bounds, opens_up: ay + h > bounds.1, search }
+    }
+
+    /// Sposta il menu sopra `anchor` (la tendina da cui si apre), o sotto se sopra non ci sta.
+    pub fn place_above(&mut self, anchor: Rect) {
+        let r = &mut self.levels[0].rect;
+        let up = anchor.y - 4.0 - r.h;
+        self.opens_up = up >= 0.0;
+        r.y = if self.opens_up { up } else { (anchor.y + anchor.h + 4.0).min((self.bounds.1 - r.h).max(0.0)) };
+    }
+
+    /// È un elenco con ricerca: i caratteri sono suoi.
+    pub fn has_search(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// Testo della ricerca.
+    pub fn query(&self) -> &str {
+        self.search.as_ref().map_or("", |s| &s.query)
+    }
+
+    /// Carattere digitato nella ricerca (Backspace cancella). `true` se è cambiata.
+    pub fn char(&mut self, c: char) -> bool {
+        let Some(s) = self.search.as_mut() else { return false };
+        let mut query = s.query.clone();
+        match c {
+            '\u{8}' => {
+                query.pop();
+            }
+            '\u{7f}' => query.clear(),
+            c if c.is_control() => return false,
+            c => query.push(c),
+        }
+        if query == s.query {
+            return false;
+        }
+        self.set_query(&query);
+        true
+    }
+
+    /// Filtra le voci: l'elenco resta attaccato al lato da cui si è aperto e si sceglie la prima.
+    pub fn set_query(&mut self, query: &str) {
+        let Some(s) = self.search.as_mut() else { return };
+        s.query = query.to_string();
+        self.root = filtered(&s.all, query);
+        self.levels.truncate(1);
+        let full = list_size(&self.root).1;
+        let lvl = &mut self.levels[0];
+        let h = lvl.head + full.min(SEARCH_LIST_H).min((self.bounds.1 - 8.0 - lvl.head).max(ITEM_H * 3.0));
+        if self.opens_up {
+            lvl.rect.y += lvl.rect.h - h;
+        }
+        lvl.rect.h = h;
+        lvl.content_h = full;
+        lvl.scroll = 0.0;
+        lvl.sel = self.root.iter().position(MenuItem::selectable);
     }
 
     /// Vero se il menu si è aperto in su (ribaltato sopra il punto di apertura).
@@ -251,7 +361,7 @@ impl OpenMenu {
             // In vista anche qualche voce sopra (il titolo del gruppo).
             let lvl = &mut self.levels[0];
             if lvl.scroll > 0.0 {
-                lvl.scroll = (lvl.scroll + lvl.rect.h / 2.0 - ITEM_H).clamp(0.0, lvl.max_scroll());
+                lvl.scroll = (lvl.scroll + lvl.list_h() / 2.0 - ITEM_H).clamp(0.0, lvl.max_scroll());
             }
         }
     }
@@ -291,8 +401,8 @@ impl OpenMenu {
         let lvl = &mut self.levels[k];
         if top - PAD_Y < lvl.scroll {
             lvl.scroll = top - PAD_Y;
-        } else if top + h + PAD_Y > lvl.scroll + lvl.rect.h {
-            lvl.scroll = top + h + PAD_Y - lvl.rect.h;
+        } else if top + h + PAD_Y > lvl.scroll + lvl.list_h() {
+            lvl.scroll = top + h + PAD_Y - lvl.list_h();
         }
         lvl.scroll = lvl.scroll.clamp(0.0, lvl.max_scroll());
     }
@@ -310,7 +420,18 @@ impl OpenMenu {
     fn item_rect(&self, level: usize, i: usize) -> Rect {
         let r = self.levels[level].rect;
         let items = self.items(level);
-        Rect::new(r.x, r.y + item_top(items, i) - self.levels[level].scroll, r.w, items[i].height())
+        let lvl = &self.levels[level];
+        Rect::new(r.x, r.y + lvl.head + item_top(items, i) - lvl.scroll, r.w, items[i].height())
+    }
+
+    /// Voce del livello `k` alla quota `y` della finestra (il campo di ricerca non lo è).
+    fn item_under(&self, k: usize, y: f32) -> Option<usize> {
+        let lvl = &self.levels[k];
+        let y = y - lvl.rect.y - lvl.head;
+        if y < 0.0 {
+            return None;
+        }
+        item_at(self.items(k), y + lvl.scroll)
     }
 
     /// Livello più profondo che contiene il punto.
@@ -345,7 +466,7 @@ impl OpenMenu {
     /// Movimento del mouse: evidenzia/apre. Restituisce true se serve ridisegnare.
     pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
         let Some(k) = self.level_at(x, y) else { return false };
-        let i = item_at(self.items(k), y - self.levels[k].rect.y + self.levels[k].scroll);
+        let i = self.item_under(k, y);
         let i = i.filter(|&i| self.items(k)[i].enabled);
         let want_sub = i.is_some_and(|i| !self.items(k)[i].submenu.is_empty());
         if self.levels[k].sel == i && want_sub == (self.levels.len() > k + 1) {
@@ -359,7 +480,7 @@ impl OpenMenu {
     /// Click sinistro. Fuori dal menu = chiusura.
     pub fn click(&mut self, x: f32, y: f32) -> MenuEvent {
         let Some(k) = self.level_at(x, y) else { return MenuEvent::Close };
-        let Some(i) = item_at(self.items(k), y - self.levels[k].rect.y + self.levels[k].scroll) else { return MenuEvent::None };
+        let Some(i) = self.item_under(k, y) else { return MenuEvent::None };
         let it = &self.items(k)[i];
         if !it.enabled {
             return MenuEvent::None;
@@ -437,13 +558,16 @@ impl OpenMenu {
             // Raggio 6, fondo `raised`, bordo `borderStrong`, ombra dei popup (#101).
             super::widgets::surface(d, t, r, style::Surface::Popup);
             let iw = icon_w(self.items(k));
-            let scrolls = lvl.content_h > r.h + 0.5;
+            let scrolls = lvl.content_h > lvl.list_h() + 0.5;
+            if let (0, Some(s)) = (k, &self.search) {
+                draw_search(d, t, Rect::new(r.x + 4.0, r.y + 4.0, r.w - 8.0, SEARCH_H - 6.0), s);
+            }
             if scrolls {
-                d.push_clip(r.x, r.y + 1.0, r.w, r.h - 2.0);
+                d.push_clip(r.x, r.y + lvl.head + 1.0, r.w, lvl.list_h() - 2.0);
             }
             for (i, it) in self.items(k).iter().enumerate() {
                 let ir = self.item_rect(k, i);
-                if ir.y + ir.h < r.y || ir.y > r.y + r.h {
+                if ir.y + ir.h < r.y + lvl.head || ir.y > r.y + r.h {
                     continue;
                 }
                 if it.header {
@@ -490,12 +614,31 @@ impl OpenMenu {
             }
             if scrolls {
                 d.pop_clip();
-                let th = (r.h * r.h / lvl.content_h).max(20.0);
-                let ty = r.y + (r.h - th) * (lvl.scroll / lvl.max_scroll()).clamp(0.0, 1.0);
+                let list = lvl.list_h();
+                let th = (list * list / lvl.content_h).max(20.0);
+                let ty = r.y + lvl.head + (list - th) * (lvl.scroll / lvl.max_scroll()).clamp(0.0, 1.0);
                 d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(o.border_strong));
             }
         }
     }
+}
+
+/// Campo di ricerca di un elenco: ha sempre la tastiera.
+fn draw_search(d: &mut Draw, t: &Theme, r: Rect, s: &Search) {
+    super::widgets::field_box(d, t, r, super::widgets::FieldLook { focused: true, ..Default::default() });
+    let (tx, ty) = (r.x + 8.0, r.y + 5.0);
+    d.push_clip(r.x + 1.0, r.y, r.w - 2.0, r.h);
+    let caret = if s.query.is_empty() {
+        d.ui_text(&s.placeholder, tx, ty, r.w - 16.0, r.h, hex(t.muted));
+        0.0
+    } else {
+        d.ui_text(&s.query, tx, ty, r.w - 16.0, r.h, hex(t.fg));
+        d.r.ui_text_width(&s.query).min(r.w - 18.0) + 1.0
+    };
+    if super::blink::show(true) {
+        d.fill(tx + caret, r.y + 6.0, 1.0, r.h - 12.0, hex(t.fg));
+    }
+    d.pop_clip();
 }
 
 #[cfg(test)]
@@ -630,5 +773,54 @@ mod tests {
         assert_eq!(o.levels[0].sel, Some(3));
         assert_eq!(o.key(VK_RETURN), MenuEvent::Chosen(2));
         assert_eq!(o.key(VK_ESCAPE), MenuEvent::Close);
+    }
+
+    fn searchable(n: u32) -> Menu {
+        let mut items = vec![MenuItem::search("Cerca")];
+        items.extend((1..=n).map(|i| MenuItem::new(i, &format!("modello {i}")).shortcut(if i % 2 == 0 { "beta" } else { "alfa" })));
+        Menu { items }
+    }
+
+    #[test]
+    fn la_ricerca_filtra_per_nome_e_fornitore() {
+        let mut o = OpenMenu::open(searchable(61), 10.0, 500.0, (800.0, 600.0), &m);
+        assert!(o.has_search());
+        let r = o.rects()[0];
+        assert!(r.h <= SEARCH_H + SEARCH_LIST_H && r.w >= SEARCH_W);
+        assert!("beta 12".chars().all(|c| o.char(c)));
+        assert_eq!(o.highlighted(), Some(12));
+        assert_eq!(o.key(VK_RETURN), MenuEvent::Chosen(12));
+        let short = o.rects()[0];
+        assert!(short.h < r.h);
+        assert_eq!(short.y + short.h, r.y + r.h, "aperto in su resta attaccato in basso");
+        o.char('\u{7f}');
+        assert_eq!((o.query(), o.rects()[0].h), ("", r.h));
+    }
+
+    #[test]
+    fn senza_risultati_e_campo_di_ricerca_non_scegliibile() {
+        let mut o = OpenMenu::open(searchable(12), 10.0, 20.0, (800.0, 600.0), &m);
+        o.char('z');
+        assert_eq!(o.highlighted(), None);
+        assert_eq!(o.key(VK_RETURN), MenuEvent::None);
+        let r = o.rects()[0];
+        assert_eq!(o.click(r.x + 20.0, r.y + 10.0), MenuEvent::None, "sul campo non si sceglie");
+        assert!(!o.char('\t'));
+    }
+
+    #[test]
+    fn senza_ricerca_i_caratteri_non_contano() {
+        let mut o = OpenMenu::open(sample(), 10.0, 20.0, (800.0, 600.0), &m);
+        assert!(!o.has_search() && !o.char('a'));
+    }
+
+    #[test]
+    fn sopra_la_tendina() {
+        let mut o = OpenMenu::open(sample(), 10.0, 20.0, (800.0, 600.0), &m);
+        let h = o.rects()[0].h;
+        o.place_above(Rect::new(10.0, 500.0, 80.0, 24.0));
+        assert_eq!(o.rects()[0].y, 496.0 - h);
+        o.place_above(Rect::new(10.0, 10.0, 80.0, 24.0));
+        assert_eq!(o.rects()[0].y, 38.0);
     }
 }
