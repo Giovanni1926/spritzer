@@ -129,8 +129,9 @@ file o una cartella, o incollarli da Esplora file, scrive la stessa menzione.
 ### Prompt Cleaner
 
 La matita nella riga sotto il testo apre [Prompt Cleaner](finestra-prompt.md) con questa
-conversazione come destinazione e con ciò che è scritto nel campo. Il campo resta com'è finché non
-si invia: poi si svuota (`Ctrl+Z` lo riporta), a meno che nel frattempo non sia stato cambiato.
+conversazione come destinazione, con ciò che è scritto nel campo e con le immagini allegate (nella
+finestra hanno la miniatura e si possono togliere). Il campo resta com'è finché non si invia: poi
+perde testo (`Ctrl+Z` lo riporta) e allegati, a meno che nel frattempo non sia stato cambiato.
 Chiudere Prompt Cleaner senza inviare non tocca niente. Se la finestra aveva già un altro testo,
 quello del campo lo sostituisce (`Ctrl+Z` nella finestra lo riporta); con un file `.prompt.md`
 collegato si aggiunge in fondo. La matita è spenta mentre si modifica un messaggio in coda.

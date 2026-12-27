@@ -1,7 +1,7 @@
 //! Allegati del messaggio che si sta scrivendo (#248): le miniature con la «x» in cima al campo e
 //! la graffetta nella riga degli strumenti.
 
-use super::composer::TOOLS_H;
+use super::composer::{TOOLS_H, button_rect};
 use crate::boundary::platform::gfx::{Draw, decode_image, hex};
 use crate::entity::chat::Attachment;
 use crate::entity::geom::{Raster, Rect};
@@ -55,6 +55,11 @@ impl Attached {
         if i < self.chips.len() {
             self.chips.remove(i);
         }
+    }
+
+    /// Gli allegati presenti, che restano nel campo (la matita di Prompt Cleaner).
+    pub fn list(&self) -> Vec<Attachment> {
+        self.chips.iter().map(|c| c.att.clone()).collect()
     }
 
     /// Gli allegati da mandare; il campo resta senza.
@@ -113,11 +118,12 @@ impl Attached {
 /// Graffetta, a sinistra nella riga degli strumenti; vuota se la riga non c'è.
 pub(super) fn attach_rect(tools: Rect) -> Rect {
     let h = (TOOLS_H - 6.0).min(tools.h);
-    Rect::new(tools.x + 6.0, tools.y, ATTACH_W.min((tools.w - 6.0).max(0.0)), h)
+    let x = tools.x + 6.0;
+    Rect::new(x, tools.y, ATTACH_W.min((button_rect(tools).x - x).max(0.0)), h)
 }
 
 pub(super) fn draw_attach(d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
-    if r.h <= 0.0 {
+    if r.w <= 0.0 || r.h <= 0.0 {
         return;
     }
     if hover {
@@ -147,6 +153,8 @@ mod tests {
         assert_eq!(a.close_at(field, 300.0, 100.0), None);
         a.remove(0);
         a.remove(9);
+        assert_eq!(a.list(), [att("C:\\manca\\b.png")]);
+        assert_eq!(a.len(), 1, "l'elenco non svuota il campo");
         assert_eq!(a.take(), [att("C:\\manca\\b.png")]);
         assert!(a.is_empty());
     }

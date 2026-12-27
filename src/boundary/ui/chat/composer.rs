@@ -13,7 +13,7 @@
 //! - testo da e verso Prompt Cleaner (#252): [`Composer::text`] e [`Composer::set_text`].
 
 use super::UI_FONT;
-use super::attach::{Attached, STRIP_H};
+use super::attach::{Attached, STRIP_H, attach_rect};
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
 use crate::boundary::ui::blink;
 use crate::boundary::ui::scrollbar::{self, Bar};
@@ -663,10 +663,11 @@ impl Composer {
     }
 }
 
-/// Zona della matita a sinistra nella riga degli strumenti: il secondo posto, dopo la graffetta
-/// (#248). Vuota se la riga non c'è o è troppo stretta.
+/// Zona della matita nella riga degli strumenti: a destra della graffetta. Vuota se la riga non
+/// c'è o è troppo stretta.
 pub(super) fn cleaner_rect(tools: Rect) -> Rect {
-    let x = tools.x + BUTTON_PAD + ICON_BUTTON_W;
+    let attach = attach_rect(tools);
+    let x = attach.x + attach.w;
     let w = ICON_BUTTON_W.min((button_rect(tools).x - x).max(0.0));
     Rect::new(x, tools.y, w, BUTTON_H.min(tools.h))
 }

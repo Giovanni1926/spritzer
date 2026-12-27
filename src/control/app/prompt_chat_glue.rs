@@ -9,13 +9,17 @@ use super::App;
 use super::chat_glue::ChatPane;
 use super::panes::PaneState;
 use super::prompt_glue::PromptOpen;
+use crate::boundary::platform::gfx;
 use crate::boundary::system::{session_facts, usage};
 use crate::boundary::ui::chat::usage::{has_usage, snapshot};
+use crate::entity::chat::commands::{accepts_images, image_mime, terminal_command};
 use crate::entity::chat::{Attachment, Conversation, Engine, EntryKind, UserMessage};
-use crate::entity::i18n::tr;
+use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::attachments::Screenshot;
 use crate::entity::prompt::destination::Destination;
 use crate::entity::prompt::session::SessionFacts;
+use std::path::PathBuf;
 
 /// Caratteri dell'ultima risposta tenuti per i consigli (la coda, dove stanno le domande).
 const REPLY_TAIL: usize = 4_000;
@@ -26,8 +30,17 @@ struct Origin {
     pane: PaneId,
     /// Testo del campo al momento del click.
     text: String,
-    /// Immagini allegate al campo: la finestra non le mostra, partono con il messaggio.
-    images: Vec<Attachment>,
+    /// Immagini allegate al campo al momento del click.
+    attached: Vec<Attachment>,
+    /// Quelle che la finestra non ha potuto mostrare: partono comunque con il messaggio.
+    hidden: Vec<Attachment>,
+}
+
+impl Origin {
+    /// Il campo è ancora com'era quando la matita lo ha letto.
+    fn matches(&self, pane: PaneId, text: &str, attached: &[Attachment]) -> bool {
+        self.pane == pane && self.text == text && self.attached == attached
+    }
 }
 
 /// Parte dei dati della conversazione che cambia consigli, barra e stime: senza, ogni pezzo di
@@ -106,18 +119,21 @@ fn pasted_field(field: &str, taken: Option<&str>, text: &str) -> String {
     if field.trim().is_empty() || taken == Some(field) { text.to_string() } else { format!("{}\n\n{text}", field.trim_end()) }
 }
 
-fn is_image(a: &Attachment) -> bool {
-    a.mime.starts_with("image/")
+/// Allegati del campo di una conversazione (solo immagini: gli altri file sono menzioni nel testo).
+fn field_attachments(chat: &ChatPane) -> Vec<Attachment> {
+    chat.view.composer.attached.list()
 }
 
-/// Allegati del campo di una conversazione. Il campo non ne ha ancora: li porta #248.
-fn field_attachments(_chat: &ChatPane) -> Vec<Attachment> {
-    Vec::new()
-}
-
-/// Svuota il campo dopo l'invio (`Ctrl+Z` lo riporta). #248 toglie qui anche gli allegati.
+/// Svuota il campo dopo l'invio: testo (`Ctrl+Z` lo riporta) e allegati.
 fn clear_field(chat: &mut ChatPane) {
     chat.view.composer.set_text("");
+    chat.view.composer.attached.take();
+}
+
+/// Allegato di un messaggio per l'immagine salvata in `path`.
+fn image(path: String) -> Attachment {
+    let mime = image_mime(&path).unwrap_or("image/png").to_string();
+    Attachment { path, mime }
 }
 
 impl App {
@@ -138,12 +154,12 @@ impl App {
             return;
         }
         let text = chat.view.composer.text();
-        let (images, files): (Vec<Attachment>, Vec<Attachment>) = field_attachments(chat).into_iter().partition(is_image);
+        let attached = field_attachments(chat);
         // Ripetere il click senza aver toccato il campo non deve coprire il lavoro in finestra.
-        let again = self.prompt.chat.origin.as_ref().is_some_and(|o| o.pane == id && o.text == text)
-            && self.explorer.prompt_snapshot().is_some();
+        let again = self.prompt.chat.origin.clone().filter(|o| o.matches(id, &text, &attached) && self.explorer.prompt_snapshot().is_some());
         self.open_prompt_window(PromptOpen::Chat(id));
-        if !again && let Some(snap) = self.explorer.prompt_snapshot() {
+        let mut hidden = again.as_ref().map(|o| o.hidden.clone()).unwrap_or_default();
+        if again.is_none() && let Some(snap) = self.explorer.prompt_snapshot() {
             if !text.trim().is_empty() && snap.text != text {
                 // Il testo di un file collegato non si copre: quello del campo va in coda.
                 if self.prompt.file.is_some() {
@@ -153,18 +169,38 @@ impl App {
                     self.explorer.clear_prompt_templates(snap.console);
                 }
             }
-            if !files.is_empty() {
-                self.prompt_attach_paths(files.iter().map(|a| a.path.clone().into()).collect());
-            }
+            hidden = self.prompt_chat_carry(&attached);
             self.prompt_analyze_now();
             if let Some(snap) = self.explorer.prompt_snapshot() {
                 self.prompt_draft_track(&snap.text);
             }
         }
-        self.prompt.chat.origin = Some(Origin { pane: id, text, images });
+        self.prompt.chat.origin = Some(Origin { pane: id, text, attached, hidden });
         self.prompt_sync_view_inner(true);
         self.invalidate();
         self.dock_invalidate();
+    }
+
+    /// Mette le immagini del campo fra gli allegati della finestra, con la miniatura. Restituisce
+    /// quelle che non ci sono entrate (illeggibili, troppo grandi, oltre il limite).
+    fn prompt_chat_carry(&mut self, attached: &[Attachment]) -> Vec<Attachment> {
+        let max = self.config.effective_prompt_max_attachments();
+        self.prompt.attach.list.set_limit(max);
+        let mut left = Vec::new();
+        for a in attached {
+            if self.prompt.attach.list.items().iter().any(|i| i.path == a.path) {
+                continue;
+            }
+            let shot = std::fs::read(&a.path).ok().and_then(|bytes| {
+                let raster = gfx::decode_image(&bytes).ok()?;
+                Screenshot::new(PathBuf::from(&a.path), &raster, bytes.len()).ok()
+            });
+            if shot.is_none_or(|s| self.prompt.attach.add_screenshot(s).is_err()) {
+                left.push(a.clone());
+            }
+        }
+        self.prompt_attach_sync();
+        left
     }
 
     /// Consegna `text` alla conversazione `dest`: con `enter` è un messaggio (in coda se l'agente
@@ -174,20 +210,25 @@ impl App {
             self.prompt_chat_paste(dest, text);
             return false;
         }
-        let Some(busy) = self.prompt_chat(dest).map(ChatPane::turn_open) else { return false };
+        let Some(chat) = self.prompt_chat(dest) else { return false };
+        let (busy, conv) = (chat.turn_open(), &chat.conversation);
+        // Gli stessi blocchi del campo: comandi da terminale e modelli che non leggono immagini.
+        if let Some(name) = terminal_command(text, conv.slash_commands()) {
+            self.status_msg = fill("«/{}» si usa nel terminale: apri l'agente in un terminale e scrivilo lì", &[name]);
+            return false;
+        }
+        let no_images = accepts_images(conv.options(), conv.model()) == Some(false);
         let mut message = UserMessage::text(text);
         if let Some(o) = self.prompt.chat.origin.as_ref().filter(|o| o.pane == dest) {
-            message.attachments = o.images.clone();
+            message.attachments = o.hidden.clone();
         }
         message.attachments.extend(
-            self.prompt
-                .attach
-                .list
-                .items()
-                .iter()
-                .filter_map(|i| i.screenshot())
-                .map(|s| Attachment { path: s.path.display().to_string(), mime: "image/png".into() }),
+            self.prompt.attach.list.items().iter().filter_map(|i| i.screenshot()).map(|s| image(s.path.display().to_string())),
         );
+        if no_images && !message.attachments.is_empty() {
+            self.status_msg = tr("Il modello non accetta immagini: toglile o cambia modello").to_string();
+            return false;
+        }
         self.chat_send(dest, message);
         if busy {
             self.status_msg = tr("prompt in coda: parte alla fine del turno").to_string();
@@ -214,7 +255,8 @@ impl App {
     pub(super) fn prompt_chat_sent(&mut self) {
         let Some(origin) = self.prompt.chat.origin.take() else { return };
         let Some(chat) = self.chat_mut(origin.pane) else { return };
-        if chat.view.composer.editing().is_some() || chat.view.composer.text() != origin.text {
+        let composer = &chat.view.composer;
+        if composer.editing().is_some() || !origin.matches(origin.pane, &composer.text(), &field_attachments(chat)) {
             return;
         }
         clear_field(chat);
@@ -331,9 +373,19 @@ mod tests {
     }
 
     #[test]
-    fn solo_le_immagini_partono_senza_passare_dalla_finestra() {
-        let a = |mime: &str| Attachment { path: "x".into(), mime: mime.into() };
-        assert!(is_image(&a("image/png")) && !is_image(&a("text/plain")));
+    fn il_campo_si_svuota_solo_se_testo_e_allegati_sono_quelli() {
+        let shot = image("C:\\p\\a.jpg".into());
+        assert_eq!(shot.mime, "image/jpeg");
+        let o = Origin { pane: PaneId(1), text: "ciao".into(), attached: vec![shot.clone()], hidden: Vec::new() };
+        assert!(o.matches(PaneId(1), "ciao", std::slice::from_ref(&shot)));
+        assert!(!o.matches(PaneId(2), "ciao", std::slice::from_ref(&shot)));
+        assert!(!o.matches(PaneId(1), "ciao!", std::slice::from_ref(&shot)));
+        assert!(!o.matches(PaneId(1), "ciao", &[]));
+        assert!(!o.matches(PaneId(1), "ciao", &[shot, image("b.png".into())]));
+    }
+
+    #[test]
+    fn agente_del_consumo() {
         assert_eq!(usage_agent(Engine::Antigravity), None);
         assert_eq!(usage_agent(Engine::Opencode), Some(usage::Agent::OpenCode));
     }

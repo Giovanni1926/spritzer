@@ -137,11 +137,14 @@ impl View {
         self.log.layout(r, self.parts.log, conv);
     }
 
-    /// Tendine sotto il campo, dopo [`Self::layout`]: a sinistra del pulsante.
+    /// Tendine sotto il campo, dopo [`Self::layout`]: fra la matita e il pulsante. Sono le prime a
+    /// cedere quando lo spazio manca.
     pub fn layout_options(&mut self, r: &Renderer, conv: &Conversation, engine: Engine, catalog: &Catalog) {
         let tools = self.parts.tools;
         let right = composer::button_rect(tools).x - composer::BUTTON_PAD;
-        self.options.layout(r, tools.x + composer::BUTTON_PAD, right, tools, conv, engine, catalog);
+        let pencil = composer::cleaner_rect(tools);
+        let left = pencil.x + pencil.w + composer::BUTTON_PAD;
+        self.options.layout(r, left, right, tools, conv, engine, catalog);
     }
 
     /// Fasce dell'ultima disposizione.
@@ -205,6 +208,29 @@ mod tests {
 
     fn wanted(composer: f32, queued: usize) -> Wanted {
         Wanted { composer, queue: queue::wanted(queued) }
+    }
+
+    /// Graffetta, matita, tendine e pulsante, nell'ordine e senza sovrapporsi a ogni larghezza.
+    #[test]
+    fn la_riga_degli_strumenti_non_si_sovrappone() {
+        use crate::entity::chat::options::Setting;
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let conv = Conversation::default();
+        for w in [900.0, 420.0, 300.0, 220.0, 160.0, 90.0, 50.0, 20.0] {
+            let mut v = View::default();
+            v.layout(&r, Rect::new(0.0, 0.0, w, 600.0), &conv, None);
+            v.layout_options(&r, &conv, Engine::Claude, &Catalog::default());
+            let tools = v.parts().tools;
+            let mut row = vec![attach::attach_rect(tools), composer::cleaner_rect(tools)];
+            row.extend([Setting::Mode, Setting::Model, Setting::Effort].into_iter().filter_map(|s| v.options.rect(s)));
+            row.push(composer::button_rect(tools));
+            for pair in row.windows(2) {
+                assert!(pair[0].x + pair[0].w <= pair[1].x + 0.01, "{w}: {row:?}");
+            }
+            if w >= 900.0 {
+                assert!(row.len() >= 5 && row[0].w > 0.0 && row[1].w > 0.0, "{row:?}");
+            }
+        }
     }
 
     #[test]
