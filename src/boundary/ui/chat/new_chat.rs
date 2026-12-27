@@ -532,7 +532,7 @@ fn icon(engine: Engine) -> Icon {
         Engine::Codex => Icon::Codex,
         Engine::Copilot => Icon::Copilot,
         Engine::Opencode => Icon::OpenCode,
-        Engine::Antigravity => Icon::Chat,
+        Engine::Antigravity => Icon::Antigravity,
     }
 }
 
@@ -589,6 +589,9 @@ mod tests {
         let opencode = install_command(Engine::Opencode).unwrap();
         assert!(opencode.contains("npm install -g @opencode/cli"), "{opencode}");
         assert_eq!(install_command(Engine::Copilot), None);
+        assert_eq!(install_command(Engine::Antigravity), None);
+        assert_eq!(icon(Engine::Antigravity), Icon::Antigravity);
+        assert_eq!(icon(Engine::Opencode), Icon::OpenCode);
         let mut d = data(Trust::Yes);
         d.agents = vec![
             Agent { engine: Engine::Claude, selected: false, installed: Installed::Yes },

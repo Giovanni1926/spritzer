@@ -204,7 +204,7 @@ fn command_of(engine: Engine, config: &Config) -> String {
         Engine::Codex => config.codex_command.trim(),
         Engine::Copilot => config.copilot_command.trim(),
         Engine::Opencode => config.opencode_command.trim(),
-        Engine::Antigravity => "agy",
+        Engine::Antigravity => config.antigravity_command.trim(),
     }
     .to_string()
 }
@@ -562,13 +562,22 @@ mod tests {
 
     #[test]
     fn opzioni_di_avvio() {
-        let config = Config { codex_command: " codex --x ".into(), opencode_command: " opencode -x ".into(), ..Default::default() };
+        let config = Config {
+            codex_command: " codex --x ".into(),
+            opencode_command: " opencode -x ".into(),
+            antigravity_command: " agy --sandbox ".into(),
+            ..Default::default()
+        };
         let mut c = Conversation::new(PermissionMode::Plan);
         let o = start_options(Engine::Codex, &c, &config, "C:\\p", None);
         assert!(!o.trusted, "senza risposta non c'è fiducia");
         assert_eq!((o.command.as_str(), o.cwd, o.resume, o.mode), ("codex --x", PathBuf::from("C:\\p"), None, PermissionMode::Plan));
         let o = start_options(Engine::Opencode, &c, &config, "C:\\p", None);
         assert_eq!((o.command.as_str(), o.mode), ("opencode -x", PermissionMode::Plan));
+        let o = start_options(Engine::Antigravity, &c, &config, "C:\\p", None);
+        assert_eq!((o.command.as_str(), o.mode), ("agy --sandbox", PermissionMode::Plan));
+        let empty = Config { antigravity_command: "   ".into(), ..Default::default() };
+        assert_eq!(command_of(Engine::Antigravity, &empty), "", "vuoto: usa il comando predefinito «agy»");
         c.apply(ChatEvent::Session { id: Some("s1".into()), title: None, version: None }, 1);
         c.set_model("grande", 2);
         let o = start_options(Engine::Claude, &c, &config, "", None);
