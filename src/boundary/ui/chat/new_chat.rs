@@ -6,6 +6,11 @@
 //! azioni sono in `src/control/app/new_chat_glue.rs`. Si scorre con la rotella; `Tab` e
 //! `Shift+Tab` passano da un punto all'altro e `Invio` lo preme.
 
+mod project_agents;
+
+pub use project_agents::{Panel, ProjectTarget, Row};
+
+use super::agent_form::AgentForm;
 use super::column;
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, hex};
 use crate::boundary::ui::icons::Icon;
@@ -79,6 +84,8 @@ pub struct Data {
     /// Avviso sul modello dell'ultima chat.
     pub notice: Option<String>,
     pub recent: Vec<Recent>,
+    /// Agenti del progetto (#260), solo in una cartella fidata.
+    pub project: Panel,
 }
 
 /// Punto da premere.
@@ -88,6 +95,7 @@ pub enum Target {
     Trust(bool),
     Setting(Setting),
     Recent(usize),
+    Project(ProjectTarget),
 }
 
 enum Kind {
@@ -98,6 +106,8 @@ enum Kind {
     Dropdown { label: String },
     Agent { engine: Engine, selected: bool, installed: Installed },
     Recent { title: String, age: String },
+    /// Intestazione di un agente del progetto, con il suo interruttore.
+    Switch { name: String, detail: String, on: bool },
 }
 
 /// Colore del tema, risolto al disegno.
@@ -127,6 +137,8 @@ pub struct NewChat {
     hover: Option<Target>,
     /// Tendina premuta qui: l'elenco si apre accanto a lei e non a quella sotto il campo.
     anchor: Option<Setting>,
+    /// Modulo di un agente del progetto, al posto della schermata.
+    pub form: Option<Box<AgentForm>>,
 }
 
 /// Disposizione in costruzione.
@@ -251,6 +263,7 @@ fn build(r: &Renderer, x: f32, w: f32, data: &Data) -> (Vec<Item>, f32) {
             list.push(c.dropdown(effort.clone(), Setting::Effort));
         }
         c.inline(0.0, list);
+        c.project(&data.project);
     }
     if !data.recent.is_empty() {
         c.heading(tr("Ultime conversazioni"));
@@ -280,6 +293,10 @@ impl NewChat {
     pub fn layout(&mut self, r: &Renderer, area: Rect) {
         self.area = area;
         let Some(data) = &self.data else { return };
+        if let Some(form) = &mut self.form {
+            form.layout(r, area);
+            return;
+        }
         let col = column(area);
         let (items, height) = build(r, col.x - area.x, col.w, data);
         self.items = items;
@@ -299,17 +316,29 @@ impl NewChat {
         if !self.shown() || !self.area.contains(x, y) {
             return None;
         }
+        if self.form.is_some() {
+            return Some((Target::Project(ProjectTarget::Form), self.area));
+        }
         self.items.iter().filter_map(|i| i.target.map(|t| (t, self.screen(i.rect)))).find(|(_, r)| r.contains(x, y))
     }
 
     /// Rotella; `true` se è cambiato qualcosa.
     pub fn scroll_by(&mut self, delta: i32) -> bool {
+        if let Some(form) = &mut self.form {
+            form.wheel(delta);
+            return true;
+        }
         let to = (self.scroll - delta as f32 / 120.0 * WHEEL).clamp(0.0, self.max_scroll);
         std::mem::replace(&mut self.scroll, to) != to
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
         self.shown() && self.area.contains(x, y)
+    }
+
+    /// Il modulo di un agente è aperto e ha la tastiera.
+    pub fn form_active(&self) -> bool {
+        self.form.as_ref().is_some_and(|f| f.active)
     }
 
     pub fn set_hover(&mut self, hover: Option<Target>) {
@@ -367,6 +396,10 @@ impl NewChat {
             Color::Warn => t.warn,
         });
         let a = self.area;
+        if let Some(form) = &self.form {
+            form.draw(d, t, focused);
+            return;
+        }
         d.push_clip(a.x, a.y, a.w, a.h);
         for item in &self.items {
             let r = self.screen(item.rect);
@@ -412,6 +445,28 @@ impl NewChat {
                         d.ui_text_sized(status, r.x + r.w - PAD - w, r.y, w + 2.0, r.h, color(c), SMALL, false);
                     }
                 }
+                Kind::Switch { name, detail, on } => {
+                    if hover || ring {
+                        d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(o.hover_pane));
+                    }
+                    if ring {
+                        d.outline_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(t.accent), 1.0);
+                    }
+                    let (w, h) = (32.0, 18.0);
+                    let (x, y) = (r.x + GAP, r.y + (r.h - h) / 2.0);
+                    let color = if *on { t.accent } else { o.border_strong };
+                    d.outline_round(x, y, w, h, h / 2.0, hex(color), 1.0);
+                    if *on {
+                        d.fill_round(x, y, w, h, h / 2.0, hex(t.accent));
+                    }
+                    let knob = if *on { x + w - h / 2.0 } else { x + h / 2.0 };
+                    d.ellipse(knob, y + h / 2.0, 6.0, 6.0, hex(if *on { t.bg } else { o.border_strong }), None);
+                    let name_x = x + w + PAD;
+                    let name_w = d.r.ui_text_width_as(name, BODY, true) + 2.0;
+                    d.ui_text_sized(name, name_x, r.y, name_w, r.h, hex(t.fg), BODY, true);
+                    let detail_x = name_x + name_w + GAP;
+                    d.ui_text_sized(detail, detail_x, r.y, (r.x + r.w - detail_x).max(0.0), r.h, hex(t.muted), SMALL, false);
+                }
                 Kind::Recent { title, age } => {
                     if hover || ring {
                         d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(o.hover_pane));
@@ -456,6 +511,7 @@ mod tests {
             effort: Some("high".into()),
             notice: None,
             recent: vec![Recent { title: "Carrello".into(), age: "5 min".into() }],
+            project: Panel::default(),
         }
     }
 
@@ -479,7 +535,7 @@ mod tests {
         assert_eq!(targets(&view(Trust::No, area)), [agent, Target::Trust(true), Target::Recent(0)], "si può cambiare idea");
         assert_eq!(
             targets(&view(Trust::Yes, area)),
-            [agent, Target::Setting(Setting::Model), Target::Setting(Setting::Effort), Target::Recent(0)]
+            [agent, Target::Setting(Setting::Model), Target::Setting(Setting::Effort), Target::Project(ProjectTarget::Add), Target::Recent(0)]
         );
         assert_eq!(targets(&view(Trust::Unverifiable, area)), [agent, Target::Recent(0)]);
     }

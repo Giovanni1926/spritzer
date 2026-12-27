@@ -11,6 +11,7 @@
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
 //! misure dell'ultima disposizione.
 
+pub mod agent_form;
 pub mod block;
 pub mod composer;
 mod file_card;
@@ -168,7 +169,7 @@ impl View {
             Some(input::Part::Option(s)) => Some(s),
             _ => None,
         };
-        self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
+        self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys() && !self.start.form_active());
         self.options.draw(d, t, option);
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));

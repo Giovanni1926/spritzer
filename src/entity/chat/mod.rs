@@ -15,6 +15,7 @@ mod draft;
 mod event;
 pub mod items;
 pub mod options;
+pub mod project_agents;
 mod permission;
 mod question;
 mod queue;

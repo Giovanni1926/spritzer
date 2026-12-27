@@ -38,6 +38,9 @@ pub struct WorkspaceSettings {
     /// Scelte dell'ultima conversazione del workspace, con cui partono quelle nuove (#253).
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::entity::chat::start::lenient")]
     pub last_chat: Option<crate::entity::chat::start::LastChat>,
+    /// Agenti del progetto spenti nell'ultima conversazione (#260); quelli nuovi partono accesi.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub agents_off: BTreeSet<String>,
 }
 
 impl WorkspaceSettings {
@@ -50,6 +53,7 @@ impl WorkspaceSettings {
             && self.spell_ignored.is_empty()
             && self.prompt_notes_ignored.is_empty()
             && self.last_chat.is_none()
+            && self.agents_off.is_empty()
     }
 
     /// La regola del lint del prompt è spenta in questo workspace.
