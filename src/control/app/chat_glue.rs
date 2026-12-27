@@ -4,7 +4,7 @@
 //! Il modello è [`Conversation`] (`src/entity/chat`), il motore [`ChatSession`]
 //! (`src/boundary/system/agent_chat`), la vista [`View`] (`src/boundary/ui/chat`). I tasti del
 //! campo per scrivere sono in `chat_input_glue.rs`, mouse e tasti del registro in
-//! `chat_log_glue.rs`.
+//! `chat_log_glue.rs`, le risposte a permessi, domande e piani in `chat_cards_glue.rs`.
 //!
 //! Apertura, salvataggio dei messaggi e ripresa delle sessioni sono in `chat_store_glue.rs`.
 //!
@@ -372,12 +372,16 @@ impl App {
 
     /// Dispone le conversazioni a vista, prima del disegno.
     pub(super) fn layout_chats(&mut self) {
+        let covered = self.keys_elsewhere();
+        let shown = self.shown().rects(self.pane_area(), GAP);
+        self.chat_cards_hidden(&shown.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();
-        for (id, rect) in self.shown().rects(self.pane_area(), GAP) {
+        for (id, rect) in shown {
             self.chat_sync_start(id);
             let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
+                chat.view.covered = covered;
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
                 chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
             }

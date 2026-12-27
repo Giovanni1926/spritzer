@@ -39,6 +39,8 @@ pub enum Paint {
     Accent,
     Surface(f32),
     Mantle,
+    /// Fondo dei pane, per un riquadro dentro una superficie rialzata (`tones().pane`).
+    Pane,
     Alert(AlertKind, f32),
     /// Riquadri dentro una conversazione (`tones().hover_pane`).
     Hover,
@@ -68,6 +70,7 @@ pub fn paint(p: Paint, t: &Theme) -> Color {
         Paint::Accent => hex(t.accent),
         Paint::Surface(a) => hex(t.surface).with_alpha(a),
         Paint::Mantle => hex(t.mantle),
+        Paint::Pane => hex(tones(t).pane),
         Paint::Alert(k, a) => hex(alert_color(k, t)).with_alpha(a),
         Paint::Hover => hex(tones(t).hover_pane),
         Paint::Border => hex(tones(t).border),

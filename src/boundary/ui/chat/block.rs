@@ -126,14 +126,14 @@ pub struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(cx: &'a Ctx<'a>, old: Option<&Block>) -> Self {
+    pub(super) fn new(cx: &'a Ctx<'a>, old: Option<&Block>) -> Self {
         let style = Style::message();
         let scroll = old.map_or(Vec::new(), |b| b.doc.regions.iter().map(|g| g.scroll).collect());
         let block = Block { doc: Doc::new(cx.r, style.code_pt * cx.zoom), ..Block::default() };
         Self { cx, block, y: 0.0, scroll, style }
     }
 
-    fn finish(mut self) -> (Block, f32) {
+    pub(super) fn finish(mut self) -> (Block, f32) {
         self.block.doc.height = self.y;
         (self.block, self.y)
     }

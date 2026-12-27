@@ -596,7 +596,7 @@ impl Conversation {
                 self.push(EntryKind::Plan { request: request.clone(), reply: None }, at);
                 self.ask(Pending::Plan(request));
             }
-            ChatEvent::Answered { id, reply, rule, .. } => self.close_request(&id, reply, rule),
+            ChatEvent::Answered { id, reply, rule, .. } => self.close_request(&id, reply, rule, at),
             ChatEvent::Todos { items } => self.todos = items,
             ChatEvent::Usage { usage } => {
                 let u = &mut self.usage;
@@ -692,7 +692,16 @@ impl Conversation {
         }
     }
 
-    fn close_request(&mut self, id: &str, reply: Option<Reply>, rule: Option<Rule>) {
+    fn close_request(&mut self, id: &str, reply: Option<Reply>, rule: Option<Rule>, at: u64) {
+        // Un permesso non ha un blocco suo: ciò che l'utente ha scritto rifiutandolo si legge come
+        // un messaggio.
+        let permission = self.pending.iter().any(|p| matches!(p, Pending::Permission(r) if r.id == id));
+        if let Some(Reply::Deny { message: Some(words) }) = &reply
+            && permission
+            && !words.trim().is_empty()
+        {
+            self.push(EntryKind::User(UserMessage::text(words.trim())), at);
+        }
         self.pending.retain(|p| p.id() != id);
         if let Some(rule) = rule.filter(|r| !self.rules.contains(r)) {
             self.rules.push(rule);
@@ -798,7 +807,7 @@ mod tests {
 
     fn permission(id: &str, command: &str) -> ChatEvent {
         let what = PermissionKind::Command { command: command.into() };
-        ChatEvent::Permission { request: PermissionRequest { id: id.into(), what, ..Default::default() } }
+        ChatEvent::Permission { request: PermissionRequest { id: id.into(), what, cwd: Some("C:\\p".into()), ..Default::default() } }
     }
 
     fn end(end: TurnEnd) -> ChatEvent {
@@ -986,6 +995,44 @@ mod tests {
         assert_eq!(out.commands, [allow("p4")]);
         assert!(matches!(out.events[1].event, ChatEvent::Answered { auto: true, .. }));
         assert!(c.apply(permission("p5", "npm test && del x"), 4).commands.is_empty());
+    }
+
+    /// Un messaggio mandato altrove che dal campo (Prompt Cleaner) non risponde a niente.
+    #[test]
+    fn a_message_sent_while_a_request_waits_goes_in_the_queue() {
+        let mut c = chat();
+        c.send(UserMessage::text("vai"), 0);
+        c.apply(permission("p", "rm x"), 1);
+        let out = c.send(UserMessage::text("1"), 2);
+        assert!(out.commands.is_empty(), "{out:?}");
+        assert_eq!((c.pending().len(), c.queue().len()), (1, 1));
+        c.answer("p", Reply::Allow, None, 3);
+        assert_eq!(c.queue().len(), 1, "parte a turno finito");
+    }
+
+    #[test]
+    fn changing_mode_does_not_answer_an_open_request() {
+        for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto, PermissionMode::Plan, PermissionMode::Ask] {
+            let mut c = chat();
+            c.send(UserMessage::text("vai"), 0);
+            c.apply(permission("p", "rm x"), 1);
+            let out = c.set_mode(mode, 2);
+            assert!(!out.commands.iter().any(|c| matches!(c, ChatCommand::Answer { .. })), "{mode:?}");
+            assert_eq!((c.pending().len(), c.mode()), (1, mode));
+        }
+    }
+
+    #[test]
+    fn words_given_with_a_denial_are_read_as_a_message() {
+        let mut c = chat();
+        c.send(UserMessage::text("vai"), 0);
+        c.apply(permission("p", "rm x"), 1);
+        c.answer("p", Reply::Deny { message: Some(" usa git rm ".into()) }, None, 2);
+        assert!(matches!(&c.entries()[1].kind, EntryKind::User(m) if m.text == "usa git rm"));
+        assert_eq!((c.activity(), c.turn_started()), (Activity::Working, Some(0)), "il turno continua");
+        c.apply(permission("q", "rm y"), 3);
+        c.answer("q", Reply::Deny { message: None }, None, 4);
+        assert_eq!(c.entries().len(), 2);
     }
 
     #[test]

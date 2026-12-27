@@ -7,8 +7,8 @@
 //!
 //! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248).
 //!
-//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250) sono
-//! voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
+//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250, in
+//! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
 use super::chat_glue::{ChatPane, now_ms};
 use super::chat_menu_glue::ChatMenu;
@@ -177,7 +177,9 @@ impl App {
             Key::Send { now } => self.chat_submit(id, now),
             Key::Esc => self.chat_escape(id),
             Key::Page { up } => {
-                self.chat_scroll_page(up);
+                if !self.chat_card_page(id, up) {
+                    self.chat_scroll_page(up);
+                }
             }
             Key::Copy => {
                 self.copy_selection();
@@ -267,7 +269,7 @@ impl App {
         if something && !self.chat_may_send(id) {
             return;
         }
-        if self.chat_send_blocked(id) {
+        if self.chat_send_blocked(id) || self.chat_card_enter(id, now) {
             return;
         }
         self.chat_apply_pending(id);
@@ -294,12 +296,15 @@ impl App {
         }
     }
 
-    /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti interrompe il
-    /// turno, altrimenti chiude le cose da fare o toglie la selezione.
+    /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti risponde alla
+    /// scheda aperta, altrimenti interrompe il turno, altrimenti chiude le cose da fare o toglie la
+    /// selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
+        } else if self.chat_card_escape(id) {
+            // La scheda ha già risposto, o non accetta ancora tasti.
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
             && !chat.view.close_todos()
@@ -409,6 +414,7 @@ impl App {
                     RowPart::SendNow => self.chat_queue_now(id, &msg),
                 }
             }
+            Part::Card(act) => self.chat_card_click(id, act),
             Part::Attach => self.chat_pick_attachment(id),
             Part::Unattach(i) => {
                 self.chat_mut(id)?.view.composer.attached.remove(i);
@@ -456,6 +462,9 @@ impl App {
 
     /// Rotella sul campo o sulla coda di una conversazione, se hanno qualcosa da scorrere.
     pub(super) fn chat_input_wheel(&mut self, id: PaneId, x: f32, y: f32, delta: i32) -> bool {
+        if self.mods.shift && self.chat_card_side_wheel(x, y, -(delta as f32) / 2.0) {
+            return true;
+        }
         let Some(chat) = self.chat_mut(id) else { return false };
         let used = chat.view.wheel_input(x, y, delta, &chat.conversation);
         if used {
@@ -484,7 +493,7 @@ impl App {
     }
 
     pub(super) fn chat_tooltip(&self, x: f32, y: f32) -> Option<(Rect, String)> {
-        let (_, part, r) = self.chat_part_at(x, y)?;
+        let (id, part, r) = self.chat_part_at(x, y)?;
         let text = match part {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
@@ -493,6 +502,7 @@ impl App {
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
+            Part::Card(act) => return self.panes.get(&id)?.chat()?.view.cards.tip(act).map(|t| (r, t)),
             Part::Option(Setting::Mode) => "Permessi",
             Part::Option(Setting::Model) => "Modello",
             Part::Option(Setting::Effort) => "Livello di ragionamento",

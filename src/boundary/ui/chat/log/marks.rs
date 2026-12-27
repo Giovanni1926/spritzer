@@ -313,6 +313,36 @@ mod tests {
         assert!(log.find_status().is_none() && !shown(&log).contains("ago"));
     }
 
+    /// Ciò che non si legge nel registro (un piano ancora nella scheda, un commento HTML) non si trova
+    /// e non finisce nella selezione.
+    #[test]
+    fn only_what_is_shown_is_found_and_copied() {
+        use crate::entity::chat::{PermissionMode, PlanRequest, Reply};
+        let (r, mut c) = (renderer(), chat(1));
+        let text = "Primo passo\n\n<!-- ago nascosto -->\n\nago in chiaro";
+        c.send(UserMessage::text("pianifica"), 6);
+        c.apply(ChatEvent::Plan { request: PlanRequest { id: "p".into(), text: text.into() } }, 7);
+        let mut log = Log::default();
+        log.find("in chiaro");
+        log.layout(&r, AREA, &c);
+        assert_eq!(log.find_status(), Some((0, 0)), "sta nella scheda");
+        log.select_all(&r, &c);
+        let copied = log.selected_text(&r, &c).unwrap();
+        assert!(copied.contains("pianifica") && !copied.contains("in chiaro"), "{copied}");
+
+        c.answer("p", Reply::Approve { mode: PermissionMode::Ask }, None, 8);
+        for (query, count) in [("in chiaro", 1), ("nascosto", 0)] {
+            log.find(query);
+            log.layout(&r, AREA, &c);
+            assert_eq!(log.find_status(), Some((count, 0)), "{query}");
+        }
+        log.find_close();
+        log.layout(&r, AREA, &c);
+        log.select_all(&r, &c);
+        let copied = log.selected_text(&r, &c).unwrap();
+        assert!(copied.contains("ago in chiaro") && !copied.contains("nascosto"), "{copied}");
+    }
+
     #[test]
     fn search_and_select_all_reach_rows_never_laid_out() {
         let (r, c) = (renderer(), chat(1000));
