@@ -515,7 +515,6 @@ static EN: &[(&str, &str)] = &[
     ("testo delle conversazioni non salvato: {}", "conversation text not saved: {}"),
     ("«{}» aspetta una tua risposta.", "“{}” is waiting for your answer."),
     ("Ragionamento", "Reasoning"),
-    ("Ragiona…", "Reasoning…"),
     ("Interrotto", "Interrupted"),
     ("Non completato", "Not completed"),
     ("Letto", "Read"),

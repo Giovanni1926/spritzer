@@ -17,6 +17,7 @@ mod file_card;
 pub mod input;
 pub mod log;
 pub mod queue;
+mod spritz;
 mod status;
 mod steps;
 mod track;

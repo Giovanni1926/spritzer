@@ -12,7 +12,7 @@
 
 use super::block::{self, Action, Block, Ctx, Look};
 use super::track::{PAD_TOP, Track};
-use super::{column, steps};
+use super::{column, spritz};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
 use crate::entity::chat::items::Items;
@@ -78,6 +78,8 @@ pub struct Log {
     zoom: f32,
     /// Altezza della coda (0 = niente).
     tail: f32,
+    /// Il ragionamento in corso, mostrato nella coda.
+    reasoning: Option<spritz::Reasoning>,
     /// L'ultimo blocco è una risposta che sta arrivando.
     live: bool,
     end_button: Option<Rect>,
@@ -107,7 +109,8 @@ impl Log {
         }
         (self.seen, self.moved, self.area, self.zoom) = (seen, false, area, zoom);
         let entries = conv.entries();
-        self.tail = if conv.thinking_since().is_some() { steps::ROW_H * zoom } else { 0.0 };
+        self.reasoning = conv.thinking_since().map(|since| spritz::Reasoning::follow(self.reasoning, since));
+        self.tail = self.reasoning.map_or(0.0, |_| spritz::height(zoom, r.dpi / 96.0));
         self.live = matches!(entries.last().map(|e| &e.kind), Some(EntryKind::Text { done: false, .. }));
         let kept = self.items.update(entries);
         let cx = Ctx { r, entries, width, zoom, open: &self.open };
@@ -222,6 +225,12 @@ impl Log {
     pub fn tail_rect(&self) -> Option<Rect> {
         let (x, y) = self.origin(self.track.end());
         (self.tail > 0.0).then(|| Rect::new(x, y, column(self.area).w, self.tail))
+    }
+
+    /// La coda si vede, almeno in parte.
+    pub fn tail_visible(&self) -> bool {
+        let a = self.area;
+        a.w > 0.0 && a.h > 0.0 && self.tail_rect().is_some_and(|r| r.y < a.y + a.h && r.y + r.h > a.y)
     }
 
     // ---------- mouse ----------
@@ -486,9 +495,8 @@ impl Log {
 
     /// Coda del registro mentre l'agente ragiona.
     fn draw_tail(&self, d: &mut Draw, t: &Theme, r: Rect) {
-        let z = self.zoom;
-        d.glyph(glyph::THOUGHT, r.x, r.y, 14.0 * z, r.h, 13.0 * z, hex(t.muted));
-        d.ui_text_sized(tr("Ragiona…"), r.x + 22.0 * z, r.y, (r.w - 22.0 * z).max(0.0), r.h, hex(t.muted), FONT * z, false);
+        let Some(what) = self.reasoning else { return };
+        spritz::draw(d, t, r, self.zoom, what, super::now_ms(), d.r.animations_enabled());
     }
 
     fn draw_end(&self, d: &mut Draw, t: &Theme, r: Rect) {
@@ -633,7 +641,8 @@ mod tests {
         let mut log = Log::default();
         log.layout(&r, AREA, &c);
         let tail = log.tail_rect().unwrap();
-        assert!(tail.y > 40.0 && tail.h == steps::ROW_H && tail.x == column(AREA).x);
+        assert!(tail.y > 40.0 && tail.h == 48.0 && tail.x == column(AREA).x);
+        assert!(log.tail_visible());
         c.apply(ChatEvent::Text { item: "m".into(), text: "Eccomi".into() }, 3);
         log.layout(&r, AREA, &c);
         assert!(log.tail_rect().is_none() && log.live);
