@@ -794,6 +794,10 @@ static EN: &[(&str, &str)] = &[
     ("Chiudi la ricerca (Esc)", "Close search (Esc)"),
     ("Chiudi l'immagine", "Close the image"),
     ("Zoom dell'immagine", "Image zoom"),
+    ("Chiudi il PDF", "Close the PDF"),
+    ("Zoom del PDF", "PDF zoom"),
+    ("pagina {} di {}", "page {} of {}"),
+    ("zoom PDF: {}%", "PDF zoom: {}%"),
     ("Chiudi il diff", "Close the diff"),
     ("Aggiorna l'albero dei file", "Refresh the file tree"),
     ("Espandi tutte le cartelle", "Expand all folders"),
@@ -3073,7 +3077,12 @@ static EN: &[(&str, &str)] = &[
     ("pagina renderizzata troppo grande ({} byte)", "rendered page is too large ({} bytes)"),
     ("decodifica della pagina non riuscita: {}", "could not decode the page: {}"),
     ("PDF protetto da password: password mancante o errata", "PDF is password-protected: password missing or wrong"),
+    ("PDF protetto da password: non supportato in questa versione", "PDF is password-protected: not supported in this version"),
     ("PDF non valido o danneggiato", "invalid or corrupt PDF"),
+    ("PDF non leggibile", "unreadable PDF"),
+    ("file non PDF", "not a PDF file"),
+    ("troppe richieste PDF in coda: riprova", "too many queued PDF requests: try again"),
+    ("impossibile avviare il worker PDF", "could not start the PDF worker"),
     ("file PDF vuoto", "empty PDF file"),
     ("file non trovato", "file not found"),
     ("percorso non trovato", "path not found"),
@@ -3134,6 +3143,21 @@ mod tests {
         assert_eq!(t(Lang::En, "Incolla senza inviare"), "Paste without sending");
         assert_eq!(t(Lang::En, "Scegli la destinazione"), "Choose destination");
         assert_eq!(t(Lang::En, "Annullata"), "Undone");
+    }
+
+    #[test]
+    fn pdf_viewer_is_translated_in_english() {
+        assert_eq!(t(Lang::It, "Chiudi il PDF"), "Chiudi il PDF");
+        assert_eq!(t(Lang::En, "Chiudi il PDF"), "Close the PDF");
+        assert_eq!(t(Lang::En, "Zoom del PDF"), "PDF zoom");
+        assert_eq!(fill_lang(Lang::En, "pagina {} di {}", &["2", "5"]), "page 2 of 5");
+        assert_eq!(fill_lang(Lang::En, "zoom PDF: {}%", &["125"]), "PDF zoom: 125%");
+        assert_eq!(
+            t(Lang::En, "PDF protetto da password: non supportato in questa versione"),
+            "PDF is password-protected: not supported in this version"
+        );
+        assert_eq!(t(Lang::En, "file non PDF"), "not a PDF file");
+        assert_eq!(t(Lang::En, "PDF non leggibile"), "unreadable PDF");
     }
 
     #[test]

@@ -221,7 +221,12 @@ su richiesta le pagine visibili o vicine fuori dal thread UI, con cache in memor
 pagina, voci massime, scarto delle più lontane), chiave `(documento, pagina, larghezza, altezza)`
 stabilizzata a multipli di 16 px, deduplica e limiti di sicurezza su dimensioni, pagine e coda;
 risveglio `Wake::Pdf`; la logica pura (chiavi, cache, stato, conversione errori/metadati) è testata
-senza PDF reali.
+senza PDF reali. La vista a pagine (`entity/pdf_view` per impaginazione, zoom, scorrimento, pagina
+visibile e punto della pagina; `ui/explorer/pdf.rs` per la tab in sola lettura) è una tab come
+immagine e diff (`DocKind::Pdf`, vista divisa e finestre staccate), disegna le pagine visibili
+scalando il raster nel loro rettangolo, chiede al worker una pagina alla volta con il focus su
+quella richiesta (così ogni pagina visibile ottiene il proprio raster anche a zoom basso) e
+ricorda scorrimento e pagina per file e nel workspace.
 Gli editor delle connessioni usano due widget generici di `ui`: `ui/form` (modulo a campi con
 modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per gruppo con ricerca).
 

@@ -19,7 +19,7 @@ Ultimo aggiornamento: 2026-12-27
 | [finestra-prompt.md](finestra-prompt.md) | Prompt Cleaner: destinazione, «Prima» e «Dopo», note del lint e checklist, analisi della prosa, riferimenti e materiale incollato, file `.prompt.md` e bozze, libreria e variabili, allegati e screenshot di una regione, invio, coda, più destinazioni e confronto fra destinazioni, budget, costo e statistiche, impostazioni e scorciatoie |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
-| [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, diff |
+| [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, PDF, diff |
 | [ricerca.md](ricerca.md) | indice del workspace, Cerca file (doppio Shift), Cerca nei file, `Ctrl+click` su definizioni e usage, `Ctrl+F` |
 | [sql.md](sql.md) | connessioni, driver, fogli `.sql`, risultati, explorer del database, sessioni del server, CLI |
 | [api.md](api.md) | richieste REST e SOAP in file `.http`, console momentanee, menu Strumenti |
