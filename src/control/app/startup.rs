@@ -84,6 +84,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             prompt: Default::default(),
             prose: Default::default(),
             divider_drag: None,
+            held_key: Default::default(),
             chat_log_pressed: None,
             pane_drag: None,
             browser_shown: false,

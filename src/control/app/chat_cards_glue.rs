@@ -1,0 +1,175 @@
+//! Schede di una conversazione (permesso, domanda, piano): tasti, click e risposta al motore.
+//!
+//! Che cosa si vede e quando si può rispondere lo decide la vista (`src/boundary/ui/chat/cards.rs`).
+//! Qui si aggiunge ciò che la vista non sa: un tasto tenuto premuto, che da solo risponderebbe anche
+//! alle schede successive, non conta; quando la finestra riprende la tastiera, o una conversazione
+//! torna a vista, la scheda aspetta di nuovo prima di accettare risposte.
+//!
+//! Le risposte alle richieste di un delegato (#263) si smistano in [`App::chat_card_settle`].
+
+use super::App;
+use super::panes::PaneState;
+use crate::boundary::ui::chat::cards::{Act, By, Taken};
+use crate::entity::layout::PaneId;
+use std::time::Instant;
+
+/// Tasto premuto e non ancora rilasciato.
+#[derive(Default)]
+pub(super) struct HeldKey {
+    down: Option<u16>,
+    repeated: bool,
+}
+
+impl HeldKey {
+    /// Da chiamare per ogni tasto premuto, anche quando lo ripete la tastiera.
+    pub(super) fn press(&mut self, vk: u16) {
+        self.repeated = self.down == Some(vk);
+        self.down = Some(vk);
+    }
+
+    pub(super) fn release(&mut self, vk: u16) {
+        if self.down == Some(vk) {
+            *self = Self::default();
+        }
+    }
+
+    /// Il tasto in corso è la ripetizione di uno tenuto premuto.
+    fn is_repeat(&self) -> bool {
+        self.repeated
+    }
+}
+
+impl App {
+    /// La finestra ha preso o perso la tastiera: i rilasci possono essersi persi, e chi arriva
+    /// scrivendo non ha ancora visto le schede.
+    pub(super) fn chat_cards_focus(&mut self) {
+        self.held_key = HeldKey::default();
+        for p in self.panes.values_mut() {
+            if let Some(chat) = p.chat_mut() {
+                chat.view.cards.rearm();
+            }
+        }
+        // Il tempo riparte dal prossimo disegno.
+        self.invalidate();
+    }
+
+    /// Le conversazioni fuori vista ricominciano ad aspettare quando si rivedono.
+    pub(super) fn chat_cards_hidden(&mut self, shown: &[PaneId]) {
+        for (id, p) in &mut self.panes {
+            if let Some(chat) = p.chat_mut().filter(|_| !shown.contains(id)) {
+                chat.view.cards.rearm();
+            }
+        }
+    }
+
+    /// Preme un pulsante della scheda; `true` se ha avuto effetto.
+    pub(super) fn chat_card_press(&mut self, id: PaneId, act: Act, by: By) -> bool {
+        if by == By::Key && (self.held_key.is_repeat() || self.ime.is_some()) {
+            return false;
+        }
+        let Some(chat) = self.chat_mut(id) else { return false };
+        // Il campo com'è adesso: la vista sa solo com'era all'ultimo disegno.
+        if by == By::Key && (!chat.view.composer.is_empty() || chat.view.composer.editing().is_some()) {
+            return false;
+        }
+        let taken = chat.view.cards.press(act, by, &chat.conversation, Instant::now());
+        self.chat_card_settle(id, taken)
+    }
+
+    /// Dà alla conversazione la risposta della scheda, se ce n'è una; `true` se la scheda ha usato
+    /// ciò che le è stato dato.
+    fn chat_card_settle(&mut self, id: PaneId, taken: Taken) -> bool {
+        match taken {
+            Taken::No => return false,
+            Taken::Kept => self.invalidate(),
+            Taken::Decided(d) => self.chat_act(id, |c, now| c.answer(&d.id, d.reply, d.always, now)),
+        }
+        true
+    }
+
+    /// Carattere scritto con il focus su una conversazione: una cifra può rispondere alla scheda,
+    /// altrimenti va nel campo.
+    pub(super) fn chat_card_char(&mut self, c: char) -> bool {
+        let id = self.tabs[self.active].layout.focus;
+        let act = self.panes.get(&id).and_then(PaneState::chat).and_then(|chat| chat.view.cards.digit(c));
+        act.is_some_and(|act| self.chat_card_press(id, act, By::Key))
+    }
+
+    /// `Invio` con una scheda aperta: manda il testo del campo come risposta o, a campo vuoto,
+    /// conferma la domanda. `now` = `Ctrl+Invio`, che a campo vuoto manda il primo messaggio in coda
+    /// anche con una scheda; `Invio` da solo no, perché chiuderebbe la richiesta. `false` se `Invio`
+    /// deve fare ciò che fa di solito.
+    pub(super) fn chat_card_enter(&mut self, id: PaneId, now: bool) -> bool {
+        // La ripetizione di un Invio che ha già risposto non deve mandare avanti altro.
+        let repeat = self.held_key.is_repeat();
+        let Some(chat) = self.chat_mut(id) else { return false };
+        if !chat.view.cards.is_visible() {
+            return false;
+        }
+        if repeat {
+            return true;
+        }
+        if !chat.view.composer.has_text() {
+            return self.chat_card_press(id, Act::Next, By::Key) || !now;
+        }
+        let words = chat.view.composer.text();
+        let taken = chat.view.cards.say(&words, &chat.conversation, Instant::now());
+        if taken == Taken::No {
+            return false;
+        }
+        chat.view.composer.take();
+        self.chat_card_settle(id, taken)
+    }
+
+    /// `Esc` con una scheda aperta e il campo vuoto: rifiuta. Nel primo mezzo secondo non fa nulla:
+    /// interrompere l'agente chiuderebbe una scheda appena comparsa. `false` se `Esc` deve fare ciò
+    /// che fa di solito.
+    pub(super) fn chat_card_escape(&mut self, id: PaneId) -> bool {
+        if self.held_key.is_repeat() {
+            return true;
+        }
+        let Some(chat) = self.chat_mut(id) else { return false };
+        if !chat.view.cards.is_visible() || !chat.view.composer.is_empty() {
+            return false;
+        }
+        self.chat_card_press(id, Act::Deny, By::Key);
+        true
+    }
+
+    /// `PgSu` e `PgGiù` scorrono la scheda, se non ci sta tutta.
+    pub(super) fn chat_card_page(&mut self, id: PaneId, up: bool) -> bool {
+        self.chat_mut(id).is_some_and(|c| c.view.cards.scroll_page(up))
+    }
+
+    /// Rotella di lato sulla scheda; `true` se il punto è suo.
+    pub(super) fn chat_card_side_wheel(&mut self, x: f32, y: f32, dx: f32) -> bool {
+        let Some(id) = self.shown().pane_at(self.pane_area(), super::GAP, x, y) else { return false };
+        let used = self.chat_mut(id).is_some_and(|c| c.view.cards.scroll_side(x, y, dx));
+        if used {
+            self.invalidate();
+        }
+        used
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_key_counts_once() {
+        let mut k = HeldKey::default();
+        k.press(0x31);
+        assert!(!k.is_repeat());
+        k.press(0x31);
+        assert!(k.is_repeat(), "ripetuto dalla tastiera");
+        k.release(0x10);
+        k.press(0x31);
+        assert!(k.is_repeat(), "rilasciato un altro tasto");
+        k.release(0x31);
+        k.press(0x31);
+        assert!(!k.is_repeat(), "premuto di nuovo");
+        k.press(0x32);
+        assert!(!k.is_repeat());
+    }
+}

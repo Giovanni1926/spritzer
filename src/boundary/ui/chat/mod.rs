@@ -1,9 +1,9 @@
 //! Conversazione con un agente dentro un pane (#243): disposizione delle sue parti e disegno.
 //!
 //! Il pane si divide in fasce, calcolate solo da [`parts`]: il registro dei messaggi ([`log`], con
-//! i blocchi in [`block`]), la riga di stato ([`status`]), i messaggi in coda ([`queue`]) e il campo
-//! per scrivere ([`composer`]). Le schede (#250) e le cose da fare (#251) sono altre fasce fra
-//! registro e campo. Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano
+//! i blocchi in [`block`]), la riga di stato ([`status`]), i messaggi in coda ([`queue`]), la scheda di
+//! ciò che l'agente chiede ([`cards`]) e il campo per scrivere ([`composer`]). Le cose da fare (#251)
+//! sono un'altra fascia fra registro e campo. Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano
 //! attraverso il modello ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`). Il
 //! mouse nella parte bassa è in [`input`].
 //!
@@ -12,6 +12,7 @@
 //! misure dell'ultima disposizione.
 
 pub mod block;
+pub mod cards;
 pub mod composer;
 mod file_card;
 pub mod input;
@@ -53,6 +54,9 @@ pub struct Parts {
     pub status: Rect,
     /// Messaggi in coda (altezza 0 se non ce ne sono o non ci stanno).
     pub queue: Rect,
+    /// Scheda di ciò che l'agente chiede, con lo spazio sotto (altezza 0 se non chiede niente o se non
+    /// ci sta).
+    pub card: Rect,
     /// Campo per scrivere, riga degli strumenti compresa.
     pub composer: Rect,
     /// Riga degli strumenti in fondo al campo (altezza 0 se il pane è troppo basso).
@@ -65,6 +69,8 @@ pub struct Wanted {
     /// Campo, senza la riga degli strumenti.
     pub composer: f32,
     pub queue: f32,
+    /// Scheda: intera e minima.
+    pub card: (f32, f32),
 }
 
 /// Colonna di testo dentro `area`: centrata, larga al più [`COLUMN_W`].
@@ -85,15 +91,19 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     let limit = (body.h * COMPOSER_MAX).max(min).min(room);
     let field = (wanted.composer + tools).max(min).min(limit);
     let above = room - field;
-    let status = if above >= STATUS_H + LOG_MIN_H { STATUS_H } else { 0.0 };
+    // L'agente è fermo finché l'utente non risponde: la scheda viene prima di tutto il resto, e prende
+    // il posto della riga di stato.
+    let card = cards::height(above, wanted.card);
+    let status = if card == 0.0 && above >= STATUS_H + LOG_MIN_H { STATUS_H } else { 0.0 };
     // La coda prende solo righe intere e lascia al registro il suo minimo.
-    let spare = (above - status - LOG_MIN_H).max(0.0);
+    let spare = (above - card - status - LOG_MIN_H).max(0.0);
     let queue = (wanted.queue.min(spare) / queue::STEP).floor() * queue::STEP;
-    let log_h = above - status - queue;
+    let log_h = above - card - status - queue;
     Parts {
         log: Rect::new(body.x, body.y, body.w, log_h),
         status: Rect::new(col.x, body.y + log_h, col.w, status),
         queue: Rect::new(col.x, body.y + log_h + status, col.w, queue),
+        card: Rect::new(col.x, body.y + above - card, col.w, card),
         composer: Rect::new(col.x, body.y + above, col.w, field),
         tools: Rect::new(col.x, body.y + above + field - tools, col.w, tools),
     }
@@ -109,6 +119,7 @@ fn now_ms() -> u64 {
 pub struct View {
     pub log: log::Log,
     pub composer: composer::Composer,
+    pub cards: cards::Cards,
     queue: queue::QueueView,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
@@ -119,10 +130,17 @@ impl View {
     /// Dispone la conversazione nel corpo `body` del pane. `composing` è il testo in composizione
     /// dall'IME, se la tastiera è qui.
     pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<composer::Composing>) {
-        let wanted = Wanted { composer: self.composer.layout(r, column(body).w, composing), queue: queue::wanted(conv.queue().len()) };
+        let width = column(body).w;
+        let typing = !self.composer.is_empty() || self.composer.editing().is_some() || composing.is_some();
+        let wanted = Wanted {
+            composer: self.composer.layout(r, width, composing),
+            queue: queue::wanted(conv.queue().len()),
+            card: self.cards.layout(r, width, conv),
+        };
         self.parts = parts(body, wanted);
         self.composer.place(self.parts.composer, self.parts.tools.h);
         self.queue.layout(r, self.parts.queue, conv);
+        self.cards.place(self.parts.card, typing, std::time::Instant::now());
         self.log.layout(r, self.parts.log, conv);
     }
 
@@ -145,6 +163,11 @@ impl View {
             _ => None,
         };
         self.queue.draw(d, t, conv, hover);
+        let act = match self.hover {
+            Some(input::Part::Card(act)) => Some(act),
+            _ => None,
+        };
+        self.cards.draw(d, t, conv, engine.name(), act);
         self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
@@ -163,7 +186,7 @@ mod tests {
     }
 
     fn wanted(composer: f32, queued: usize) -> Wanted {
-        Wanted { composer, queue: queue::wanted(queued) }
+        Wanted { composer, queue: queue::wanted(queued), ..Wanted::default() }
     }
 
     #[test]
@@ -197,6 +220,24 @@ mod tests {
         assert_eq!(p.queue.h, queue::STEP);
         assert!(p.log.h >= LOG_MIN_H);
         assert_eq!(parts(Rect::new(0.0, 0.0, 600.0, 160.0), wanted(0.0, 4)).tools.h, 0.0);
+    }
+
+    #[test]
+    fn la_scheda_viene_prima_di_stato_e_coda() {
+        let body = Rect::new(0.0, 0.0, 600.0, 600.0);
+        let with = |full, min, queued| Wanted { card: (full, min), ..wanted(0.0, queued) };
+        let p = parts(body, with(200.0, 150.0, 2));
+        assert_eq!((p.card.h, p.status.h, p.queue.h), (200.0, 0.0, 2.0 * queue::STEP));
+        assert_eq!((p.queue.y, p.card.y), (p.log.y + p.log.h, p.queue.y + p.queue.h));
+        assert_eq!(p.card.y + p.card.h, p.composer.y);
+        // Lunga: scorre e lascia vedere un po' di registro.
+        let p = parts(body, with(5000.0, 150.0, 2));
+        assert!(p.card.h > 350.0 && p.log.h >= LOG_MIN_H, "{p:?}");
+        // Senza posto per il minimo non compare: torna la riga di stato.
+        let p = parts(Rect::new(0.0, 0.0, 600.0, 210.0), with(300.0, 180.0, 0));
+        assert_eq!((p.card.h, p.status.h), (0.0, STATUS_H));
+        let p = parts(Rect::new(0.0, 0.0, 600.0, 260.0), with(300.0, 170.0, 3));
+        assert!(p.card.h >= 170.0 && p.log.h >= 0.0 && p.queue.h == 0.0, "{p:?}");
     }
 
     #[test]

@@ -54,7 +54,7 @@ fn preview(text: &str) -> String {
 }
 
 /// `text` accorciato con «…» perché stia in `room`.
-fn shorten(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
+pub(super) fn shorten(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(text) <= room {
         return text.to_string();
     }

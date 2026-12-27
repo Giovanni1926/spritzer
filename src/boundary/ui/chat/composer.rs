@@ -559,6 +559,8 @@ impl Composer {
     fn placeholder(&self, engine: Engine, conv: &Conversation) -> String {
         if self.editing.is_some() {
             tr("Vuoto: il messaggio si toglie dalla coda").to_string()
+        } else if let Some(p) = conv.pending().first() {
+            super::cards::placeholder(p).to_string()
         } else if conv.turn_started().is_some() {
             tr("Scrivi ancora: parte quando ha finito").to_string()
         } else {

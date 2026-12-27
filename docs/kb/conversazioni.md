@@ -57,8 +57,43 @@ alto, il campo per scrivere in basso.
   attivarlo, `Tab` e `Shift+Tab` per spostarsi ed `Esc` per tornare al campo; se nel campo c'è del
   testo questi tasti restano suoi, ed `Esc` con l'agente al lavoro lo interrompe. Scrivere o cliccare
   nel campo toglie il punto scelto.
-- Le richieste dell'agente (permessi, domande, piani) si leggono ma non si può ancora rispondere: si
-  può solo interrompere con `Esc`.
+- Domande e piani compaiono fra i messaggi quando hanno avuto risposta; prima stanno nella scheda.
+
+## Permessi, domande e piani
+
+Quando l'agente aspetta l'utente, sopra il campo compare una scheda al posto della riga di stato. Se
+le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»).
+
+- **Permesso**: il comando, le differenze dei file o l'indirizzo per intero, il motivo e la cartella.
+  `1` consente, `2` consente sempre, `Esc` rifiuta.
+- **Domanda**: si sceglie con un click o con `1`-`9`. Se si possono scegliere più risposte, `Invio` o
+  «Rispondi» conferma. Con più domande si va avanti una alla volta e si può tornare indietro. `Esc` non
+  risponde.
+- **Piano**: `1` approva e accetta le modifiche ai file, `2` approva e chiede ogni volta, `Esc`
+  continua a pianificare. Accanto ai link è scritto dove portano. Un piano con parti che impaginate
+  non si vedrebbero (commenti o tag HTML, immagini) si legge com'è scritto.
+- Scrivere nel campo e premere `Invio` risponde con parole proprie: per una domanda è la risposta, per
+  un permesso o un piano è un rifiuto con l'indicazione di che cosa fare. Il testo del permesso
+  rifiutato resta fra i messaggi.
+- I tasti valgono solo a campo vuoto. Nel primo mezzo secondo la scheda non accetta né tasti né click,
+  anche quando prende il posto di un'altra o quando si torna alla finestra. Tenere premuto un tasto
+  risponde una volta sola.
+- Un testo lungo scorre con la rotella o con `PgSu`/`PgGiù`, i pulsanti restano fermi. Se nel pane la
+  scheda non ci sta non si può rispondere e la riga di stato chiede di ingrandirlo.
+- I caratteri di controllo, invisibili o che cambiano il verso di lettura sono scritti per esteso,
+  come `⟨U+202E⟩`.
+
+«Consenti sempre» vale solo per quella conversazione, e la scheda dice che cosa copre:
+
+- per i comandi di compilazione e di prova più comuni (`npm test`, `npm run …`, `cargo build`,
+  `cargo test`, `go test`, `dotnet test`…) il comando con altri argomenti; per gli altri solo il comando
+  identico. Sempre nella stessa cartella;
+- fra gli argomenti in più non passano opzioni che possono avviare altri programmi, percorsi fuori
+  dalla cartella e caratteri jolly: in quei casi la scheda ricompare;
+- non c'è per i comandi concatenati, con redirezioni, variabili, sostituzioni o caratteri invisibili,
+  né dopo che l'agente ha cambiato cartella con `cd`, né per un comando fuori dalla sandbox;
+- per i file copre quei file, per le pagine il sito, per gli altri strumenti lo strumento con
+  qualsiasi parametro.
 
 ## Scrivere
 
@@ -70,7 +105,7 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
 | `Invio` | manda; se l'agente lavora mette in coda |
 | `Ctrl+Invio` | interrompe l'agente e manda subito; con il campo vuoto manda il primo in coda |
 | `Shift+Invio` | va a capo |
-| `Esc` | annulla la modifica di un messaggio in coda, altrimenti interrompe l'agente |
+| `Esc` | annulla la modifica di un messaggio in coda, altrimenti risponde no alla scheda aperta (a campo vuoto), altrimenti interrompe l'agente |
 | `↑` con il campo vuoto | richiama i messaggi già mandati; `↑` e `↓` li scorrono |
 | `Ctrl+Z`, `Ctrl+Y` o `Ctrl+Shift+Z` | annulla e ripete; dopo l'invio `Ctrl+Z` riporta il testo |
 | `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | seleziona tutto, copia, taglia, incolla |

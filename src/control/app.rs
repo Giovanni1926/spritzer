@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod chat_cards_glue;
 mod chat_glue;
 mod chat_input_glue;
 mod chat_log_glue;
@@ -276,6 +277,9 @@ struct App {
     prompt: prompt_glue::PromptState,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
+    /// Tasto tenuto premuto: ripetuto non risponde alle schede delle conversazioni
+    /// (src/control/app/chat_cards_glue.rs).
+    held_key: chat_cards_glue::HeldKey,
     /// Conversazione nel cui registro è premuto il tasto sinistro, con il mouse catturato.
     chat_log_pressed: Option<PaneId>,
     /// Intestazione di un terminale premuta o trascinata su un altro per scambiarli
@@ -438,6 +442,11 @@ impl App {
             | Event::MouseMove { mods, .. }
             | Event::Wheel { mods, .. }
             | Event::HWheel { mods, .. } => self.mods = *mods,
+            _ => {}
+        }
+        match &ev {
+            Event::KeyDown { key, .. } => self.held_key.press(*key),
+            Event::KeyUp { key, .. } => self.held_key.release(*key),
             _ => {}
         }
         if matches!(ev, Event::MouseDown { double: false, .. }) {
@@ -655,6 +664,7 @@ impl App {
 
     /// La finestra prende o perde il focus.
     fn on_focus(&mut self, gained: bool) -> Reply {
+        self.chat_cards_focus();
         // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
         if gained && !self.prefix && self.explorer.focus_editor() {
             self.explorer.caret_lost();

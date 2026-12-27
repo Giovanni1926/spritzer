@@ -25,6 +25,8 @@ use std::time::Duration;
 const MIN_VERSION: (u32, u32, u32) = (2, 1, 358);
 /// Tempo massimo per la presentazione. Di solito basta un secondo, ma hook e antivirus allungano.
 const STARTUP: Duration = Duration::from_secs(60);
+/// File più grande che si legge per mostrare che cosa cambia una scrittura, in byte.
+const MAX_OLD_TEXT: u64 = 256 * 1024;
 /// Immagine più grande mandata nel messaggio, in byte; oltre l'agente la legge da sé dal percorso.
 const MAX_IMAGE: u64 = 3_750_000;
 
@@ -198,6 +200,8 @@ struct Claude {
     turn_tokens: (u64, u64),
     /// Nome completo del modello dell'ultima risposta.
     answering: String,
+    /// Un comando ha cambiato cartella: la shell resta lì per i comandi dopo, e dove non lo dice.
+    shell_moved: bool,
 }
 
 impl Claude {
@@ -229,6 +233,7 @@ impl Claude {
             seen_files: HashSet::new(),
             turn_tokens: (0, 0),
             answering: String::new(),
+            shell_moved: false,
         }
     }
 
@@ -597,6 +602,7 @@ impl Claude {
             }
             let Some(tool) = self.uses.remove(id) else { continue };
             let result = &msg["tool_use_result"];
+            self.shell_moved |= changes_folder(text(&tool.input, "command"));
             let failed = block["is_error"] == true;
             if !failed {
                 self.task_done(&tool, result, io);
@@ -709,18 +715,18 @@ impl Claude {
                 let step = text(request, "tool_use_id");
                 let reason = [text(request, "decision_reason"), text(request, "description"), text(&input, "description")];
                 let what = self.permission(step, name, &input);
+                // Per una modifica la descrizione è solo il nome del file.
+                let take = if matches!(what, PermissionKind::Edit { .. }) { 1 } else { 3 };
+                let mut reason: Vec<String> = reason.into_iter().take(take).find(|r| !r.is_empty()).map(Into::into).into_iter().collect();
+                reason.extend(unseen_params(&what, &input));
+                let in_shell = matches!(what, PermissionKind::Command { .. });
                 ChatEvent::Permission {
                     request: PermissionRequest {
                         id: id.clone(),
                         step: Some(step.to_string()).filter(|s| self.uses.contains_key(s) && !has_own_view(name)),
-                        // Per una modifica la descrizione è solo il nome del file.
-                        reason: reason
-                            .into_iter()
-                            .take(if matches!(what, PermissionKind::Edit { .. }) { 1 } else { 3 })
-                            .find(|r| !r.is_empty())
-                            .map(Into::into),
+                        reason: Some(reason.join("\n")).filter(|r| !r.is_empty()),
                         what,
-                        cwd: Some(self.cwd.clone()),
+                        cwd: Some(self.cwd.clone()).filter(|_| !(in_shell && self.shell_moved)),
                     },
                 }
             }
@@ -733,12 +739,22 @@ impl Claude {
     fn permission(&self, id: &str, name: &str, input: &Value) -> PermissionKind {
         let command = text(input, "command");
         match name {
-            "Edit" | "Write" | "NotebookEdit" => PermissionKind::Edit { changes: vec![self.proposed(id, name, input)], files: Vec::new() },
+            "Edit" | "Write" | "NotebookEdit" => {
+                let mut change = self.proposed(id, name, input);
+                if name == "Write"
+                    && let Some(old) = old_text(file_path(input))
+                {
+                    change.kind = ChangeKind::Modify;
+                    change.diff = FileDiff::from_texts(&old, text(input, "content"));
+                }
+                PermissionKind::Edit { changes: vec![change], files: Vec::new() }
+            }
             "WebFetch" => PermissionKind::Fetch { url: text(input, "url").to_string() },
             // «Consenti sempre» per uno strumento vale con qualsiasi parametro: non per quelli che
             // eseguono comandi, né per gli altri di Claude Code che possono toccare file.
             _ if name.starts_with("mcp__") || name == "WebSearch" => PermissionKind::Tool { name: tool_name(name), input: pretty(input) },
-            _ if !command.is_empty() => PermissionKind::Command { command: command.to_string() },
+            // Fuori dalla sandbox è un'altra cosa: si vede per intero e si consente ogni volta.
+            _ if !command.is_empty() && input["dangerouslyDisableSandbox"] != true => PermissionKind::Command { command: command.to_string() },
             _ => PermissionKind::Other { title: tool_name(name), detail: pretty(input) },
         }
     }
@@ -1083,6 +1099,32 @@ fn tool_name(name: &str) -> String {
 
 fn file_path(input: &Value) -> &str {
     input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or_default()
+}
+
+/// Contenuto di adesso di un file che sta per essere riscritto; `None` se non c'è, se è troppo grande
+/// o se non è testo.
+fn old_text(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    (meta.is_file() && meta.len() <= MAX_OLD_TEXT).then(|| std::fs::read_to_string(path).ok()).flatten()
+}
+
+/// Il comando può lasciare la shell in un'altra cartella. Nel dubbio sì.
+fn changes_folder(command: &str) -> bool {
+    let words = command.split(|c: char| !c.is_alphanumeric() && c != '-');
+    let moves = ["cd", "chdir", "pushd", "popd", "sl", "set-location", "push-location", "pop-location"];
+    words.into_iter().any(|w| moves.iter().any(|m| w.eq_ignore_ascii_case(m)))
+}
+
+/// Parametri che cambiano ciò che succede e che la richiesta non mostra già, come `replace_all`.
+fn unseen_params(what: &PermissionKind, input: &Value) -> Vec<String> {
+    let seen: &[&str] = match what {
+        PermissionKind::Edit { .. } => &["file_path", "notebook_path", "old_string", "new_string", "new_source", "content"],
+        PermissionKind::Command { .. } => &["command", "description"],
+        PermissionKind::Fetch { .. } => &["url"],
+        PermissionKind::Tool { .. } | PermissionKind::Other { .. } => return Vec::new(),
+    };
+    let params = input.as_object().into_iter().flatten();
+    params.filter(|(k, v)| !seen.contains(&k.as_str()) && !v.is_null() && **v != false).map(|(k, v)| format!("{k}: {}", scalar(v))).collect()
 }
 
 /// Forma con cui confrontare due percorsi, lunga quanto l'originale.

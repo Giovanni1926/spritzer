@@ -16,7 +16,7 @@ use super::{column, steps};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
 use crate::entity::chat::items::Items;
-use crate::entity::chat::{Conversation, Engine, EntryKind};
+use crate::entity::chat::{Conversation, Engine, Entry, EntryKind};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::style::{FONT_BODY, RADIUS_CONTROL, RADIUS_POPUP, glyph, tones};
@@ -52,6 +52,19 @@ enum Press {
     Bar { off: f32 },
     /// Barra orizzontale di un riquadro.
     HBar { first: usize, region: usize, off: f32 },
+}
+
+/// Blocchi da mostrare: domande e piano che aspettano in fondo sono nella scheda sopra il campo e
+/// arrivano qui con la risposta.
+fn settled(conv: &Conversation) -> &[Entry] {
+    let waits = |id: &str| conv.pending().iter().any(|p| p.id() == id);
+    let in_card = |e: &Entry| match &e.kind {
+        EntryKind::Plan { request, reply: None } => waits(&request.id),
+        EntryKind::Question { request, reply: None } => waits(&request.id),
+        _ => false,
+    };
+    let entries = conv.entries();
+    &entries[..entries.iter().rposition(|e| !in_card(e)).map_or(0, |i| i + 1)]
 }
 
 /// Da cosa dipende l'impaginazione, oltre che dai messaggi.
@@ -106,7 +119,7 @@ impl Log {
             self.key = Some(key);
         }
         (self.seen, self.moved, self.area, self.zoom) = (seen, false, area, zoom);
-        let entries = conv.entries();
+        let entries = settled(conv);
         self.tail = if conv.thinking_since().is_some() { steps::ROW_H * zoom } else { 0.0 };
         self.live = matches!(entries.last().map(|e| &e.kind), Some(EntryKind::Text { done: false, .. }));
         let kept = self.items.update(entries);
@@ -547,6 +560,23 @@ mod tests {
         let (x, y) = (r.x + 2.0, r.cy());
         assert!(log.mouse_down(x, y));
         log.mouse_up(x, y)
+    }
+
+    /// Domande e piano in attesa stanno nella scheda: nel registro compaiono con la risposta.
+    #[test]
+    fn what_waits_in_a_card_is_not_repeated() {
+        use crate::entity::chat::{PlanRequest, Reply};
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("pianifica"), 0);
+        let mut log = Log::default();
+        c.apply(ChatEvent::Plan { request: PlanRequest { id: "p".into(), text: "Un **piano**".into() } }, 1);
+        log.layout(&r, AREA, &c);
+        assert_eq!(texts(&log), ["pianifica"]);
+        c.answer("p", Reply::Deny { message: Some("più corto".into()) }, None, 2);
+        log.layout(&r, AREA, &c);
+        let t = texts(&log);
+        assert!(t.len() == 2 && t[1].contains("Un piano") && t[1].contains("più corto"), "{t:?}");
     }
 
     #[test]

@@ -809,7 +809,7 @@ impl App {
         }
         if self.focused_chat().is_some() {
             // Alt+tasto e i caratteri di controllo (Ctrl+lettera) non sono testo.
-            if !sys && !c.is_control() {
+            if !sys && !c.is_control() && !self.chat_card_char(c) {
                 self.input_text(c.encode_utf8(&mut [0u8; 4]));
             }
             return;

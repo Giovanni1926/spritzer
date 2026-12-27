@@ -161,8 +161,12 @@ impl App {
     /// Rotella orizzontale, o `Shift` con quella verticale: scorre di lato ciò che è più largo
     /// della colonna. `delta` è positivo verso sinistra.
     pub(super) fn chat_log_side_wheel(&mut self, delta: i32, x: f32, y: f32) {
+        let dx = -(delta as f32) / 120.0 * SIDE_STEP;
+        if self.chat_card_side_wheel(x, y, dx) {
+            return;
+        }
         let Some(id) = self.chat_log_at(x, y) else { return };
-        if self.chat_mut(id).is_some_and(|c| c.view.log.scroll_side(x, y, -(delta as f32) / 120.0 * SIDE_STEP)) {
+        if self.chat_mut(id).is_some_and(|c| c.view.log.scroll_side(x, y, dx)) {
             self.invalidate();
         }
     }
