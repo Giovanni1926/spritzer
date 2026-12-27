@@ -324,6 +324,7 @@ impl Claude {
         let models = models.iter().map(model_option).collect();
         io.events.push(ChatEvent::Options { options: AgentOptions { models, modes, images: true, interrupt: true, resume: true } });
         self.commands = commands.into_iter().flatten().filter_map(slash_command).collect();
+        add_terminal(&mut self.commands, TERMINAL_ONLY.iter().copied());
         io.events.push(ChatEvent::Commands { commands: self.commands.clone() });
         if r["account"]["tokenSource"] == "none" && r["account"]["apiKeySource"].is_null() && r["account"]["apiProvider"] == "firstParty" {
             io.events.push(ChatEvent::Error { error: auth_error("") });
@@ -823,10 +824,11 @@ impl Claude {
         }
         let has = |list: &str, name: &str| msg[list].as_array().is_some_and(|l| l.iter().any(|n| n == name));
         let mut commands = self.commands.clone();
-        commands.retain(|c| !has("terminal_slash_commands", &c.name));
         for c in &mut commands {
+            c.terminal |= has("terminal_slash_commands", &c.name);
             c.skill = has("skills", &c.name);
         }
+        add_terminal(&mut commands, msg["terminal_slash_commands"].as_array().into_iter().flatten().filter_map(Value::as_str));
         if commands != self.commands {
             self.commands = commands.clone();
             io.events.push(ChatEvent::Commands { commands });
@@ -1027,7 +1029,21 @@ fn slash_command(c: &Value) -> Option<SlashCommand> {
         description: text(c, "description").to_string(),
         hint: Some(text(c, "argumentHint").to_string()).filter(|h| !h.is_empty()),
         skill: false,
+        terminal: false,
     })
+}
+
+/// Comandi di Claude Code che hanno senso solo nel suo terminale: la chat non li dichiara, ma chi
+/// li scrive a mano va mandato là.
+const TERMINAL_ONLY: [&str; 10] = ["login", "logout", "config", "permissions", "mcp", "doctor", "terminal-setup", "resume", "vim", "theme"];
+
+/// Aggiunge come solo da terminale i nomi che l'agente non ha dichiarato.
+fn add_terminal<'a>(commands: &mut Vec<SlashCommand>, names: impl Iterator<Item = &'a str>) {
+    for name in names {
+        if !commands.iter().any(|c| c.name == name) {
+            commands.push(SlashCommand { name: name.to_string(), terminal: true, ..SlashCommand::default() });
+        }
+    }
 }
 
 /// Messaggio dell'utente: le immagini dentro, gli altri file come `@percorso`.

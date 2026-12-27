@@ -30,6 +30,7 @@ mod browser_panel;
 mod chat_glue;
 mod chat_input_glue;
 mod chat_log_glue;
+mod chat_menu_glue;
 mod chat_options_glue;
 mod aim_glue;
 mod anim_glue;

@@ -175,6 +175,10 @@ impl App {
             }
         }
         for id in touched {
+            // Comandi e capacità arrivati mentre il menu è aperto.
+            if self.chat_mut(id).is_some_and(|c| c.view.menu.popup.is_some()) {
+                self.chat_menu_sync(id);
+            }
             self.chat_changed(id);
         }
     }
@@ -214,6 +218,17 @@ impl App {
         if let Some(chat) = self.chat_mut(id) {
             chat.view.log.scroll_to_end();
         }
+    }
+
+    /// Avvia l'agente senza mandare niente, per conoscere comandi e capacità (#248). Un errore
+    /// si vedrà al primo messaggio.
+    pub(super) fn chat_wake_agent(&mut self, id: PaneId) {
+        let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        let cwd = p.cwd.clone();
+        let Some(chat) = p.chat_mut().filter(|c| c.session.is_none()) else { return };
+        let options = start_options(chat.engine, &chat.conversation, config, &cwd);
+        chat.session = agent_chat::open(id.0, chat.engine, &options, job, inbox.clone()).ok();
     }
 
     /// Ferma il turno in corso. `false` se l'agente non sta lavorando.

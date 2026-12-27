@@ -13,6 +13,7 @@
 //! - testo da e verso Prompt Cleaner (#252): [`Composer::text`] e [`Composer::set_text`].
 
 use super::UI_FONT;
+use super::attach::{Attached, STRIP_H};
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
 use crate::boundary::ui::blink;
 use crate::boundary::ui::scrollbar::{self, Bar};
@@ -109,6 +110,8 @@ struct Recall {
 }
 
 pub struct Composer {
+    /// Immagini che partono con il messaggio (#248).
+    pub attached: Attached,
     buf: Buffer,
     editing: Option<Editing>,
     recall: Option<Recall>,
@@ -130,6 +133,7 @@ pub struct Composer {
 impl Default for Composer {
     fn default() -> Self {
         Self {
+            attached: Attached::default(),
             buf: Buffer::new(""),
             editing: None,
             recall: None,
@@ -238,6 +242,22 @@ impl Composer {
     pub fn redo(&mut self) {
         self.buf.redo();
         self.changed();
+    }
+
+    /// C'è qualcosa da mandare: testo o allegati.
+    pub fn has_content(&self) -> bool {
+        self.has_text() || !self.attached.is_empty()
+    }
+
+    /// Altezza delle miniature in cima al campo; mentre si riscrive un messaggio in coda, che tiene
+    /// i suoi allegati, non si vedono.
+    pub(super) fn strip_h(&self) -> f32 {
+        if self.attached.is_empty() || self.editing.is_some() { 0.0 } else { STRIP_H }
+    }
+
+    /// Il cursore è sulla prima riga.
+    pub fn on_first_line(&self) -> bool {
+        self.buf.cursor.line == 0
     }
 
     /// Riga del testo fino al cursore.
@@ -504,7 +524,7 @@ impl Composer {
                 .text_layout(&shown, UI_FONT, FONT, false, width, true, runs)
                 .map(|(text, h)| Laid { version: self.buf.version, width, composing: c.text.to_string(), at, text, h });
         }
-        self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H))
+        self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H)) + self.strip_h()
     }
 
     /// Reimpagina con la larghezza di prima: serve quando arrivano più tasti fra un disegno e l'altro.
@@ -516,11 +536,12 @@ impl Composer {
 
     /// Il campo è in `field`, con la riga degli strumenti alta `tools`: sistema lo scorrimento.
     pub(super) fn place(&mut self, field: Rect, tools: f32) {
+        let strip = self.strip_h();
         self.area = Rect::new(
             field.x + PAD_X,
-            field.y + PAD_TOP,
+            field.y + PAD_TOP + strip,
             (field.w - 2.0 * PAD_X).max(0.0),
-            (field.h - tools - PAD_TOP - PAD_BOTTOM).max(0.0),
+            (field.h - tools - strip - PAD_TOP - PAD_BOTTOM).max(0.0),
         );
         self.max_scroll = self.laid.as_ref().map_or(0.0, |l| (l.h - self.area.h).max(0.0));
         if std::mem::take(&mut self.reveal) {
@@ -549,7 +570,7 @@ impl Composer {
     pub fn button(&self, conv: &Conversation) -> (Button, bool) {
         if self.editing.is_some() {
             (Button::Save, true)
-        } else if self.has_text() {
+        } else if self.has_content() {
             (Button::Send, true)
         } else if conv.turn_started().is_some() {
             (Button::Stop, !conv.is_interrupting())
