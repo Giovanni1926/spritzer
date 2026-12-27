@@ -37,8 +37,13 @@ alto, il campo per scrivere in basso.
   righe», «Eseguito npm test · 27 test passati · 3,1 s». I passi vicini dello stesso tipo stanno
   nella stessa riga; quelli di un subagente sono rientrati sotto il suo. Un click sulla riga mostra
   percorsi, comando intero, parametri e uscita (le ultime 200 righe, al massimo 16 KB).
-- Mentre l'agente ragiona in fondo c'è «Ragiona…»; poi resta la riga «Ragionamento 12 s», che si
-  apre se l'agente ne ha dato il testo.
+- Mentre l'agente ragiona, sotto l'ultimo messaggio l'arancia del logo si spreme in un calice,
+  diventa spritz e torna logo, in pixel art; accanto ci sono un verbo napoletano («Geoliering…»,
+  «Sfogliatelling…») e da quanto sta ragionando («7 s»). Il verbo cambia a ogni ragionamento, senza
+  ripetere gli ultimi otto, ed è uguale in ogni lingua; non c'è un'impostazione. Con «Effetti di
+  animazione» di Windows spento il disegno resta fermo sullo spritz pronto. Mentre l'agente risponde
+  o usa strumenti non c'è. Poi resta la riga «Ragionamento 12 s», che si apre se l'agente ne ha dato
+  il testo.
 - Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce aperto
   fino a 30 righe, chiuso oltre; mostra al massimo 1000 righe.
 - Un click sul nome di un file lo apre nell'editor (nel riquadro di una modifica, alla prima riga

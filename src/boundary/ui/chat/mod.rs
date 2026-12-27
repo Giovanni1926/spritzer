@@ -21,6 +21,7 @@ pub mod options_bar;
 pub mod picker;
 pub mod popup;
 pub mod queue;
+mod spritz;
 mod status;
 mod steps;
 mod todos;

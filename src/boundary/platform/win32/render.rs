@@ -478,6 +478,11 @@ impl Renderer {
         self.hover_seen.borrow_mut().clear();
     }
 
+    /// «Effetti di animazione» come all'ultimo [`Self::set_anim_hover`].
+    pub fn animations_enabled(&self) -> bool {
+        self.anim_enabled.get()
+    }
+
     /// Riquadri che hanno disegnato il proprio hover nell'ultimo frame.
     pub fn take_hover_seen(&self) -> Vec<crate::entity::anim::ItemKey> {
         std::mem::take(&mut *self.hover_seen.borrow_mut())

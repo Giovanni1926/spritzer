@@ -19,6 +19,7 @@ pub mod options;
 mod permission;
 mod question;
 mod queue;
+pub mod spritz;
 
 pub use conversation::{Activity, Conversation, Entry, EntryKind, Outcome, Pending, StepState};
 pub use diff::{DiffLine, FileDiff, Hunk, LineKind};

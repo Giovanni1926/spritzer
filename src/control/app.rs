@@ -597,6 +597,7 @@ impl App {
             tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
+            anim_glue::SPRITZ_TIMER => self.spritz_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
             prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
             prompt_glue::SETTLE_TIMER => self.prompt_settle_timer(),
