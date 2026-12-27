@@ -75,7 +75,7 @@ pub struct Notice {
 /// Strumento di delega richiesto dal ponte MCP, già validato negli argomenti.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DelegateCall {
-    Start { agent: String, task: String },
+    Start { target: delegation::DelegateTarget, task: String },
     Message { id: String, text: String },
     Result { id: String },
     Stop { id: String },
@@ -85,9 +85,22 @@ fn arg_text(args: &Value, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
 }
 
+fn arg_opt(args: &Value, key: &str) -> Option<String> {
+    let text = arg_text(args, key);
+    (!text.is_empty()).then_some(text)
+}
+
 fn parse_call(name: &str, args: &Value) -> Result<DelegateCall, String> {
     match name {
-        delegation::TOOL_DELEGATE => Ok(DelegateCall::Start { agent: arg_text(args, "agent"), task: arg_text(args, "task") }),
+        delegation::TOOL_DELEGATE => Ok(DelegateCall::Start {
+            target: delegation::DelegateTarget {
+                agent: arg_text(args, "agent"),
+                engine: arg_opt(args, "engine"),
+                model: arg_opt(args, "model"),
+                effort: arg_opt(args, "effort"),
+            },
+            task: arg_text(args, "task"),
+        }),
         delegation::TOOL_MESSAGE => {
             let id = arg_text(args, "id");
             if id.is_empty() {
@@ -541,7 +554,7 @@ impl DelegateHub {
             }
         };
         match call {
-            DelegateCall::Start { agent, task } => self.call_delegate(pane, &agent, &task, reply, config, job, parents, notices),
+            DelegateCall::Start { target, task } => self.call_delegate(pane, &target, &task, reply, config, job, parents, notices),
             DelegateCall::Message { id, text } => self.call_message(pane, &id, &text, reply, config, job, parents, notices),
             DelegateCall::Result { id } => self.call_result(pane, &id, reply),
             DelegateCall::Stop { id } => self.call_stop(pane, &id, reply),
@@ -552,7 +565,7 @@ impl DelegateHub {
     fn call_delegate(
         &mut self,
         pane: u32,
-        requested_agent: &str,
+        target: &delegation::DelegateTarget,
         task: &str,
         reply: Sender<BridgeEvent>,
         config: &Config,
@@ -582,7 +595,7 @@ impl DelegateHub {
             folder_key.as_deref(),
             trusted,
             &parent.off,
-            requested_agent,
+            target,
             task,
         );
         let agent = match checked {
@@ -1649,7 +1662,25 @@ mod tests {
     fn strumenti_e_argomenti_del_ponte() {
         assert_eq!(
             parse_call("delegate", &json!({ "agent": " revisore ", "task": " controlla " })),
-            Ok(DelegateCall::Start { agent: "revisore".into(), task: "controlla".into() })
+            Ok(DelegateCall::Start {
+                target: delegation::DelegateTarget { agent: "revisore".into(), ..Default::default() },
+                task: "controlla".into(),
+            })
+        );
+        assert_eq!(
+            parse_call(
+                "delegate",
+                &json!({ "engine": "opencode", "model": "deepseek/deepseek-flash", "effort": "low", "task": " controlla " })
+            ),
+            Ok(DelegateCall::Start {
+                target: delegation::DelegateTarget {
+                    agent: String::new(),
+                    engine: Some("opencode".into()),
+                    model: Some("deepseek/deepseek-flash".into()),
+                    effort: Some("low".into()),
+                },
+                task: "controlla".into(),
+            })
         );
         assert_eq!(
             parse_call("delegate_message", &json!({ "id": "d1", "text": "ora i test" })),
@@ -1661,7 +1692,10 @@ mod tests {
         assert!(parse_call("delegate_stop", &json!({ "id": "  " })).unwrap_err().contains("id"));
         assert!(parse_call("delegate_message", &json!({ "id": "d1", "text": "  " })).unwrap_err().contains("vuoto"));
         assert!(parse_call("altro", &json!({})).unwrap_err().contains("sconosciuto"));
-        assert_eq!(parse_call("delegate", &json!({})), Ok(DelegateCall::Start { agent: String::new(), task: String::new() }));
+        assert_eq!(
+            parse_call("delegate", &json!({})),
+            Ok(DelegateCall::Start { target: delegation::DelegateTarget::default(), task: String::new() })
+        );
     }
 
     #[test]

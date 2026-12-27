@@ -512,7 +512,10 @@ mod tests {
                 while handled < 3 && start.elapsed() < Duration::from_secs(5) {
                     for cmd in srv_ref.drain() {
                         match cmd {
-                            BridgeCommand::Call { name, reply, .. } if name == "delegate" => {
+                            BridgeCommand::Call { name, args, reply, .. } if name == "delegate" => {
+                                assert_eq!(args["engine"], "opencode");
+                                assert_eq!(args["model"], "deepseek/deepseek-flash");
+                                assert_eq!(args["task"], "controlla");
                                 reply.send(BridgeEvent::Started { id: "d1".into() }).unwrap();
                                 reply.send(BridgeEvent::Progress("revisore (opencode): Legge src/lib.rs".into())).unwrap();
                                 reply.send(BridgeEvent::Done { text: "Esito: finito".into(), is_error: false }).unwrap();
@@ -551,7 +554,7 @@ mod tests {
                     "method": "tools/call",
                     "params": {
                         "name": "delegate",
-                        "arguments": { "agent": "revisore", "task": "controlla" },
+                        "arguments": { "engine": "opencode", "model": "deepseek/deepseek-flash", "task": "controlla" },
                         "_meta": { "progressToken": "pt-42" }
                     }
                 }),
@@ -582,6 +585,10 @@ mod tests {
             let tools = lines[1]["result"]["tools"].as_array().unwrap();
             assert_eq!(tools.len(), 4);
             assert!(tools[0]["description"].as_str().unwrap().contains("Revisiona il codice Rust"));
+            assert!(tools[0]["description"].as_str().unwrap().contains("al volo"));
+            assert_eq!(tools[0]["inputSchema"]["required"], json!(["task"]));
+            assert_eq!(tools[0]["inputSchema"]["properties"]["engine"]["enum"][3], "opencode");
+            assert!(lines[0]["result"]["instructions"].as_str().unwrap().contains("al volo"));
 
             assert_eq!(lines[2]["method"], "notifications/progress");
             assert_eq!(lines[2]["params"]["progressToken"], "pt-42");
