@@ -2,6 +2,7 @@
 
 pub mod browser;
 pub mod capture;
+pub mod child;
 pub mod clipboard;
 pub mod conn_registry;
 pub mod conpty;
@@ -10,6 +11,7 @@ mod confirm;
 mod frame;
 pub mod http;
 pub mod os;
+pub mod pdf;
 mod prompt;
 pub mod render;
 pub mod sandbox;

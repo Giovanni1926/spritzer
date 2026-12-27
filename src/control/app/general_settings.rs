@@ -69,13 +69,14 @@ pub(super) enum Setting {
     CodexCommand,
     OpenCodeCommand,
     CopilotCommand,
+    AntigravityCommand,
     Hints,
     HintsReset,
 }
 
 use Setting as S;
 
-const ALL: [Setting; 35] = [
+const ALL: [Setting; 36] = [
     S::Theme,
     S::TerminalTheme,
     S::EditorTheme,
@@ -109,6 +110,7 @@ const ALL: [Setting; 35] = [
     S::CodexCommand,
     S::OpenCodeCommand,
     S::CopilotCommand,
+    S::AntigravityCommand,
     S::Hints,
     S::HintsReset,
 ];
@@ -162,6 +164,7 @@ impl Setting {
             S::CodexCommand => "Comando di Codex",
             S::OpenCodeCommand => "Comando di opencode",
             S::CopilotCommand => "Comando di GitHub Copilot",
+            S::AntigravityCommand => "Comando di Antigravity",
             S::Hints => "Suggerimenti",
             S::HintsReset => "Mostra di nuovo i suggerimenti",
         }
@@ -197,7 +200,7 @@ struct Category {
     advanced: &'static [Setting],
 }
 
-const TERMINAL_ADVANCED: [Setting; 7] = [
+const TERMINAL_ADVANCED: [Setting; 8] = [
     S::Scrollback,
     S::ShiftEnter,
     S::ShellCommand,
@@ -205,6 +208,7 @@ const TERMINAL_ADVANCED: [Setting; 7] = [
     S::CodexCommand,
     S::OpenCodeCommand,
     S::CopilotCommand,
+    S::AntigravityCommand,
 ];
 
 const GENERAL: [Category; 9] = [
@@ -438,7 +442,7 @@ impl App {
             S::IndexSpeed => tr("gentile lascia reattivi Esplora risorse e Start").to_string(),
             S::ShellIntegration => tr("comando, output e codice di uscita dei comandi eseguiti; vale per le nuove shell").to_string(),
             S::ShellCommand => tr("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe").to_string(),
-            S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),
+            S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand | S::AntigravityCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),
             _ => String::new(),
         }
     }
@@ -476,7 +480,10 @@ impl App {
             };
             return Field::toggle(s.id(), s.label(), on).help(help);
         }
-        let text = matches!(s, S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand);
+        let text = matches!(
+            s,
+            S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand | S::AntigravityCommand
+        );
         let kind = if text { Kind::Text } else { Kind::Choice };
         let mut f = Field::new(s.id(), s.label(), kind, &self.general_code(s)).help(help);
         if !text {
@@ -488,6 +495,7 @@ impl App {
             S::CodexCommand => f.placeholder("codex"),
             S::OpenCodeCommand => f.placeholder("opencode"),
             S::CopilotCommand => f.placeholder("copilot"),
+            S::AntigravityCommand => f.placeholder("agy"),
             _ => f,
         };
         let accent = match s {
@@ -530,6 +538,7 @@ impl App {
             S::CodexCommand => c.codex_command.clone(),
             S::OpenCodeCommand => c.opencode_command.clone(),
             S::CopilotCommand => c.copilot_command.clone(),
+            S::AntigravityCommand => c.antigravity_command.clone(),
             _ => String::new(),
         }
     }
@@ -570,6 +579,7 @@ impl App {
             S::CodexCommand => c.codex_command.clone(),
             S::OpenCodeCommand => c.opencode_command.clone(),
             S::CopilotCommand => c.copilot_command.clone(),
+            S::AntigravityCommand => c.antigravity_command.clone(),
             S::HintsReset => fill("{} già visti", &[&c.hints_seen.len().to_string()]),
             _ => String::new(),
         }
@@ -683,6 +693,7 @@ impl App {
             S::CodexCommand => self.config.codex_command = v.trim().to_string(),
             S::OpenCodeCommand => self.config.opencode_command = v.trim().to_string(),
             S::CopilotCommand => self.config.copilot_command = v.trim().to_string(),
+            S::AntigravityCommand => self.config.antigravity_command = v.trim().to_string(),
             // Interruttori: si cambia solo se il valore è davvero diverso.
             S::SoundOnlyUnfocused if on != self.config.sound_only_unfocused => return self.general_cycle(id, 1),
             S::UsageBar if on != self.config.usage_bar => return self.general_cycle(id, 1),
@@ -819,7 +830,7 @@ impl App {
                 let i = SHIFT_ENTERS.iter().position(|e| *e == self.config.shift_enter).unwrap_or(0);
                 self.config.shift_enter = SHIFT_ENTERS[cycle(i, SHIFT_ENTERS.len())];
             }
-            S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => {}
+            S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand | S::AntigravityCommand => {}
         }
         self.general_saved(s);
     }
@@ -848,7 +859,7 @@ impl App {
         self.terminal_theme = themes.terminal;
         self.editor_theme = themes.editor;
         if terminal_changed {
-            for p in self.panes.values_mut() {
+            for p in self.panes.values_mut().filter_map(|p| p.term_mut()) {
                 apply_theme_to(&mut p.vt, themes.terminal);
                 p.vt.refresh();
             }
@@ -1207,6 +1218,7 @@ fn short_label(s: Setting) -> &'static str {
         S::CodexCommand => "Comando Codex",
         S::OpenCodeCommand => "Comando opencode",
         S::CopilotCommand => "Comando Copilot",
+        S::AntigravityCommand => "Comando Antigravity",
         _ => s.label(),
     }
 }

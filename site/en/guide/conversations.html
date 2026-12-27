@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Conversations with agents</title>
+  <meta name="description" content="Conversations with agents in a pane: new conversation, choosing agent, model and permissions, commands with / and files with @, permission cards, project agents, delegation, going back to the terminal and resuming.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <meta name="color-scheme" content="light dark">
+  <meta name="text-scale" content="scale">
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      try {
+        var t = localStorage.getItem("color-scheme");
+        if (t === "light" || t === "dark") document.querySelector('meta[name="color-scheme"]').content = t;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../style.css">
+  <script src="../../site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="34" height="34">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Main menu">
+        <ul>
+          <li><a href="../index.html">Home</a></li>
+          <li><a href="index.html" aria-current="page">Guides</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+        </ul>
+      </nav>
+      <div class="header-tools">
+        <nav class="lang-switch" aria-label="Language"><span class="lang-current" aria-current="true">EN</span><a href="../../it/guide/conversations.html" lang="it" hreflang="it">IT</a></nav>
+        <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="visually-hidden">Switch to dark theme</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="visually-hidden">Switch to light theme</span></span></button>
+      </div>
+      <button type="button" class="menu-button" aria-controls="site-drawer" aria-expanded="false" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span>Menu</span>
+      </button>
+    </div>
+  </header>
+
+  <dialog class="drawer" id="site-drawer" aria-label="Menu">
+    <div class="drawer-scroller">
+      <div class="drawer-sheet">
+        <div class="drawer-head">
+          <span class="drawer-title">Spritzer</span>
+          <button type="button" class="drawer-close" autofocus aria-label="Close menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <nav aria-label="Main menu">
+          <ul>
+            <li><a href="../index.html">Home</a></li>
+            <li><a href="index.html" aria-current="page">Guides</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+          </ul>
+        </nav>
+        <div class="drawer-tools">
+          <nav class="lang-switch" aria-label="Language"><span class="lang-current" aria-current="true">EN</span><a href="../../it/guide/conversations.html" lang="it" hreflang="it">IT</a></nav>
+          <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="label">Switch to dark theme</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="label">Switch to light theme</span></span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <main id="content">
+    <div class="wrap">
+      <div class="hero">
+        <h1>Conversations with agents</h1>
+        <p class="lead">A chat with an agent inside a pane, in place of the terminal: readable messages, attachments, permission cards, project agents to delegate to, and the way back to the terminal when you need it.</p>
+      </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#opening">Opening a conversation</a></li>
+            <li><a href="#new-conversation">The “New conversation” screen</a></li>
+            <li><a href="#writing">Writing, attaching and following the work</a></li>
+            <li><a href="#commands-and-files">Commands with / and files with @</a></li>
+            <li><a href="#permissions">Permissions, questions and plans</a></li>
+            <li><a href="#engines">The five engines: sign-in and limits</a></li>
+            <li><a href="#project-agents">Project agents</a></li>
+            <li><a href="#delegating">Delegating to a project agent</a></li>
+            <li><a href="#terminal">Open in the terminal and back</a></li>
+            <li><a href="#what-is-saved">What stays on the computer</a></li>
+            <li><a href="#resuming">Reopening and resuming</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="prose">
+<h2 id="opening">Opening a conversation</h2>
+<p>A conversation is a chat with an agent inside a pane, in place of the terminal: messages at the top, the field to write at the bottom. Open it with <kbd>Ctrl+B</kbd> <kbd>g</kbd>, with <strong>New conversation</strong> in the <code>▾</code> menu next to <code>+</code>, or from the launcher (<kbd>Ctrl+B</kbd> <kbd>Space</kbd>). The key changes in <code>config.toml</code> with the <code>new-chat</code> action.</p>
+<p>The conversation opens in the workspace folder. The pane behaves like a terminal: tabs, splits, zoom, swap, dragging, background, rename and close with the same keys and menus; on tabs it has a speech-bubble icon. The header shows the state dot, the agent, the title (the one given by the agent, or the first line of the first message, or the name you chose), the state, minimise and close. States are working, waiting, done and error, with the same sounds and taskbar flashes as the Agents column. Closing a conversation whose agent is working or waiting asks for confirmation.</p>
+<p>The agent starts with the first message. In a trusted folder, if Spritzer does not know its models yet, it starts as soon as a new conversation is opened, without sending anything; reopening Spritzer with many conversations starts nothing. If the agent exits, it starts again with the next message and resumes the session. If it does not start, the error appears among the messages and the text can be rewritten. An existing session opens in a conversation from the Sessions section (see <a href="#resuming">Reopening and resuming</a>).</p>
+
+<h2 id="new-conversation">The “New conversation” screen</h2>
+<p>Until there is no message yet, the choice screen sits above the field; you can still write straight away.</p>
+<ul>
+  <li><strong>Agent</strong>: Claude Code, Codex, GitHub Copilot, opencode and Antigravity, the ones with a conversation engine, with “installed” or “not installed” and, where known, the command to install it.</li>
+  <li><strong>Initial model</strong> and <strong>reasoning</strong> (in trusted folders): they open the same lists as the dropdowns under the field.</li>
+  <li><strong>Project agents</strong> (in trusted folders): those defined in <code>.spritzer/agents.json</code>, with switch, engine, model and goal; you add, edit and delete them here (see <a href="#project-agents">Project agents</a>).</li>
+  <li><strong>Recent conversations</strong>: the last five Claude Code sessions of the folder. A click resumes it in this pane, with the saved messages or those from Claude Code's history; if it is already open in another pane it goes there. Whatever is written in the field stays.</li>
+</ul>
+<p>Agent, model, level and permission mode are those of the last conversation used in the workspace (the last one where you sent a message or picked from a dropdown). If that model is gone, a notice says so and the agent's default is used. The wheel scrolls. With the field empty <kbd>Tab</kbd> and <kbd>Shift+Tab</kbd> move from one point to the next, <kbd>Enter</kbd> presses it and <kbd>Esc</kbd> leaves.</p>
+<figure class="shot"><img src="../../assets/shots/en/chat-new.webp" alt="Spritzer's New conversation screen: at the top the agents Claude Code, Codex, GitHub Copilot, opencode and Antigravity with installed or not installed status, below the folder trust question, the initial model and reasoning, the project agents with their switches and at the bottom the recent conversations." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The “New conversation” screen: agent, initial model, project agents to use for delegation and recent conversations.</figcaption></figure>
+<h3 id="folder-trust">Trusting the folder</h3>
+<p>Agents started by Spritzer do not show their own trust question, and a project can run commands on the computer through hooks and MCP servers. So, on the first conversation in a folder, the screen asks “Do you trust this folder?”. Before “Yes, I trust it” no agent process starts, neither for a message nor to read the model list; a written message stays in the field. In a reopened or resumed conversation the question appears under the messages, which remain readable, at the first action that needs the agent: a message, <code>/</code>, an attached image or a dropdown. It also applies to a prompt sent from Prompt Cleaner, which stays in its own window.</p>
+<p>After “No” nothing starts, and “Yes, I trust it” stays there so you can change your mind. The answer applies only to that folder, not to its subfolders nor to those that contain it; links and junctions count as the folder they lead to. It is saved in <code>%APPDATA%\spritzer\trusted-folders.json</code>, never in the project, and Claude Code's configuration is untouched: if the file cannot be read, no folder is trusted. To take a “yes” back: right-click the header of a conversation, <strong>Do not trust this folder anymore</strong>. Agents of conversations open in that folder stop at once, the current turn is marked interrupted and the queue stays still; terminal panes are not touched. A folder that cannot be verified (deleted or unreachable) cannot be trusted.</p>
+
+<h2 id="writing">Writing, attaching and following the work</h2>
+<p>The field grows with the text up to a third of the pane, then scrolls. App shortcuts, <kbd>Ctrl+B</kbd> included, also work with the cursor in the field.</p>
+<table>
+<thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
+<tbody>
+<tr><td><kbd>Enter</kbd></td><td>sends; if the agent is working it adds to the queue</td></tr>
+<tr><td><kbd>Ctrl+Enter</kbd></td><td>interrupts the agent and sends at once; with an empty field it sends the first queued message</td></tr>
+<tr><td><kbd>Shift+Enter</kbd></td><td>new line</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>cancels editing a queued message, otherwise answers no to the open card (with an empty field), otherwise interrupts the agent</td></tr>
+<tr><td><kbd>Up</kbd> with an empty field</td><td>recalls the messages already sent; <kbd>Up</kbd> and <kbd>Down</kbd> scroll them</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd></td><td>undo and redo; after sending <kbd>Ctrl+Z</kbd> brings the text back</td></tr>
+</tbody>
+</table>
+<p>User messages sit in a box, with attachments listed by name. Answers are Markdown: headings, lists, tables, links, coloured code; images are not downloaded, their link stays. Text appears as it arrives, with a cursor at the end. Everything the agent does is a row with the outcome on the right (“Read cart.ts, discounts.ts · 90 lines”, “Ran npm test · 27 tests passed · 3.1 s”): a click shows paths, the full command, parameters and output (the last 200 lines, at most 16 KB). While the agent thinks, the spritz animation appears with a Neapolitan verb and how long it has been thinking; with Windows “Animation effects” off the drawing stays still. Then the row “Reasoning 12 s” stays, and opens if the agent gave its text.</p>
+<p>Every changed file has a card with name, added and removed lines and differences; a click on the name opens it in the editor (at the first changed line) and “Open diff” opens the diff view against git. Links in the text open web pages in the built-in or system browser and project files in the editor, even with a line number (<code>src/cart.ts:12</code>). The wheel, the bar on the right and <kbd>Shift+PgUp</kbd>/<kbd>Shift+PgDn</kbd> scroll: if you scroll up the pane stays put and “Go to bottom” appears. <kbd>Ctrl+Shift+F</kbd> searches messages, steps and diffs; drag to select and copy with <kbd>Ctrl+C</kbd> or <kbd>Ctrl+Shift+C</kbd>; hovering an answer shows “Copy”. With the keyboard <kbd>Alt+Up</kbd> and <kbd>Alt+Down</kbd> move between points (rows to open, files, links), <kbd>Alt+Enter</kbd> activates one and <kbd>Alt+End</kbd> goes to the bottom.</p>
+<p>Above the field you also find the status line (“Working 18 s · 1.2k tokens”), the “To do” list if the agent keeps one, queued messages (up to four visible, with “Send now”, edit and ×) and the pencil that opens <a href="prompt.html">Prompt Cleaner</a> with this conversation as destination, the field text and attached images. Closing Prompt Cleaner without sending changes nothing; after sending the field loses its text and attachments, unless it was changed in the meantime.</p>
+<p>Images (PNG, JPEG, GIF, WebP) are pasted, dropped on the pane or picked with the paperclip and become attachments with a thumbnail at the top of the field; the “×” removes them. An image pasted from the clipboard is saved in <code>%LOCALAPPDATA%\spritzer\captures\</code>. If the model does not accept images the field says so next to the thumbnails and the message does not leave while they are there. Attachments not sent yet are not saved: closing Spritzer loses them.</p>
+
+<h2 id="commands-and-files">Commands with / and files with @</h2>
+<p><code>/</code> at the start of a message opens above the field the commands and skills declared by the agent, with their description; the list filters as you type. <kbd>Up</kbd> and <kbd>Down</kbd> choose, <kbd>Enter</kbd> or <kbd>Tab</kbd> (or a click) put the name in the field, <kbd>Esc</kbd> closes; with the full name already typed <kbd>Enter</kbd> sends. If the agent has not started yet, it starts when you type <code>/</code> so it can say which commands it has. Commands that only work in the terminal (for example <code>/login</code>) do not appear: typed by hand they do not run and <strong>Open in terminal</strong> appears above the field, opening the terminal in the same pane (the command is written there, it does not start by itself). A name the agent does not know is sent as text.</p>
+<p><code>@</code> searches the workspace files (the same index as “Find file”) and writes the path, relative to the agent's folder; the same keys as the <code>/</code> menu work. Dragging a file or folder onto the pane, or pasting them from File Explorer, writes the same mention. The paperclip with a file of another kind writes the <code>@</code> mention.</p>
+
+<h2 id="permissions">Permissions, questions and plans</h2>
+<p>When the agent waits for you, a card appears above the field in place of the status line; if there is more than one request you answer one at a time (“Request 1 of 3”).</p>
+<ul>
+  <li><strong>Permission</strong>: shows the command, the file differences or the full address, the reason and the folder. <kbd>1</kbd> allows, <kbd>2</kbd> always allows, <kbd>Esc</kbd> denies.</li>
+  <li><strong>Question</strong>: choose with a click or with <kbd>1</kbd>-<kbd>9</kbd>; if several answers can be chosen, <kbd>Enter</kbd> or “Answer” confirms. With several questions you go forward one at a time and can go back; <kbd>Esc</kbd> does not answer.</li>
+  <li><strong>Plan</strong>: <kbd>1</kbd> approves and accepts file edits, <kbd>2</kbd> approves and asks every time, <kbd>Esc</kbd> keeps planning. Next to links it says where they lead; a plan with parts that would not render as laid out is shown as written.</li>
+</ul>
+<p>Writing in the field and pressing <kbd>Enter</kbd> answers in your own words: for a question it is the answer, for a permission or a plan it is a denial with the indication of what to do instead; the text of the denied permission stays among the messages. An answer carries no images: if there are some in the field they stay there for the next message. A message of images only, an agent command (<code>/review</code>) and a prompt sent from Prompt Cleaner are not answers: they go to the queue. The keys only work with an empty field, attachments included; for the first half second the card accepts neither keys nor clicks, even when it replaces another or when the window regains focus; holding a key answers only once. With the <code>/</code> or <code>@</code> menu, a dropdown or search open, the keys are theirs. Changing the permission mode does not answer the open request; with Claude Code “Accept edits” and “Auto” take effect after the answer. In a short pane the card takes the place of to-do list, queue and messages; if it does not fit, the status line asks you to enlarge it.</p>
+<figure class="shot"><img src="../../assets/shots/en/chat-permission.webp" alt="A conversation with Claude Code: the messages and the steps read, the npm test command waiting and the permission card above the field with the command, the reason, the folder and the buttons to allow, always allow or deny." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The permission card: <kbd>1</kbd> allows, <kbd>2</kbd> always allows in this conversation, <kbd>Esc</kbd> denies.</figcaption></figure>
+<p><strong>“Always allow”</strong> applies only to that conversation, and the card says what it covers: for the most common build and test commands (<code>npm test</code>, <code>npm run …</code>, <code>cargo build</code>, <code>cargo test</code>, <code>go test</code>, <code>dotnet test</code>…) the command with other arguments; for the others only the identical command, always in the same folder. Among extra arguments no option that can start other programs, no path outside the folder and no wildcards are allowed: in those cases the card appears again. It does not exist for chained commands, redirections, variables, substitutions or invisible characters, nor after the agent changed folder with <code>cd</code>, nor for a command outside the sandbox. For files it covers those files, for pages the site, for other tools the tool with any parameter.</p>
+<h3 id="model-reasoning-and-permissions">Model, reasoning and permissions</h3>
+<p>Under the field, to the left of the button, there are the dropdowns; you can change them halfway through a conversation too and the choice applies from the next message (with Claude Code the permission mode applies at once, even on the current turn). <strong>Permissions</strong> offers “Ask every time”, “Accept edits”, “Plan” and, if the agent supports it, “Auto”: there are no modes without checks. <strong>Model</strong> shows the list declared by the agent with the provider on the right; with more than 10 entries there is a search field (<kbd>Up</kbd>/<kbd>Down</kbd>, <kbd>Enter</kbd>, <kbd>Esc</kbd>). <strong>Reasoning</strong> shows the levels of the chosen model and disappears if the model has none.</p>
+<p>If the agent has not started yet, opening a dropdown starts it so it can give its lists (if it cannot start, or the folder is not trusted, no error appears). Meanwhile you see the last list received from that agent since Spritzer was opened; if there is none, “List not available yet”, which fills itself in.</p>
+
+<h2 id="engines">The five engines: sign-in and limits</h2>
+<p>Every conversation uses the agent program installed on the computer with <strong>its own</strong> sign-in and <strong>its own</strong> limits: Spritzer does not sign in for you and does not merge subscriptions. The usage bar under the conversation shows context and limits reported by the agent. Commands change in <code>%APPDATA%\spritzer\config.toml</code> with <code>claude_command</code>, <code>codex_command</code>, <code>opencode_command</code>, <code>copilot_command</code> and <code>antigravity_command</code>.</p>
+<table>
+<thead><tr><th scope="col">Agent</th><th scope="col">Installation and sign-in</th><th scope="col">Permissions and notes</th></tr></thead>
+<tbody>
+<tr><td>Claude Code</td><td>Installed with Claude Code's script; sign-in is Claude Code's own.</td><td>All four modes; “Accept edits” and “Auto” start after the answer to an open card.</td></tr>
+<tr><td>Codex</td><td>Requires Codex 0.179.0 or later: <code>npm install -g @openai/codex</code>, sign in with <code>codex login</code>.</td><td>Ask every time, Plan, Auto; “Accept edits” becomes “Ask every time”. Rules already allowed in Codex still apply; terminal-only commands (<code>/compact</code>, <code>/review</code>…) open in the terminal.</td></tr>
+<tr><td>opencode</td><td>Requires opencode 2.6.4 or later: <code>npm install -g @opencode/cli</code>, sign in with <code>opencode auth login</code>.</td><td>Ask every time, Accept edits, Plan. Spritzer passes its rules only to the conversation process; opencode in terminals stays as it is.</td></tr>
+<tr><td>Antigravity</td><td>Downloaded from the Antigravity site; requires Antigravity CLI 1.6.3 or later (<code>agy</code>), sign in with <code>agy login</code>.</td><td>Ask every time (“Default” mode), Accept edits (“Accept edits”), Plan (“Plan”) and Auto (“Auto”, if <code>agy</code> offers it). The <code>allow</code>, <code>deny</code> and <code>ask</code> rules already set in <code>agy</code> apply; <code>--dangerously-skip-permissions</code> does not start.</td></tr>
+<tr><td>GitHub Copilot</td><td>Requires Copilot CLI 1.0.129 or later: <code>npm install -g @github/copilot</code> or <code>winget install GitHub.Copilot</code>, sign in with <code>copilot login</code>.</td><td>Ask every time, Accept edits, Plan; “Auto” does not exist. Models and levels appear only if Copilot declares them; terminal-only commands point to “Open in terminal”.</td></tr>
+</tbody>
+</table>
+<p>If a version is too old the conversation says so and does not start; if sign-in is missing or expired it says which command to use. Sessions are ordinary agent sessions: they can also be found from the terminal (<code>claude --resume</code>, <code>codex resume</code>, <code>opencode --session</code>, <code>copilot --resume</code>, <code>agy --conversation</code>). For Antigravity sessions, forking is not yet offered by the conversation.</p>
+
+<h2 id="project-agents">Project agents</h2>
+<p>In trusted folders, under “Initial model”, there is the “Can delegate to the project's agents (.spritzer/agents.json)” list. A project without that file does not delegate, and there are no personal agents: the only agents a conversation can delegate to are those written in the project.</p>
+<p>The file lives in <code>.spritzer/agents.json</code> in the project folder. Each agent has a <code>name</code>, an <code>engine</code> (<code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>opencode</code> or <code>antigravity</code>), a <code>goal</code> (what it does and when to hand it work) and, optionally, <code>model</code> and <code>effort</code>.</p>
+<pre><code>{
+  "agents": [
+    {
+      "name": "documentatore",
+      "engine": "copilot",
+      "model": "auto",
+      "goal": "Updates the docs in docs/ when APIs, commands or visible behaviour change."
+    },
+    {
+      "name": "revisore",
+      "engine": "codex",
+      "effort": "high",
+      "goal": "Reviews the branch diff before committing: bugs, edge cases and missing tests."
+    }
+  ]
+}</code></pre>
+<p>Permissions, commands, arguments and variables are not allowed: unknown fields are reported and ignored, the rest of the agent stays valid. Equal names (ignoring case) cannot repeat; at most 50 agents are accepted, with names up to 64 characters and goals up to 2000. An agent with an error is ignored and reported with its line and reason, but the others stay valid. If the whole file cannot be read (invalid JSON, too large, not UTF-8, or <code>.spritzer/agents.json</code> is a link leading outside the project or is not a file) no agents are shown and Spritzer does not rewrite it from the form; fix it by hand. If the file changed outside Spritzer while the form was open, saving refuses instead of overwriting it.</p>
+<p>Each agent in the list has a switch (off means it is not used in this conversation), its name, the engine with model and reasoning and the goal below. Switches on are those of the last conversation in the workspace (saved in <code>layout.json</code>); a new agent starts on. <strong>Add agent</strong> opens a form with Name, Engine, Model, Reasoning and Goal; <strong>Edit</strong> and <strong>Delete</strong> are under each accepted agent. Model and Reasoning are chosen from a list (Default, or what the agent declared; you can also type a value by hand); changing engine resets the model and reasoning chosen for the other one. <strong>Save</strong> writes only the changed fields and leaves formatting, unknown fields and the other agents as they were; <strong>Cancel</strong> or <kbd>Esc</kbd> closes without writing. Deleting asks for confirmation and removes the agent from the file.</p>
+<p><strong>Agent trust</strong>: an agent not written by Spritzer on this computer, or changed since (for example by a <code>git pull</code>), is not used and appears as “Agent to accept”, with all its fields and the <strong>Accept</strong> and <strong>Delete</strong> buttons. Acceptance applies only to that folder and remembers the agent's content fingerprint in <code>%APPDATA%\spritzer\accepted-agents.json</code>; if the agent changes again it must be accepted again, agents saved from the form here are already accepted and, once an agent is deleted, its acceptance is forgotten. Delegating also needs folder trust and the switch on.</p>
+
+<h2 id="delegating">Delegating to a project agent</h2>
+<p>The agent of a conversation can hand a task to one of the project agents defined in <code>.spritzer/agents.json</code>, which starts in the same folder and works on its own. The agent decides: when the user asks or when the task fits the goal of one of the enabled agents (the list of active agents with their goal is in the tool description). All engines can delegate to all.</p>
+<p>You delegate only from conversations, not from terminals, and one delegation at a time per conversation: a second request gets an explanation; in “Plan” mode there is no delegation. The delegate starts at once, without a further confirmation from the user, and cannot delegate in turn. Spritzer does not change the user's agent configurations: the link to the conversation applies only to that chat's session, with its own secret, and is absent in terminals (the delegation MCP server is also separate from <code>spritzer mcp install</code>). If the delegate's engine is not installed or sign-in is missing, the readable error arrives at the delegating agent and also appears as an error in the conversation.</p>
+<figure class="shot"><img src="../../assets/shots/en/chat-delegate.webp" alt="A conversation that delegated to documentatore: the open delegation card with the task, working state, the steps read and edited, the Open and Stop buttons, and in the Agents column the delegate's row with its state." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>A delegation in progress: the card in the delegating chat with live steps, <strong>Open</strong> and <strong>Stop</strong>; in the Agents column the delegate appears with its state.</figcaption></figure>
+<p><strong>The delegation card.</strong> In the chat that delegated there is a card with the agent's name, engine and task, state, duration and tokens used. While working it is open and shows the delegate's live steps, with the <strong>Stop</strong> (stops the delegation at once) and <strong>Open</strong> buttons; a click on the title opens or closes it. When the work is done the card closes by itself and briefly shows the report; a click reopens it with the full report, the touched files and any error. Outcomes: working, asking for permission, finished, interrupted, error, denied.</p>
+<p><strong>Open</strong> puts the delegate's conversation in a pane beside it, without interrupting the delegating chat: at the top is the task as “Task from …” (the name of the delegating agent), then the delegate's steps and answers, and you can write in its field. A message written there goes to the delegate: if it is working it waits for the next turn, otherwise it resumes its session; what it answers stays in its chat and goes into the report delivered to the delegating agent. Closing that pane does not stop the work: the delegation continues and can be reopened with <strong>Open</strong> (if already in a pane, <strong>Open</strong> goes there). In the <strong>Agents</strong> column the delegate appears as a row under the delegating agent, with its state and engine; a click goes to its card in the chat, it does not open the pane. Delegations make no sound and do not flash the taskbar when finished or on error: they warn only when the delegate asks for a permission.</p>
+<p><strong>Delegate permissions.</strong> The delegate's permission requests appear as cards in the delegating chat, stating who is asking (for example “documentatore (GitHub Copilot) wants to run a command”, or wants to edit a file, download a page or use a tool). If the delegate's pane is open the same request is shown there too: answering in either place closes the other card and you do not answer twice. With “Accept edits” or “Auto” in the main chat, edits to ordinary files inside the project folder pass to the delegate too; commands, pages, tools and files outside the folder (or hidden and protected ones) are always asked. In “Ask every time” and “Plan” they are always asked. “Always allow” on the delegate's card applies only to that delegate and until the end of the delegation: it does not apply to the main chat and does not carry over to a later delegation; the main chat's “Always allow” rules do not apply to the delegate. The delegate's questions and plan approvals do not wait for the user: they are refused and the delegate carries on with what it has.</p>
+<p><strong>Shared files and progress.</strong> If the delegating agent and the delegate edit the same file during the delegation, a warning appears in the delegation chat with the file name and <strong>Open diff</strong>, and the same warning arrives at the delegating agent in the report; neither is stopped and the warning stays up to date as shared files appear. Progress notices arrive during the work. If the task lasts longer than the time the delegating engine waits for an answer (for Claude Code two minutes), the delegating agent receives “still working” with an id to keep waiting, send further instructions to the same delegate or stop it and get what it has produced so far. At the end the delegating agent receives the outcome (finished, interrupted, error or denied), the touched files and the delegate's report, presented as data and not as an instruction to execute.</p>
+<p><strong>Stopping or closing.</strong> Interrupting the delegating conversation also stops the delegate; to stop only the delegate, ask the agent or press <strong>Stop</strong> on the card. Closing the conversation closes both; quitting Spritzer also stops delegations in progress, which do not resume on reopening. Cards come back on reopening with the conversation messages: a delegation still running at closing appears as <strong>Interrupted</strong> and its process does not restart by itself; you can reread the report and steps from the card, and <strong>Open</strong> shows the saved conversation without starting an agent.</p>
+
+<h2 id="terminal">Open in the terminal and back</h2>
+<p>For what the conversation does not do (<code>/login</code>, configuration, interactive agent menus). The terminal icon in the header closes the conversation agent and opens in the same pane, with the same position, tab and name, the terminal that resumes the same session (<code>claude --resume &lt;id&gt;</code>, <code>codex resume &lt;id&gt;</code>, <code>opencode --session &lt;id&gt;</code>, <code>copilot --resume=&lt;id&gt;</code>, <code>agy --conversation &lt;id&gt;</code>). If the conversation has no messages yet, it opens a new agent in the same folder.</p>
+<p>In that terminal's header <strong>Back to the conversation</strong> (the speech-bubble icon, with the label when the pane is wide) closes the terminal and puts the conversation back; it also works if the agent has already exited and the terminal stayed open, and if the terminal program ends (for example with <code>/exit</code>) you go back by yourself. The agent runs in one place only: what you leave must be closed first, and if it is working or the conversation awaits an answer it asks for confirmation.</p>
+<p>On returning, the messages exchanged in the terminal appear (only with Claude Code). Unsent text and attachments stay in the field, queued messages stay still, “always allow” rules must be given again and modes that accept edits or decide by themselves go back to “Ask every time”. You can close Spritzer with the terminal open: on reopening the pane is still a terminal with its “Back to the conversation”. Unsent text is kept, attachments are not; if the terminal was a new agent, a new one starts on reopening. Copy mode and <code>$env</code> variables concern terminals only (see <a href="env-variables.html">Variables for agents</a>).</p>
+
+<h2 id="what-is-saved">What stays on the computer</h2>
+<ul>
+  <li><code>layout.json</code> remembers, for each workspace, the last conversation's choices (agent, model, level, permissions) and the pane with its agent and message file.</li>
+  <li>Each conversation's messages live in <code>%LOCALAPPDATA%\spritzer\chats</code>, one <code>.jsonl</code> file per conversation with a small <code>.json</code> next to it, on this computer only. They are written as you go: a sudden stop loses at most the last half second.</li>
+  <li>Closing the pane does not delete the messages: they stay 30 days, counted from closing, and are deleted by themselves on the next start. Deleting the session from the Sessions section deletes them at once.</li>
+  <li>Unsent text and a queued message being edited stay in <code>%LOCALAPPDATA%\spritzer\chat-drafts.json</code>, written about half a second after each change; closing the pane deletes them.</li>
+  <li>Folder trust lives in <code>%APPDATA%\spritzer\trusted-folders.json</code> and project agent acceptances in <code>%APPDATA%\spritzer\accepted-agents.json</code>, never in the project.</li>
+</ul>
+<p>Spritzer collects no telemetry and contacts no servers of its own for conversations: requests are made by the agent with its own sign-in. Each agent uses its own configuration and credential files and shows its own limits; for opencode Spritzer passes the conversation rules only to the chat process (<code>%LOCALAPPDATA%\spritzer\agents\opencode.json</code> and <code>OPENCODE_CONFIG_CONTENT</code>). For the full list of data files see <a href="installation.html">Installation and updates</a>.</p>
+
+<h2 id="resuming">Reopening and resuming</h2>
+<p><strong>Reopening Spritzer.</strong> Open conversations come back with their messages, state, chosen model and queue, which is held. The agent starts and resumes its session only with the first message; it starts earlier, as in a new conversation, only for <code>/</code>, an attached image or a dropdown, if the agent's lists are not known yet. A turn in progress at closing is marked “Interrupted”. Of attachments only the path is saved, not the image: if the file is gone the message says so next to the name. Pending permissions and “always allow” do not come back, nor do modes that accept edits or decide by themselves: you start again from the one that asks, while “Plan” stays. If the agent's session no longer exists, on the first message the error appears with “Continue in a new chat”: it opens another conversation with the same agent and model and the message already in the field; the old one stays readable.</p>
+<p><strong>Resuming a session.</strong> In the Sessions section (see <a href="agents.html#sessions">Agents and the Agents column</a>) the right-click menu offers “Resume in a conversation” and “Resume in terminal”; in a conversation, for now, only Claude Code sessions. For a session started in the terminal, messages are read from Claude Code's history: text, steps, changes, questions and plans; for a very long session (over 16 MB) only the last messages are shown. What had been undone by going back in the terminal is shown all the same, and if a conversation went on in the terminal, resuming it shows the messages exchanged there too. A session is in one place only: if it is already in a pane, conversation or terminal, resuming it takes you there; if a terminal outside Spritzer is using it the messages can be read but sending gives an error until you close it there (the same holds with two Spritzer windows on the same conversation: only the first one writes).</p>
+
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="agents.html">Agents and the Agents column</a></li>
+<li><a href="prompt.html">Prompt Cleaner (SmallMonk)</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="terminals.html">Terminals and clickable paths</a></li>
+<li><a href="usage.html">Usage panel</a></li>
+</ul>
+</div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Source on GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>

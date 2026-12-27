@@ -16,6 +16,8 @@ pub enum DocKind {
     Form,
     /// Visualizzatore di immagini.
     Image,
+    /// Visualizzatore PDF a pagine, in sola lettura.
+    Pdf,
     /// Diff di un file toccato.
     Diff,
     /// Console momentanea (REST, SOAP o SQL, `crate::entity::console`): `path` è il suo percorso
@@ -38,6 +40,8 @@ pub struct ViewState {
     pub cursor: (usize, usize),
     /// Altro capo della selezione (= `cursor` senza selezione).
     pub anchor: (usize, usize),
+    /// Pagina visibile del PDF (0-based), con lo scorrimento in DIP.
+    pub page: usize,
 }
 
 /// Il file mostrato, la vista e dove si stava leggendo.

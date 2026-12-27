@@ -41,7 +41,7 @@ pub(super) struct Tip {
 
 impl App {
     /// Il punto è di un menu, di un pannello aperto o di un trascinamento, non di ciò che sta sotto.
-    fn pointer_taken(&self, x: f32, y: f32) -> bool {
+    pub(super) fn pointer_taken(&self, x: f32, y: f32) -> bool {
         let overlay = self.menu.is_some()
             || self.launcher.is_some()
             || self.ws_picker.is_some()
@@ -178,6 +178,10 @@ impl App {
             };
             return Some((r, tr(text).to_string()));
         }
+        // Campo e coda di una conversazione.
+        if let Some(hit) = self.chat_tooltip(x, y) {
+            return Some(hit);
+        }
         // Pulsanti «–» e «×» nell'intestazione dei terminali.
         if let Some((id, btn)) = self.header_button_at(x, y) {
             let (_, pane) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(i, _)| *i == id)?;
@@ -185,6 +189,14 @@ impl App {
                 HeaderBtn::Close => (header::close_rect(pane), with_key("Chiudi il terminale", Action::ClosePane)),
                 HeaderBtn::Background => (header::bg_rect(pane), tr("Manda in background (resta come tab in alto)").to_string()),
                 HeaderBtn::Restart => (header::restart_rect(pane), tr("Variabili cambiate: riavvia con resume").to_string()),
+                HeaderBtn::Switch => {
+                    let s = self.header_switch(id)?;
+                    let text = match s {
+                        header::Switch::ToTerminal => "Apri nel terminale (stessa sessione)",
+                        header::Switch::ToChat => "Torna alla conversazione",
+                    };
+                    (header::switch_rect(pane, self.env_pane_outdated(id), s), tr(text).to_string())
+                }
             });
         }
         None

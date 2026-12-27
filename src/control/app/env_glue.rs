@@ -3,7 +3,7 @@
 //! delle tab, tastiera, mouse e menu dei profili del popover, salvataggio in config.toml, variabili
 //! all'avvio di un agente e riavvio con resume dei pannelli partiti con valori vecchi.
 
-use super::{App, MenuCtx, PaneIo, PaneState, STATUS_H};
+use super::{App, MenuCtx, PaneState, STATUS_H};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::sessions;
@@ -30,6 +30,9 @@ fn colors(t: &Theme) -> PromptColors {
 
 /// Agente di un programma, se è un agente a cui passare le variabili (non shell né sandbox).
 pub(super) fn program_target(p: &Program) -> Option<Target> {
+    if matches!(p, Program::Chat(_)) {
+        return None;
+    }
     p.app().and_then(Target::from_app)
 }
 
@@ -76,11 +79,11 @@ impl App {
     }
 
     /// Impronte attuali per ogni agente (indice in `Target::AGENTS`).
-    fn env_current(&self) -> [u64; 4] {
+    fn env_current(&self) -> [u64; 5] {
         Target::AGENTS.map(|t| self.config.agent_env.fingerprint(t, &agent_env::process_env))
     }
 
-    fn env_is_outdated(p: &PaneState, cur: &[u64; 4]) -> bool {
+    fn env_is_outdated(p: &PaneState, cur: &[u64; 5]) -> bool {
         agent_env::outdated(p.env_fp, |t| Target::AGENTS.iter().position(|a| *a == t).map_or(0, |i| cur[i]))
     }
 
@@ -643,9 +646,9 @@ impl App {
                 .and_then(|f| crate::boundary::cli::statusline::pane_transcript(&f))
                 .and_then(|t| t.file_stem().map(|s| s.to_string_lossy().into_owned()));
             if sid.is_none()
-                && let PaneIo::Pty(pty) = &p.pty
+                && let Some(pid) = p.pid()
             {
-                sid = sessions::claude_session_of(&crate::boundary::platform::os::process_tree(pty.pid));
+                sid = sessions::claude_session_of(&crate::boundary::platform::os::process_tree(pid));
             }
         }
         if sid.is_none()
@@ -671,13 +674,16 @@ impl App {
         let ws_key = self.tabs.iter().find(|tab| tab.contains(id)).map(|tab| tab.key.clone());
         // Il drop termina il processo; gli eventi già in coda del vecchio processo (uscita
         // compresa) si scartano qui, prima che lo stesso id torni in uso.
-        self.panes.remove(&id);
+        let back = self.panes.remove(&id).and_then(|p| p.back);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         // L'agente riparte con lo stesso id di pane: i prompt in coda li riprende l'utente.
         self.prompt_queue_stop(id);
         self.drain_inbox();
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.back = back;
+                }
                 if let Some(key) = ws_key {
                     crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 }
@@ -731,9 +737,11 @@ mod tests {
     #[test]
     fn only_agents_get_variables() {
         assert_eq!(program_target(&Program::Claude), Some(Target::Claude));
+        assert_eq!(program_target(&Program::Antigravity), Some(Target::Antigravity));
+        assert_eq!(program_target(&Program::Template { name: "t".into(), command: "agy --mode plan".into() }), Some(Target::Antigravity));
         assert_eq!(program_target(&Program::Resume { agent: "codex".into(), id: "x".into(), fork: false }), Some(Target::Codex));
         assert_eq!(program_target(&Program::Template { name: "t".into(), command: "opencode --x".into() }), Some(Target::OpenCode));
-        for p in [Program::Shell, Program::GitBash, Program::Wsl("Ubuntu".into()), Program::Sandbox, Program::Ssh("h".into())] {
+        for p in [Program::Shell, Program::GitBash, Program::Wsl("Ubuntu".into()), Program::Sandbox, Program::Ssh("h".into()), Program::Chat(crate::entity::chat::Engine::Claude)] {
             assert_eq!(program_target(&p), None, "{p:?}");
         }
     }

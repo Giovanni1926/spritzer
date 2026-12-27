@@ -113,6 +113,39 @@ pub enum HeaderBtn {
     Close,
     /// «⟳» arancione: le variabili degli agenti sono cambiate, riavvia con resume (src/control/app/env_glue.rs).
     Restart,
+    /// Passa fra conversazione e terminale ([`Switch`], src/control/app/chat_terminal_glue.rs).
+    Switch,
+}
+
+/// Dove porta [`HeaderBtn::Switch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// In una conversazione: «Apri nel terminale», solo l'icona.
+    ToTerminal,
+    /// In un terminale aperto da una conversazione: «Torna alla conversazione», con l'etichetta
+    /// se c'è posto.
+    ToChat,
+}
+
+/// Sotto questa larghezza il ritorno alla conversazione è la sola icona.
+const LABEL_MIN_HEADER_W: f32 = 320.0;
+/// Larghezza stimata di un carattere dell'etichetta (come le tab del riquadro, senza misurare).
+const LABEL_CHAR_W: f32 = 6.5;
+
+fn switch_label(pane: Rect, to: Switch) -> Option<&'static str> {
+    (to == Switch::ToChat && header_rect(pane).w >= LABEL_MIN_HEADER_W).then(|| crate::entity::i18n::tr("Torna alla conversazione"))
+}
+
+/// Zona del pulsante: a sinistra del «–», o del «⟳» se c'è (`restart`).
+pub fn switch_rect(pane: Rect, restart: bool, to: Switch) -> Rect {
+    let next = if restart { restart_rect(pane) } else { bg_rect(pane) };
+    let w = switch_label(pane, to).map_or(BTN_W, |l| BTN_W + 8.0 + l.chars().count() as f32 * LABEL_CHAR_W);
+    Rect::new(next.x - style::HEADER_GAP - w, next.y, w, next.h)
+}
+
+/// Sopra il pulsante di un'intestazione che lo mostra.
+pub fn switch_at(pane: Rect, restart: bool, to: Switch, x: f32, y: f32) -> bool {
+    has_buttons(pane) && on_button(pane, switch_rect(pane, restart, to), x, y)
 }
 
 fn has_buttons(pane: Rect) -> bool {
@@ -207,6 +240,8 @@ pub fn deck_tab_at(pane: Rect, labels: &[String], x: f32, y: f32) -> Option<usiz
 /// Cosa mostra l'intestazione oltre al fondo.
 pub struct HeaderView<'a> {
     pub name: &'a str,
+    /// Titolo della conversazione, dopo il nome dell'agente e più tenue.
+    pub title: Option<&'a str>,
     pub focused: bool,
     /// Stato dell'agente: colore del pallino (`state_color`) ed etichetta a destra del nome.
     pub state: Option<(Color, &'a str)>,
@@ -218,6 +253,8 @@ pub struct HeaderView<'a> {
     pub deck: Option<(&'a [String], usize)>,
     /// Variabili degli agenti cambiate dall'avvio: «⟳» arancione prima del «–».
     pub restart: bool,
+    /// Pulsante per passare fra conversazione e terminale.
+    pub switch: Option<Switch>,
 }
 
 /// Cornice del pane, sotto intestazione e terminale: fondo `pane` con angoli arrotondati,
@@ -269,7 +306,26 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
             super::widgets::icon_button(d, t, r, code, Size::Header, Zone::Pane, over, hex(fg));
         }
     }
-    let end = if v.restart && has_buttons(pane) { restart_rect(pane).x - style::HEADER_GAP } else { text_end(pane) };
+    let mut end = if v.restart && has_buttons(pane) { restart_rect(pane).x - style::HEADER_GAP } else { text_end(pane) };
+    if let Some(to) = v.switch.filter(|_| has_buttons(pane)) {
+        use crate::entity::style::glyph::{self as g, Size, Zone};
+        let r = switch_rect(pane, v.restart, to);
+        let over = v.hover == Some(HeaderBtn::Switch);
+        let fg = hex(if over { t.fg } else { t.muted });
+        let code = match to {
+            Switch::ToTerminal => g::COMMAND_PROMPT,
+            Switch::ToChat => g::CHAT,
+        };
+        // Fondo del passaggio del mouse su tutta la zona, etichetta compresa.
+        super::widgets::icon_button(d, t, r, ' ', Size::Header, Zone::Pane, over, fg);
+        super::widgets::icon(d, code, Rect::new(r.x, r.y, BTN_W, r.h), Size::Header, fg);
+        if let Some(label) = switch_label(pane, to) {
+            d.push_clip(r.x, r.y, r.w, r.h);
+            d.ui_text_sized(label, r.x + BTN_W, r.y, r.w - BTN_W + 8.0, r.h, fg, style::FONT_SMALL, false);
+            d.pop_clip();
+        }
+        end = r.x - style::HEADER_GAP;
+    }
     if let (None, Some((labels, active))) = (v.editing, v.deck) {
         d.push_clip(h.x, h.y, (end - h.x).max(0.0), h.h);
         for (i, (r, l)) in deck_tab_rects(pane, labels).iter().zip(labels.iter()).enumerate() {
@@ -322,6 +378,12 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
             let fg = hex(if focused { t.fg } else { t.muted });
             d.push_clip(x, h.y, (name_end - x).max(0.0), h.h);
             d.ui_text_sized(v.name, x, ty, (name_end - x).max(0.0) + 8.0, th, fg, size, focused);
+            if let Some(title) = v.title {
+                let tx = x + d.r.ui_text_width_sized(v.name, size, focused);
+                let room = (name_end - tx).max(0.0);
+                let text = crate::control::workspace::fit_text(&format!(" · {title}"), room, |s: &str| d.r.ui_text_width_sized(s, size, false));
+                d.ui_text_sized(&text, tx, ty, room + 8.0, th, hex(t.muted), size, false);
+            }
             d.pop_clip();
         }
     }
@@ -543,6 +605,24 @@ mod tests {
 
     fn page(panes: &[(u32, &str)]) -> Vec<(PaneId, String)> {
         panes.iter().map(|(id, name)| (PaneId(*id), name.to_string())).collect()
+    }
+
+    #[test]
+    fn pulsante_di_passaggio_accanto_agli_altri() {
+        let pane = Rect::new(0.0, 0.0, 500.0, 200.0);
+        for restart in [false, true] {
+            for to in [Switch::ToTerminal, Switch::ToChat] {
+                let r = switch_rect(pane, restart, to);
+                let next = if restart { restart_rect(pane) } else { bg_rect(pane) };
+                assert!(r.x + r.w < next.x, "{restart} {to:?}");
+                assert!(switch_at(pane, restart, to, r.x + 1.0, r.y + 1.0));
+                assert_eq!(button_at(pane, r.x + 1.0, r.y + 1.0), None);
+            }
+        }
+        assert!(switch_rect(pane, false, Switch::ToChat).w > BTN_W, "etichetta");
+        assert_eq!(switch_rect(Rect::new(0.0, 0.0, 200.0, 200.0), false, Switch::ToChat).w, BTN_W, "pane stretto: solo l'icona");
+        let tiny = Rect::new(0.0, 0.0, 60.0, 200.0);
+        assert!(!switch_at(tiny, false, Switch::ToTerminal, 1.0, 1.0));
     }
 
     #[test]

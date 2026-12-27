@@ -16,7 +16,7 @@
 //! ([`Explorer::take_prompt_preview_request`]).
 
 use super::Explorer;
-use super::preview::code_lines_from;
+use crate::boundary::ui::rich::code_lines_from;
 use super::prompt_view::{FileLink, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptView};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::header::CursorKind;

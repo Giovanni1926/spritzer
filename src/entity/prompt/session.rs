@@ -882,7 +882,7 @@ pub fn shares_files<P: AsRef<str>, S: AsRef<str>>(prompt_files: &[P], session_fi
 /// `None` se il bersaglio non è un singolo agente (`Target::All`).
 pub fn new_session_command(agent: Target) -> Option<&'static str> {
     match agent {
-        Target::Claude => Some("/clear"),
+        Target::Claude | Target::Antigravity => Some("/clear"),
         Target::Codex | Target::OpenCode | Target::Copilot => Some("/new"),
         Target::All => None,
     }

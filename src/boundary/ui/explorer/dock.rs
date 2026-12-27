@@ -143,6 +143,8 @@ fn group_title(g: &Group) -> String {
         (i.title, i.modified)
     } else if let Some(v) = &g.image {
         (file_name(&v.path), false)
+    } else if let Some(v) = &g.pdf {
+        (file_name(&v.path), false)
     } else if let Some(v) = &g.diff {
         (file_name(&v.path), false)
     } else {
@@ -157,6 +159,7 @@ impl Explorer {
         use std::mem::swap;
         swap(&mut self.editor, &mut f.group.editor);
         swap(&mut self.image, &mut f.group.image);
+        swap(&mut self.pdf, &mut f.group.pdf);
         swap(&mut self.diff, &mut f.group.diff);
         swap(&mut self.tabs, &mut f.group.tabs);
         swap(&mut self.parked, &mut f.group.parked);
@@ -340,6 +343,7 @@ impl Explorer {
         match d {
             Doc::Editor(e) => group.editor = Some(*e),
             Doc::Image(v) => group.image = Some(v),
+            Doc::Pdf(v) => group.pdf = Some(v),
             Doc::Diff(v) => group.diff = Some(v),
         }
         Some(Detached { group, size, origin })
@@ -476,8 +480,12 @@ impl Explorer {
     /// Mette le tab del gruppo `g` in fondo a quelle del gruppo attivo del pannello principale e
     /// mostra il suo documento a vista, con la tastiera.
     fn attach_group(&mut self, g: Group) {
-        let Group { editor, image, diff, tabs, parked } = g;
-        let shown = editor.map(|e| Doc::Editor(Box::new(e))).or(image.map(Doc::Image)).or(diff.map(Doc::Diff));
+        let Group { editor, image, pdf, diff, tabs, parked } = g;
+        let shown = editor
+            .map(|e| Doc::Editor(Box::new(e)))
+            .or(image.map(Doc::Image))
+            .or(pdf.map(Doc::Pdf))
+            .or(diff.map(Doc::Diff));
         self.rekey();
         self.close_completion();
         self.creating = None;

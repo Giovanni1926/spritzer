@@ -29,6 +29,9 @@ pub enum Icon {
     OpenCode,
     /// Visore di GitHub Copilot, bianco su viola.
     Copilot,
+    /// Antigravity: freccia che si stacca da terra con un punto sopra, bianco su blu (disegno
+    /// proprio, non il marchio).
+    Antigravity,
     /// Distribuzione WSL: cerchio col colore della distribuzione e l'iniziale; nome vuoto =
     /// pinguino stilizzato (voce generica «WSL»).
     Distro(String),
@@ -40,6 +43,8 @@ pub enum Icon {
     Ssh,
     /// Motore di database (connessioni SQL): forma e colore propri di ogni motore.
     Sql(Engine),
+    /// Conversazione con un agente: fumetto bianco su accento.
+    Chat,
     /// Munaciello: Prompt Cleaner ([`munaciello`]).
     Munaciello,
 }
@@ -121,6 +126,7 @@ impl Icon {
             Agent::Codex => Icon::Codex,
             Agent::OpenCode => Icon::OpenCode,
             Agent::Copilot => Icon::Copilot,
+            Agent::Antigravity => Icon::Antigravity,
         }
     }
 
@@ -178,6 +184,14 @@ impl Icon {
                 d.fill_round(x, y, s, s, r, c(0x8534F3));
                 logo(d, agent_logos::COPILOT, x, y, s, 0.8, white);
             }
+            Icon::Antigravity => {
+                d.fill_round(x, y, s, s, r, c(0x3367D6));
+                let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+                // Arco a punta sollevato, punto che vi galleggia sopra e linea di terra staccata.
+                d.polyline(&[p(0.22, 0.68), p(0.5, 0.38), p(0.78, 0.68)], white, Some(s * 0.11));
+                d.ellipse(cx, y + s * 0.2, s * 0.08, s * 0.08, white, None);
+                d.polyline(&[p(0.32, 0.83), p(0.68, 0.83)], c(0xA8C4FF), Some(s * 0.07));
+            }
             Icon::Distro(name) if name.is_empty() => {
                 // Pinguino: corpo scuro, pancia chiara, becco arancione.
                 d.ellipse(cx, cy + s * 0.04, s * 0.32, s * 0.44, c(0x2B2B2B), None);
@@ -215,6 +229,12 @@ impl Icon {
                 d.ellipse(cx, cy, s * 0.32, s * 0.32, white, w);
                 d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
                 d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
+            }
+            Icon::Chat => {
+                d.fill_round(x, y, s, s, r, hex(t.accent).with_alpha(alpha));
+                let ink = hex(crate::entity::style::tones(t).on_accent).with_alpha(alpha);
+                d.fill_round(x + s * 0.2, y + s * 0.24, s * 0.6, s * 0.4, s * 0.1, ink);
+                d.polyline(&[(x + s * 0.32, y + s * 0.6), (x + s * 0.32, y + s * 0.8), (x + s * 0.54, y + s * 0.6)], ink, None);
             }
             Icon::Munaciello => munaciello(d, x, y, s, alpha),
             Icon::Sql(e) => {
@@ -398,6 +418,8 @@ pub enum DocGlyph {
     Http,
     Sql,
     Image,
+    /// Documento PDF (visualizzatore a pagine).
+    Pdf,
     Diff,
     /// Console momentanea (REST, SOAP o SQL): nessun file.
     Console,
@@ -414,6 +436,7 @@ pub fn doc_glyph_color(g: DocGlyph, t: &Theme) -> u32 {
         DocGlyph::Markdown | DocGlyph::Http => t.accent,
         DocGlyph::Sql => t.warn,
         DocGlyph::Image => t.ok,
+        DocGlyph::Pdf => t.err,
         DocGlyph::Diff => t.err,
         DocGlyph::Console => t.accent,
         DocGlyph::Prompt | DocGlyph::Cleaner => t.accent,
@@ -469,6 +492,13 @@ pub fn doc_glyph(d: &mut Draw, g: DocGlyph, x: f32, y: f32, s: f32, c: Color) {
                     // Prompt del terminale: `>_` dentro il foglio.
                     d.polyline(&[p(0.3, 0.46), p(0.44, 0.6), p(0.3, 0.74)], c, Some(w));
                     d.polyline(&[p(0.5, 0.74), p(0.72, 0.74)], c, Some(w));
+                }
+                DocGlyph::Pdf => {
+                    // Foglio PDF: righe di testo più corte e una piega in basso a destra.
+                    for fy in [0.42, 0.56, 0.7] {
+                        d.polyline(&[p(0.28, fy), p(0.72 - if fy == 0.7 { 0.16 } else { 0.0 }, fy)], c, Some(w));
+                    }
+                    d.polyline(&[p(0.56, 0.84), p(0.72, 0.7)], c, Some(w));
                 }
                 _ => {
                     for fy in [0.44, 0.6, 0.76] {

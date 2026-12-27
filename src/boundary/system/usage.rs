@@ -102,6 +102,8 @@ pub enum Agent {
     Codex,
     OpenCode,
     Copilot,
+    /// Antigravity CLI: rilevata per icona e conversazioni, senza dati di consumo.
+    Antigravity,
 }
 
 /// Nome dell'app per [`Agent`], come in `PaneState::app`.
@@ -111,6 +113,7 @@ pub fn app_name(agent: Agent) -> &'static str {
         Agent::Codex => "codex",
         Agent::OpenCode => "opencode",
         Agent::Copilot => "copilot",
+        Agent::Antigravity => "antigravity",
     }
 }
 
@@ -126,6 +129,8 @@ pub fn detect(app: Option<&str>, title: &str) -> Option<Agent> {
             Some(Agent::OpenCode)
         } else if s.contains("copilot") {
             Some(Agent::Copilot)
+        } else if s.contains("antigravity") || s == "agy" {
+            Some(Agent::Antigravity)
         } else {
             None
         }
@@ -142,9 +147,18 @@ pub fn detect(app: Option<&str>, title: &str) -> Option<Agent> {
         Some(Agent::OpenCode)
     } else if t.contains("copilot") {
         Some(Agent::Copilot)
+    } else if t.contains("antigravity") {
+        Some(Agent::Antigravity)
     } else {
         None
     }
+}
+
+/// `true` se il nome di un processo o il primo elemento della sua riga di comando è `agy`
+/// (parola intera: «agy» compare dentro altre parole).
+fn is_agy(s: &str) -> bool {
+    let first = crate::boundary::system::programs::first_token(s);
+    std::path::Path::new(first).file_stem().is_some_and(|n| n.eq_ignore_ascii_case("agy"))
 }
 
 /// Riconosce l'agente fra i processi discendenti del pane (nome dell'eseguibile, poi riga di
@@ -160,6 +174,8 @@ pub fn detect_processes(processes: &[ProcessInfo]) -> Option<Agent> {
             Some(Agent::Claude)
         } else if s.contains("codex") {
             Some(Agent::Codex)
+        } else if is_agy(&s) {
+            Some(Agent::Antigravity)
         } else {
             None
         }
@@ -1539,7 +1555,7 @@ impl Monitor {
         let plan = match agent {
             Agent::Claude => config.claude_plan_effective().to_string(),
             Agent::Codex => config.codex_plan.clone(),
-            Agent::OpenCode | Agent::Copilot => String::new(),
+            Agent::OpenCode | Agent::Copilot | Agent::Antigravity => String::new(),
         };
         let snap = self.snapshot();
         let now = unix_now();
@@ -1653,6 +1669,7 @@ fn worker(shared: Shared, waker: Waker) {
             Agent::Codex => codex.poll(&target.cwd),
             Agent::OpenCode => opencode.poll(&target.cwd, target.pid, &target.processes),
             Agent::Copilot => copilot.poll(&target.cwd),
+            Agent::Antigravity => None,
         };
         let mut s = lock.lock().unwrap();
         if s.target.as_ref() == Some(&target) && s.snapshot != snap {
@@ -1711,6 +1728,7 @@ fn agent_name(agent: Agent) -> &'static str {
         Agent::Codex => "Codex",
         Agent::OpenCode => "opencode",
         Agent::Copilot => "GitHub Copilot",
+        Agent::Antigravity => "Antigravity",
     }
 }
 
@@ -1746,7 +1764,7 @@ fn plans(agent: Agent) -> &'static [(&'static str, &'static str)] {
     match agent {
         Agent::Claude => CLAUDE_PLANS,
         Agent::Codex => CODEX_PLANS,
-        Agent::OpenCode | Agent::Copilot => NO_PLANS,
+        Agent::OpenCode | Agent::Copilot | Agent::Antigravity => NO_PLANS,
     }
 }
 
@@ -1844,7 +1862,7 @@ pub fn breakdown(agent: Agent, s: &Snapshot) -> Vec<Segment> {
             v.push(seg(SegKind::Buffer, "Buffer autocompact", acw.saturating_sub(used.max(threshold)), true));
             v.push(seg(SegKind::Reserved, "Oltre la soglia di autocompact", window.saturating_sub(acw.max(used)), s.autocompact_window.is_none()));
         }
-        Agent::Codex | Agent::OpenCode | Agent::Copilot => {
+        Agent::Codex | Agent::OpenCode | Agent::Copilot | Agent::Antigravity => {
             if base > 0 {
                 v.push(seg(SegKind::System, "Istruzioni + tool + 1° messaggio", base, true));
                 v.push(seg(SegKind::Messages, "Messaggi", used - base, true));
@@ -2025,34 +2043,39 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
             d.ui_text(&crate::entity::i18n::fill("{} · nessuna sessione trovata per questa cartella", &[agent_name(v.agent)]), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(t.muted));
         }
         Some(s) => {
-            let ms = meters(v.agent, s, v.now);
-            let fit = ((r.w * 0.55) / METER_W).floor().max(0.0) as usize;
-            let shown = &ms[..ms.len().min(fit)];
-            let meters_w = shown.len() as f32 * METER_W;
-            d.ui_text(&summary(v.agent, s, &v.plan), r.x + 8.0, r.y + 3.0, (r.w - meters_w - 16.0).max(0.0), r.h, hex(t.fg));
-            let mut x = r.x + r.w - meters_w;
-            for m in shown {
-                d.ui_text(&m.label, x, r.y + 3.0, 52.0, r.h, hex(t.muted));
-                let (bx, by, bw, bh) = (x + 54.0, r.y + r.h / 2.0 - 3.0, 54.0, 6.0);
-                let (text_x, text_w) = if m.bar {
-                    d.fill(bx, by, bw, bh, hex(t.surface));
-                    if m.segs.is_empty() {
-                        d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
-                    } else {
-                        seg_bar(d, t, bx, by, bw, bh, &m.segs);
-                    }
-                    (bx + bw + 6.0, METER_W - 54.0 - bw - 10.0)
-                } else {
-                    (bx, METER_W - 54.0 - 6.0)
-                };
-                let tc = if m.bar && m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
-                d.ui_text(&m.text, text_x, r.y + 3.0, text_w, r.h, hex(tc));
-                x += METER_W;
-            }
+            draw_strip(d, t, r, &summary(v.agent, s, &v.plan), &meters(v.agent, s, v.now));
         }
     }
     if let Some(p) = v.popup {
         draw_popup(d, t, p, &popup_lines(v.agent, v.snap.as_ref(), &v.plan, v.now), v.pinned);
+    }
+}
+
+/// Riassunto a sinistra e misuratori a destra, quanti ce ne stanno. La usano anche le conversazioni
+/// (src/boundary/ui/chat/usage.rs).
+pub fn draw_strip(d: &mut Draw, t: &Theme, r: Rect, summary: &str, ms: &[Meter]) {
+    let fit = ((r.w * 0.55) / METER_W).floor().max(0.0) as usize;
+    let shown = &ms[..ms.len().min(fit)];
+    let meters_w = shown.len() as f32 * METER_W;
+    d.ui_text(summary, r.x + 8.0, r.y + 3.0, (r.w - meters_w - 16.0).max(0.0), r.h, hex(t.fg));
+    let mut x = r.x + r.w - meters_w;
+    for m in shown {
+        d.ui_text(&m.label, x, r.y + 3.0, 52.0, r.h, hex(t.muted));
+        let (bx, by, bw, bh) = (x + 54.0, r.y + r.h / 2.0 - 3.0, 54.0, 6.0);
+        let (text_x, text_w) = if m.bar {
+            d.fill(bx, by, bw, bh, hex(t.surface));
+            if m.segs.is_empty() {
+                d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
+            } else {
+                seg_bar(d, t, bx, by, bw, bh, &m.segs);
+            }
+            (bx + bw + 6.0, METER_W - 54.0 - bw - 10.0)
+        } else {
+            (bx, METER_W - 54.0 - 6.0)
+        };
+        let tc = if m.bar && m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
+        d.ui_text(&m.text, text_x, r.y + 3.0, text_w, r.h, hex(tc));
+        x += METER_W;
     }
 }
 
@@ -2157,6 +2180,8 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
             Agent::Codex => "Il rollout non contiene ancora rate_limits",
             Agent::OpenCode => "Nessun limite di piano: token e costo dal database locale di opencode",
             Agent::Copilot => "Nessun limite di piano: Copilot conta richieste premium, non token",
+            // Irraggiungibile: per Antigravity non c'è barra consumo.
+            Agent::Antigravity => "",
         };
         v.push(Line::Note(note.into()));
     }
@@ -2228,6 +2253,7 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
         (Agent::Codex, _) => "Dati: rollout locale di Codex".to_string(),
         (Agent::OpenCode, _) => "Dati: database locale di opencode".to_string(),
         (Agent::Copilot, _) => "Dati: events.jsonl locale di GitHub Copilot".to_string(),
+        (Agent::Antigravity, _) => String::new(),
     };
     v.push(Line::Note(src));
     v
@@ -2309,6 +2335,19 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_is_detected_from_app_title_and_processes() {
+        for app in ["antigravity", "agy", "Antigravity-CLI"] {
+            assert_eq!(detect(Some(app), ""), Some(Agent::Antigravity), "{app}");
+        }
+        assert_eq!(detect(None, "Antigravity CLI - progetto"), Some(Agent::Antigravity));
+        // «agy» dentro un'altra parola non vale.
+        assert_eq!(detect(Some("imagy"), "stagy"), None);
+        assert!(is_agy("agy.exe") && is_agy("C:\\x\\agy\\bin\\agy.exe --continue") && is_agy("\"C:\\a b\\agy.exe\""));
+        assert!(!is_agy("stagy.exe") && !is_agy("cmd /c echo agy"));
+        assert_eq!(app_name(Agent::Antigravity), "antigravity");
+    }
 
     #[test]
     fn detects_agents() {

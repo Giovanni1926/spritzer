@@ -51,7 +51,7 @@ impl App {
 
     /// Aggiorna quali pulsanti degli agenti mostrare (il rilevamento all'avvio finisce a parte).
     pub(super) fn welcome_refresh(&mut self) {
-        let agents = programs::detected().map_or(Agents::default(), |d| Agents { claude: d.claude.ok(), codex: d.codex.ok() });
+        let agents = programs::detected().map_or(Agents::default(), |d| Agents { claude: d.claude.ok(), codex: d.codex.ok(), antigravity: d.antigravity.ok() });
         self.welcome.set_agents(agents);
         self.welcome.set_shortcuts(essential_lines(&self.keymap));
     }
@@ -97,6 +97,7 @@ impl App {
             }
             WelcomeAction::Claude => self.welcome_launch(Program::Claude, home),
             WelcomeAction::Codex => self.welcome_launch(Program::Codex, home),
+            WelcomeAction::Antigravity => self.welcome_launch(Program::Antigravity, home),
             WelcomeAction::Terminal => self.welcome_launch(Program::Shell, home),
         }
         self.invalidate();

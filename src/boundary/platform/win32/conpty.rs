@@ -18,7 +18,7 @@ use windows::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
 use windows::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
@@ -78,6 +78,18 @@ impl Job {
             )
         }?;
         Ok(Self(job))
+    }
+
+    /// Mette un processo (e quelli che creerà) nel job.
+    pub(super) fn assign(&self, process: &impl AsRawHandle) -> io::Result<()> {
+        // SAFETY: entrambi gli handle sono validi per tutta la chiamata.
+        Ok(unsafe { AssignProcessToJobObject(raw(&self.0), raw(process)) }?)
+    }
+
+    /// Termina subito tutti i processi del job.
+    pub(super) fn terminate(&self) {
+        // SAFETY: l'handle del job è valido finché esiste `self`.
+        let _ = unsafe { TerminateJobObject(raw(&self.0), 1) };
     }
 }
 

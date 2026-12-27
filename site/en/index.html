@@ -77,7 +77,7 @@
       <div class="hero hero-wide">
         <div class="hero-copy">
           <h1>Terminals and AI agents in one window</h1>
-          <p class="lead">Spritzer is a native Windows app written in Rust with Direct2D. It splits the window into panes for terminals and AI agents (Claude Code, Codex, opencode, GitHub Copilot CLI) and puts an editor, explorer, search, SQL, API requests, SSH, a debug browser and a Linux sandbox beside them.</p>
+          <p class="lead">Spritzer is a native Windows app written in Rust with Direct2D. It splits the window into panes for terminals, conversations and AI agents (Claude Code, Codex, opencode, GitHub Copilot CLI, Antigravity) and puts an editor, explorer, search, SQL, API requests, SSH, a debug browser and a Linux sandbox beside them.</p>
           <div class="install">
             <p>In PowerShell, no administrator rights needed:</p>
             <div class="install-row">
@@ -104,8 +104,18 @@
         <div class="showcase">
           <article class="showcase-item">
             <div class="showcase-text">
+              <h3>Conversations with agents</h3>
+              <p>A chat inside a pane, in place of the terminal: pick agent, model, reasoning and permissions, use <code>/</code> for commands and <code>@</code> for files, answer permission cards and delegate to a project agent defined in <code>.spritzer/agents.json</code>. When you need the terminal, <strong>Open in terminal</strong> resumes the same session and one click takes you back.</p>
+              <p><a href="guide/conversations.html">Guide to conversations</a></p>
+            </div>
+            <figure class="shot">
+              <img src="../assets/shots/en/chat-new.webp" alt="The New conversation screen with the agents, the initial model and the project agents" width="1600" height="1000" loading="lazy">
+            </figure>
+          </article>
+          <article class="showcase-item">
+            <div class="showcase-text">
               <h3>Terminals and agents, side by side</h3>
-              <p>Every pane is a real terminal (ConPTY) and splits the way tmux panes do. Start Claude Code, Codex, opencode or GitHub Copilot CLI: the agent's state shows as a coloured bar at the top of the pane, a dot and label in the pane header and a dot on the tab, and the taskbar flashes when it is waiting for you.</p>
+              <p>Every pane is a real terminal (ConPTY) and splits the way tmux panes do. Start Claude Code, Codex, opencode, GitHub Copilot CLI or Antigravity: the agent's state shows as a coloured bar at the top of the pane, a dot and label in the pane header and a dot on the tab, and the taskbar flashes when it is waiting for you.</p>
               <p><a href="guide/agents.html">Guide to terminals and agents</a></p>
             </div>
             <figure class="shot">
@@ -125,7 +135,7 @@
           <article class="showcase-item">
             <div class="showcase-text">
               <h3>Explorer and editor within reach</h3>
-              <p>The file tree sits next to the terminals, with file operations, git and worktrees. Files open in a tabbed editor with split view, encodings, Markdown preview, images and diffs.</p>
+              <p>The file tree sits next to the terminals, with file operations, git and worktrees. Files open in a tabbed editor with split view, encodings, Markdown preview, PDFs, images and diffs.</p>
               <p><a href="guide/explorer.html">Guide to the explorer</a></p>
             </div>
             <figure class="shot">

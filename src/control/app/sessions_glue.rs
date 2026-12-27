@@ -4,9 +4,11 @@
 //! transcript, gruppi dell'utente (modello in `src/entity/session_groups.rs`, salvati da
 //! `src/boundary/system/session_groups.rs`).
 
-use super::{App, MenuCtx, PaneIo};
+use super::chat_store_glue::chat_engine;
+use super::{App, MenuCtx};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::window::{MessageKind, PromptColors};
+use crate::boundary::system::agent_chat;
 use crate::boundary::system::sessions::{self, SessionInfo, agent_key};
 use crate::boundary::ui::explorer::SessionEvent;
 use crate::boundary::ui::menu::{Menu, MenuItem};
@@ -25,6 +27,7 @@ const ID_NEW_GROUP: u32 = 6;
 const ID_UNGROUP: u32 = 7;
 const ID_RENAME: u32 = 8;
 const ID_RESET_NAME: u32 = 9;
+const ID_CHAT: u32 = 10;
 /// «Sposta nel gruppo»: id = base + indice del gruppo nella cartella.
 const ID_MOVE_BASE: u32 = 100;
 
@@ -67,6 +70,8 @@ impl App {
         match self.explorer.take_session_event() {
             Some(SessionEvent::Open(s)) => match self.session_pane(&s) {
                 Some(id) => self.reveal(id),
+                // Si torna dove si era: nella chat, se la sessione ne ha una.
+                None if self.session_chat(&s).is_some() => self.open_session_chat(&s),
                 None => self.open_session(&s, false),
             },
             Some(SessionEvent::Refresh) => self.sessions.kick(),
@@ -83,9 +88,15 @@ impl App {
             return true;
         }
         let Some(s) = self.explorer.session_at(x, y) else { return false };
-        let mut reveal = MenuItem::new(ID_REVEAL, "Vai al terminale");
-        if self.session_pane(&s).is_none() {
+        let open = self.session_pane(&s);
+        let in_chat = open.and_then(|id| self.panes.get(&id)).is_some_and(|p| p.chat().is_some());
+        let mut reveal = MenuItem::new(ID_REVEAL, if in_chat { "Vai alla conversazione" } else { "Vai al terminale" });
+        if open.is_none() {
             reveal = reveal.disabled();
+        }
+        let mut chat = MenuItem::new(ID_CHAT, "Riprendi in conversazione");
+        if !chat_engine(s.agent).is_some_and(agent_chat::resumes) {
+            chat = chat.disabled();
         }
         let groups = self.session_groups.folder(&self.sessions_cwd());
         let current = groups.group_of(&s.key());
@@ -118,7 +129,8 @@ impl App {
         }
         let menu = Menu {
             items: vec![
-                MenuItem::new(ID_RESUME, "Riprendi la sessione"),
+                chat,
+                MenuItem::new(ID_RESUME, "Riprendi nel terminale"),
                 fork,
                 reveal,
                 MenuItem::separator(),
@@ -143,6 +155,10 @@ impl App {
             ID_RESUME => match self.session_pane(s) {
                 Some(p) => self.reveal(p),
                 None => self.open_session(s, false),
+            },
+            ID_CHAT => match self.session_pane(s) {
+                Some(p) => self.reveal(p),
+                None => self.open_session_chat(s),
             },
             ID_FORK => self.open_session(s, true),
             ID_REVEAL => {
@@ -195,7 +211,7 @@ impl App {
     }
 
     /// Nome della sessione mostrato all'utente: quello personalizzato o il titolo originale.
-    fn session_display_name(&self, s: &SessionInfo) -> String {
+    pub(super) fn session_display_name(&self, s: &SessionInfo) -> String {
         let groups = self.session_groups.folder(&self.sessions_cwd());
         groups.custom_name(&s.key()).map_or_else(|| s.title.clone(), str::to_string)
     }
@@ -271,6 +287,7 @@ impl App {
         }
         match sessions::delete(s) {
             Ok(()) => {
+                self.forget_session_chat(s);
                 if self.session_groups.forget(&s.key()) {
                     self.save_session_groups();
                 }
@@ -292,24 +309,25 @@ impl App {
         self.new_shell_at(program, Some(s.cwd.clone()));
     }
 
-    /// Pane in cui gira già la sessione: per Claude Code quello fra i cui processi c'è il pid
-    /// della sessione; per tutti, un pane avviato da spritzer per riprendere proprio quella.
-    fn session_pane(&self, s: &SessionInfo) -> Option<PaneId> {
-        if let Some(pid) = s.active_pid {
-            let found = self.panes.iter().find(|(_, p)| match &p.pty {
-                PaneIo::Pty(pty) => crate::boundary::platform::os::process_tree(pty.pid).contains(&pid),
-                _ => false,
-            });
-            if let Some((id, _)) = found {
-                return Some(*id);
-            }
-            // Il pid è di un terminale esterno: il pane avviato per riprenderla non la usa più.
-            return None;
+    /// Pane in cui è già aperta la sessione, in conversazione o in un terminale.
+    pub(super) fn session_pane(&self, s: &SessionInfo) -> Option<PaneId> {
+        self.session_holder(agent_key(s.agent), &s.id, s.active_pid, None)
+    }
+
+    /// Pane, diverso da `except`, che ha la sessione `session` di `agent`: una conversazione, anche
+    /// con l'agente spento; per Claude Code quello fra i cui processi c'è `pid`, il processo della
+    /// sessione; per tutti, un pane avviato da spritzer per riprendere proprio quella.
+    pub(super) fn session_holder(&self, agent: &str, session: &str, pid: Option<u32>, except: Option<PaneId>) -> Option<PaneId> {
+        let mut others = self.panes.iter().filter(|(id, _)| Some(**id) != except);
+        let chat = others.clone().find(|(_, p)| p.chat().is_some_and(|c| c.engine.id() == agent && c.conversation.session() == Some(session)));
+        if let Some((id, _)) = chat {
+            return Some(*id);
         }
-        let key = agent_key(s.agent);
-        self.panes
-            .iter()
-            .find(|(_, p)| matches!(&p.program, Program::Resume { agent, id, fork: false } if agent == key && *id == s.id))
-            .map(|(id, _)| *id)
+        if let Some(pid) = pid {
+            // Se il pid è di un terminale esterno, il pane avviato per riprenderla non la usa più.
+            let found = others.find(|(_, p)| p.pid().is_some_and(|root| crate::boundary::platform::os::process_tree(root).contains(&pid)));
+            return found.map(|(id, _)| *id);
+        }
+        others.find(|(_, p)| matches!(&p.program, Program::Resume { agent: a, id, fork: false } if a == agent && id == session)).map(|(id, _)| *id)
     }
 }

@@ -22,6 +22,8 @@ impl App {
         } else if self.mouse_forward.is_some() {
             // Mouse inoltrato ai programmi con mouse reporting.
             self.forward_move(x, y);
+        } else if self.chat_log_drag(x, y) {
+            // Tasto premuto nel registro di una conversazione (src/control/app/chat_log_glue.rs).
         } else {
             self.on_mouse_move(x, y);
         }
@@ -45,7 +47,7 @@ impl App {
 
     /// Mouse catturato perso (Alt+Tab, popup...): chiude il trascinamento in corso.
     pub(super) fn on_capture_lost(&mut self) -> Reply {
-        if self.pane_drag_cancel() {
+        if self.pane_drag_cancel() || self.chat_log_press_cancel() {
         } else if self.selecting.is_some() {
             self.selection_cancel();
         } else if self.left_drag {
@@ -76,7 +78,8 @@ impl App {
         Reply::Handled
     }
 
-    /// Rotella orizzontale: solo l'explorer scorre di lato; menu, pannelli e terminali la ignorano.
+    /// Rotella orizzontale: scorrono di lato l'explorer e i riquadri larghi delle conversazioni; menu,
+    /// pannelli e terminali la ignorano.
     pub(super) fn on_hwheel(&mut self, delta: i32, x: i32, y: i32) -> Reply {
         if self.menu.is_none()
             && self.launcher.is_none()
@@ -91,6 +94,8 @@ impl App {
             let (x, y) = self.dip(x, y);
             if self.explorer.hwheel(x, y, delta) {
                 self.invalidate();
+            } else {
+                self.chat_log_side_wheel(delta, x, y);
             }
         }
         Reply::Handled
@@ -99,6 +104,8 @@ impl App {
     /// Il mouse esce dalla finestra: via tooltip ed effetti hover.
     pub(super) fn on_mouse_leave(&mut self) -> Reply {
         self.tooltip_leave();
+        self.chat_log_hover(None);
+        self.chat_hover(None);
         if self.explorer.mouse_leave() {
             self.invalidate();
         }
@@ -214,6 +221,7 @@ impl App {
         } else {
             self.on_click(x, y);
             self.selection_press(x, y);
+            self.chat_log_press(x, y);
         }
     }
 
@@ -247,6 +255,7 @@ impl App {
             self.sub_panel_click(x, y);
             self.invalidate();
         } else if self.settings.is_none() && self.paste_proposal_click(x, y) {
+        } else if self.settings.is_none() && self.chat_popup_click(x, y) {
         } else {
             return false;
         }
@@ -278,6 +287,8 @@ impl App {
             self.on_click(x, y);
             // Doppio click sul testo: selezione di parola (la gesture conta i click).
             self.selection_press(x, y);
+            self.chat_log_press(x, y);
+            self.chat_log_word(x, y);
         }
     }
 
@@ -326,6 +337,9 @@ impl App {
         }
         if button == MouseButton::Left && self.pane_drag.is_some() {
             self.pane_drag_release(x, y);
+            return;
+        }
+        if button == MouseButton::Left && self.chat_log_release(x, y) {
             return;
         }
         if button == MouseButton::Left && self.selecting.is_some() {
@@ -502,6 +516,7 @@ impl App {
                 HeaderBtn::Close => self.close_pane(id),
                 HeaderBtn::Background => self.background_pane(id),
                 HeaderBtn::Restart => self.env_restart_one(id),
+                HeaderBtn::Switch => self.header_switch_click(id),
             }
             return true;
         }
@@ -691,9 +706,15 @@ impl App {
             return;
         }
         if self.move_menu(x, y) || self.move_drags(x, y) || self.move_popups(x, y) {
+            // Il mouse è di ciò che sta sopra: sotto non resta acceso niente.
+            self.chat_log_hover(None);
+            self.chat_hover(None);
             return;
         }
         self.move_hovers(x, y);
+        // Conversazioni: il registro e, sotto, coda e campo.
+        self.chat_log_hover(Some((x, y)));
+        self.chat_hover(Some((x, y)));
         // Editor/explorer (src/boundary/ui/explorer): selezione e trascinamenti, effetti hover.
         if self.settings.is_none() {
             match self.explorer.mouse_move(x, y) {
@@ -928,6 +949,9 @@ impl App {
         {
             return CursorKind::Hand;
         }
+        if let Some(k) = self.chat_log_cursor(x, y).or_else(|| self.chat_cursor(x, y)) {
+            return k;
+        }
         let (_, h) = self.client_dip();
         let bar = self.tab_bar();
         let f = self.title_fixed();
@@ -1003,7 +1027,10 @@ impl App {
         let Some(id) = layout.pane_at(area, GAP, x, y).or(Some(layout.focus)) else { return };
         let rect = layout.rects(area, GAP).into_iter().find(|(p, _)| *p == id).map(|(_, r)| r);
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        if self.chat_input_wheel(id, x, y, delta) || self.chat_wheel(id, delta, x, y) {
+            return;
+        }
+        let Some(p) = self.panes.get_mut(&id).and_then(|p| p.term_mut()) else { return };
         let lines = (delta.abs() / 40).max(1) as usize; // 120 = 3 righe
         let up = delta > 0;
 

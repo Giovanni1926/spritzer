@@ -38,6 +38,10 @@
 //!   `save_png(path, &Raster) -> Result<usize, String>` scrive il PNG in modo atomico (cartelle
 //!   create se mancano, stessa codifica di entity).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
+//! - [`child`]: processi senza console con stdin, stdout e stderr collegati a pipe
+//!   (`spawn(&Spec, Option<&pty::Job>) -> Child`), per i programmi che parlano a righe. `Child`
+//!   ha le tre pipe e un `Arc<Proc>`: `wait` (con o senza limite di tempo) e `kill_tree`, che
+//!   termina anche tutti i processi discendenti. Muoiono con l'app.
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
 //! - [`sound`]: suoni di notifica.
@@ -53,18 +57,26 @@
 //!   comando; `process_command_line` per la riga di comando di un solo processo), fuso orario,
 //!   programmi installati, canale degli hook, verifica di un lock di sistema su un file
 //!   (`is_file_locked`, apertura in scrittura senza condivisione / `LockFileEx` non bloccante),
+//!   apertura di un file che gli altri possono solo leggere (`open_exclusive`),
+//!   apertura di un file che gli altri possono solo leggere (`open_exclusive`),
 //!   priorità di CPU bassa del thread corrente (`set_low_priority`, per l'indice di ricerca;
 //!   l'I/O resta a priorità normale) e priorità di I/O di un file aperto
 //!   (`set_file_io_priority(&File, IoPriority)` con `Normal`/`Low`/`VeryLow`, per
 //!   l'indicizzazione gentile).
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
 //!   Option<Watch>`, fermato quando `Watch` viene distrutto): percorsi creati, eliminati, rinominati.
+//! - [`pdf`]: lettura di documenti PDF in sola lettura: `Document::open(path, password)` apre il
+//!   file (bloccante, da usare fuori dal thread UI; `Some(password)` per i documenti protetti),
+//!   `page_count`/`pages`/`page_size` danno numero e dimensioni DIP delle pagine,
+//!   `render_page(index, width, height) -> Result<Raster, String>` renderizza una pagina in BGRA
+//!   premoltiplicato opaco alla dimensione richiesta; niente testo (le pagine sono immagini).
+//!   `Document` è `Send + Sync`, chiude i propri handle WinRT all'uscita e non espone tipi WinRT.
 
 #[cfg(windows)]
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, capture, clipboard, conn_registry, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, capture, child, clipboard, conn_registry, conpty as pty, dpapi, http, os, pdf, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

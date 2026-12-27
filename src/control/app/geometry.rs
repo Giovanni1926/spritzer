@@ -57,7 +57,7 @@ impl App {
             r.w = (b.x - BROWSER_GAP - r.x).max(0.0);
         }
         // Barra consumo agenti (src/boundary/system/usage.rs): striscia sopra la barra di stato.
-        if self.usage_target().is_some() {
+        if self.usage_target().is_some() || self.chat_has_usage() {
             r.h = (r.h - usage::BAR_H).max(0.0);
         }
         // Editor di file a sinistra, subito a destra dell'albero: stringe i terminali.
@@ -175,7 +175,8 @@ impl App {
         let id = self.tabs[self.active].layout.focus;
         let p = self.panes.get(&id)?;
         let pid = p.pid();
-        let (agent, processes) = usage::detect_pane_agent(p.app(), &p.vt.title, pid)?;
+        // Antigravity non ha dati di consumo: niente barra.
+        let (agent, processes) = usage::detect_pane_agent(p.app(), &p.term()?.vt.title, pid).filter(|(a, _)| *a != usage::Agent::Antigravity)?;
         let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
         Some(usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid, processes })
     }
@@ -183,13 +184,22 @@ impl App {
     /// Rettangolo della barra consumo (sotto l'area dei pane), se visibile.
     pub(super) fn usage_strip(&self) -> Option<Rect> {
         self.usage_target()?;
+        Some(self.usage_slot())
+    }
+
+    /// Striscia sotto i pane tolta da [`Self::pane_slot`] quando c'è una barra consumo.
+    pub(super) fn usage_slot(&self) -> Rect {
         let a = self.pane_slot();
-        Some(Rect::new(a.x, a.y + a.h, a.w, usage::BAR_H))
+        Rect::new(a.x, a.y + a.h, a.w, usage::BAR_H)
     }
 
     /// Agenti nella sidebar (pane con `app` o `state`): per tab, in ordine di layout.
     pub(super) fn sidebar_entries(&self) -> Vec<(usize, PaneId)> {
-        let is_agent = |p: &PaneId| self.panes.get(p).is_some_and(|s| s.app().is_some() || s.state.is_some());
+        let is_agent = |p: &PaneId| {
+            self.panes
+                .get(p)
+                .is_some_and(|s| !s.chat().is_some_and(|c| c.is_delegate()) && (s.app().is_some() || s.state.is_some()))
+        };
         self.tabs
             .iter()
             .enumerate()
@@ -220,8 +230,12 @@ impl App {
             .into_iter()
             .filter(|(id, _)| self.panes.contains_key(id))
             .find_map(|(id, r)| {
-                if header::restart_at(r, x, y) && self.env_pane_outdated(id) {
+                let outdated = self.env_pane_outdated(id);
+                if header::restart_at(r, x, y) && outdated {
                     return Some((id, HeaderBtn::Restart));
+                }
+                if self.header_switch(id).is_some_and(|s| header::switch_at(r, outdated, s, x, y)) {
+                    return Some((id, HeaderBtn::Switch));
                 }
                 header::button_at(r, x, y).map(|b| (id, b))
             })
@@ -270,7 +284,8 @@ impl App {
         let slot = self.pane_slot();
         let rects = self.shown().rects(area, GAP);
         for (id, rect) in rects {
-            let Some(p) = self.panes.get_mut(&id) else { continue };
+            // Una conversazione si dispone da sé al disegno: niente griglia.
+            let Some(p) = self.panes.get_mut(&id).and_then(|p| p.term_mut()) else { continue };
             let cols = ((rect.w - 4.0) / cw).floor().max(2.0) as u16;
             let rows = ((header::body_rect(rect).h - 2.0) / ch).floor().max(1.0) as u16;
             if p.vt.size() != (cols, rows) {

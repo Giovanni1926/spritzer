@@ -17,7 +17,8 @@
   - Terminali e finestre: quanti terminali affiancati nella pagina, marcature dei comandi
     (OSC 133, Sì/No; vedi [terminali.md](terminali.md#marcature-dei-comandi)); in fondo la
     sezione «Avanzate», chiusa di default (un click la apre o chiude; lo stato resta finché
-    l'app è aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti.
+    l'app è aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti (Claude, Codex,
+    opencode, Copilot, Antigravity).
     Una ricerca che trova un'impostazione avanzata apre la sezione da sola;
   - Link e browser: dove si aprono i link;
   - Sistema: controllo degli aggiornamenti; «Velocità dell'indicizzazione» (Gentile, Normale,
@@ -299,6 +300,7 @@ Prefisso `Ctrl+B`, stile tmux:
 | `,` | impostazioni |
 | `[` | copy mode |
 | `Spazio` | launcher |
+| `g` | nuova conversazione con un agente (vedi [conversazioni.md](conversazioni.md)) |
 | `u` | pannello consumo |
 | `E` | errori del browser |
 | `N` | invia le note del browser all'agente |

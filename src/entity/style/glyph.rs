@@ -13,6 +13,8 @@ use crate::entity::theme::mix;
 
 // ---------- Comandi della tabella dello studio ----------
 
+/// Conversazione con un agente (tab di un pane).
+pub const CHAT: char = '\u{E8BD}';
 /// Impostazioni.
 pub const SETTINGS: char = '\u{E713}';
 /// Esplora file.
@@ -49,6 +51,8 @@ pub const NEW_FOLDER: char = '\u{E8F4}';
 pub const ADD_TO: char = '\u{ECC8}';
 /// Fatto.
 pub const CHECK_MARK: char = '\u{E73E}';
+/// Allega un file.
+pub const ATTACH: char = '\u{E723}';
 /// Altro.
 pub const MORE: char = '\u{E712}';
 /// Controlli della finestra: riduci, ingrandisci, ripristina, chiudi.
@@ -148,6 +152,11 @@ pub const GLOBE: char = '\u{E774}';
 pub const LOCK: char = '\u{E72E}';
 pub const LIGHTBULB: char = '\u{E82F}';
 pub const WARNING: char = '\u{E7BA}';
+/// Passi di un agente in una conversazione: file letto, eliminazione, subagente, ragionamento.
+pub const DOCUMENT: char = '\u{E8A5}';
+pub const DELETE: char = '\u{E74D}';
+pub const PEOPLE: char = '\u{E716}';
+pub const THOUGHT: char = '\u{EA80}';
 
 /// Freccia dell'albero e delle sezioni: `ChevronDownSmall` se aperta, `ChevronRightSmall` se no.
 pub fn tree_arrow(open: bool) -> char {
@@ -235,6 +244,7 @@ mod tests {
     fn codes_of_the_study() {
         // Tabella della sezione 6 dello studio.
         let table = [
+            (CHAT, 0xE8BD),
             (SETTINGS, 0xE713),
             (FOLDER, 0xE8B7),
             (REPAIR, 0xE90F),

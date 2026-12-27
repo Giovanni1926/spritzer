@@ -138,7 +138,7 @@ impl App {
         let warn = |app: &App, text: &str| {
             app.win.message(text, MessageKind::Warning, colors(t));
         };
-        let ssh_pty = self.panes.get(&pane).is_some_and(|p| matches!(p.program, Program::Ssh(_)) && matches!(p.pty, PaneIo::Pty(_)));
+        let ssh_pty = self.panes.get(&pane).is_some_and(|p| matches!(p.program, Program::Ssh(_)) && p.pid().is_some());
         if !ssh_pty {
             return;
         }
@@ -270,7 +270,7 @@ impl App {
     fn upload_start_sender(&mut self) {
         let Some(a) = self.ssh_upload.active.as_mut() else { return };
         let Some(item) = a.up.cur.clone() else { return };
-        let writer = match self.panes.get(&a.pane).map(|p| &p.pty) {
+        let writer = match self.panes.get(&a.pane).and_then(|p| p.term()).map(|p| &p.pty) {
             Some(PaneIo::Pty(p)) => p.input_writer(),
             _ => return self.upload_end(None),
         };
@@ -295,7 +295,7 @@ impl App {
         if let Some(sh) = &a.shared {
             sh.cancel.store(true, Ordering::Relaxed);
         }
-        if let Some(p) = self.panes.get_mut(&a.pane) {
+        if let Some(p) = self.term_mut(a.pane) {
             let _ = p.vt.feed(b"\r\x1b[2K");
             p.vt.refresh();
         }

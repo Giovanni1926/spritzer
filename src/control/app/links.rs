@@ -48,7 +48,7 @@ impl App {
         if x < tx || x >= tx + tw || y < ty || y >= ty + th {
             return None;
         }
-        let p = self.panes.get(&id)?;
+        let p = self.term(id)?;
         let (cols, rows) = p.vt.size();
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
         let col = ((x - tx) / cw).floor().clamp(0.0, cols.saturating_sub(1) as f32) as u16;
@@ -59,7 +59,7 @@ impl App {
     /// Link sotto il punto (DIP), se c'è.
     pub(super) fn link_under(&self, x: f32, y: f32) -> Option<LinkHover> {
         let (id, cell) = self.link_cell(x, y)?;
-        let p = self.panes.get(&id)?;
+        let p = self.term(id)?;
         let hit = p.vt.link_at(cell)?;
         Some(LinkHover { pane: id, row: hit.row, start: hit.start, end: hit.end, url: hit.url, kind: hit.kind })
     }
@@ -85,18 +85,23 @@ impl App {
         let url = h.url.clone();
         let cwd = self.panes.get(&h.pane).map(|p| p.cwd.clone()).unwrap_or_default();
         self.set_focus(h.pane);
+        self.open_url(&url, &cwd);
+        true
+    }
+
+    /// Apre una pagina nel browser interno o in quello di sistema, secondo le impostazioni.
+    pub(super) fn open_url(&self, url: &str, cwd: &str) {
         match self.config.link_routing.as_str() {
-            "internal" => crate::boundary::platform::browser::open(&url, &cwd),
-            "external" => crate::boundary::platform::browser::open_external(&url),
+            "internal" => crate::boundary::platform::browser::open(url, cwd),
+            "external" => crate::boundary::platform::browser::open_external(url),
             _ => {
-                if crate::boundary::platform::browser::should_open_internal(&url) {
-                    crate::boundary::platform::browser::open(&url, &cwd);
+                if crate::boundary::platform::browser::should_open_internal(url) {
+                    crate::boundary::platform::browser::open(url, cwd);
                 } else {
-                    crate::boundary::platform::browser::open_external(&url);
+                    crate::boundary::platform::browser::open_external(url);
                 }
             }
         }
-        true
     }
 }
 

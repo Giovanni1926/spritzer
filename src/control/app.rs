@@ -8,6 +8,7 @@ use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
 use crate::boundary::platform::window::Window;
 use crate::boundary::platform::browser;
+use crate::boundary::system::agent_chat::ChatInbox;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn, Rename};
 use crate::boundary::ui::launcher::Launcher;
@@ -26,6 +27,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod chat_cards_glue;
+mod chat_delegate_glue;
+mod chat_glue;
+pub use chat_delegate_glue::{DelegateHub, Notice, ParentView};
+mod chat_input_glue;
+mod chat_log_glue;
+mod chat_menu_glue;
+mod chat_options_glue;
+mod chat_store_glue;
+mod chat_terminal_glue;
+mod new_chat_glue;
+mod project_agents_glue;
 mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
@@ -83,6 +96,7 @@ mod prompt_vars_glue;
 mod prompt_terms_glue;
 mod selection;
 mod search;
+mod chat_find_glue;
 mod sessions_glue;
 mod sql_settings;
 mod ssh_settings;
@@ -105,6 +119,7 @@ mod prompt_glue;
 mod keys;
 mod mouse;
 mod panes;
+mod prompt_chat_glue;
 mod prompt_destination_glue;
 mod workspaces;
 mod geometry;
@@ -116,7 +131,7 @@ mod shortcuts_glue;
 
 pub use startup::run;
 use menus::MenuCtx;
-use panes::{PaneIo, PaneState, apply_theme_to};
+use panes::{PaneIo, PaneState, TermPane, apply_theme_to};
 use startup::{host_threads, sandbox_mount};
 
 /// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
@@ -197,6 +212,16 @@ struct App {
     win: Window,
     renderer: Renderer,
     inbox: Arc<Inbox>,
+    /// Eventi delle conversazioni con gli agenti (src/control/app/chat_glue.rs).
+    chat_inbox: Arc<ChatInbox>,
+    /// Delega a un agente del progetto (#261): ponte MCP, token e sessioni dei delegati.
+    delegate: chat_delegate_glue::DelegateHub,
+    /// La barra consumo mostra i dati di una conversazione (la striscia toglie spazio ai pane).
+    chat_usage_shown: bool,
+    /// Campi per scrivere delle conversazioni: click, bozze (src/control/app/chat_input_glue.rs).
+    chat_input: chat_input_glue::ChatInput,
+    /// Ultimi elenchi di modelli e modalità dichiarati dagli agenti (#249).
+    chat_catalog: crate::entity::chat::options::Catalog,
     /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
     job: Option<Job>,
     tabs: Vec<Tab>,
@@ -266,6 +291,11 @@ struct App {
     prompt: prompt_glue::PromptState,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
+    /// Tasto tenuto premuto: ripetuto non risponde alle schede delle conversazioni
+    /// (src/control/app/chat_cards_glue.rs).
+    held_key: chat_cards_glue::HeldKey,
+    /// Conversazione nel cui registro è premuto il tasto sinistro, con il mouse catturato.
+    chat_log_pressed: Option<PaneId>,
     /// Intestazione di un terminale premuta o trascinata su un altro per scambiarli
     /// (src/control/app/pane_drag.rs), con il mouse catturato.
     pane_drag: Option<pane_drag::PaneDrag>,
@@ -364,6 +394,7 @@ impl Handler for App {
         // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console) e le
         // sessioni di monitoraggio SQL, infine il job (con l'App).
         self.inbox.close();
+        self.delegate_shutdown();
         self.panes.clear();
         crate::boundary::system::sql::sessions::close_all();
         crate::boundary::system::file_ops::cleanup_backups();
@@ -396,7 +427,7 @@ impl App {
         // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
         let touch_docs = matches!(
             ev,
-            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files | Wake::Editor)
+            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Pdf | Wake::Files | Wake::Editor)
                 | Event::Timer(FS_TIMER)
                 | Event::KeyDown { .. }
                 | Event::Char { .. }
@@ -426,6 +457,15 @@ impl App {
             | Event::MouseMove { mods, .. }
             | Event::Wheel { mods, .. }
             | Event::HWheel { mods, .. } => self.mods = *mods,
+            _ => {}
+        }
+        match &ev {
+            Event::KeyDown { key, .. } => {
+                self.held_key.press(*key);
+                self.chat_cards_hold();
+            }
+            Event::MouseDown { .. } => self.chat_cards_hold(),
+            Event::KeyUp { key, .. } => self.held_key.release(*key),
             _ => {}
         }
         if matches!(ev, Event::MouseDown { double: false, .. }) {
@@ -486,6 +526,8 @@ impl App {
             Wake::Prose => self.prompt_prose_arrived(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
+            // Documento o pagina PDF pronta (o errore): si ridisegna; la vista è #268.
+            Wake::Pdf => self.invalidate(),
             Wake::Api => {
                 self.explorer.on_api_reply();
                 self.invalidate();
@@ -505,6 +547,8 @@ impl App {
             Wake::GitRemovals => self.on_git(true),
             Wake::Sessions => self.on_sessions(),
             Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
+            Wake::Chat => self.drain_chats(),
+            Wake::Delegate => self.delegate_wake(),
             // File caricati in background (editor o diff): si applicano e si ridisegna.
             Wake::Editor => {
                 self.explorer.on_file_loads();
@@ -575,16 +619,20 @@ impl App {
             }
             ssh_upload::TICK_TIMER => self.upload_tick(),
             selection::SEL_TIMER => self.selection_tick(),
+            chat_find_glue::CHAT_SEL_TIMER => self.chat_select_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
             tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
+            anim_glue::SPRITZ_TIMER => self.spritz_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
             prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
             prompt_glue::SETTLE_TIMER => self.prompt_settle_timer(),
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
             prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
             prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
+            chat_input_glue::DRAFT_TIMER => self.chat_draft_flush(),
+            chat_input_glue::CLOCK_TIMER => self.invalidate(),
             prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }
@@ -640,6 +688,7 @@ impl App {
 
     /// La finestra prende o perde il focus.
     fn on_focus(&mut self, gained: bool) -> Reply {
+        self.chat_cards_focus();
         // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
         if gained && !self.prefix && self.explorer.focus_editor() {
             self.explorer.caret_lost();
@@ -741,6 +790,24 @@ impl App {
 
     fn focused(&self) -> Option<&PaneState> {
         self.panes.get(&self.tabs[self.active].layout.focus)
+    }
+
+    /// Terminale del pane con il focus; `None` se è una conversazione.
+    fn focused_term(&self) -> Option<&TermPane> {
+        self.focused()?.term()
+    }
+
+    fn focused_term_mut(&mut self) -> Option<&mut TermPane> {
+        self.focused_mut()?.term_mut()
+    }
+
+    /// Terminale del pane `id`; `None` se non c'è o è una conversazione.
+    fn term(&self, id: PaneId) -> Option<&TermPane> {
+        self.panes.get(&id)?.term()
+    }
+
+    fn term_mut(&mut self, id: PaneId) -> Option<&mut TermPane> {
+        self.panes.get_mut(&id)?.term_mut()
     }
 
     fn focused_mut(&mut self) -> Option<&mut PaneState> {

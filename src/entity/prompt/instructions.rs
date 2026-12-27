@@ -792,7 +792,7 @@ pub fn missing_section_titles(primary: &str, copy: &str) -> Vec<String> {
 
 /// Diff per righe con LCS. Per sezioni enormi (prodotto delle righe oltre 4 milioni) ripiega su
 /// tutte le righe tolte e poi aggiunte, per non allocare una tabella troppo grande.
-fn diff_lines(a: &[&str], b: &[&str]) -> Vec<DiffOp> {
+pub(crate) fn diff_lines(a: &[&str], b: &[&str]) -> Vec<DiffOp> {
     if a.len().saturating_mul(b.len()) > 4_000_000 {
         let mut out = Vec::with_capacity(a.len() + b.len());
         out.extend(a.iter().map(|l| DiffOp::Removed((*l).to_string())));

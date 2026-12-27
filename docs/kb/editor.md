@@ -6,9 +6,9 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
 
 ## Tab dei file
 
-- Ogni documento (testo, anteprima Markdown, prompt `.prompt.md`, immagine, diff, `.http`, console
-  REST/SOAP/SQL) è una tab con nome, ● se modificato e un segno del tipo; aprire un file già aperto
-  passa alla sua tab.
+- Ogni documento (testo, anteprima Markdown, prompt `.prompt.md`, immagine, PDF, diff, `.http`,
+  console REST/SOAP/SQL) è una tab con nome, ● se modificato e un segno del tipo; aprire un file
+  già aperto passa alla sua tab.
 - Click centrale chiude; «» N» per le tab che non ci stanno.
 - `Ctrl+W` chiude, `Ctrl+Tab` / `Ctrl+Shift+Tab` passano alla successiva/precedente (solo con il
   pannello dell'editor attivo; azioni `close-file-tab`, `next-file-tab`, `prev-file-tab`).
@@ -74,8 +74,8 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   non danno avvisi.
 - Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: per testo,
   anteprima e diff cambia solo il testo dei file, non l'interfaccia né i terminali; salvato come
-  «Testo dell'editor» (50–300%). Un'immagine aperta ha invece lo zoom proprio del visualizzatore
-  (vedi [Immagini](#immagini)).
+  «Testo dell'editor» (50–300%). Un'immagine o un PDF aperti hanno invece lo zoom proprio del
+  visualizzatore (vedi [Immagini](#immagini) e [PDF](#pdf)).
 - Rotella orizzontale e inclinazione della rotella scorrono di lato; le scrollbar si trascinano e
   un click sulla traccia scorre di una pagina.
 - `Ctrl+click` sui nomi nei file di codice: vedi [ricerca.md](ricerca.md).
@@ -161,6 +161,39 @@ tocca: messaggio con riga e motivo.
   trascinamento dell'immagine né con le scrollbar. Se l'immagine sta tutta nell'area la minimappa
   non compare.
 - `Esc` toglie la tastiera al pannello, ✕ chiude la tab.
+
+## PDF
+
+- Un file `.pdf` aperto dall'albero, da Cerca file o da un link si apre in una tab in sola
+  lettura, come il visualizzatore di immagini: il documento si carica in background e la tab
+  mostra «Caricamento…» finché non è pronto; il file non viene mai modificato.
+- Le pagine sono disposte in colonna continua, centrate, con margine attorno alla pila e spazio
+  fra una pagina e l'altra. Ogni pagina mostra un segnaposto finché la sua immagine non è pronta
+  e, se il rendering di quella pagina fallisce, un errore leggibile al posto del contenuto.
+- Nella barra di stato c'è «pagina N di M» e, a destra, il cursore dello zoom con la percentuale
+  reale (100% = un pixel della pagina per pixel DIP, da 10% a 800%). La scala del cursore è
+  logaritmica: clic sulla traccia porta lo zoom lì, il pollice si trascina e con il cursore
+  selezionato (click sul cursore) frecce su/giù e destra/sinistra cambiano lo zoom di uno scatto,
+  `Home` va al 10% e `Fine` all'800%.
+- Zoom proprio del visualizzatore: `Ctrl+=`/`Ctrl+-` cambiano lo zoom di uno scatto, `Ctrl+0`
+  adatta la pagina all'area; `Ctrl+rotella` zooma attorno al puntatore; rotella semplice e
+  `Shift+rotella` scorrono in verticale e in orizzontale. Editor, anteprima e terminali non
+  cambiano.
+- Scrollbar verticale a destra e orizzontale in basso, visibili solo quando le pagine superano
+  l'area: il pollice si trascina, un click sulla traccia scorre di una pagina nella direzione del
+  click e il cursore diventa una manina sulle barre. Trascinando col tasto sinistro sul corpo la
+  vista si sposta; intestazione, barra di stato e scrollbar restano escluse.
+- Con la tastiera nel pannello: `PagSu`/`PagGiù` passano alla pagina precedente/successiva,
+  `Home`/`Fine` vanno all'inizio/fine del documento, le frecce scorrono di poco; `Esc` toglie la
+  tastiera e ✕ chiude la tab.
+- Lo scorrimento e la pagina visibile si ricordano per file: riaprendo la tab nella stessa
+  sessione o cambiando workspace e tornando si riprende dallo stesso punto. La tab funziona nella
+  vista divisa e nelle finestre staccate come gli altri documenti.
+- In caso di errore la tab mostra un messaggio leggibile: file non PDF, PDF corrotto o non
+  valido, PDF protetto da password (non supportato in questa versione), API PDF di Windows non
+  disponibile, oppure errore di rendering della singola pagina.
+- Le pagine sono immagini: non si possono selezionare né copiare il testo, non c'è ricerca nel
+  testo e non si può modificare il documento.
 
 ## Diff
 

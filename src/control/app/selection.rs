@@ -58,7 +58,7 @@ impl App {
 
     fn grid_pos(&self, id: PaneId, x: f32, y: f32) -> Option<GridPos> {
         let r = self.text_rect(id)?;
-        let p = self.panes.get(&id)?;
+        let p = self.term(id)?;
         let (cols, rows) = p.vt.size();
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
         let px = self.renderer.dpi / 96.0;
@@ -76,9 +76,11 @@ impl App {
         Some(GridPos { cell: (col, row), px: (pxx as f64, (ry * px) as f64), geom })
     }
 
-    /// Pane la cui area di testo contiene il punto (niente intestazione né bordi).
+    /// Terminale la cui area di testo contiene il punto (niente intestazione né bordi). Una
+    /// conversazione non ha griglia: il mouse lo gestisce src/control/app/chat_glue.rs.
     fn text_pane_at(&self, x: f32, y: f32) -> Option<PaneId> {
         let id = self.shown().pane_at(self.pane_area(), GAP, x, y)?;
+        self.term(id)?;
         self.text_rect(id).filter(|r| r.contains(x, y)).map(|_| id)
     }
 
@@ -89,10 +91,18 @@ impl App {
         if self.menu.is_some() || self.settings.is_some() || self.rename.is_some() {
             return;
         }
+        // Campo e coda di una conversazione (src/control/app/chat_input_glue.rs).
+        if let Some(drag) = self.chat_press(x, y) {
+            if let Some(id) = drag {
+                self.selecting = Some(SelDrag { id, last: (x, y), autoscroll: false, block: false, extend: false });
+                self.win.capture_mouse();
+            }
+            return;
+        }
         let Some(id) = self.text_pane_at(x, y) else { return };
         let Some(gp) = self.grid_pos(id, x, y) else { return };
         let (shift, alt) = (self.mods.shift, self.mods.alt);
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        let Some(p) = self.panes.get_mut(&id).and_then(PaneState::term_mut) else { return };
         if !shift && p.vt.terminal().is_mouse_tracking().unwrap_or(false) {
             return;
         }
@@ -126,8 +136,12 @@ impl App {
         drag.last = (x, y);
         let id = drag.id;
         let (block, extend) = (drag.block, drag.extend);
+        if let Some(auto) = self.chat_drag(id, x, y) {
+            self.set_autoscroll(auto);
+            return;
+        }
         let Some(gp) = self.grid_pos(id, x, y) else { return };
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        let Some(p) = self.panes.get_mut(&id).and_then(PaneState::term_mut) else { return };
         let auto = if extend {
             p.vt.extend_selection(gp.cell);
             Autoscroll::None
@@ -147,8 +161,12 @@ impl App {
         };
         let (id, (x, y)) = (drag.id, drag.last);
         let (block, extend) = (drag.block, drag.extend);
+        if let Some(auto) = self.chat_drag(id, x, y) {
+            self.set_autoscroll(auto);
+            return;
+        }
         let Some(gp) = self.grid_pos(id, x, y) else { return };
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        let Some(p) = self.panes.get_mut(&id).and_then(PaneState::term_mut) else { return };
         let auto = if extend {
             p.vt.extend_selection(gp.cell);
             Autoscroll::None
@@ -180,8 +198,9 @@ impl App {
         let Some(drag) = self.selecting.take() else { return };
         self.win.kill_timer(SEL_TIMER);
         self.win.release_mouse();
+        self.chat_drag_end(drag.id);
         let cell = self.grid_pos(drag.id, x, y).map(|g| g.cell);
-        if let (Some(p), Some(cell)) = (self.panes.get_mut(&drag.id), cell) {
+        if let (Some(p), Some(cell)) = (self.term_mut(drag.id), cell) {
             // L'estensione con Shift non passa dal gesto: nessun release da registrare.
             if !drag.extend {
                 p.vt.mouse_release(cell);
@@ -192,8 +211,9 @@ impl App {
 
     /// Cattura del mouse persa (es. Alt+Tab durante il trascinamento).
     pub(super) fn selection_cancel(&mut self) {
-        if self.selecting.take().is_some() {
+        if let Some(drag) = self.selecting.take() {
             self.win.kill_timer(SEL_TIMER);
+            self.chat_drag_end(drag.id);
         }
     }
 
@@ -205,15 +225,18 @@ impl App {
             .label()
             .filter(|l| !l.is_empty())
             .map(str::to_string)
-            .or_else(|| (!p.vt.title.is_empty()).then(|| p.vt.title.clone()))
+            .or_else(|| (!p.title().is_empty()).then(|| p.title().to_string()))
             .unwrap_or_else(|| "terminale".to_string());
-        let commands = p.vt.commands();
+        let commands = p.term().map(|t| t.vt.commands()).unwrap_or_default();
         let found = command_of_selection(&commands, text);
         Origin::Terminal { pane, command: found.map(|c| c.command.clone()), exit_code: found.and_then(|c| c.exit_code) }
     }
 
     pub(super) fn copy_selection(&mut self) -> bool {
-        let Some(text) = self.focused().and_then(|p| p.vt.selection_text()) else { return false };
+        if let Some(copied) = self.chat_copy() {
+            return copied;
+        }
+        let Some(text) = self.focused_term().and_then(|p| p.vt.selection_text()) else { return false };
         let origin = self.focused().map(|p| Self::terminal_copy_origin(p, &text));
         if !clipboard::set_text(&text) {
             self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
@@ -226,7 +249,9 @@ impl App {
 
     /// `Ctrl+Shift+A`: seleziona tutto lo schermo del pane con focus (scrollback compreso).
     pub(super) fn select_all(&mut self) {
-        if let Some(p) = self.focused_mut() {
+        if !self.chat_select_all()
+            && let Some(p) = self.focused_term_mut()
+        {
             p.vt.select_all();
             p.vt.refresh();
         }
@@ -239,6 +264,9 @@ impl App {
     /// Un testo lungo da incollare in un pane agente passa comunque dalla proposta di Prompt
     /// Cleaner, anche se l'agente cattura il mouse (#139).
     pub(super) fn right_button(&mut self, x: f32, y: f32) -> bool {
+        if self.chat_right(x, y) || self.chat_log_right(x, y) {
+            return true;
+        }
         if let Some(id) = self.mouse_forward_target(x, y)
             && self.panes.get(&id).is_some_and(|p| p.app().is_some())
             && let Some(text) = clipboard::get_text()
@@ -252,14 +280,14 @@ impl App {
             return true;
         }
         let Some(id) = self.text_pane_at(x, y) else { return false };
-        let copied = self.panes.get(&id).and_then(|p| p.vt.selection_text().map(|text| {
+        let copied = self.panes.get(&id).and_then(|p| p.term()?.vt.selection_text().map(|text| {
             let origin = Self::terminal_copy_origin(p, &text);
             (text, origin)
         }));
         if let Some((text, origin)) = copied {
             if clipboard::set_text(&text) {
                 copy_provenance::record(&text, origin);
-                if let Some(p) = self.panes.get_mut(&id) {
+                if let Some(p) = self.term_mut(id) {
                     p.vt.clear_selection();
                     p.vt.refresh();
                 }
@@ -299,7 +327,7 @@ impl App {
             return None;
         }
         let id = self.text_pane_at(x, y)?;
-        self.panes.get(&id).and_then(|p| p.vt.terminal().is_mouse_tracking().ok().and_then(|t| t.then_some(id)))
+        self.term(id).and_then(|p| p.vt.terminal().is_mouse_tracking().ok().and_then(|t| t.then_some(id)))
     }
 
     /// Invia un evento mouse al programma nel pane `id`. `button` è il codice SGR (senza il
@@ -312,7 +340,7 @@ impl App {
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
         let col = ((x - rect.x - 2.0) / cw).floor().max(0.0) as u32 + 1;
         let row = ((y - header::body_rect(rect).y - 1.0) / ch).floor().max(0.0) as u32 + 1;
-        let Some(p) = self.panes.get(&id) else { return };
+        let Some(p) = self.term(id) else { return };
         let mut bytes = Vec::new();
         if p.vt.mode(Mode::SGR_MOUSE) {
             let m = if pressed { 'M' } else { 'm' };
@@ -347,7 +375,7 @@ impl App {
     /// (1002/1003): invia il movimento.
     pub(super) fn forward_move(&mut self, x: f32, y: f32) {
         let Some((id, base)) = self.mouse_forward else { return };
-        let Some(p) = self.panes.get(&id) else { return };
+        let Some(p) = self.term(id) else { return };
         let motion = p.vt.mode(Mode::BUTTON_MOUSE) || p.vt.mode(Mode::ANY_MOUSE);
         if !motion {
             return;
@@ -360,7 +388,7 @@ impl App {
 
     /// `Ctrl+B [`: copy mode nel pane con focus.
     pub(super) fn enter_copy_mode(&mut self) {
-        let Some(p) = self.focused_mut() else { return };
+        let Some(p) = self.focused_term_mut() else { return };
         if p.vt.in_copy_mode() || !p.vt.enter_copy_mode() {
             return;
         }
@@ -371,7 +399,7 @@ impl App {
     }
 
     fn exit_copy_mode(&mut self) {
-        if let Some(p) = self.focused_mut() {
+        if let Some(p) = self.focused_term_mut() {
             p.vt.exit_copy_mode();
             p.vt.refresh();
         }
@@ -380,7 +408,7 @@ impl App {
     }
 
     fn copy_motion(&mut self, m: Motion) {
-        if let Some(p) = self.focused_mut() {
+        if let Some(p) = self.focused_term_mut() {
             p.vt.copy_move(m);
             let gone = !p.vt.in_copy_mode();
             p.vt.refresh();
@@ -397,7 +425,7 @@ impl App {
     }
 
     fn in_copy_mode(&self) -> bool {
-        self.focused().is_some_and(|p| p.vt.in_copy_mode())
+        self.focused_term().is_some_and(|p| p.vt.in_copy_mode())
     }
 
     /// Tasti per selezione e copy mode, dopo il prefix. `Some(gestito)` chiude `on_key_down`;
@@ -405,7 +433,8 @@ impl App {
     pub(super) fn selection_key(&mut self, vk: u16) -> Option<bool> {
         // Ctrl+Shift+C (copia) è una scorciatoia diretta della keymap (src/entity/keymap.rs).
         if !self.in_copy_mode() {
-            return None;
+            // In una conversazione gli stessi tasti sono del registro (chat_log_glue.rs).
+            return self.chat_log_key(vk);
         }
         let motion = match vk {
             0x25 => Some(Motion::Left),
@@ -451,7 +480,7 @@ impl App {
         match (motion, c) {
             (Some(m), _) => self.copy_motion(m),
             (None, 'v' | ' ') => {
-                if let Some(p) = self.focused_mut() {
+                if let Some(p) = self.focused_term_mut() {
                     p.vt.copy_toggle_selection();
                     p.vt.refresh();
                 }

@@ -137,6 +137,8 @@ pub struct Config {
     pub opencode_command: String,
     /// Comando per le shell "GitHub Copilot".
     pub copilot_command: String,
+    /// Comando per le shell "Antigravity" (CLI `agy`).
+    pub antigravity_command: String,
     /// Pannello explorer (file della cartella del pane attivo) visibile a destra.
     pub explorer: bool,
     /// Larghezza dell'editor di file accanto all'explorer, come frazione dello spazio di pane + pannello.
@@ -420,6 +422,7 @@ impl Default for Config {
             codex_command: "codex".into(),
             opencode_command: "opencode".into(),
             copilot_command: "copilot".into(),
+            antigravity_command: "agy".into(),
             explorer: true,
             editor_width: DEFAULT_EDITOR_FRAC,
             browser_width: 0.5,
@@ -741,6 +744,7 @@ mod tests {
         assert!(c.shell_command.is_empty(), "vuota = pwsh o powershell trovati da soli");
         assert_eq!((c.claude_command.as_str(), c.codex_command.as_str()), ("claude", "codex"));
         assert_eq!((c.opencode_command.as_str(), c.copilot_command.as_str()), ("opencode", "copilot"));
+        assert_eq!(c.antigravity_command, "agy");
         assert_eq!(c.link_routing, "auto");
         assert_eq!(c.editor_encoding().name(), "windows-1252");
         assert!(c.max_panes >= 4 && c.scrollback >= 1000);

@@ -304,7 +304,7 @@ impl App {
             if p.cwd.trim().is_empty() {
                 continue;
             }
-            let commands = p.vt.commands();
+            let commands = p.term().map(|t| t.vt.commands()).unwrap_or_default();
             if commands.is_empty() {
                 continue;
             }

@@ -60,6 +60,8 @@ pub enum Wake {
     Browser,
     /// Un'immagine o un diagramma dell'anteprima Markdown è pronto (src/boundary/system/md_assets.rs).
     Assets,
+    /// Il documento PDF o una sua pagina è pronto (src/boundary/system/pdf_assets.rs).
+    Pdf,
     /// Sessioni degli agenti nuove per la sezione SESSIONI (src/boundary/system/sessions.rs).
     Sessions,
     /// Una risposta dell'API explorer è arrivata (src/boundary/system/api_client.rs).
@@ -84,6 +86,10 @@ pub enum Wake {
     Spelling,
     /// Risposte o stato nuovi del modello dell'analisi della prosa (src/boundary/system/prose).
     Prose,
+    /// Eventi nuovi da una conversazione con un agente (src/boundary/system/agent_chat).
+    Chat,
+    /// Chiamata MCP di delega da una conversazione (src/boundary/cli/mcp/delegate.rs).
+    Delegate,
     /// File di testo o diff finito di caricare in background (src/boundary/ui/explorer/file_load.rs).
     Editor,
 }

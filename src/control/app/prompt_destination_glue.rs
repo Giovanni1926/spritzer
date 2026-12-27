@@ -76,15 +76,19 @@ fn known_fields(d: &Destination) -> Vec<(Field, String)> {
 impl App {
     /// Il pane agente `id` con quello che se ne sa adesso.
     fn prompt_destination_of(&self, id: PaneId) -> Option<Destination> {
+        if let Some(d) = self.prompt_chat_destination(id) {
+            return Some(d);
+        }
         if !self.is_agent_pane(id) {
             return None;
         }
         let p = self.panes.get(&id)?;
-        let app = match usage::detect(p.app(), &p.vt.title) {
+        let app = match usage::detect(p.app(), p.title()) {
             Some(usage::Agent::Claude) => Some("claude"),
             Some(usage::Agent::Codex) => Some("codex"),
             Some(usage::Agent::OpenCode) => Some("opencode"),
             Some(usage::Agent::Copilot) => Some("copilot"),
+            Some(usage::Agent::Antigravity) => Some("antigravity"),
             None => p.app(),
         };
         let key = u64::from(id.0);
@@ -103,7 +107,7 @@ impl App {
     /// Il pane `id` ha un agente aperto: quelli tornati alla shell non sono più una destinazione,
     /// anche se il loro ultimo stato è rimasto.
     fn prompt_agent_open(&self, id: PaneId) -> bool {
-        self.is_agent_pane(id) && self.panes.get(&id).is_some_and(|p| !p.back_to_shell())
+        self.is_prompt_target(id) && self.panes.get(&id).is_some_and(|p| !p.back_to_shell())
     }
 
     /// Pane con un agente aperto nel workspace attivo, in ordine di layout.
@@ -155,7 +159,7 @@ impl App {
             pane_map(&whole.rects(Rect::new(0.0, 0.0, MAP_W, MAP_H), 2.0), id)
         });
         TargetLook {
-            icon: usage::detect(p.app(), &p.vt.title).map(Icon::agent),
+            icon: self.prompt_agent(id).map(Icon::agent),
             state: p.state.clone(),
             map: map.flatten(),
             has_agents,
@@ -175,8 +179,15 @@ impl App {
             .filter(|(id, _)| chosen.contains(id))
             .filter_map(|(id, pane)| {
                 let p = self.panes.get(&id)?;
-                let rows: Vec<String> = p.vt.lines.iter().map(|l| row_text(l)).collect();
-                let row = aim::prompt_row(rows.iter().map(String::as_str), p.vt.cursor.map(|c| c.y as usize));
+                // In una conversazione il testo arriva nel campo.
+                if let Some(chat) = p.chat() {
+                    let field = chat.view.parts().composer;
+                    let row = Rect::new(field.x, field.y, field.w, ch.min(field.h));
+                    return Some(Target { pane, row, queued: chat.turn_open() });
+                }
+                let vt = &p.term()?.vt;
+                let rows: Vec<String> = vt.lines.iter().map(|l| row_text(l)).collect();
+                let row = aim::prompt_row(rows.iter().map(String::as_str), vt.cursor.map(|c| c.y as usize));
                 let b = header::body_rect(pane);
                 let y = (b.y + 1.0 + row as f32 * ch).min(b.y + b.h - ch).max(b.y);
                 let row = Rect::new(b.x + 2.0, y, (b.w - 4.0).max(0.0), ch);
@@ -191,6 +202,10 @@ impl App {
             return false;
         }
         let chosen = self.prompt.destination.and_then(|id| self.prompt_destination_of(id));
+        // Il rapporto del limite, di solito letto con il consumo dei terminali, serve alla stima.
+        if self.prompt.destination.is_some_and(|id| self.prompt_chat_destination(id).is_some()) {
+            self.prompt_quota_load();
+        }
         let shown = bar_shown_for(self.prompt.multi.chosen_count(), chosen.as_ref(), self.prompt_has_agents());
         self.explorer.set_prompt_bar(Some(shown))
     }

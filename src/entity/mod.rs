@@ -9,6 +9,7 @@
 
 pub mod agent_env;
 pub mod anim;
+pub mod chat;
 pub mod chrome;
 pub mod cli_launch;
 pub mod config;
@@ -31,6 +32,7 @@ pub mod keys;
 pub mod layout;
 pub mod nli;
 pub mod onboarding;
+pub mod pdf_view;
 pub mod prompt;
 pub mod prompt_cache;
 pub mod prompt_glossary;
@@ -56,6 +58,7 @@ pub mod term;
 pub mod text;
 pub mod theme;
 pub mod titlebar;
+pub mod trust;
 pub mod tokens;
 pub mod update;
 pub mod upload;

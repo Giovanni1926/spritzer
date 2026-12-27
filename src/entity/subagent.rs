@@ -4,6 +4,7 @@
 //! subagent (`feed_sub`, file `agent-<id>.jsonl`) e mantiene l'elenco. La lettura dei file
 //! sta in `boundary::system::subagents`.
 
+use super::chat::delegation::DelegateStatus;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,8 +18,24 @@ const HEAD: usize = 120;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubStatus {
     Running,
+    /// Aspetta una risposta dell'utente (permesso di un delegato, #262).
+    Waiting,
     Done,
     Failed,
+    /// Interrotto o rifiutato senza errore.
+    Stopped,
+}
+
+/// Stato della riga in colonna Agenti per un delegato (#262).
+pub fn delegate_sub_status(status: DelegateStatus) -> SubStatus {
+    match status {
+        DelegateStatus::Running => SubStatus::Running,
+        DelegateStatus::WaitingPermission => SubStatus::Waiting,
+        DelegateStatus::Finished => SubStatus::Done,
+        DelegateStatus::Error => SubStatus::Failed,
+        DelegateStatus::Interrupted => SubStatus::Stopped,
+        DelegateStatus::Rejected => SubStatus::Stopped,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -377,5 +394,17 @@ mod tests {
     fn parses_ms() {
         assert_eq!(parse_ms("1970-01-01T00:00:01.250Z"), Some(1250));
         assert_eq!(parse_ms("1970-01-01T01:00:00+01:00"), Some(0));
+    }
+
+    #[test]
+    fn riga_del_delegato_in_colonna_agenti_per_stato() {
+        use crate::entity::chat::delegation::DelegateStatus;
+        assert_eq!(delegate_sub_status(DelegateStatus::Running), SubStatus::Running);
+        assert_eq!(delegate_sub_status(DelegateStatus::WaitingPermission), SubStatus::Waiting);
+        assert_eq!(delegate_sub_status(DelegateStatus::Finished), SubStatus::Done);
+        assert_eq!(delegate_sub_status(DelegateStatus::Error), SubStatus::Failed);
+        assert_eq!(delegate_sub_status(DelegateStatus::Interrupted), SubStatus::Stopped);
+        assert_eq!(delegate_sub_status(DelegateStatus::Rejected), SubStatus::Stopped);
+        assert_ne!(SubStatus::Waiting, SubStatus::Done, "il permesso non è un lavoro finito");
     }
 }

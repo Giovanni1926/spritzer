@@ -55,6 +55,7 @@ $AllScenes = @(
     'usage',            # pannello consumo
     'explorer-editor',  # albero dei file ed editor
     'markdown-preview', # anteprima Markdown del README
+    'pdf',              # PDF dimostrativo in sola lettura con barra di stato e zoom
     'find-file',        # Cerca file (doppio Shift) con risultati
     'sql',              # foglio SQL con la griglia dei risultati
     'api',              # richiesta .http con la risposta
@@ -64,7 +65,10 @@ $AllScenes = @(
     'env',              # popover $env
     'settings',         # impostazioni
     'shortcuts',        # foglio delle scorciatoie (F1)
-    'first-run'         # schermata di primo avvio
+    'first-run',        # schermata di primo avvio
+    'chat-new',         # conversazione: schermata Nuova conversazione con agenti del progetto
+    'chat-permission',  # conversazione: scheda di permesso sopra il campo
+    'chat-delegate'     # conversazione: scheda della delega in corso e riga in colonna Agenti
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +157,7 @@ $Temp = "$Local\Temp"
 $pngDir = Join-Path $tempRoot 'png'
 $script:app = $null
 $script:server = $null
+$script:chatFake = $null
 $report = New-Object System.Collections.Generic.List[string]
 
 function Invoke-Git([string]$dir) {
@@ -181,6 +186,338 @@ function New-DemoProject {
     Invoke-Git $Docs init -q -b main
     Invoke-Git $Docs add -A
     Invoke-Git $Docs commit -q -m 'Docs skeleton'
+}
+
+# ---------- PDF dimostrativo (scena pdf) ----------
+
+function Get-PdfEscaped([string]$s) {
+    $s.Replace('\', '\\').Replace('(', '\(').Replace(')', '\)')
+}
+function Pdf-TextOp([int]$x, [int]$y, [int]$size, [bool]$bold, [string]$color, [string]$text) {
+    $font = if ($bold) { '/F2' } else { '/F1' }
+    "$color rg BT $font $size Tf $x $y Td ($(Get-PdfEscaped $text)) Tj ET"
+}
+function Pdf-BoxOp([int]$x, [int]$y, [int]$w, [int]$h, [string]$color) { "$color rg $x $y $w $h re f" }
+function Pdf-RuleOp([int]$x1, [int]$y1, [int]$x2, [int]$y2, [string]$color) {
+    "$color RG 1 w $x1 $y1 m $x2 $y2 l S"
+}
+function New-PdfPage([string]$title, [string]$subtitle, $ops, [int]$number, [int]$total) {
+    $c = New-Object System.Collections.Generic.List[string]
+    $c.Add((Pdf-BoxOp 0 772 595 70 '0.07 0.42 0.40'))
+    $c.Add((Pdf-TextOp 40 806 20 $true '1 1 1' $title))
+    $c.Add((Pdf-TextOp 40 784 10 $false '0.85 0.94 0.93' $subtitle))
+    foreach ($o in $ops) { $c.Add($o) }
+    $c.Add((Pdf-RuleOp 40 60 555 60 '0.82 0.85 0.88'))
+    $c.Add((Pdf-TextOp 40 42 8 $false '0.42 0.46 0.52' 'Acme Shop - documento dimostrativo'))
+    $c.Add((Pdf-TextOp 500 42 8 $false '0.42 0.46 0.52' "$number / $total"))
+    ($c -join "`n")
+}
+
+# PDF A4 di 4 pagine con contenuti finti, scritto a mano (solo Helvetica standard).
+function New-DemoPdf([string]$path, [string]$lang) {
+    $ink = '0.12 0.15 0.2'; $muted = '0.42 0.46 0.52'; $accent = '0.07 0.42 0.40'
+    $white = '1 1 1'; $soft = '0.94 0.97 0.97'; $line = '0.82 0.85 0.88'; $alt = '0.97 0.98 0.98'
+    $it = $lang -eq 'it'
+    $pages = @()
+
+    # Pagina 1: panoramica e tabella.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Ordini e spedizioni'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Questa guida descrive il ciclo di un ordine in Acme Shop,"
+        $o += Pdf-TextOp 40 680 11 $false $muted "dalla conferma del carrello alla consegna al cliente."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'In sintesi'
+        $rows = @(
+            @('Area', 'Responsabile', 'Tempo'),
+            @('Carrello', 'Shop', 'Immediato'),
+            @('Pagamento', 'Cassa', '5 minuti'),
+            @('Spedizione', 'Magazzino', '2 giorni'),
+            @('Resi', 'Assistenza', '14 giorni')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Area'
+        $o += Pdf-TextOp 200 611 10 $true $white 'Responsabile'
+        $o += Pdf-TextOp 380 611 10 $true $white 'Tempo'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 200 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 380 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-BoxOp 40 360 515 110 $soft
+        $o += Pdf-BoxOp 40 360 4 110 $accent
+        $o += Pdf-TextOp 60 442 12 $true $accent 'Nota'
+        $o += Pdf-TextOp 60 418 11 $false $ink 'Gli ordini superiori a 50 euro hanno la spedizione gratuita.'
+        $o += Pdf-TextOp 60 400 11 $false $ink 'I codici sconto si applicano al totale del carrello.'
+        $o += Pdf-TextOp 60 382 11 $false $ink 'Lo storico degli ordini resta disponibile per 24 mesi.'
+        $o += Pdf-TextOp 40 310 13 $true $ink 'Primi passi'
+        $o += Pdf-TextOp 40 282 11 $false $ink '1. Apri la sezione Ordini della colonna di sinistra.'
+        $o += Pdf-TextOp 40 256 11 $false $ink '2. Scegli un ordine per vedere righe e pagamenti.'
+        $o += Pdf-TextOp 40 230 11 $false $ink '3. Usa il filtro per stato e data di creazione.'
+        $pages += New-PdfPage 'Manuale operativo' 'Acme Shop - guida per il team' $o 1 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Orders and shipping'
+        $o += Pdf-TextOp 40 694 11 $false $muted "This guide covers the life of an order in Acme Shop,"
+        $o += Pdf-TextOp 40 680 11 $false $muted "from cart confirmation to delivery at the customer."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'At a glance'
+        $rows = @(
+            @('Area', 'Owner', 'Time'),
+            @('Cart', 'Shop', 'Instant'),
+            @('Payment', 'Checkout', '5 minutes'),
+            @('Shipping', 'Warehouse', '2 days'),
+            @('Returns', 'Support', '14 days')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Area'
+        $o += Pdf-TextOp 200 611 10 $true $white 'Owner'
+        $o += Pdf-TextOp 380 611 10 $true $white 'Time'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 200 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 380 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-BoxOp 40 360 515 110 $soft
+        $o += Pdf-BoxOp 40 360 4 110 $accent
+        $o += Pdf-TextOp 60 442 12 $true $accent 'Note'
+        $o += Pdf-TextOp 60 418 11 $false $ink 'Orders over 50 euros ship for free.'
+        $o += Pdf-TextOp 60 400 11 $false $ink 'Discount codes apply to the cart total.'
+        $o += Pdf-TextOp 60 382 11 $false $ink 'Order history is kept for 24 months.'
+        $o += Pdf-TextOp 40 310 13 $true $ink 'Getting started'
+        $o += Pdf-TextOp 40 282 11 $false $ink '1. Open the Orders section in the left column.'
+        $o += Pdf-TextOp 40 256 11 $false $ink '2. Pick an order to see its lines and payments.'
+        $o += Pdf-TextOp 40 230 11 $false $ink '3. Use the filter by status and creation date.'
+        $pages += New-PdfPage 'Operations handbook' 'Acme Shop - team guide' $o 1 4
+    }
+
+    # Pagina 2: spedizioni e tracciamento.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Spedizioni e tracciamento'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Ogni pacco riceve un codice di tracciamento quando lascia il magazzino."
+        $o += Pdf-TextOp 40 680 11 $false $muted "Lo stato cambia da preparazione a spedito e infine a consegnato."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Stati del pacco'
+        $states = @(
+            @('In preparazione', 'Il magazzino sta scegliendo gli articoli.'),
+            @('Spedito', 'Il corriere ha ritirato il pacco.'),
+            @('In transito', 'Il pacco si trova al centro di smistamento.'),
+            @('Consegnato', 'La consegna e stata firmata dal cliente.')
+        )
+        $y = 606
+        foreach ($s in $states) {
+            $o += Pdf-BoxOp 40 ($y - 2) 8 8 $accent
+            $o += Pdf-TextOp 60 $y 11 $true $ink $s[0]
+            $o += Pdf-TextOp 200 $y 11 $false $muted $s[1]
+            $o += Pdf-RuleOp 40 ($y - 18) 555 ($y - 18) $line
+            $y -= 38
+        }
+        $o += Pdf-TextOp 40 430 13 $true $ink 'Modificare la consegna'
+        $o += Pdf-TextOp 40 404 11 $false $ink 'Prima della partenza si possono cambiare indirizzo e giorno.'
+        $o += Pdf-TextOp 40 388 11 $false $ink 'Dopo la partenza il corriere propone una nuova data di consegna.'
+        $o += Pdf-TextOp 40 372 11 $false $ink 'Le consegne in punti di ritiro sono gratuite.'
+        $o += Pdf-BoxOp 40 230 515 100 $soft
+        $o += Pdf-BoxOp 40 230 4 100 $accent
+        $o += Pdf-TextOp 60 302 12 $true $accent 'Suggerimento'
+        $o += Pdf-TextOp 60 278 11 $false $ink 'Controlla sempre il codice postale prima di stampare l etichetta.'
+        $o += Pdf-TextOp 60 260 11 $false $ink 'Un indirizzo incompleto ferma il pacco in magazzino.'
+        $pages += New-PdfPage 'Spedizioni e tracciamento' 'Acme Shop - guida per il team' $o 2 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Shipping and tracking'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Every parcel gets a tracking code when it leaves the warehouse."
+        $o += Pdf-TextOp 40 680 11 $false $muted "The state moves from preparing to shipped and finally to delivered."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Parcel states'
+        $states = @(
+            @('Preparing', 'The warehouse is picking the items.'),
+            @('Shipped', 'The carrier has collected the parcel.'),
+            @('In transit', 'The parcel is at the sorting centre.'),
+            @('Delivered', 'The delivery was signed for by the customer.')
+        )
+        $y = 606
+        foreach ($s in $states) {
+            $o += Pdf-BoxOp 40 ($y - 2) 8 8 $accent
+            $o += Pdf-TextOp 60 $y 11 $true $ink $s[0]
+            $o += Pdf-TextOp 200 $y 11 $false $muted $s[1]
+            $o += Pdf-RuleOp 40 ($y - 18) 555 ($y - 18) $line
+            $y -= 38
+        }
+        $o += Pdf-TextOp 40 430 13 $true $ink 'Changing the delivery'
+        $o += Pdf-TextOp 40 404 11 $false $ink 'Before dispatch you can change the address and the day.'
+        $o += Pdf-TextOp 40 388 11 $false $ink 'After dispatch the carrier offers a new delivery date.'
+        $o += Pdf-TextOp 40 372 11 $false $ink 'Pickup point deliveries are free of charge.'
+        $o += Pdf-BoxOp 40 230 515 100 $soft
+        $o += Pdf-BoxOp 40 230 4 100 $accent
+        $o += Pdf-TextOp 60 302 12 $true $accent 'Tip'
+        $o += Pdf-TextOp 60 278 11 $false $ink 'Always check the postcode before printing the label.'
+        $o += Pdf-TextOp 60 260 11 $false $ink 'An incomplete address holds the parcel in the warehouse.'
+        $pages += New-PdfPage 'Shipping and tracking' 'Acme Shop - team guide' $o 2 4
+    }
+
+    # Pagina 3: resi e rimborsi.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Resi e rimborsi'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Il cliente puo chiedere un reso entro 14 giorni dalla consegna."
+        $o += Pdf-TextOp 40 680 11 $false $muted "Il rimborso parte dopo il controllo del pacco in magazzino."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Procedura di reso'
+        $steps = @(
+            @('1', 'Richiesta', 'Il cliente compila il modulo dalla pagina dell ordine.'),
+            @('2', 'Etichetta', 'Spritzer prepara il codice di reso per il corriere.'),
+            @('3', 'Controllo', 'Il magazzino verifica integrita e contenuto.'),
+            @('4', 'Rimborso', 'Il pagamento torna sul metodo usato per l acquisto.')
+        )
+        $y = 604
+        foreach ($s in $steps) {
+            $o += Pdf-BoxOp 40 ($y - 4) 24 24 $accent
+            $o += Pdf-TextOp 48 ($y + 2) 12 $true $white $s[0]
+            $o += Pdf-TextOp 80 $y 11 $true $ink $s[1]
+            $o += Pdf-TextOp 180 ($y - 16) 10 $false $muted $s[2]
+            $y -= 48
+        }
+        $o += Pdf-BoxOp 40 300 515 110 $soft
+        $o += Pdf-BoxOp 40 300 4 110 $accent
+        $o += Pdf-TextOp 60 382 12 $true $accent 'Tempi di rimborso'
+        $o += Pdf-TextOp 60 358 11 $false $ink 'Carta di credito: 3 giorni lavorativi dal controllo.'
+        $o += Pdf-TextOp 60 340 11 $false $ink 'Bonifico: 5 giorni lavorativi dal controllo.'
+        $o += Pdf-TextOp 60 322 11 $false $ink 'Contanti alla consegna: accredito sul conto del cliente.'
+        $o += Pdf-TextOp 40 250 11 $false $muted 'I resi fuori termine vengono rifiutati e rispediti al mittente.'
+        $pages += New-PdfPage 'Resi e rimborsi' 'Acme Shop - guida per il team' $o 3 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Returns and refunds'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Customers can request a return within 14 days of delivery."
+        $o += Pdf-TextOp 40 680 11 $false $muted "The refund starts after the warehouse checks the parcel."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Return procedure'
+        $steps = @(
+            @('1', 'Request', 'The customer fills in the form from the order page.'),
+            @('2', 'Label', 'Spritzer prepares the return code for the carrier.'),
+            @('3', 'Check', 'The warehouse checks condition and contents.'),
+            @('4', 'Refund', 'The payment goes back to the original method.')
+        )
+        $y = 604
+        foreach ($s in $steps) {
+            $o += Pdf-BoxOp 40 ($y - 4) 24 24 $accent
+            $o += Pdf-TextOp 48 ($y + 2) 12 $true $white $s[0]
+            $o += Pdf-TextOp 80 $y 11 $true $ink $s[1]
+            $o += Pdf-TextOp 180 ($y - 16) 10 $false $muted $s[2]
+            $y -= 48
+        }
+        $o += Pdf-BoxOp 40 300 515 110 $soft
+        $o += Pdf-BoxOp 40 300 4 110 $accent
+        $o += Pdf-TextOp 60 382 12 $true $accent 'Refund times'
+        $o += Pdf-TextOp 60 358 11 $false $ink 'Credit card: 3 working days after the check.'
+        $o += Pdf-TextOp 60 340 11 $false $ink 'Bank transfer: 5 working days after the check.'
+        $o += Pdf-TextOp 60 322 11 $false $ink 'Cash on delivery: credited to the customer account.'
+        $o += Pdf-TextOp 40 250 11 $false $muted 'Late returns are refused and sent back to the sender.'
+        $pages += New-PdfPage 'Returns and refunds' 'Acme Shop - team guide' $o 3 4
+    }
+
+    # Pagina 4: contatti e assistenza.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Contatti e assistenza'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Il team di Acme Shop risponde dal lunedi al venerdi, dalle 9 alle 18."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Chi contattare'
+        $rows = @(
+            @('Argomento', 'Canale', 'Risposta'),
+            @('Ordini e pagamenti', 'ordini@acme.example', '1 giorno'),
+            @('Spedizioni', 'spedizioni@acme.example', '4 ore'),
+            @('Resi e rimborsi', 'resi@acme.example', '2 giorni'),
+            @('Accesso al gestionale', 'supporto@acme.example', '1 giorno')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Argomento'
+        $o += Pdf-TextOp 210 611 10 $true $white 'Canale'
+        $o += Pdf-TextOp 410 611 10 $true $white 'Risposta'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 210 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 410 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-TextOp 40 420 13 $true $ink 'Prima di scrivere'
+        $o += Pdf-TextOp 40 394 11 $false $ink 'Tieni a portata di mano il numero dell ordine e il codice di tracciamento.'
+        $o += Pdf-TextOp 40 378 11 $false $ink 'Allega lo screenshot dell errore se il problema riguarda il pagamento.'
+        $o += Pdf-BoxOp 40 200 515 100 $soft
+        $o += Pdf-BoxOp 40 200 4 100 $accent
+        $o += Pdf-TextOp 60 272 12 $true $accent 'Fine del documento'
+        $o += Pdf-TextOp 60 248 11 $false $ink 'Questa guida e un esempio: nomi, indirizzi e tempi sono inventati.'
+        $o += Pdf-TextOp 60 230 11 $false $ink 'Per approfondire apri la guida dell editor sul sito di Spritzer.'
+        $pages += New-PdfPage 'Contatti e assistenza' 'Acme Shop - guida per il team' $o 4 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Contacts and support'
+        $o += Pdf-TextOp 40 694 11 $false $muted "The Acme Shop team answers Monday to Friday, from 9 to 18."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Who to contact'
+        $rows = @(
+            @('Topic', 'Channel', 'Reply'),
+            @('Orders and payments', 'orders@acme.example', '1 day'),
+            @('Shipping', 'shipping@acme.example', '4 hours'),
+            @('Returns and refunds', 'returns@acme.example', '2 days'),
+            @('Back-office access', 'support@acme.example', '1 day')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Topic'
+        $o += Pdf-TextOp 210 611 10 $true $white 'Channel'
+        $o += Pdf-TextOp 410 611 10 $true $white 'Reply'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 210 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 410 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-TextOp 40 420 13 $true $ink 'Before writing'
+        $o += Pdf-TextOp 40 394 11 $false $ink 'Keep the order number and the tracking code at hand.'
+        $o += Pdf-TextOp 40 378 11 $false $ink 'Attach a screenshot of the error if the issue is about payment.'
+        $o += Pdf-BoxOp 40 200 515 100 $soft
+        $o += Pdf-BoxOp 40 200 4 100 $accent
+        $o += Pdf-TextOp 60 272 12 $true $accent 'End of document'
+        $o += Pdf-TextOp 60 248 11 $false $ink 'This guide is a sample: names, addresses and times are made up.'
+        $o += Pdf-TextOp 60 230 11 $false $ink 'To learn more, open the Editor guide on the Spritzer website.'
+        $pages += New-PdfPage 'Contacts and support' 'Acme Shop - team guide' $o 4 4
+    }
+
+    # Oggetti PDF: 1 catalogo, 2 pagine, 3.. pagine e contenuti, poi i due font.
+    $objs = New-Object System.Collections.Generic.List[string]
+    $kids = @()
+    for ($i = 0; $i -lt $pages.Count; $i++) { $kids += "$(3 + 2 * $i) 0 R" }
+    $objs.Add('<< /Type /Catalog /Pages 2 0 R >>')
+    $objs.Add("<< /Type /Pages /Kids [$($kids -join ' ')] /Count $($pages.Count) >>")
+    for ($i = 0; $i -lt $pages.Count; $i++) {
+        $pageId = 3 + 2 * $i
+        $contentId = $pageId + 1
+        $objs.Add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 11 0 R /F2 12 0 R >> >> /Contents $contentId 0 R >>")
+        $stream = $pages[$i]
+        $objs.Add("<< /Length $($stream.Length) >>`nstream`n$stream`nendstream")
+    }
+    $objs.Add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
+    $objs.Add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
+
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append("%PDF-1.4`n")
+    $offsets = @()
+    for ($i = 0; $i -lt $objs.Count; $i++) {
+        $offsets += $sb.Length
+        [void]$sb.Append("$($i + 1) 0 obj`n$($objs[$i])`nendobj`n")
+    }
+    $xref = $sb.Length
+    [void]$sb.Append("xref`n0 $($objs.Count + 1)`n")
+    [void]$sb.Append("0000000000 65535 f `n")
+    foreach ($off in $offsets) { [void]$sb.Append(("{0:0000000000} 00000 n `n" -f $off)) }
+    [void]$sb.Append("trailer`n<< /Size $($objs.Count + 1) /Root 1 0 R >>`nstartxref`n$xref`n%%EOF`n")
+
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    $enc = [Text.Encoding]::GetEncoding(28591)
+    [IO.File]::WriteAllBytes($path, $enc.GetBytes($sb.ToString()))
 }
 
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -261,7 +598,7 @@ function New-UsageHistory {
 
 # Toglie sessioni, transcript e statusLine dei finti agenti della scena prima (lo storico resta).
 function Reset-LiveData {
-    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts'), (Join-Path $Local 'spritzer\prompt-snippets'), (Join-Path $Local 'spritzer\captures') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts'), (Join-Path $Local 'spritzer\prompt-snippets'), (Join-Path $Local 'spritzer\captures'), (Join-Path $Local 'spritzer\chats'), (Join-Path $Local 'spritzer\chat-drafts.json'), (Join-Path $Roaming 'spritzer\trusted-folders.json'), (Join-Path $Roaming 'spritzer\accepted-agents.json'), (Join-Path $Project '.spritzer') -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $script:historyFiles -notcontains $_.FullName } | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Directory -Recurse -ErrorAction SilentlyContinue |
@@ -411,7 +748,14 @@ function Write-Layout($workspaces, [int]$active = 0) {
         $tabs += , ([ordered]@{ name = $ws.name; layout = [ordered]@{ root = $ws.tree; focus = $ws.focus; zoomed = $false }; cwd = $ws.cwd })
         foreach ($k in $ws.panes.Keys) {
             $p = $ws.panes[$k]
-            $panes["$k"] = [ordered]@{ cwd = $ws.cwd; program = $p.program }
+            if ($p.Contains('chat')) {
+                # Conversazione: program_ext { chat = <motore> } e, se c'e', il file dei messaggi.
+                $saved = [ordered]@{ cwd = $ws.cwd; program = 'shell'; program_ext = [ordered]@{ chat = $p.chat } }
+                if ($p.Contains('file')) { $saved['chat'] = $p.file }
+                $panes["$k"] = $saved
+            } else {
+                $panes["$k"] = [ordered]@{ cwd = $ws.cwd; program = $p.program }
+            }
             if ($p.Contains('name')) { $names["$k"] = $p.name }
             if ($p.Contains('scenario')) { $agents["$k"] = $p.scenario }
         }
@@ -490,6 +834,119 @@ function Write-SnippetsLibrary($items) {
     Write-Json (Join-Path $Local "spritzer\prompt-snippets\$name") ([ordered]@{ v = 1; snippets = @($items | ForEach-Object { [ordered]@{ name = $_[0]; text = $_[1] } }) })
 }
 
+# ---------- conversazioni (scene chat-*) ----------
+
+# Cartelle possibili nel registro di fiducia: il percorso sostituito e quello reale del disco.
+function Get-ChatFolderKeys {
+    $keys = New-Object System.Collections.Generic.List[string]
+    foreach ($k in @($Project, (Join-Path $tempRoot 'acme-shop'))) {
+        $full = [IO.Path]::GetFullPath($k)
+        if (-not $keys.Contains($full)) { $keys.Add($full) }
+    }
+    $keys
+}
+
+# Fiducia nella cartella del progetto demo (senza la domanda della schermata).
+function Write-ChatTrust {
+    $folders = [ordered]@{}
+    foreach ($k in Get-ChatFolderKeys) { $folders[$k] = $true }
+    Write-Json (Join-Path $Roaming 'spritzer\trusted-folders.json') ([ordered]@{ v = 1; folders = $folders })
+}
+
+# Impronta di un agente del progetto, come project_agents::fingerprint (sha256 dei campi).
+function Get-AgentFingerprint([string]$folder, $a) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $buf = New-Object System.Collections.Generic.List[byte]
+    foreach ($f in @('agent-v1', $folder, $a.name, $a.engine, $a.model, $a.effort, $a.goal)) {
+        if ($null -eq $f) {
+            $buf.AddRange([byte[]](0, 0, 0, 0, 0, 0, 0, 0))
+        } else {
+            $bytes = [Text.Encoding]::UTF8.GetBytes([string]$f)
+            $buf.AddRange([BitConverter]::GetBytes([uint64]($bytes.Length + 1)))
+            $buf.AddRange($bytes)
+        }
+    }
+    ($sha.ComputeHash($buf.ToArray()) | ForEach-Object { $_.ToString('x2') }) -join ''
+}
+
+# Agenti del progetto e le loro accettazioni, per la schermata Nuova conversazione.
+function Write-ChatProjectAgents([string]$lang) {
+    if ($lang -eq 'it') {
+        $agents = @(
+            [ordered]@{ name = 'documentatore'; engine = 'copilot'; model = 'auto'; goal = "Aggiorna la documentazione in docs/ quando cambiano API, comandi o comportamento visibile." },
+            [ordered]@{ name = 'revisore'; engine = 'codex'; model = 'gpt-5.5'; effort = 'high'; goal = "Rivede il diff del branch prima del commit: bug, casi limite e test mancanti." },
+            [ordered]@{ name = 'tester'; engine = 'claude'; goal = "Scrive ed esegue i test dei file toccati e riporta quelli che falliscono." }
+        )
+    } else {
+        $agents = @(
+            [ordered]@{ name = 'documentatore'; engine = 'copilot'; model = 'auto'; goal = "Updates the docs in docs/ when APIs, commands or visible behaviour change." },
+            [ordered]@{ name = 'revisore'; engine = 'codex'; model = 'gpt-5.5'; effort = 'high'; goal = "Reviews the branch diff before committing: bugs, edge cases and missing tests." },
+            [ordered]@{ name = 'tester'; engine = 'claude'; goal = "Writes and runs tests for the touched files and reports the ones that fail." }
+        )
+    }
+    $dir = Join-Path $Project '.spritzer'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Write-Json (Join-Path $dir 'agents.json') ([ordered]@{ agents = $agents })
+    $folders = [ordered]@{}
+    foreach ($k in Get-ChatFolderKeys) {
+        $map = [ordered]@{}
+        foreach ($a in $agents) {
+            $model = if ($a.Contains('model')) { $a.model } else { $null }
+            $effort = if ($a.Contains('effort')) { $a.effort } else { $null }
+            $rec = [ordered]@{ name = $a.name; engine = $a.engine; model = $model; effort = $effort; goal = $a.goal }
+            $map[$a.name] = Get-AgentFingerprint $k $rec
+        }
+        $folders[$k] = $map
+    }
+    Write-Json (Join-Path $Roaming 'spritzer\accepted-agents.json') ([ordered]@{ v = 1; folders = $folders })
+}
+
+function Ev([long]$at, $event) { [ordered]@{ at = $at; event = $event } }
+
+function New-ChatBaseEvents([string]$lang, [long]$start) {
+    $efforts = if ($lang -eq 'it') {
+        @(@{ id = 'low'; name = 'Basso' }, @{ id = 'medium'; name = 'Medio' }, @{ id = 'high'; name = 'Alto' })
+    } else {
+        @(@{ id = 'low'; name = 'Low' }, @{ id = 'medium'; name = 'Medium' }, @{ id = 'high'; name = 'High' })
+    }
+    $models = @(
+        [ordered]@{ id = 'opus'; name = 'Opus 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium' },
+        [ordered]@{ id = 'sonnet'; name = 'Sonnet 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium' }
+    )
+    $commands = if ($lang -eq 'it') {
+        @(
+            [ordered]@{ name = 'review'; description = 'Rilegge le modifiche del branch'; hint = '[branch]' },
+            [ordered]@{ name = 'compact'; description = 'Riassume la conversazione' },
+            [ordered]@{ name = 'release-note'; description = 'Scrive le note di rilascio'; skill = $true }
+        )
+    } else {
+        @(
+            [ordered]@{ name = 'review'; description = 'Reviews the changes on the branch'; hint = '[branch]' },
+            [ordered]@{ name = 'compact'; description = 'Summarizes the conversation' },
+            [ordered]@{ name = 'release-note'; description = 'Writes the release notes'; skill = $true }
+        )
+    }
+    @(
+        (Ev $start @{ type = 'session'; id = 'finta-demo'; version = '1.0.0' }),
+        (Ev ($start + 5) @{ type = 'options'; options = [ordered]@{ models = $models; modes = @('ask', 'accept_edits', 'plan', 'auto'); images = $true; interrupt = $true; resume = $true } }),
+        (Ev ($start + 10) @{ type = 'commands'; commands = $commands }),
+        (Ev ($start + 15) @{ type = 'selected'; model = 'opus'; effort = 'medium'; mode = 'ask' })
+    )
+}
+
+function Write-ChatFile([string]$id, $events) {
+    $file = Join-Path $Local "spritzer\chats\$id.jsonl"
+    Remove-Item $file -Force -ErrorAction SilentlyContinue
+    foreach ($e in $events) { Add-JsonLine $file $e }
+}
+
+function Write-ChatTurnRecording([string]$name, [long]$start, $turn) {
+    $file = Join-Path $tempRoot "chat-$name-$($script:lang).jsonl"
+    Remove-Item $file -Force -ErrorAction SilentlyContinue
+    foreach ($e in $turn) { Add-JsonLine $file $e }
+    $file
+}
+
 # Lascia la colonna Agenti ridotta a striscia (lascia spazio alla finestra del prompt).
 function Set-AgentsCollapsed {
     $path = Join-Path $Roaming 'spritzer\layout.json'
@@ -526,6 +983,10 @@ function Start-Demo([string]$lang) {
     $envs['SHOTS_LANG'] = $lang
     $envs['SHOTS_ROOT'] = $tempRoot
     $envs['SHOTS_EXE'] = $Exe
+    if ($script:chatFake) {
+        $envs['SPRITZER_CHAT_FAKE'] = $script:chatFake
+        $envs['SPRITZER_CHAT_FAKE_SPEED'] = '20'
+    }
     $script:app = [Diagnostics.Process]::Start($psi)
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $h = [IntPtr]::Zero
@@ -1042,6 +1503,14 @@ $SceneDefs = [ordered]@{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         Act     = { Start-Sleep -Seconds 3; Open-File 'README.md'; Start-Sleep -Seconds 3 }
     }
+    'pdf' = @{
+        Config  = 'editor_width = 0.6'
+        Prepare = {
+            Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } }
+            New-DemoPdf (Join-Path $Project 'manual.pdf') $script:lang
+        }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'manual.pdf'; Start-Sleep -Seconds 4 }
+    }
     'find-file' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         Act     = { Start-Sleep -Seconds 4; DoubleShift; Text 'cart'; Start-Sleep -Seconds 2 }
@@ -1096,6 +1565,105 @@ $SceneDefs = [ordered]@{
     'shortcuts' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         Act     = { Start-Sleep -Seconds 3; Until-Changed { Key 'F1' }; Start-Sleep -Seconds 1 }
+    }
+    'chat-new' = @{
+        Prepare = {
+            $script:chatFake = $null
+            $id = 'c0ffee01-00000001'
+            Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+            Write-ChatTrust
+            Write-ChatProjectAgents $script:lang
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-ChatFile $id (New-ChatBaseEvents $script:lang ($now - 5000))
+        }
+        Act     = { Start-Sleep -Seconds 3 }
+    }
+    'chat-permission' = @{
+        Prepare = {
+            $script:chatFake = $null
+            $id = 'c0ffee01-00000002'
+            Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+            Write-ChatTrust
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $start = $now - 10000
+            $base = New-ChatBaseEvents $script:lang $start
+            Write-ChatFile $id $base
+            if ($script:lang -eq 'it') {
+                $ask = 'Collega i codici sconto al carrello e lancia i test.'
+                $intro = "Parto da come il carrello calcola il totale e da cosa c'è già in ``discounts.ts``."
+                $read1 = '52 righe'; $read2 = '38 righe'
+                $reason = 'Esegue la suite dei test unitari'
+            } else {
+                $ask = 'Wire discount codes into the cart and run the tests.'
+                $intro = "I'll start from how the cart computes the total and from what is already in ``discounts.ts``."
+                $read1 = '52 lines'; $read2 = '38 lines'
+                $reason = 'Runs the unit test suite'
+            }
+            $t = $now
+            $turn = @(
+                (Ev $t @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }),
+                (Ev ($t + 150) @{ type = 'text_done'; item = 'm1'; text = $intro }),
+                (Ev ($t + 200) @{ type = 'step'; step = [ordered]@{ id = 's1'; kind = 'read'; title = 'src/cart.ts'; files = @(@{ path = 'src/cart.ts' }) } }),
+                (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $read1 }),
+                (Ev ($t + 300) @{ type = 'step'; step = [ordered]@{ id = 's2'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
+                (Ev ($t + 360) @{ type = 'step_done'; id = 's2'; status = 'done'; summary = $read2 }),
+                (Ev ($t + 420) @{ type = 'step'; step = [ordered]@{ id = 's3'; kind = 'execute'; title = 'npm test -- --reporter=dot'; detail = $reason } }),
+                (Ev ($t + 480) @{ type = 'permission'; request = [ordered]@{ id = 'p1'; step = 's3'; what = @{ kind = 'command'; command = 'npm test -- --reporter=dot' }; cwd = $Project; reason = $reason } })
+            )
+            $all = @(); $all += $base; $all += $turn
+            $script:chatFake = Write-ChatTurnRecording 'permission' $now $all
+            $script:askText = $ask
+        }
+        Act     = { Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4 }
+    }
+    'chat-delegate' = @{
+        Prepare = {
+            $script:chatFake = $null
+            $id = 'c0ffee01-00000003'
+            Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+            Write-ChatTrust
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $start = $now - 10000
+            $base = New-ChatBaseEvents $script:lang $start
+            Write-ChatFile $id $base
+            if ($script:lang -eq 'it') {
+                $ask = 'Collega i codici sconto al carrello, poi fai aggiornare la documentazione.'
+                $intro = 'Collego gli sconti e passo la documentazione a documentatore: in `docs/kb/` va scritto che il totale usa i codici sconto.'
+                $task = 'Aggiorna docs/kb/conversazioni.md con i codici sconto nel totale del carrello.'
+                $steps = @(
+                    [ordered]@{ kind = 'read'; title = 'README.md'; status = 'done'; summary = '41 righe' },
+                    [ordered]@{ kind = 'read'; title = 'docs/kb/conversazioni.md'; status = 'done'; summary = '38 righe' },
+                    [ordered]@{ kind = 'edit'; title = 'docs/kb/conversazioni.md'; status = 'done'; summary = '+12 -3' },
+                    [ordered]@{ kind = 'execute'; title = 'npm test -- --reporter=dot'; status = 'running' }
+                )
+            } else {
+                $ask = 'Wire discount codes into the cart, then have the docs updated.'
+                $intro = 'I wire the discount codes and hand the docs to documentatore: `docs/kb/` must say the total uses discount codes.'
+                $task = 'Update docs/kb/conversations.md with discount codes in the cart total.'
+                $steps = @(
+                    [ordered]@{ kind = 'read'; title = 'README.md'; status = 'done'; summary = '41 lines' },
+                    [ordered]@{ kind = 'read'; title = 'docs/kb/conversations.md'; status = 'done'; summary = '38 lines' },
+                    [ordered]@{ kind = 'edit'; title = 'docs/kb/conversations.md'; status = 'done'; summary = '+12 -3' },
+                    [ordered]@{ kind = 'execute'; title = 'npm test -- --reporter=dot'; status = 'running' }
+                )
+            }
+            $t = $now
+            $card = [ordered]@{
+                id = 'd1'; agent = 'documentatore'; engine = 'copilot'; task = $task
+                status = 'running'; started_at = $t + 350; tokens = 1840; steps = $steps
+            }
+            $turn = @(
+                (Ev $t @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }),
+                (Ev ($t + 150) @{ type = 'text_done'; item = 'm1'; text = $intro }),
+                (Ev ($t + 200) @{ type = 'step'; step = [ordered]@{ id = 's1'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
+                (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $(if ($script:lang -eq 'it') { '38 righe' } else { '38 lines' }) }),
+                (Ev ($t + 350) @{ type = 'delegate'; card = $card })
+            )
+            $all = @(); $all += $base; $all += $turn
+            $script:chatFake = Write-ChatTurnRecording 'delegate' $now $all
+            $script:askText = $ask
+        }
+        Act     = { Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4 }
     }
 }
 

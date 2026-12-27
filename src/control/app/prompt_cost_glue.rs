@@ -84,7 +84,7 @@ impl App {
         }
     }
 
-    fn prompt_quota_load(&mut self) {
+    pub(super) fn prompt_quota_load(&mut self) {
         if self.prompt.cost.store.is_none() {
             self.prompt.cost.store = Some(prompt_quota::store_path().map(|p| prompt_quota::load_from(&p)).unwrap_or_default());
         }
@@ -138,11 +138,18 @@ impl App {
     }
 
     fn prompt_estimate_for(&self, dest: PaneId, tokens: u64) -> Result<Cost, NoEstimate> {
-        let focused = self.tabs.get(self.active).is_some_and(|t| t.layout.focus == dest);
-        let agent = focused.then(|| self.usage_target()).flatten().map(|t| t.agent);
-        let snap = self.usage.snapshot();
-        check_source(self.config.usage_bar, focused, agent.is_some(), snap.is_some())?;
-        let (Some(agent), Some(snap)) = (agent, snap) else { return Err(NoEstimate::UsageNotRead) };
+        // Una conversazione dice da sé il suo consumo; di un terminale lo si sa solo con il focus.
+        let (agent, snap) = match self.prompt_chat_usage(dest) {
+            Some(chat) => chat.ok_or(NoEstimate::UsageNotRead)?,
+            None => {
+                let focused = self.tabs.get(self.active).is_some_and(|t| t.layout.focus == dest);
+                let agent = focused.then(|| self.usage_target()).flatten().map(|t| t.agent);
+                let snap = self.usage.snapshot();
+                check_source(self.config.usage_bar, focused, agent.is_some(), snap.is_some())?;
+                let (Some(agent), Some(snap)) = (agent, snap) else { return Err(NoEstimate::UsageNotRead) };
+                (agent, snap)
+            }
+        };
         let api = || {
             usage::claude_price(&snap.model)
                 .map(|p| Tariff::Api { rates: ApiRates::new(p.input, p.cache_read) })
@@ -163,6 +170,8 @@ impl App {
             usage::Agent::Codex if self.config.codex_plan == "api" => Err(NoEstimate::ApiKey),
             usage::Agent::Codex => quota(Plan::Codex),
             usage::Agent::Copilot => Ok(Tariff::Premium { multiplier: 1.0 }),
+            // Irraggiungibile: per Antigravity non c'è barra consumo (nessun dato).
+            usage::Agent::Antigravity => Err(NoEstimate::UnknownPrice),
             usage::Agent::OpenCode => match opencode_currency(&snap.model) {
                 Currency::ProviderTokens(provider) => {
                     Ok(Tariff::ProviderTokens { provider, cache_read_ratio: DEFAULT_CACHE_READ_RATIO })
@@ -182,7 +191,11 @@ impl App {
         };
         let mut s = cost_text(&cost, lang());
         if cost.currency == Currency::FiveHourPercent
-            && let Some(used) = self.usage.snapshot().and_then(|s| s.primary.map(|l| l.used_percent))
+            && let Some(used) = match self.prompt.destination.and_then(|d| self.prompt_chat_usage(d)) {
+                Some(chat) => chat.map(|(_, s)| s),
+                None => self.usage.snapshot(),
+            }
+            .and_then(|s| s.primary.map(|l| l.used_percent))
         {
             s.push_str(&fill(" (consumato {}%)", &[&number(used.round(), lang())]));
         }

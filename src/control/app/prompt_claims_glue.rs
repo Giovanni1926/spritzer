@@ -402,7 +402,7 @@ impl App {
         }
         for id in order {
             let Some(p) = self.panes.get(&id) else { continue };
-            let commands = p.vt.commands();
+            let commands = p.term().map(|t| t.vt.commands()).unwrap_or_default();
             if let Some(c) = commands.last().and_then(command_result) {
                 return Some(c);
             }

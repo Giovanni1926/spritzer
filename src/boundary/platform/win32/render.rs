@@ -478,6 +478,11 @@ impl Renderer {
         self.hover_seen.borrow_mut().clear();
     }
 
+    /// «Effetti di animazione» come all'ultimo [`Self::set_anim_hover`].
+    pub fn animations_enabled(&self) -> bool {
+        self.anim_enabled.get()
+    }
+
     /// Riquadri che hanno disegnato il proprio hover nell'ultimo frame.
     pub fn take_hover_seen(&self) -> Vec<crate::entity::anim::ItemKey> {
         std::mem::take(&mut *self.hover_seen.borrow_mut())
@@ -1031,6 +1036,17 @@ impl TextLayout {
             let _ = self.0.SetTextAlignment(a);
             let mut m = DWRITE_TEXT_METRICS::default();
             if self.0.GetMetrics(&mut m).is_ok() { m.height } else { 0.0 }
+        }
+    }
+
+    /// Dà a ogni riga l'altezza `line` DIP, qualunque font contenga. Restituisce la nuova altezza.
+    pub fn line_spacing(&self, line: f32) -> f32 {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_LINE_SPACING_METHOD_UNIFORM;
+        unsafe {
+            // Linea di base al 72% della riga: il testo resta centrato a occhio.
+            let _ = self.0.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, line * 0.72);
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if self.0.GetMetrics(&mut m).is_ok() { m.height } else { line }
         }
     }
 

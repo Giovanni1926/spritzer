@@ -35,6 +35,12 @@ pub struct WorkspaceSettings {
     /// normalizzata (regola ed estratto) di ciascuna nota.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub prompt_notes_ignored: BTreeSet<NoteKey>,
+    /// Scelte dell'ultima conversazione del workspace, con cui partono quelle nuove (#253).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::entity::chat::start::lenient")]
+    pub last_chat: Option<crate::entity::chat::start::LastChat>,
+    /// Agenti del progetto spenti nell'ultima conversazione (#260); quelli nuovi partono accesi.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub agents_off: BTreeSet<String>,
 }
 
 impl WorkspaceSettings {
@@ -46,6 +52,8 @@ impl WorkspaceSettings {
             && self.budget.is_empty()
             && self.spell_ignored.is_empty()
             && self.prompt_notes_ignored.is_empty()
+            && self.last_chat.is_none()
+            && self.agents_off.is_empty()
     }
 
     /// La regola del lint del prompt è spenta in questo workspace.
@@ -302,6 +310,21 @@ mod tests {
         assert!(s.is_empty());
         assert_eq!(serde_json::to_string(&s).unwrap(), "{}");
         assert_eq!(serde_json::from_str::<WorkspaceSettings>("{}").unwrap(), s);
+    }
+
+    #[test]
+    fn agenti_spenti_ricordati_per_workspace() {
+        let mut s = WorkspaceSettings::default();
+        assert!(s.is_empty());
+        s.agents_off.insert("documentatore".to_string());
+        assert!(!s.is_empty());
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(json, r#"{"agents_off":["documentatore"]}"#);
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.agents_off, BTreeSet::from(["documentatore".to_string()]));
+        let old: WorkspaceSettings = serde_json::from_str("{}").unwrap();
+        assert!(old.agents_off.is_empty(), "un layout.json senza il campo parte con tutti accesi");
+        assert_eq!(serde_json::to_string(&old).unwrap(), "{}");
     }
 
     #[test]
