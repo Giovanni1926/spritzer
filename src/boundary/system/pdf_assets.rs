@@ -854,10 +854,13 @@ mod tests {
         assert!(matches!(state, PageState::Ready(x) if Arc::ptr_eq(&x, &r)));
         assert!(!queued);
 
-        // Errore di rendering in cache.
+        // Errore di rendering in cache: la pagina 2 va portata in vista, altrimenti il risultato
+        // (a distanza 2 dal focus 0, fuori dalla finestra ±1) viene scartato come superato.
+        st.set_focus(2);
         let (_, queued) = st.request(2, 120.0, 160.0);
         assert!(queued);
         let key = st.next_pending().unwrap();
+        assert_eq!(key.page, 2);
         st.complete(key, CachedPage::Failed("rendering fallito".into()));
         assert!(matches!(st.request(2, 120.0, 160.0).0, PageState::Failed(e) if e == "rendering fallito"));
 
