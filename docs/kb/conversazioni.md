@@ -59,6 +59,19 @@ alto, il campo per scrivere in basso.
   nel campo toglie il punto scelto.
 - Domande e piani compaiono fra i messaggi quando hanno avuto risposta; prima stanno nella scheda.
 
+### Cercare, selezionare, copiare
+
+- `Ctrl+Shift+F` apre la barra di ricerca dei terminali: evidenzia le occorrenze in messaggi,
+  passi e diff di tutta la conversazione, `Invio` e le frecce passano da una all'altra. Le righe
+  richiuse che ne nascondono una si aprono, e tornano com'erano chiudendo la barra (`Esc`).
+- Si seleziona trascinando, anche attraverso più messaggi (oltre il bordo il registro scorre);
+  doppio click per una parola, `Shift`+click per allungare, `Ctrl+Shift+A` per tutta la
+  conversazione. La selezione resta mentre arriva altro testo.
+- `Ctrl+C`, `Ctrl+Shift+C` o il tasto destro copiano il testo selezionato come si legge. Con la
+  selezione nel registro quella del campo sparisce, e viceversa.
+- Passando il mouse su una risposta o su un blocco di codice compare «Copia»: la risposta si copia
+  come Markdown, il codice senza recinti. Non c'è un'esportazione su file.
+
 ## Permessi, domande e piani
 
 Quando l'agente aspetta l'utente, sopra il campo compare una scheda al posto della riga di stato. Se
@@ -205,7 +218,7 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 
 ## Cosa non vale per una conversazione
 
-Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali.
+Copy mode e variabili `$env` riguardano solo i terminali.
 
 ## Cosa si salva
 

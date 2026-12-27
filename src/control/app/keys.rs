@@ -967,8 +967,7 @@ impl App {
 
     /// `Ctrl+Shift+F`: apre la barra di ricerca sul pane con focus.
     pub(super) fn open_search(&mut self) {
-        // Si cerca nel testo del terminale: una conversazione non ne ha uno.
-        if self.focused().is_some_and(|p| p.chat().is_some()) {
+        if self.chat_search_open() {
             return;
         }
         let rows = self.focused_term().map(|p| p.vt.screen_rows()).unwrap_or_default();
@@ -977,12 +976,16 @@ impl App {
     }
 
     pub(super) fn close_search(&mut self) {
+        self.chat_search_close();
         self.search = None;
         self.invalidate();
     }
 
     /// Porta il viewport sull'occorrenza corrente della ricerca.
     pub(super) fn scroll_to_match(&mut self) {
+        if self.chat_search_apply() {
+            return;
+        }
         let Some((row, _)) = self.search.as_ref().and_then(|s| s.current()) else { return };
         if let Some(p) = self.focused_term_mut() {
             p.vt.scroll_to_row(row as usize);

@@ -18,18 +18,18 @@ const TEXT_X: f32 = 54.0;
 /// Oltre queste righe la scheda nasce chiusa.
 const OPEN_LINES: usize = 30;
 /// Righe mostrate al massimo: il resto è in «Apri diff».
-const MAX_LINES: usize = 1000;
+pub(super) const MAX_LINES: usize = 1000;
 /// Colonne mostrate di una riga: i file minificati ne hanno milioni.
-const MAX_COLS: usize = 1000;
+pub(super) const MAX_COLS: usize = 1000;
 /// Gli stessi limiti per una modifica da approvare: lì il resto non sta da nessun'altra parte.
 const MAX_LINES_WHOLE: usize = 20_000;
 const MAX_COLS_WHOLE: usize = 5000;
 
-fn lines(f: &FileChange) -> usize {
+pub(super) fn lines(f: &FileChange) -> usize {
     f.diff.hunks.iter().map(|h| h.lines.len()).sum()
 }
 
-fn opens(f: &FileChange) -> bool {
+pub(super) fn opens(f: &FileChange) -> bool {
     (1..=OPEN_LINES).contains(&lines(f))
 }
 
@@ -119,7 +119,7 @@ fn draw(b: &mut Builder, first: Option<usize>, f: &FileChange) {
     }
 }
 
-fn expand_tabs(text: &str) -> String {
+pub(super) fn expand_tabs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut col = 0;
     for c in text.chars().filter(|c| *c == '\t' || !c.is_control()) {

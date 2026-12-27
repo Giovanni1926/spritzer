@@ -269,6 +269,7 @@ impl App {
                 chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
             }
         }
+        self.chat_search_sync();
     }
 
     /// Finestra dei candidati dell'IME sotto il cursore del campo.
