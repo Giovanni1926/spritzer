@@ -204,6 +204,8 @@ struct App {
     chat_inbox: Arc<ChatInbox>,
     /// La barra consumo mostra i dati di una conversazione (la striscia toglie spazio ai pane).
     chat_usage_shown: bool,
+    /// Campi per scrivere delle conversazioni: click, bozze (src/control/app/chat_input_glue.rs).
+    chat_input: chat_input_glue::ChatInput,
     /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
     job: Option<Job>,
     tabs: Vec<Tab>,
@@ -593,6 +595,8 @@ impl App {
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
             prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
             prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
+            chat_input_glue::DRAFT_TIMER => self.chat_draft_flush(),
+            chat_input_glue::CLOCK_TIMER => self.invalidate(),
             prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }

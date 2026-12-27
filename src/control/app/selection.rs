@@ -91,6 +91,14 @@ impl App {
         if self.menu.is_some() || self.settings.is_some() || self.rename.is_some() {
             return;
         }
+        // Campo e coda di una conversazione (src/control/app/chat_input_glue.rs).
+        if let Some(drag) = self.chat_press(x, y) {
+            if let Some(id) = drag {
+                self.selecting = Some(SelDrag { id, last: (x, y), autoscroll: false, block: false, extend: false });
+                self.win.capture_mouse();
+            }
+            return;
+        }
         let Some(id) = self.text_pane_at(x, y) else { return };
         let Some(gp) = self.grid_pos(id, x, y) else { return };
         let (shift, alt) = (self.mods.shift, self.mods.alt);
@@ -128,6 +136,10 @@ impl App {
         drag.last = (x, y);
         let id = drag.id;
         let (block, extend) = (drag.block, drag.extend);
+        if let Some(auto) = self.chat_drag(id, x, y) {
+            self.set_autoscroll(auto);
+            return;
+        }
         let Some(gp) = self.grid_pos(id, x, y) else { return };
         let Some(p) = self.panes.get_mut(&id).and_then(PaneState::term_mut) else { return };
         let auto = if extend {
@@ -149,6 +161,10 @@ impl App {
         };
         let (id, (x, y)) = (drag.id, drag.last);
         let (block, extend) = (drag.block, drag.extend);
+        if let Some(auto) = self.chat_drag(id, x, y) {
+            self.set_autoscroll(auto);
+            return;
+        }
         let Some(gp) = self.grid_pos(id, x, y) else { return };
         let Some(p) = self.panes.get_mut(&id).and_then(PaneState::term_mut) else { return };
         let auto = if extend {
@@ -182,6 +198,7 @@ impl App {
         let Some(drag) = self.selecting.take() else { return };
         self.win.kill_timer(SEL_TIMER);
         self.win.release_mouse();
+        self.chat_drag_end(drag.id);
         let cell = self.grid_pos(drag.id, x, y).map(|g| g.cell);
         if let (Some(p), Some(cell)) = (self.term_mut(drag.id), cell) {
             // L'estensione con Shift non passa dal gesto: nessun release da registrare.
@@ -194,8 +211,9 @@ impl App {
 
     /// Cattura del mouse persa (es. Alt+Tab durante il trascinamento).
     pub(super) fn selection_cancel(&mut self) {
-        if self.selecting.take().is_some() {
+        if let Some(drag) = self.selecting.take() {
             self.win.kill_timer(SEL_TIMER);
+            self.chat_drag_end(drag.id);
         }
     }
 
@@ -215,6 +233,9 @@ impl App {
     }
 
     pub(super) fn copy_selection(&mut self) -> bool {
+        if let Some(copied) = self.chat_copy() {
+            return copied;
+        }
         let Some(text) = self.focused_term().and_then(|p| p.vt.selection_text()) else { return false };
         let origin = self.focused().map(|p| Self::terminal_copy_origin(p, &text));
         if !clipboard::set_text(&text) {
@@ -228,7 +249,9 @@ impl App {
 
     /// `Ctrl+Shift+A`: seleziona tutto lo schermo del pane con focus (scrollback compreso).
     pub(super) fn select_all(&mut self) {
-        if let Some(p) = self.focused_term_mut() {
+        if !self.chat_select_all()
+            && let Some(p) = self.focused_term_mut()
+        {
             p.vt.select_all();
             p.vt.refresh();
         }
@@ -241,6 +264,9 @@ impl App {
     /// Un testo lungo da incollare in un pane agente passa comunque dalla proposta di Prompt
     /// Cleaner, anche se l'agente cattura il mouse (#139).
     pub(super) fn right_button(&mut self, x: f32, y: f32) -> bool {
+        if self.chat_right(x, y) {
+            return true;
+        }
         if let Some(id) = self.mouse_forward_target(x, y)
             && self.panes.get(&id).is_some_and(|p| p.app().is_some())
             && let Some(text) = clipboard::get_text()

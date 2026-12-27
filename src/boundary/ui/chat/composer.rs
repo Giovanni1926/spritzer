@@ -1,169 +1,647 @@
-//! Campo per scrivere all'agente e riga di stato che gli sta sopra.
+//! Campo per scrivere all'agente: testo a più righe con cursore, selezione e annulla/ripeti, più la
+//! riga degli strumenti con il pulsante che manda o interrompe.
 //!
-//! Punto di innesto di #247: per ora il campo è minimo, con il cursore sempre in fondo al testo,
-//! senza selezione, annulla, cronologia né coda modificabile. I tasti li smista
-//! `src/control/app/chat_input_glue.rs`.
+//! Il testo sta in un [`Buffer`], lo stesso dell'editor. Qui è in un font proporzionale e va a capo
+//! con DirectWrite, quindi righe di schermo, frecce su e giù e click si misurano sul layout.
+//! I tasti li smista `src/control/app/chat_input_glue.rs`, il mouse arriva da [`super::input`].
+//!
+//! Punti di innesto:
+//! - menu `/` e `@` (#248): [`Composer::before_cursor`] dice che cosa si sta scrivendo,
+//!   [`Composer::replace_before`] mette la voce scelta, [`Composer::caret`] è dove aprire il menu;
+//! - graffetta (#248), tendine (#249) e matita (#252): la riga degli strumenti a sinistra di
+//!   [`button_rect`]; ciò che si aggiunge lì è una voce in più di [`super::input::Part`];
+//! - testo da e verso Prompt Cleaner (#252): [`Composer::text`] e [`Composer::set_text`].
 
 use super::UI_FONT;
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
 use crate::boundary::ui::blink;
-use crate::entity::chat::{Activity, Conversation, Engine};
+use crate::boundary::ui::scrollbar::{self, Bar};
+use crate::entity::chat::{Conversation, Engine};
 use crate::entity::geom::Rect;
-use crate::entity::i18n::{fill, tr, tr_str};
-use crate::entity::style::{DOT, FONT_BODY, FONT_SMALL, HEADER_GAP, RADIUS_POPUP, tones};
-use crate::entity::theme::{Theme, state_color};
+use crate::entity::i18n::{fill, tr};
+use crate::entity::style::{ICON_M, RADIUS_CONTROL, RADIUS_POPUP, glyph, tones};
+use crate::entity::text::buffer::{Buffer, Kind, Pos};
+use crate::entity::theme::Theme;
 
 const FONT: f32 = 13.0;
 const PAD_X: f32 = 12.0;
-const PAD_Y: f32 = 9.0;
-/// Altezza del campo con una riga sola.
-pub const MIN_H: f32 = 38.0;
+const PAD_TOP: f32 = 10.0;
+const PAD_BOTTOM: f32 = 8.0;
+/// Altezza di una riga di testo: serve solo a sapere quanto è alto il campo vuoto.
+const LINE_H: f32 = 18.0;
+/// Pulsante in fondo alla riga degli strumenti e suo margine da destra e dal basso.
+const BUTTON_W: f32 = 32.0;
+const BUTTON_H: f32 = 24.0;
+const BUTTON_PAD: f32 = 6.0;
+/// Riga degli strumenti sotto il testo.
+pub const TOOLS_H: f32 = BUTTON_H + BUTTON_PAD;
+/// Altezza del campo con una riga sola, senza la riga degli strumenti.
+pub const MIN_H: f32 = LINE_H + PAD_TOP + PAD_BOTTOM;
+const BAR_W: f32 = 8.0;
 
 /// Segnaposto dopo il testo: dà una posizione al cursore anche dopo un a capo finale.
 const TAIL: char = '\u{200b}';
 
-/// Testo impaginato con la posizione del cursore, relativa all'origine del testo.
-struct Laid {
-    text: TextLayout,
-    h: f32,
-    caret: (f32, f32, f32),
+/// Testo in composizione dall'IME, disegnato dove sta il cursore.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Composing<'a> {
+    pub text: &'a str,
+    /// Cursore dell'IME, in caratteri.
+    pub caret: usize,
 }
 
-#[derive(Default)]
+/// Spostamento del cursore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Up,
+    Down,
+    LineStart,
+    LineEnd,
+    Start,
+    End,
+}
+
+/// Che cosa fa il pulsante del campo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Send,
+    Stop,
+    /// Salva il messaggio in coda che si sta riscrivendo.
+    Save,
+}
+
+/// Testo impaginato. Offset in unità UTF-16, quelle di DirectWrite.
+struct Laid {
+    version: u64,
+    width: f32,
+    /// Testo dell'IME e punto in cui è inserito.
+    composing: String,
+    at: u32,
+    text: TextLayout,
+    h: f32,
+}
+
+impl Laid {
+    /// Riga di schermo e posizione del cursore a `offset`: x, y, altezza.
+    fn caret(&self, offset: u32) -> (f32, f32, f32) {
+        range_rects(&self.text, offset, 1).first().map_or((0.0, 0.0, LINE_H), |&(x, y, _, h)| (x, y, h))
+    }
+}
+
+/// Messaggio in coda che si sta riscrivendo nel campo, con ciò che c'era prima.
+struct Editing {
+    id: String,
+    stash: Buffer,
+}
+
+/// Messaggio già mandato richiamato con le frecce: quanti passi indietro, e la versione del testo
+/// (se è cambiata l'utente lo sta modificando e le frecce tornano a muovere il cursore).
+#[derive(Clone, Copy)]
+struct Recall {
+    back: usize,
+    version: u64,
+}
+
 pub struct Composer {
-    text: String,
+    buf: Buffer,
+    editing: Option<Editing>,
+    recall: Option<Recall>,
+    /// Ascissa da mantenere spostandosi su e giù.
+    goal: Option<f32>,
     laid: Option<Laid>,
+    /// Cursore dell'IME dentro la composizione (unità UTF-16).
+    ime_caret: u32,
+    /// Area del testo nella finestra, dell'ultima disposizione.
+    area: Rect,
+    scroll: f32,
+    max_scroll: f32,
+    /// Alla prossima disposizione il cursore va portato in vista.
+    reveal: bool,
+    /// Selezione con il mouse in corso.
+    pub(super) dragging: bool,
+}
+
+impl Default for Composer {
+    fn default() -> Self {
+        Self {
+            buf: Buffer::new(""),
+            editing: None,
+            recall: None,
+            goal: None,
+            laid: None,
+            ime_caret: 0,
+            area: Rect::default(),
+            scroll: 0.0,
+            max_scroll: 0.0,
+            reveal: true,
+            dragging: false,
+        }
+    }
+}
+
+fn units(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+/// Offset UTF-16 di `p` nel testo con le righe unite da `\n`.
+fn offset_of(lines: &[String], p: Pos) -> u32 {
+    lines[..p.line].iter().map(|l| units(l) + 1).sum::<u32>() + units(&lines[p.line][..p.col])
+}
+
+/// Posizione dell'offset UTF-16 (dentro una coppia surrogata vale il carattere intero).
+fn pos_of(lines: &[String], offset: u32) -> Pos {
+    let mut left = offset;
+    for (i, l) in lines.iter().enumerate() {
+        let n = units(l);
+        if left <= n {
+            let mut seen = 0;
+            let col = l.char_indices().find(|(_, c)| {
+                let here = seen >= left;
+                seen += c.len_utf16() as u32;
+                here
+            });
+            return Pos::new(i, col.map_or(l.len(), |(b, _)| b));
+        }
+        left -= n + 1;
+    }
+    let last = lines.len() - 1;
+    Pos::new(last, lines[last].len())
+}
+
+/// Testo scritto o incollato: a capo uniformati, senza caratteri di controllo.
+fn clean(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
 }
 
 impl Composer {
-    pub fn text(&self) -> &str {
-        &self.text
+    // ---------- testo ----------
+
+    pub fn text(&self) -> String {
+        self.buf.text()
     }
 
-    /// Aggiunge testo scritto o incollato: a capo uniformati, senza caratteri di controllo.
+    pub fn is_empty(&self) -> bool {
+        self.buf.lines.iter().all(String::is_empty)
+    }
+
+    /// C'è qualcosa da mandare.
+    pub fn has_text(&self) -> bool {
+        self.buf.lines.iter().any(|l| !l.trim().is_empty())
+    }
+
+    /// Sostituisce tutto il testo (annullabile); il cursore va in fondo.
+    pub fn set_text(&mut self, text: &str) {
+        self.buf.select_all();
+        self.buf.insert(&clean(text), Kind::Other);
+        self.changed();
+    }
+
+    /// Inserisce al cursore, al posto della selezione.
     pub fn insert(&mut self, text: &str) {
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        self.text.extend(text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')));
+        let text = clean(text);
+        if text.is_empty() {
+            return;
+        }
+        // I caratteri battuti di fila si annullano insieme; un testo incollato da solo.
+        let kind = if text.chars().nth(1).is_none() && text != "\n" { Kind::Type } else { Kind::Other };
+        self.buf.insert(&text, kind);
+        self.changed();
     }
 
-    pub fn backspace(&mut self) {
-        self.text.pop();
+    pub fn newline(&mut self) {
+        self.buf.newline();
+        self.changed();
     }
 
-    /// Prende il messaggio da mandare e svuota il campo; `None` (e il campo resta com'è) se è
-    /// vuoto.
+    pub fn backspace(&mut self, word: bool) {
+        self.buf.backspace(word);
+        self.changed();
+    }
+
+    pub fn delete(&mut self, word: bool) {
+        self.buf.delete(word);
+        self.changed();
+    }
+
+    pub fn undo(&mut self) {
+        self.buf.undo();
+        self.changed();
+    }
+
+    pub fn redo(&mut self) {
+        self.buf.redo();
+        self.changed();
+    }
+
+    /// Riga del testo fino al cursore.
+    pub fn before_cursor(&self) -> &str {
+        let p = self.buf.cursor;
+        &self.buf.lines[p.line][..p.col]
+    }
+
+    /// Mette `text` al posto degli ultimi `len` byte prima del cursore, sulla stessa riga.
+    pub fn replace_before(&mut self, len: usize, text: &str) {
+        let to = self.buf.cursor;
+        let from = self.buf.clamp(Pos::new(to.line, to.col.saturating_sub(len)));
+        self.buf.edit(from, to, &clean(text), Kind::Other);
+        self.changed();
+    }
+
+    /// Prende il messaggio da mandare e svuota il campo (`Ctrl+Z` lo riporta); `None`, e il campo
+    /// resta com'è, se non c'è niente da mandare.
     pub fn take(&mut self) -> Option<String> {
-        if self.text.trim().is_empty() {
+        if !self.has_text() {
             return None;
         }
-        Some(std::mem::take(&mut self.text).trim_end().to_string())
+        let text = self.text().trim_end().to_string();
+        self.set_text("");
+        Some(text)
     }
 
-    /// Impagina il testo (e quello in composizione dall'IME, sottolineato) per un campo largo
-    /// `width`; restituisce l'altezza che servirebbe al campo.
-    pub fn layout(&mut self, r: &Renderer, width: f32, composing: Option<&str>) -> f32 {
-        let composing = composing.unwrap_or("");
-        let start = self.text.encode_utf16().count() as u32;
-        let len = composing.encode_utf16().count() as u32;
-        let run = TextRun { start, len, underline: true, ..TextRun::default() };
-        let runs = if len > 0 { std::slice::from_ref(&run) } else { &[] };
-        let shown = format!("{}{composing}{TAIL}", self.text);
-        self.laid = r.text_layout(&shown, UI_FONT, FONT, false, (width - 2.0 * PAD_X).max(1.0), true, runs).map(|(text, h)| {
-            let caret = range_rects(&text, start + len, 1).last().map_or((0.0, 0.0, h), |&(x, y, _, h)| (x, y, h));
-            Laid { text, h, caret }
-        });
-        self.laid.as_ref().map_or(MIN_H, |l| (l.h + 2.0 * PAD_Y).max(MIN_H))
+    fn changed(&mut self) {
+        self.goal = None;
+        self.reveal = true;
     }
 
-    /// Origine del testo nel campo `area`: se non ci sta tutto si vede la fine, dove si scrive.
-    fn origin(&self, area: Rect) -> (f32, f32) {
-        let h = self.laid.as_ref().map_or(0.0, |l| l.h);
-        (area.x + PAD_X, area.y + PAD_Y + (area.h - 2.0 * PAD_Y - h).min(0.0))
+    // ---------- selezione ----------
+
+    /// Testo selezionato, se c'è.
+    pub fn selected(&self) -> Option<String> {
+        self.buf.has_sel().then(|| self.buf.selected_text())
+    }
+
+    pub fn select_all(&mut self) {
+        self.buf.select_all();
+        self.goal = None;
+    }
+
+    /// Toglie la selezione lasciando il cursore dov'è; `false` se non c'era.
+    pub fn deselect(&mut self) -> bool {
+        let had = self.buf.has_sel();
+        self.buf.anchor = self.buf.cursor;
+        had
+    }
+
+    /// Toglie dal testo la selezione e la restituisce.
+    pub fn cut(&mut self) -> Option<String> {
+        let text = self.selected()?;
+        self.buf.insert("", Kind::Other);
+        self.changed();
+        Some(text)
+    }
+
+    // ---------- messaggi in coda e già mandati ----------
+
+    /// Id del messaggio in coda che si sta riscrivendo.
+    pub fn editing(&self) -> Option<&str> {
+        self.editing.as_ref().map(|e| e.id.as_str())
+    }
+
+    /// Porta nel campo un messaggio in coda; quello che c'era torna con [`Self::end_edit`].
+    pub fn start_edit(&mut self, id: &str, text: &str) {
+        let mut buf = Buffer::new(&clean(text));
+        buf.select_all();
+        buf.anchor = buf.cursor;
+        let now = std::mem::replace(&mut self.buf, buf);
+        // Da un messaggio all'altro: sotto resta il testo dell'utente, non quello di prima.
+        let stash = self.editing.take().map_or(now, |e| e.stash);
+        self.editing = Some(Editing { id: id.to_string(), stash });
+        self.swapped();
+    }
+
+    /// Smette di riscrivere il messaggio in coda e rimette il testo di prima. Restituisce id e testo
+    /// scritto: tenerlo o buttarlo lo decide chi chiama.
+    pub fn end_edit(&mut self) -> Option<(String, String)> {
+        let e = self.editing.take()?;
+        let text = std::mem::replace(&mut self.buf, e.stash).text();
+        self.swapped();
+        Some((e.id, text.trim_end().to_string()))
+    }
+
+    /// Testo proprio del campo, anche mentre ci si riscrive un messaggio in coda.
+    pub fn own_text(&self) -> String {
+        self.editing.as_ref().map_or_else(|| self.text(), |e| e.stash.text())
+    }
+
+    /// Il testo è un altro `Buffer`: la versione non basta più a riconoscere il layout.
+    fn swapped(&mut self) {
+        self.laid = None;
+        self.recall = None;
+        self.scroll = 0.0;
+        self.changed();
+    }
+
+    /// Passo fra i messaggi già mandati (`sent`, dal più vecchio). Comincia solo a campo vuoto e
+    /// continua finché il testo richiamato non si modifica.
+    fn step(&mut self, sent: &[&str], older: bool) -> bool {
+        let now = self.recall.filter(|r| r.version == self.buf.version).map(|r| r.back);
+        let back = match (now, older) {
+            (None, true) if self.is_empty() && self.editing.is_none() => 1,
+            (Some(b), true) => b + 1,
+            (Some(b), false) => b - 1,
+            _ => return false,
+        };
+        if back > sent.len() {
+            return false;
+        }
+        self.set_text(if back == 0 { "" } else { sent[sent.len() - back] });
+        self.recall = (back > 0).then_some(Recall { back, version: self.buf.version });
+        true
+    }
+
+    // ---------- cursore ----------
+
+    /// Sposta il cursore. Senza `select`, su dalla prima riga e giù dall'ultima scorrono i messaggi
+    /// già mandati (`sent`).
+    pub fn go(&mut self, m: Move, select: bool, sent: &[&str]) {
+        let b = &self.buf;
+        let cur = b.cursor;
+        let (a, z) = b.sel();
+        let jump = b.has_sel() && !select;
+        let to = match m {
+            Move::Left if jump => a,
+            Move::Right if jump => z,
+            Move::Left => b.left(cur),
+            Move::Right => b.right(cur),
+            Move::WordLeft => b.word_left(cur),
+            Move::WordRight => b.word_right(cur),
+            Move::Start => Pos::default(),
+            Move::End => self.last(),
+            Move::LineStart => self.line_edge(false),
+            Move::LineEnd => self.line_edge(true),
+            Move::Up | Move::Down => {
+                let up = m == Move::Up;
+                match self.vertical(up) {
+                    Some(p) => {
+                        self.buf.move_to(p, select);
+                        self.reveal = true;
+                    }
+                    None if !select && self.step(sent, up) => {}
+                    None => {
+                        let p = if up { Pos::default() } else { self.last() };
+                        self.buf.move_to(p, select);
+                        self.changed();
+                    }
+                }
+                return;
+            }
+        };
+        self.buf.move_to(to, select);
+        self.changed();
+    }
+
+    fn last(&self) -> Pos {
+        let line = self.buf.lines.len() - 1;
+        Pos::new(line, self.buf.lines[line].len())
+    }
+
+    /// Posizione sulla riga di schermo sopra o sotto; `None` se non c'è.
+    fn vertical(&mut self, up: bool) -> Option<Pos> {
+        let cur = self.buf.cursor;
+        let Some(l) = self.laid.as_ref().filter(|l| l.version == self.buf.version) else {
+            // Non ancora impaginato: righe del testo.
+            let edge = if up { cur.line == 0 } else { cur.line + 1 == self.buf.lines.len() };
+            return (!edge).then(|| self.buf.vertical(cur, if up { -1 } else { 1 }, None));
+        };
+        let (x, y, h) = l.caret(offset_of(&self.buf.lines, cur));
+        let to = if up { y - h / 2.0 } else { y + h * 1.5 };
+        if to < 0.0 || to > l.h {
+            return None;
+        }
+        let x = *self.goal.get_or_insert(x);
+        Some(self.pos_on_row(x, to))
+    }
+
+    /// Inizio o fine della riga di schermo del cursore.
+    fn line_edge(&self, end: bool) -> Pos {
+        let cur = self.buf.cursor;
+        let Some(l) = self.laid.as_ref().filter(|l| l.version == self.buf.version) else {
+            return if end { self.buf.end(cur, None) } else { Pos::new(cur.line, 0) };
+        };
+        let (_, y, h) = l.caret(offset_of(&self.buf.lines, cur));
+        self.pos_on_row(if end { f32::MAX / 4.0 } else { -1.0 }, y + h / 2.0)
+    }
+
+    /// Posizione più vicina a `x` sulla riga di schermo che contiene `y` (coordinate del testo).
+    /// La fine di una riga andata a capo da sola è anche l'inizio di quella dopo, dove si vedrebbe il
+    /// cursore: si resta un carattere prima.
+    fn pos_on_row(&self, x: f32, y: f32) -> Pos {
+        let Some(l) = &self.laid else { return self.buf.cursor };
+        let y = y.clamp(0.0, (l.h - 1.0).max(0.0));
+        let mut off = l.text.hit(x, y);
+        if !l.composing.is_empty() && off > l.at {
+            off = l.at.max(off.saturating_sub(units(&l.composing)));
+        }
+        let p = pos_of(&self.buf.lines, off);
+        if l.composing.is_empty() && p.col > 0 && l.caret(offset_of(&self.buf.lines, p)).1 > y { self.buf.left(p) } else { p }
+    }
+
+    // ---------- mouse ----------
+
+    /// Posizione del testo sotto il punto (DIP della finestra).
+    fn pos_at(&self, x: f32, y: f32) -> Pos {
+        self.pos_on_row(x - self.area.x, y - self.area.y + self.scroll)
+    }
+
+    /// Tasto premuto sul testo: `clicks` di fila (2 = parola, 3 = riga), `extend` allunga la selezione.
+    pub(super) fn press(&mut self, x: f32, y: f32, clicks: u32, extend: bool) {
+        let p = self.pos_at(x, y);
+        match clicks {
+            2 => self.buf.select_word(p),
+            n if n > 2 => {
+                self.buf.move_to(Pos::new(p.line, 0), false);
+                self.buf.move_to(Pos::new(p.line, self.buf.lines[p.line].len()), true);
+            }
+            _ => self.buf.move_to(p, extend),
+        }
+        self.dragging = clicks < 2;
+        self.changed();
+    }
+
+    /// Trascinamento; `true` se il mouse è oltre il bordo e il testo deve continuare a scorrere.
+    pub(super) fn drag(&mut self, x: f32, y: f32) -> bool {
+        let p = self.pos_at(x, y);
+        self.buf.move_to(p, true);
+        self.changed();
+        self.max_scroll > 0.0 && (y < self.area.y || y > self.area.y + self.area.h)
+    }
+
+    /// Rotella; `false` se non c'è niente da scorrere.
+    pub(super) fn wheel(&mut self, dy: f32) -> bool {
+        self.scroll = (self.scroll + dy).clamp(0.0, self.max_scroll);
+        self.max_scroll > 0.0
+    }
+
+    // ---------- disposizione ----------
+
+    /// Impagina il testo, se è cambiato, per un campo largo `width`; restituisce l'altezza che
+    /// servirebbe al campo, senza la riga degli strumenti.
+    pub fn layout(&mut self, r: &Renderer, width: f32, composing: Option<Composing>) -> f32 {
+        let c = composing.unwrap_or_default();
+        self.ime_caret = c.text.chars().take(c.caret).map(|c| c.len_utf16() as u32).sum();
+        let at = if c.text.is_empty() { 0 } else { offset_of(&self.buf.lines, self.buf.cursor) };
+        let width = (width - 2.0 * PAD_X).max(1.0);
+        let same = |l: &Laid| l.version == self.buf.version && l.width == width && l.composing == c.text && l.at == at;
+        if !self.laid.as_ref().is_some_and(same) {
+            let mut shown = self.text();
+            if !c.text.is_empty() {
+                let p = self.buf.cursor;
+                let byte = self.buf.lines[..p.line].iter().map(|l| l.len() + 1).sum::<usize>() + p.col;
+                shown.insert_str(byte, c.text);
+                self.reveal = true;
+            }
+            shown.push(TAIL);
+            let run = TextRun { start: at, len: units(c.text), underline: true, ..TextRun::default() };
+            let runs = if run.len > 0 { std::slice::from_ref(&run) } else { &[] };
+            self.laid = r
+                .text_layout(&shown, UI_FONT, FONT, false, width, true, runs)
+                .map(|(text, h)| Laid { version: self.buf.version, width, composing: c.text.to_string(), at, text, h });
+        }
+        self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H))
+    }
+
+    /// Reimpagina con la larghezza di prima: serve quando arrivano più tasti fra un disegno e l'altro.
+    pub fn sync(&mut self, r: &Renderer) {
+        if let Some(w) = self.laid.as_ref().filter(|l| l.composing.is_empty()).map(|l| l.width) {
+            self.layout(r, w + 2.0 * PAD_X, None);
+        }
+    }
+
+    /// Il campo è in `field`, con la riga degli strumenti alta `tools`: sistema lo scorrimento.
+    pub(super) fn place(&mut self, field: Rect, tools: f32) {
+        self.area = Rect::new(
+            field.x + PAD_X,
+            field.y + PAD_TOP,
+            (field.w - 2.0 * PAD_X).max(0.0),
+            (field.h - tools - PAD_TOP - PAD_BOTTOM).max(0.0),
+        );
+        self.max_scroll = self.laid.as_ref().map_or(0.0, |l| (l.h - self.area.h).max(0.0));
+        if std::mem::take(&mut self.reveal) {
+            let (_, y, h) = self.caret_in_text();
+            self.scroll = self.scroll.min(y).max(y + h - self.area.h);
+        }
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll);
+    }
+
+    /// Cursore relativo all'inizio del testo: x, y, altezza.
+    fn caret_in_text(&self) -> (f32, f32, f32) {
+        let ime = if self.laid.as_ref().is_some_and(|l| !l.composing.is_empty()) { self.ime_caret } else { 0 };
+        self.laid.as_ref().map_or((0.0, 0.0, LINE_H), |l| l.caret(offset_of(&self.buf.lines, self.buf.cursor) + ime))
     }
 
     /// Cursore nella finestra (DIP): lì sotto va la finestra dei candidati dell'IME.
-    pub fn caret(&self, area: Rect) -> Option<Rect> {
-        let (x, y) = self.origin(area);
-        self.laid.as_ref().map(|l| Rect::new(x + l.caret.0, y + l.caret.1, 1.0, l.caret.2))
+    pub fn caret(&self) -> Option<Rect> {
+        self.laid.as_ref()?;
+        let (x, y, h) = self.caret_in_text();
+        Some(Rect::new(self.area.x + x, self.area.y + y - self.scroll, 1.0, h))
     }
 
-    pub fn draw(&self, d: &mut Draw, t: &Theme, area: Rect, engine: Engine, conv: &Conversation, focused: bool) {
-        if area.h <= 0.0 {
+    // ---------- disegno ----------
+
+    /// Pulsante adatto al momento, e se si può premere.
+    pub fn button(&self, conv: &Conversation) -> (Button, bool) {
+        if self.editing.is_some() {
+            (Button::Save, true)
+        } else if self.has_text() {
+            (Button::Send, true)
+        } else if conv.turn_started().is_some() {
+            (Button::Stop, !conv.is_interrupting())
+        } else {
+            (Button::Send, !conv.queue().is_empty())
+        }
+    }
+
+    fn placeholder(&self, engine: Engine, conv: &Conversation) -> String {
+        if self.editing.is_some() {
+            tr("Vuoto: il messaggio si toglie dalla coda").to_string()
+        } else if conv.turn_started().is_some() {
+            tr("Scrivi ancora: parte quando ha finito").to_string()
+        } else {
+            fill("Scrivi a {}", &[engine.name()])
+        }
+    }
+
+    pub(super) fn draw(&self, d: &mut Draw, t: &Theme, field: Rect, engine: Engine, conv: &Conversation, focused: bool) {
+        if field.h <= 0.0 {
             return;
         }
         let o = tones(t);
-        d.fill_round(area.x, area.y, area.w, area.h, RADIUS_POPUP, hex(o.raised));
-        d.outline_round(area.x, area.y, area.w, area.h, RADIUS_POPUP, hex(if focused { t.accent } else { o.border_strong }), 1.0);
-        let (x, y) = self.origin(area);
-        d.push_clip(area.x + 1.0, area.y + 1.0, (area.w - 2.0).max(0.0), (area.h - 2.0).max(0.0));
-        let empty = self.text.is_empty() && self.laid.as_ref().is_none_or(|l| l.caret.0 == 0.0);
-        if empty {
-            let hint = if conv.turn_started().is_some() { tr("Scrivi ancora: parte quando ha finito").to_string() } else { fill("Scrivi a {}", &[engine.name()]) };
-            d.ui_text_sized(&hint, x + 1.0, area.y, (area.w - 2.0 * PAD_X).max(0.0), area.h, hex(t.muted), FONT, false);
-        } else if let Some(l) = &self.laid {
-            d.layout(&l.text, x, y, hex(t.fg));
+        d.fill_round(field.x, field.y, field.w, field.h, RADIUS_POPUP, hex(o.pane));
+        d.outline_round(field.x, field.y, field.w, field.h, RADIUS_POPUP, hex(if focused { t.accent } else { o.border_strong }), 1.0);
+        let a = self.area;
+        // Un filo più largo del testo: il cursore a inizio e fine riga non si taglia.
+        d.push_clip(a.x - 2.0, a.y, a.w + 4.0, a.h);
+        if let Some(l) = &self.laid {
+            let y = a.y - self.scroll;
+            if self.buf.has_sel() && l.composing.is_empty() {
+                let (s, e) = self.buf.sel();
+                let (s, e) = (offset_of(&self.buf.lines, s), offset_of(&self.buf.lines, e));
+                for (rx, ry, rw, rh) in range_rects(&l.text, s, e - s) {
+                    d.fill(a.x + rx, y + ry, rw.max(3.0), rh, hex(t.accent).with_alpha(0.3));
+                }
+            }
+            if self.is_empty() && l.composing.is_empty() {
+                d.ui_text_sized(&self.placeholder(engine, conv), a.x, y, a.w, l.h, hex(t.muted), FONT, false);
+            } else {
+                d.layout(&l.text, a.x, y, hex(t.fg));
+            }
         }
         if focused
             && blink::show(true)
-            && let Some(c) = self.caret(area)
+            && let Some(c) = self.caret()
         {
             d.fill(c.x, c.y, 1.5, c.h, hex(t.accent));
         }
         d.pop_clip();
-    }
-}
-
-/// Che cosa sta succedendo, per la riga sopra il campo; `None` quando non c'è niente da dire.
-fn status_text(conv: &Conversation) -> Option<String> {
-    let mut text = match conv.activity() {
-        Activity::Working if conv.is_interrupting() => tr("Si sta fermando…").to_string(),
-        Activity::Working => conv.status().map_or_else(|| tr("Al lavoro").to_string(), |s| tr_str(s).to_string()),
-        Activity::Waiting => tr("In attesa di una tua risposta").to_string(),
-        Activity::New | Activity::Done | Activity::Interrupted | Activity::Failed => String::new(),
-    };
-    let queued = conv.queue().len();
-    if queued > 0 {
-        if !text.is_empty() {
-            text.push_str(" · ");
+        let track = Rect::new(field.x + field.w - BAR_W - 1.0, a.y, BAR_W, a.h);
+        if let Some(bar) = scrollbar::Bar::new(true, track, a.h, self.max_scroll, self.scroll) {
+            Bar::draw(&bar, d, t, None);
         }
-        text.push_str(&fill("messaggi in coda: {}", &[&queued.to_string()]));
     }
-    (!text.is_empty()).then_some(text)
+
+    /// Pulsante «manda», «interrompi» o «salva» nella riga degli strumenti.
+    pub(super) fn draw_button(&self, d: &mut Draw, t: &Theme, r: Rect, conv: &Conversation, hover: bool) {
+        let o = tones(t);
+        let (button, enabled) = self.button(conv);
+        let (bg, fg) = match button {
+            _ if !enabled => (o.selected, o.disabled),
+            Button::Stop => (o.selected, t.fg),
+            Button::Send | Button::Save => (t.accent, o.on_accent),
+        };
+        d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(bg));
+        if enabled && hover {
+            d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(fg).with_alpha(0.12));
+        }
+        let icon = match button {
+            Button::Send => glyph::UP,
+            Button::Stop => glyph::STOP,
+            Button::Save => glyph::CHECK_MARK,
+        };
+        d.glyph(icon, r.x, r.y, r.w, r.h, ICON_M, hex(fg));
+    }
 }
 
-/// Riga di stato: attività a sinistra, tasti utili a destra.
-pub fn draw_status(d: &mut Draw, t: &Theme, area: Rect, conv: &Conversation) {
-    if area.h <= 0.0 {
-        return;
-    }
-    let busy = conv.turn_started().is_some();
-    let keys = tr(if busy { "Esc interrompe" } else { "Invio manda · Shift+Invio va a capo" });
-    let kw = d.r.ui_text_width_sized(keys, FONT_SMALL, false);
-    let text = status_text(conv);
-    let left = text.as_ref().map_or(0.0, |s| DOT + HEADER_GAP + d.r.ui_text_width_sized(s, FONT_BODY, false));
-    d.push_clip(area.x, area.y, area.w, area.h);
-    if let Some(s) = text {
-        // A turno fermo il pallino è spento: resta solo l'avviso dei messaggi in coda.
-        let state = match conv.activity() {
-            Activity::Working => Some("working"),
-            Activity::Waiting => Some("blocked"),
-            _ => None,
-        };
-        d.ellipse(area.x + DOT / 2.0, area.cy(), DOT / 2.0, DOT / 2.0, state_color(t, state).unwrap_or(hex(t.muted)), None);
-        let x = area.x + DOT + HEADER_GAP;
-        d.ui_text_sized(&s, x, area.y, (area.x + area.w - x).max(0.0), area.h, hex(t.fg), FONT_BODY, false);
-    }
-    // In un pane stretto resta solo l'attività.
-    if left + kw + 2.0 * HEADER_GAP <= area.w {
-        d.ui_text_sized(keys, area.x + area.w - kw, area.y, kw + 2.0, area.h, hex(t.muted), FONT_SMALL, false);
-    }
-    d.pop_clip();
+/// Zona del pulsante nella riga degli strumenti `tools`; vuota se la riga non c'è.
+pub(super) fn button_rect(tools: Rect) -> Rect {
+    let (w, h) = (BUTTON_W.min((tools.w - 2.0 * BUTTON_PAD).max(0.0)), BUTTON_H.min(tools.h));
+    Rect::new(tools.x + tools.w - BUTTON_PAD - w, tools.y, w, h)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::{ChatEvent, TurnEnd, UserMessage};
+    use crate::entity::chat::UserMessage;
+
+    fn typed(text: &str) -> Composer {
+        let mut c = Composer::default();
+        text.chars().for_each(|ch| c.insert(&ch.to_string()));
+        c
+    }
 
     #[test]
     fn scrittura_e_invio() {
@@ -171,13 +649,15 @@ mod tests {
         assert_eq!(c.take(), None);
         c.insert("ciao\r\na tutti\u{7}");
         assert_eq!(c.text(), "ciao\na tutti");
-        c.backspace();
+        c.backspace(false);
         c.insert("è😀");
-        c.backspace();
+        c.backspace(false);
         assert_eq!(c.text(), "ciao\na tuttè");
-        c.insert("\n");
+        c.newline();
         assert_eq!(c.take().as_deref(), Some("ciao\na tuttè"));
-        assert_eq!(c.text(), "");
+        assert!(c.is_empty());
+        c.undo();
+        assert_eq!(c.text(), "ciao\na tuttè\n", "l'invio si annulla");
     }
 
     #[test]
@@ -189,18 +669,164 @@ mod tests {
     }
 
     #[test]
-    fn riga_di_stato() {
-        let mut c = Conversation::default();
-        assert_eq!(status_text(&c), None);
-        c.send(UserMessage::text("uno"), 1);
-        assert_eq!(status_text(&c).as_deref(), Some("Al lavoro"));
-        c.send(UserMessage::text("due"), 2);
-        assert_eq!(status_text(&c).as_deref(), Some("Al lavoro · messaggi in coda: 1"));
-        c.interrupt();
-        assert!(status_text(&c).unwrap().starts_with("Si sta fermando…"));
-        let mut c = Conversation::default();
-        c.send(UserMessage::text("uno"), 1);
-        c.apply(ChatEvent::TurnEnded { end: TurnEnd::Completed }, 2);
-        assert_eq!(status_text(&c), None);
+    fn cursore_selezione_e_annulla() {
+        let mut c = typed("uno due");
+        c.go(Move::WordLeft, true, &[]);
+        assert_eq!(c.selected().as_deref(), Some("due"));
+        c.insert("tre");
+        assert_eq!(c.text(), "uno tre", "si scrive al posto della selezione");
+        c.go(Move::Start, false, &[]);
+        c.insert("X");
+        c.delete(true);
+        assert_eq!(c.text(), "Xtre");
+        c.undo();
+        c.undo();
+        c.undo();
+        assert_eq!(c.text(), "uno due");
+        c.redo();
+        assert_eq!(c.text(), "uno tre");
+        c.select_all();
+        assert_eq!(c.cut().as_deref(), Some("uno tre"));
+        assert_eq!(c.cut(), None);
+        assert!(c.is_empty());
+    }
+
+    #[test]
+    fn frecce_nei_messaggi_mandati() {
+        let sent = ["primo", "secondo\nsu due righe"];
+        let mut c = Composer::default();
+        c.go(Move::Down, false, &sent);
+        assert_eq!(c.text(), "");
+        c.go(Move::Up, false, &sent);
+        assert_eq!(c.text(), sent[1]);
+        c.go(Move::Up, false, &sent);
+        assert_eq!(c.text(), sent[1], "prima si sale nel testo");
+        c.go(Move::Up, false, &sent);
+        assert_eq!(c.text(), "primo");
+        c.go(Move::Up, false, &sent);
+        assert_eq!(c.text(), "primo", "non ce ne sono altri");
+        c.go(Move::Down, false, &sent);
+        assert_eq!(c.text(), sent[1]);
+        c.go(Move::Down, false, &sent);
+        assert_eq!(c.text(), "", "dopo l'ultimo il campo torna vuoto");
+        // Con un testo proprio, o uno richiamato e poi cambiato, le frecce muovono solo il cursore.
+        let mut c = typed("mio");
+        c.go(Move::Up, false, &sent);
+        assert_eq!((c.text().as_str(), c.before_cursor()), ("mio", ""));
+        let mut c = Composer::default();
+        c.go(Move::Up, false, &["primo"]);
+        c.insert("!");
+        c.go(Move::Up, false, &sent);
+        assert_eq!(c.text(), "primo!");
+    }
+
+    #[test]
+    fn modificare_un_messaggio_in_coda_non_perde_il_testo() {
+        let mut c = typed("bozza");
+        c.start_edit("u2", "in coda");
+        assert_eq!((c.editing(), c.text().as_str(), c.own_text().as_str()), (Some("u2"), "in coda", "bozza"));
+        c.insert("!");
+        c.start_edit("u3", "altro");
+        assert_eq!(c.own_text(), "bozza");
+        c.insert("?\n");
+        assert_eq!(c.end_edit(), Some(("u3".into(), "altro?".into())));
+        assert_eq!((c.editing(), c.text().as_str()), (None, "bozza"));
+        assert_eq!(c.end_edit(), None);
+        c.insert("!");
+        assert_eq!(c.text(), "bozza!", "anche il cursore torna dov'era");
+    }
+
+    #[test]
+    fn pulsante_secondo_il_momento() {
+        let mut conv = Conversation::default();
+        let mut c = Composer::default();
+        assert_eq!(c.button(&conv), (Button::Send, false));
+        c.insert("ciao");
+        assert_eq!(c.button(&conv), (Button::Send, true));
+        conv.send(UserMessage::text(c.take().unwrap()), 1);
+        assert_eq!(c.button(&conv), (Button::Stop, true));
+        c.insert("ancora");
+        assert_eq!(c.button(&conv), (Button::Send, true), "va in coda");
+        c.take();
+        conv.interrupt();
+        assert_eq!(c.button(&conv), (Button::Stop, false));
+        c.start_edit("u2", "x");
+        assert_eq!(c.button(&conv), (Button::Save, true));
+    }
+
+    #[test]
+    fn sostituire_prima_del_cursore() {
+        let mut c = typed("vedi @car e poi");
+        for _ in 0..6 {
+            c.go(Move::Left, false, &[]);
+        }
+        assert_eq!(c.before_cursor(), "vedi @car");
+        c.replace_before(4, "@src/cart.ts");
+        assert_eq!(c.text(), "vedi @src/cart.ts e poi");
+        assert_eq!(c.before_cursor(), "vedi @src/cart.ts");
+    }
+
+    #[test]
+    fn offset_utf16() {
+        let lines: Vec<String> = ["a😀è".into(), String::new(), "日本".into()].into();
+        for p in [Pos::new(0, 0), Pos::new(0, 5), Pos::new(0, 7), Pos::new(1, 0), Pos::new(2, 3), Pos::new(2, 6)] {
+            assert_eq!(pos_of(&lines, offset_of(&lines, p)), p);
+        }
+        assert_eq!(offset_of(&lines, Pos::new(2, 0)), 6);
+        assert_eq!(pos_of(&lines, 2), Pos::new(0, 5), "non si spezza una coppia surrogata");
+        assert_eq!(pos_of(&lines, 99), Pos::new(2, 6));
+    }
+
+    /// Righe andate a capo da sole: frecce, inizio e fine riga e click seguono lo schermo.
+    #[test]
+    fn righe_di_schermo() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut c = typed("parole che non stanno tutte su una riga sola del campo");
+        let h = c.layout(&r, 150.0, None);
+        assert!(h > MIN_H + 20.0, "va a capo: {h}");
+        let field = Rect::new(10.0, 20.0, 150.0, 60.0);
+        c.place(field, 0.0);
+        assert!(c.max_scroll > 0.0 && c.scroll == c.max_scroll, "si vede il cursore, in fondo");
+        c.go(Move::LineStart, false, &[]);
+        let start = c.before_cursor().len();
+        assert!(start > 0, "inizio della riga di schermo, non del testo");
+        c.go(Move::Up, false, &[]);
+        assert!(c.before_cursor().len() < start);
+        let y = c.caret_in_text().1;
+        c.go(Move::LineEnd, false, &[]);
+        assert_eq!(c.caret_in_text().1, y, "la fine resta sulla stessa riga");
+        // Da una colonna lontana si risale comunque di una riga alla volta fino in cima.
+        c.go(Move::End, false, &[]);
+        let mut rows = 0;
+        while c.caret_in_text().1 > 1.0 {
+            let y = c.caret_in_text().1;
+            c.go(Move::Up, false, &[]);
+            assert!(c.caret_in_text().1 < y);
+            rows += 1;
+        }
+        assert!(rows >= 2);
+        c.place(field, 0.0);
+        assert_eq!(c.scroll, 0.0);
+        c.press(11.0, 31.0, 1, false);
+        assert_eq!(c.before_cursor(), "");
+        assert!(c.drag(500.0, 500.0), "oltre il bordo continua a scorrere");
+        assert_eq!(c.selected(), Some(c.text()));
+        c.press(25.0, 35.0, 2, false);
+        assert_eq!(c.selected().as_deref(), Some("parole"));
+    }
+
+    #[test]
+    fn composizione_dell_ime_al_cursore() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut c = typed("ab");
+        c.go(Move::Left, false, &[]);
+        c.layout(&r, 300.0, None);
+        let x = c.caret_in_text().0;
+        c.layout(&r, 300.0, Some(Composing { text: "にほ", caret: 2 }));
+        assert_eq!(c.text(), "ab", "finché non è confermato non è testo");
+        assert!(c.caret_in_text().0 > x + 10.0);
+        c.insert("日");
+        c.layout(&r, 300.0, None);
+        assert_eq!(c.text(), "a日b");
     }
 }
