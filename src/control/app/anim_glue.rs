@@ -6,12 +6,13 @@
 //! almeno una traccia è in corso. Con «Effetti di animazione» di Windows spento tutte le tracce
 //! saltano all'ultimo fotogramma e il timer resta spento.
 
-use super::App;
+use super::{App, GAP};
 use crate::boundary::platform::gfx::{Color, hex};
 use crate::boundary::platform::window::Window;
 use crate::control::input::Reply;
 
 use super::panes::PaneState;
+use crate::entity::chat::spritz;
 use crate::entity::anim::{self, ColorTrack, DURATION_MS, HoverSet, ItemKey, OpenFx, OpenSet, Slide, ease_out};
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::theme::{Theme, state_color};
@@ -26,6 +27,10 @@ use std::time::Instant;
 
 /// Timer dei fotogrammi delle micro-animazioni: attivo solo mentre una traccia è in corso.
 pub(super) const ANIM_TIMER: usize = 0x5F4E;
+
+/// Timer dello spritz mentre un agente ragiona (#245): un passo per fotogramma, solo mentre
+/// l'animazione è a vista.
+pub(super) const SPRITZ_TIMER: usize = 0x5F50;
 
 /// Superfici la cui comparsa è animata (#104).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,6 +69,8 @@ pub(super) struct AppAnim {
     states: HashMap<PaneId, ColorTrack>,
     /// Da quando si vede la freccia di «Invia» (il tratteggio scorre finché resta).
     aim: Option<Instant>,
+    /// Il timer dello spritz è acceso.
+    spritz: bool,
     /// Ultimo istante a cui è stato fatto avanzare il tempo.
     last: Option<Instant>,
 }
@@ -78,6 +85,7 @@ impl AppAnim {
             snap_indicator: false,
             states: HashMap::new(),
             aim: None,
+            spritz: false,
             last: None,
         }
     }
@@ -264,6 +272,7 @@ impl App {
 
     /// Timer dei fotogrammi: parte (16 ms) solo se un'animazione è in corso, altrimenti si ferma.
     pub(super) fn sync_anim_timer(&mut self) {
+        self.sync_spritz_timer();
         let want = self.anim.enabled && self.anim.running();
         if want != self.anim_timer_on {
             self.anim_timer_on = want;
@@ -272,6 +281,29 @@ impl App {
             } else {
                 self.win.kill_timer(ANIM_TIMER);
             }
+        }
+    }
+
+    /// Timer dello spritz: acceso se una conversazione a schermo mostra l'attesa, le animazioni
+    /// sono accese e la finestra non è ridotta a icona. I secondi avanzano anche senza, con
+    /// l'orologio delle conversazioni.
+    fn sync_spritz_timer(&mut self) {
+        let shows = |id: &PaneId| self.panes.get(id).and_then(PaneState::chat).is_some_and(|c| c.view.log.tail_visible());
+        let want = self.anim.enabled && !self.win.is_minimized() && self.shown().rects(self.pane_area(), GAP).iter().any(|(id, _)| shows(id));
+        if want != self.anim.spritz {
+            self.anim.spritz = want;
+            if want {
+                self.win.set_timer(SPRITZ_TIMER, spritz::FRAME_MS);
+            } else {
+                self.win.kill_timer(SPRITZ_TIMER);
+            }
+        }
+    }
+
+    pub(super) fn spritz_tick(&mut self) {
+        self.sync_spritz_timer();
+        if self.anim.spritz {
+            self.invalidate();
         }
     }
 

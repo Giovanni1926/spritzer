@@ -191,7 +191,12 @@ impl Composer {
         self.buf.text()
     }
 
+    /// Non c'è niente: né testo, neanche spazi, né allegati.
     pub fn is_empty(&self) -> bool {
+        self.no_text() && self.attached.is_empty()
+    }
+
+    fn no_text(&self) -> bool {
         self.buf.lines.iter().all(String::is_empty)
     }
 
@@ -363,7 +368,7 @@ impl Composer {
     fn step(&mut self, sent: &[&str], older: bool) -> bool {
         let now = self.recall.filter(|r| r.version == self.buf.version).map(|r| r.back);
         let back = match (now, older) {
-            (None, true) if self.is_empty() && self.editing.is_none() => 1,
+            (None, true) if self.no_text() && self.editing.is_none() => 1,
             (Some(b), true) => b + 1,
             (Some(b), false) => b - 1,
             _ => return false,
@@ -582,6 +587,8 @@ impl Composer {
     fn placeholder(&self, engine: Engine, conv: &Conversation) -> String {
         if self.editing.is_some() {
             tr("Vuoto: il messaggio si toglie dalla coda").to_string()
+        } else if let Some(p) = conv.pending().first() {
+            super::cards::placeholder(p).to_string()
         } else if conv.turn_started().is_some() {
             tr("Scrivi ancora: parte quando ha finito").to_string()
         } else {
@@ -608,7 +615,7 @@ impl Composer {
                     d.fill(a.x + rx, y + ry, rw.max(3.0), rh, hex(t.accent).with_alpha(0.3));
                 }
             }
-            if self.is_empty() && l.composing.is_empty() {
+            if self.no_text() && l.composing.is_empty() {
                 d.ui_text_sized(&self.placeholder(engine, conv), a.x, y, a.w, l.h, hex(t.muted), FONT, false);
             } else {
                 d.layout(&l.text, a.x, y, hex(t.fg));
@@ -681,6 +688,18 @@ pub(super) fn button_rect(tools: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_count_as_content() {
+        let mut c = Composer::default();
+        assert!(c.is_empty() && !c.has_content());
+        c.attached.add(crate::entity::chat::Attachment { path: "C:\\non-esiste\\a.png".into(), mime: "image/png".into() });
+        assert!(!c.is_empty() && c.has_content() && !c.has_text());
+        assert_eq!(c.take(), None);
+        assert_eq!(c.attached.len(), 1);
+        c.go(Move::Up, false, &["prima"]);
+        assert_eq!(c.text(), "prima", "le frecce richiamano i messaggi anche con un allegato");
+    }
     use crate::entity::chat::UserMessage;
 
     fn typed(text: &str) -> Composer {

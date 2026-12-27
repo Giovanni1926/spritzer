@@ -12,10 +12,10 @@ use crate::entity::text::markdown;
 /// Altezza di una riga.
 pub const ROW_H: f32 = 24.0;
 /// Inizio del testo dopo l'icona, e rientro di ciò che si apre sotto.
-const INDENT: f32 = 22.0;
+pub(super) const INDENT: f32 = 22.0;
 /// Uscita di un comando mostrata: le ultime righe, al massimo tanti byte.
-const MAX_LINES: usize = 200;
-const MAX_BYTES: usize = 16 * 1024;
+pub(super) const MAX_LINES: usize = 200;
+pub(super) const MAX_BYTES: usize = 16 * 1024;
 
 fn icon(kind: StepKind) -> char {
     match kind {
@@ -97,7 +97,7 @@ fn open_file(f: &FileRef) -> Action {
 }
 
 /// Nomi da mostrare nella riga: i file per nome, il resto con la prima riga del titolo.
-fn names(s: &StepState) -> Vec<(String, Option<Action>)> {
+pub(super) fn names(s: &StepState) -> Vec<(String, Option<Action>)> {
     if !s.step.files.is_empty() {
         return s.step.files.iter().map(|f| (file_name(&f.path).to_string(), Some(open_file(f)))).collect();
     }
@@ -149,12 +149,12 @@ pub fn group(b: &mut Builder, first: usize, entries: &[Entry]) {
     b.y += b.z(6.0);
 }
 
-fn has_detail(s: &StepState) -> bool {
+pub(super) fn has_detail(s: &StepState) -> bool {
     !s.output.trim().is_empty() || s.step.detail.as_deref().is_some_and(|d| !d.trim().is_empty()) || !s.step.files.is_empty() || s.step.title.trim().contains('\n')
 }
 
 /// Percorso con la riga, se c'è.
-fn located(f: &FileRef) -> String {
+pub(super) fn located(f: &FileRef) -> String {
     f.line.map_or(f.path.clone(), |l| format!("{}:{l}", f.path))
 }
 

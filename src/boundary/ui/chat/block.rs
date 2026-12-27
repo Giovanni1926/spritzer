@@ -40,6 +40,8 @@ pub enum Action {
     NewChat,
     /// «Vai in fondo».
     End,
+    /// Pulsante «Copia»: il testo da mettere negli appunti.
+    Copy(String),
 }
 
 /// Come si mostra un punto sotto il mouse.
@@ -69,6 +71,8 @@ pub struct Block {
     pub hots: Vec<Hot>,
     /// La riga mostra il suo dettaglio.
     pub open: bool,
+    /// Riquadri con il pulsante «Copia» (risposte e blocchi di codice).
+    pub copies: Vec<super::copy::CopyBox>,
 }
 
 impl Block {
@@ -122,14 +126,14 @@ pub struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(cx: &'a Ctx<'a>, old: Option<&Block>) -> Self {
+    pub(super) fn new(cx: &'a Ctx<'a>, old: Option<&Block>) -> Self {
         let style = Style::message();
         let scroll = old.map_or(Vec::new(), |b| b.doc.regions.iter().map(|g| g.scroll).collect());
-        let block = Block { doc: Doc::new(cx.r, style.code_pt * cx.zoom), hots: Vec::new(), open: false };
+        let block = Block { doc: Doc::new(cx.r, style.code_pt * cx.zoom), ..Block::default() };
         Self { cx, block, y: 0.0, scroll, style }
     }
 
-    fn finish(mut self) -> (Block, f32) {
+    pub(super) fn finish(mut self) -> (Block, f32) {
         self.block.doc.height = self.y;
         (self.block, self.y)
     }
@@ -260,7 +264,9 @@ pub fn build(cx: &Ctx, item: &Item, old: Option<Block>) -> (Block, f32) {
         }
     }
     b.links();
-    b.finish()
+    let (mut block, h) = b.finish();
+    block.copies = super::copy::boxes(&block.doc, &entries[0].kind, cx.width, h);
+    (block, h)
 }
 
 /// Altezza presunta di una riga mai impaginata.

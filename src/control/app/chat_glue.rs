@@ -4,7 +4,7 @@
 //! Il modello è [`Conversation`] (`src/entity/chat`), il motore [`ChatSession`]
 //! (`src/boundary/system/agent_chat`), la vista [`View`] (`src/boundary/ui/chat`). I tasti del
 //! campo per scrivere sono in `chat_input_glue.rs`, mouse e tasti del registro in
-//! `chat_log_glue.rs`.
+//! `chat_log_glue.rs`, le risposte a permessi, domande e piani in `chat_cards_glue.rs`.
 //!
 //! Apertura, salvataggio dei messaggi e ripresa delle sessioni sono in `chat_store_glue.rs`.
 //!
@@ -41,7 +41,7 @@ pub(super) struct ChatPane {
     pub(super) conversation: Conversation,
     /// Processo dell'agente: c'è dal primo messaggio finché non si chiude da solo. Il drop lo
     /// chiude.
-    session: Option<ChatSession>,
+    pub(super) session: Option<ChatSession>,
     pub(super) view: View,
     /// Schermata «Nuova conversazione» (#253).
     pub(super) start: super::new_chat_glue::Start,
@@ -253,6 +253,7 @@ impl App {
     pub(super) fn drain_chats(&mut self) {
         let now = now_ms();
         let mut touched: Vec<PaneId> = Vec::new();
+        let mut touched_commands: Vec<PaneId> = Vec::new();
         for (key, event) in self.chat_inbox.drain() {
             let id = PaneId(key);
             // Pane chiuso nel frattempo: non interessa più a nessuno.
@@ -262,7 +263,12 @@ impl App {
                 chat.session = None;
             }
             let declared = matches!(event, ChatEvent::Options { .. });
+            let commands = matches!(event, ChatEvent::Commands { .. });
             let outcome = chat.conversation.apply(event, now);
+            // I comandi appena arrivati aprono anche un menu che non c'era.
+            if commands && !touched_commands.contains(&id) {
+                touched_commands.push(id);
+            }
             self.chat_settle(id, outcome);
             if declared {
                 self.chat_options_declared(id);
@@ -273,7 +279,7 @@ impl App {
         }
         for id in touched {
             // Comandi e capacità arrivati mentre il menu è aperto.
-            if self.chat_mut(id).is_some_and(|c| c.view.menu.popup.is_some()) {
+            if touched_commands.contains(&id) || self.chat_mut(id).is_some_and(|c| c.view.menu.popup.is_some()) {
                 self.chat_menu_sync(id);
             }
             self.chat_changed(id);
@@ -366,16 +372,21 @@ impl App {
 
     /// Dispone le conversazioni a vista, prima del disegno.
     pub(super) fn layout_chats(&mut self) {
+        let covered = self.keys_elsewhere();
+        let shown = self.shown().rects(self.pane_area(), GAP);
+        self.chat_cards_hidden(&shown.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();
-        for (id, rect) in self.shown().rects(self.pane_area(), GAP) {
+        for (id, rect) in shown {
             self.chat_sync_start(id);
             let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
+                chat.view.covered = covered;
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
                 chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
             }
         }
+        self.chat_search_sync();
     }
 
     /// Finestra dei candidati dell'IME sotto il cursore del campo.

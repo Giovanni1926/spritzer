@@ -175,7 +175,8 @@ impl App {
         let id = self.tabs[self.active].layout.focus;
         let p = self.panes.get(&id)?;
         let pid = p.pid();
-        let (agent, processes) = usage::detect_pane_agent(p.app(), &p.term()?.vt.title, pid)?;
+        // Antigravity non ha dati di consumo: niente barra.
+        let (agent, processes) = usage::detect_pane_agent(p.app(), &p.term()?.vt.title, pid).filter(|(a, _)| *a != usage::Agent::Antigravity)?;
         let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
         Some(usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid, processes })
     }

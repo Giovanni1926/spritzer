@@ -30,6 +30,7 @@ pub fn agent_label(app: Option<&str>) -> String {
         Some("codex") => "Codex".into(),
         Some("opencode") => "opencode".into(),
         Some("copilot") => "GitHub Copilot CLI".into(),
+        Some("antigravity" | "agy") => "Antigravity".into(),
         Some(other) => other.into(),
         None => String::new(),
     }
@@ -370,6 +371,7 @@ mod tests {
         assert_eq!(agent_label(Some("codex")), "Codex");
         assert_eq!(agent_label(Some("opencode")), "opencode");
         assert_eq!(agent_label(Some("copilot")), "GitHub Copilot CLI");
+        assert_eq!(agent_label(Some("antigravity")), "Antigravity");
         assert_eq!(agent_label(Some("altro")), "altro");
         assert_eq!(agent_label(None), "");
         assert_eq!(format_tokens(950), "950");

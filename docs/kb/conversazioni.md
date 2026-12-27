@@ -76,8 +76,13 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
   righe», «Eseguito npm test · 27 test passati · 3,1 s». I passi vicini dello stesso tipo stanno
   nella stessa riga; quelli di un subagente sono rientrati sotto il suo. Un click sulla riga mostra
   percorsi, comando intero, parametri e uscita (le ultime 200 righe, al massimo 16 KB).
-- Mentre l'agente ragiona in fondo c'è «Ragiona…»; poi resta la riga «Ragionamento 12 s», che si
-  apre se l'agente ne ha dato il testo.
+- Mentre l'agente ragiona, sotto l'ultimo messaggio l'arancia del logo si spreme in un calice,
+  diventa spritz e torna logo, in pixel art; accanto ci sono un verbo napoletano («Geoliering…»,
+  «Sfogliatelling…») e da quanto sta ragionando («7 s»). Il verbo cambia a ogni ragionamento, senza
+  ripetere gli ultimi otto, ed è uguale in ogni lingua; non c'è un'impostazione. Con «Effetti di
+  animazione» di Windows spento il disegno resta fermo sullo spritz pronto. Mentre l'agente risponde
+  o usa strumenti non c'è. Poi resta la riga «Ragionamento 12 s», che si apre se l'agente ne ha dato
+  il testo.
 - Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce aperto
   fino a 30 righe, chiuso oltre; mostra al massimo 1000 righe.
 - Un click sul nome di un file lo apre nell'editor (nel riquadro di una modifica, alla prima riga
@@ -96,8 +101,64 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
   attivarlo, `Tab` e `Shift+Tab` per spostarsi ed `Esc` per tornare al campo; se nel campo c'è del
   testo questi tasti restano suoi, ed `Esc` con l'agente al lavoro lo interrompe. Scrivere o cliccare
   nel campo toglie il punto scelto.
-- Le richieste dell'agente (permessi, domande, piani) si leggono ma non si può ancora rispondere: si
-  può solo interrompere con `Esc`.
+- Domande e piani compaiono fra i messaggi quando hanno avuto risposta; prima stanno nella scheda.
+
+### Cercare, selezionare, copiare
+
+- `Ctrl+Shift+F` apre la barra di ricerca dei terminali: evidenzia le occorrenze in messaggi,
+  passi e diff di tutta la conversazione, `Invio` e le frecce passano da una all'altra. Le righe
+  richiuse che ne nascondono una si aprono, e tornano com'erano chiudendo la barra (`Esc`).
+- Si seleziona trascinando, anche attraverso più messaggi (oltre il bordo il registro scorre);
+  doppio click per una parola, `Shift`+click per allungare, `Ctrl+Shift+A` per tutta la
+  conversazione. La selezione resta mentre arriva altro testo.
+- `Ctrl+C`, `Ctrl+Shift+C` o il tasto destro copiano il testo selezionato come si legge. Con la
+  selezione nel registro quella del campo sparisce, e viceversa.
+- Passando il mouse su una risposta o su un blocco di codice compare «Copia»: la risposta si copia
+  come Markdown, il codice senza recinti. Non c'è un'esportazione su file.
+
+## Permessi, domande e piani
+
+Quando l'agente aspetta l'utente, sopra il campo compare una scheda al posto della riga di stato. Se
+le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»).
+
+- **Permesso**: il comando, le differenze dei file o l'indirizzo per intero, il motivo e la cartella.
+  `1` consente, `2` consente sempre, `Esc` rifiuta.
+- **Domanda**: si sceglie con un click o con `1`-`9`. Se si possono scegliere più risposte, `Invio` o
+  «Rispondi» conferma. Con più domande si va avanti una alla volta e si può tornare indietro. `Esc` non
+  risponde.
+- **Piano**: `1` approva e accetta le modifiche ai file, `2` approva e chiede ogni volta, `Esc`
+  continua a pianificare. Accanto ai link è scritto dove portano. Un piano con parti che impaginate
+  non si vedrebbero (commenti o tag HTML, immagini) si legge com'è scritto.
+- Scrivere nel campo e premere `Invio` risponde con parole proprie: per una domanda è la risposta, per
+  un permesso o un piano è un rifiuto con l'indicazione di che cosa fare. Il testo del permesso
+  rifiutato resta fra i messaggi.
+- Una risposta non porta immagini: se nel campo ce ne sono, restano lì per il prossimo messaggio. Un
+  messaggio di sole immagini, un comando dell'agente (`/review`) e un prompt inviato da Prompt Cleaner
+  non sono risposte: vanno in coda.
+- I tasti valgono solo a campo vuoto, allegati compresi. Nel primo mezzo secondo la scheda non accetta
+  né tasti né click, anche quando prende il posto di un'altra o quando si torna alla finestra. Tenere
+  premuto un tasto risponde una volta sola.
+- Con il menu `/` o `@`, una tendina o la ricerca aperti i tasti sono loro; dopo averli chiusi per la
+  tastiera riparte il mezzo secondo.
+- Cambiare la modalità dei permessi non risponde alla richiesta aperta. Con Claude Code «Accetta le
+  modifiche» e «Automatica» partono dopo la risposta.
+- In un pane basso la scheda prende il posto di cose da fare, coda e messaggi. Un testo più lungo del
+  pane scorre con la rotella o con `PgSu`/`PgGiù`, i pulsanti restano fermi. Se la scheda non ci sta
+  comunque non si può rispondere e la riga di stato chiede di ingrandirlo.
+- I caratteri di controllo, invisibili o che cambiano il verso di lettura sono scritti per esteso,
+  come `⟨U+202E⟩`.
+
+«Consenti sempre» vale solo per quella conversazione, e la scheda dice che cosa copre:
+
+- per i comandi di compilazione e di prova più comuni (`npm test`, `npm run …`, `cargo build`,
+  `cargo test`, `go test`, `dotnet test`…) il comando con altri argomenti; per gli altri solo il comando
+  identico. Sempre nella stessa cartella;
+- fra gli argomenti in più non passano opzioni che possono avviare altri programmi, percorsi fuori
+  dalla cartella e caratteri jolly: in quei casi la scheda ricompare;
+- non c'è per i comandi concatenati, con redirezioni, variabili, sostituzioni o caratteri invisibili,
+  né dopo che l'agente ha cambiato cartella con `cd`, né per un comando fuori dalla sandbox;
+- per i file copre quei file, per le pagine il sito, per gli altri strumenti lo strumento con
+  qualsiasi parametro.
 
 ## Modello, ragionamento e permessi
 
@@ -151,7 +212,7 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
 | `Invio` | manda; se l'agente lavora mette in coda |
 | `Ctrl+Invio` | interrompe l'agente e manda subito; con il campo vuoto manda il primo in coda |
 | `Shift+Invio` | va a capo |
-| `Esc` | annulla la modifica di un messaggio in coda, altrimenti interrompe l'agente |
+| `Esc` | annulla la modifica di un messaggio in coda, altrimenti risponde no alla scheda aperta (a campo vuoto), altrimenti interrompe l'agente |
 | `↑` con il campo vuoto | richiama i messaggi già mandati; `↑` e `↓` li scorrono |
 | `Ctrl+Z`, `Ctrl+Y` o `Ctrl+Shift+Z` | annulla e ripete; dopo l'invio `Ctrl+Z` riporta il testo |
 | `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | seleziona tutto, copia, taglia, incolla |
@@ -256,7 +317,7 @@ Per ciò che la conversazione non fa (`/login`, configurazione, menu interattivi
 
 ## Cosa non vale per una conversazione
 
-Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali.
+Copy mode e variabili `$env` riguardano solo i terminali.
 
 ## Cosa si salva
 

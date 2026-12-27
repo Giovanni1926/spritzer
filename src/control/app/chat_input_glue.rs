@@ -7,8 +7,8 @@
 //!
 //! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248).
 //!
-//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250) sono
-//! voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
+//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250, in
+//! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
 use super::chat_glue::{ChatPane, now_ms};
 use super::chat_menu_glue::ChatMenu;
@@ -177,7 +177,9 @@ impl App {
             Key::Send { now } => self.chat_submit(id, now),
             Key::Esc => self.chat_escape(id),
             Key::Page { up } => {
-                self.chat_scroll_page(up);
+                if !self.chat_card_page(id, up) {
+                    self.chat_scroll_page(up);
+                }
             }
             Key::Copy => {
                 self.copy_selection();
@@ -213,7 +215,10 @@ impl App {
             Key::Delete { word } => c.delete(word),
             Key::Undo => c.undo(),
             Key::Redo => c.redo(),
-            Key::SelectAll => c.select_all(),
+            Key::SelectAll => {
+                chat.view.log.clear_selection();
+                c.select_all();
+            }
             Key::Go(m, select) => {
                 // Su, giù, inizio e fine riga vanno a righe di schermo: serve il testo di adesso.
                 c.sync(&self.renderer);
@@ -264,7 +269,7 @@ impl App {
         if something && !self.chat_may_send(id) {
             return;
         }
-        if self.chat_send_blocked(id) {
+        if self.chat_send_blocked(id) || self.chat_card_enter(id, now) {
             return;
         }
         self.chat_apply_pending(id);
@@ -291,17 +296,21 @@ impl App {
         }
     }
 
-    /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti interrompe il
-    /// turno, altrimenti chiude le cose da fare o toglie la selezione.
+    /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti risponde alla
+    /// scheda aperta, altrimenti interrompe il turno, altrimenti chiude le cose da fare o toglie la
+    /// selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
+        } else if self.chat_card_escape(id) {
+            // La scheda ha già risposto, o non accetta ancora tasti.
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
             && !chat.view.close_todos()
         {
             chat.view.composer.deselect();
+            chat.view.log.clear_selection();
         }
     }
 
@@ -375,6 +384,7 @@ impl App {
             let extend = self.mods.shift;
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
             chat.view.composer.sync(&self.renderer);
+            chat.view.log.clear_selection();
             chat.view.press_text(x, y, count, extend);
             self.chat_menu_sync(id);
             return Some(Some(id));
@@ -404,6 +414,7 @@ impl App {
                     RowPart::SendNow => self.chat_queue_now(id, &msg),
                 }
             }
+            Part::Card(act) => self.chat_card_click(id, act),
             Part::Attach => self.chat_pick_attachment(id),
             Part::Unattach(i) => {
                 self.chat_mut(id)?.view.composer.attached.remove(i);
@@ -451,6 +462,9 @@ impl App {
 
     /// Rotella sul campo o sulla coda di una conversazione, se hanno qualcosa da scorrere.
     pub(super) fn chat_input_wheel(&mut self, id: PaneId, x: f32, y: f32, delta: i32) -> bool {
+        if self.mods.shift && self.chat_card_side_wheel(x, y, -(delta as f32) / 2.0) {
+            return true;
+        }
         let Some(chat) = self.chat_mut(id) else { return false };
         let used = chat.view.wheel_input(x, y, delta, &chat.conversation);
         if used {
@@ -479,7 +493,7 @@ impl App {
     }
 
     pub(super) fn chat_tooltip(&self, x: f32, y: f32) -> Option<(Rect, String)> {
-        let (_, part, r) = self.chat_part_at(x, y)?;
+        let (id, part, r) = self.chat_part_at(x, y)?;
         let text = match part {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
@@ -488,6 +502,7 @@ impl App {
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
+            Part::Card(act) => return self.panes.get(&id)?.chat()?.view.cards.tip(act).map(|t| (r, t)),
             Part::Option(Setting::Mode) => "Permessi",
             Part::Option(Setting::Model) => "Modello",
             Part::Option(Setting::Effort) => "Livello di ragionamento",
@@ -501,9 +516,10 @@ impl App {
 
     // ---------- appunti ----------
 
-    /// Copia la selezione del campo; `None` se il pane con il focus è un terminale.
+    /// Copia la selezione del campo o del registro; `None` se il pane con il focus è un terminale.
     pub(super) fn chat_copy(&mut self) -> Option<bool> {
-        let Some(text) = self.focused_chat()?.view.composer.selected() else { return Some(false) };
+        self.focused_chat()?;
+        let Some(text) = self.chat_selected_text() else { return Some(false) };
         if !clipboard::set_text(&text) {
             self.status_msg = tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
             self.invalidate();
@@ -511,11 +527,13 @@ impl App {
         Some(true)
     }
 
-    /// Seleziona tutto il testo del campo; `false` se il pane con il focus è un terminale.
+    /// `Ctrl+Shift+A`: seleziona tutta la conversazione (`Ctrl+A` nel campo seleziona il suo testo);
+    /// `false` se il pane con il focus è un terminale.
     pub(super) fn chat_select_all(&mut self) -> bool {
         let id = self.tabs[self.active].layout.focus;
-        let Some(chat) = self.chat_mut(id) else { return false };
-        chat.view.composer.select_all();
+        let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) else { return false };
+        chat.view.composer.deselect();
+        chat.view.log.select_all(&self.renderer, &chat.conversation);
         true
     }
 

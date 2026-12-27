@@ -1,6 +1,6 @@
 //! Schermata di primo avvio: quando non c'è nessun workspace, al centro della finestra un riquadro
-//! con nome, una riga su cosa fa Spritzer, i pulsanti per aprire una cartella, avviare Claude Code
-//! o Codex o aprire un terminale, e quattro scorciatoie essenziali. Disegno e hit-test sul modello
+//! con nome, una riga su cosa fa Spritzer, i pulsanti per aprire una cartella, avviare Claude Code,
+//! Codex o Antigravity o aprire un terminale, e quattro scorciatoie essenziali. Disegno e hit-test sul modello
 //! del launcher (`launcher.rs`): con la finestra stretta le scorciatoie si nascondono prima dei
 //! pulsanti.
 
@@ -37,6 +37,7 @@ pub enum WelcomeEvent {
 pub struct Agents {
     pub claude: bool,
     pub codex: bool,
+    pub antigravity: bool,
 }
 
 /// Azione scelta nella schermata di primo avvio.
@@ -48,15 +49,18 @@ pub enum WelcomeAction {
     Claude,
     /// Avvia Codex nella cartella dell'utente.
     Codex,
+    /// Avvia Antigravity nella cartella dell'utente.
+    Antigravity,
     /// Avvia la shell predefinita nella cartella dell'utente.
     Terminal,
 }
 
 /// Pulsanti del riquadro, in ordine di disegno.
-pub const BUTTONS: [(WelcomeAction, &str); 4] = [
+pub const BUTTONS: [(WelcomeAction, &str); 5] = [
     (WelcomeAction::OpenFolder, "Apri una cartella"),
     (WelcomeAction::Claude, "Avvia Claude Code"),
     (WelcomeAction::Codex, "Avvia Codex"),
+    (WelcomeAction::Antigravity, "Avvia Antigravity"),
     (WelcomeAction::Terminal, "Apri un terminale"),
 ];
 
@@ -148,6 +152,7 @@ impl Welcome {
             .filter(|a| match a {
                 WelcomeAction::Claude => self.agents.claude,
                 WelcomeAction::Codex => self.agents.codex,
+                WelcomeAction::Antigravity => self.agents.antigravity,
                 _ => true,
             })
             .collect()
@@ -191,10 +196,12 @@ impl Welcome {
     /// i pulsanti vanno su una riga, due o una colonna secondo la larghezza; le scorciatoie ci
     /// stanno solo se il riquadro è abbastanza largo e alto.
     pub fn layout(&self, bounds: Rect) -> Layout {
-        let box_w = W.min((bounds.w - 32.0).max(220.0));
-        let inner_w = (box_w - 2.0 * PAD).max(0.0);
         let vis = self.visible();
         let n = vis.len();
+        // Con tutti gli agenti il riquadro si allarga per tenere i pulsanti su una riga.
+        let one_row = n as f32 * BTN_MIN_W + (n as f32 - 1.0) * BTN_GAP + 2.0 * PAD;
+        let box_w = W.max(one_row).min((bounds.w - 32.0).max(220.0));
+        let inner_w = (box_w - 2.0 * PAD).max(0.0);
         let cols = if inner_w >= n as f32 * BTN_MIN_W + (n as f32 - 1.0) * BTN_GAP {
             n
         } else if inner_w >= 2.0 * BTN_MIN_W + BTN_GAP {
@@ -307,7 +314,7 @@ mod tests {
 
     fn both() -> Welcome {
         let mut w = Welcome::default();
-        w.set_agents(Agents { claude: true, codex: true });
+        w.set_agents(Agents { claude: true, codex: true, antigravity: true });
         w.set_shortcuts(essential_lines(&Keymap::default()));
         w
     }
@@ -328,14 +335,14 @@ mod tests {
         }
     }
 
-    /// Finestra larga: riquadro centrato, quattro pulsanti in una riga e scorciatoie visibili.
+    /// Finestra larga: riquadro centrato, cinque pulsanti in una riga e scorciatoie visibili.
     #[test]
     fn wide_window_has_buttons_and_shortcuts() {
         let b = Rect::new(0.0, 0.0, 1200.0, 800.0);
         let w = both();
         let l = w.layout(b);
         assert!(l.show_shortcuts);
-        assert_eq!(l.buttons.len(), 4);
+        assert_eq!(l.buttons.len(), 5);
         assert_eq!(l.buttons.iter().map(|(_, a)| *a).collect::<Vec<_>>(), labels());
         assert!(l.buttons.iter().all(|(r, _)| r.y == l.buttons[0].0.y), "una riga");
         assert!(l.buttons.iter().all(|(r, _)| l.rect.contains(r.x + 2.0, r.y + 2.0)));
@@ -350,14 +357,14 @@ mod tests {
         let w = both();
         let l = w.layout(b);
         assert!(!l.show_shortcuts);
-        assert_eq!(l.buttons.len(), 4);
+        assert_eq!(l.buttons.len(), 5);
         assert_eq!(l.buttons.iter().map(|(_, a)| *a).collect::<Vec<_>>(), labels());
         assert!(l.buttons.iter().any(|(r, _)| r.y > l.buttons[0].0.y), "pulsanti a capo");
         assert!(l.buttons.iter().all(|(r, _)| r.w > 80.0 && l.rect.contains(r.x + 2.0, r.y + 2.0)));
-        // Molto stretta: una colonna, sempre tutti e quattro.
+        // Molto stretta: una colonna, sempre tutti e cinque.
         let l = w.layout(Rect::new(0.0, 0.0, 250.0, 800.0));
         assert!(!l.show_shortcuts);
-        assert_eq!(l.buttons.len(), 4);
+        assert_eq!(l.buttons.len(), 5);
         assert!(l.buttons.windows(2).all(|w| w[1].0.y > w[0].0.y), "una colonna");
     }
 
@@ -366,7 +373,7 @@ mod tests {
     fn short_window_hides_shortcuts() {
         let l = both().layout(Rect::new(0.0, 0.0, 1200.0, 220.0));
         assert!(!l.show_shortcuts);
-        assert_eq!(l.buttons.len(), 4);
+        assert_eq!(l.buttons.len(), 5);
     }
 
     /// Hit-test: i clic fuori dal riquadro non fanno nulla; sui pulsanti restituiscono l'azione.
@@ -395,12 +402,26 @@ mod tests {
         let mut w = Welcome::default();
         assert_eq!(w.visible(), vec![WelcomeAction::OpenFolder, WelcomeAction::Terminal]);
         assert_eq!(w.layout(Rect::new(0.0, 0.0, 1200.0, 800.0)).buttons.len(), 2);
-        assert!(w.set_agents(Agents { claude: false, codex: true }));
-        assert!(!w.set_agents(Agents { claude: false, codex: true }));
+        assert!(w.set_agents(Agents { claude: false, codex: true, antigravity: false }));
+        assert!(!w.set_agents(Agents { claude: false, codex: true, antigravity: false }));
         assert_eq!(w.visible(), vec![WelcomeAction::OpenFolder, WelcomeAction::Codex, WelcomeAction::Terminal]);
         // Tre pulsanti, finestra stretta: nessuno si perde.
         let l = w.layout(Rect::new(0.0, 0.0, 430.0, 800.0));
         assert_eq!(l.buttons.len(), 3);
+    }
+
+    /// «Avvia Antigravity» compare solo se `agy` è stato trovato, fra Codex e il terminale.
+    #[test]
+    fn antigravity_button_only_when_found() {
+        let mut w = Welcome::default();
+        assert!(!w.visible().contains(&WelcomeAction::Antigravity));
+        assert!(w.set_agents(Agents { claude: false, codex: false, antigravity: true }));
+        assert_eq!(w.visible(), vec![WelcomeAction::OpenFolder, WelcomeAction::Antigravity, WelcomeAction::Terminal]);
+        // Con quattro pulsanti la larghezza resta quella di sempre.
+        w.set_agents(Agents { claude: true, codex: true, antigravity: false });
+        let b = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        assert_eq!(w.layout(b).rect.w, W);
+        assert!(both().layout(b).rect.w > W);
     }
 
     /// Frecce e Tab spostano il fuoco con giro completo; Invio attiva; Esc toglie il fuoco.
@@ -416,12 +437,14 @@ mod tests {
         assert_eq!(w.focused(), Some(WelcomeAction::Claude));
         w.key(VK_DOWN, false);
         w.key(VK_TAB, false);
+        w.key(VK_TAB, false);
         assert_eq!(w.focused(), Some(WelcomeAction::Terminal));
         w.key(VK_TAB, false);
         assert_eq!(w.focused(), Some(WelcomeAction::OpenFolder), "giro completo");
         w.key(VK_LEFT, false);
         assert_eq!(w.focused(), Some(WelcomeAction::Terminal));
         w.key(VK_TAB, true);
+        w.key(VK_UP, false);
         w.key(VK_UP, false);
         assert_eq!(w.focused(), Some(WelcomeAction::Claude));
         assert_eq!(w.key(VK_RETURN, false), Some(WelcomeEvent::Run(WelcomeAction::Claude)));

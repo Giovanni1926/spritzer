@@ -85,6 +85,7 @@ pub fn agent_label(a: Agent) -> &'static str {
         Agent::Codex => "Codex",
         Agent::OpenCode => "opencode",
         Agent::Copilot => "GitHub Copilot",
+        Agent::Antigravity => "Antigravity",
     }
 }
 

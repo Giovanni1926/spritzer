@@ -18,15 +18,18 @@ const TEXT_X: f32 = 54.0;
 /// Oltre queste righe la scheda nasce chiusa.
 const OPEN_LINES: usize = 30;
 /// Righe mostrate al massimo: il resto è in «Apri diff».
-const MAX_LINES: usize = 1000;
+pub(super) const MAX_LINES: usize = 1000;
 /// Colonne mostrate di una riga: i file minificati ne hanno milioni.
-const MAX_COLS: usize = 1000;
+pub(super) const MAX_COLS: usize = 1000;
+/// Gli stessi limiti per una modifica da approvare: lì il resto non sta da nessun'altra parte.
+const MAX_LINES_WHOLE: usize = 20_000;
+const MAX_COLS_WHOLE: usize = 5000;
 
-fn lines(f: &FileChange) -> usize {
+pub(super) fn lines(f: &FileChange) -> usize {
     f.diff.hunks.iter().map(|h| h.lines.len()).sum()
 }
 
-fn opens(f: &FileChange) -> bool {
+pub(super) fn opens(f: &FileChange) -> bool {
     (1..=OPEN_LINES).contains(&lines(f))
 }
 
@@ -35,23 +38,39 @@ pub fn guess(f: &FileChange) -> f32 {
 }
 
 /// Nome mostrato e percorso da aprire.
-fn title(f: &FileChange) -> (String, &str) {
+pub(super) fn title(f: &FileChange) -> (String, &str) {
     match &f.kind {
         ChangeKind::Rename(to) => (format!("{} → {to}", f.path), to),
         _ => (f.path.clone(), &f.path),
     }
 }
 
+/// Modifica già fatta; `first` è il blocco da aprire e chiudere.
 pub fn card(b: &mut Builder, first: usize, f: &FileChange) {
+    draw(b, Some(first), f);
+}
+
+/// Modifica da approvare: sempre aperta e intera, senza niente da premere (il file non è ancora
+/// cambiato).
+pub(super) fn proposal(b: &mut Builder, f: &FileChange) {
+    draw(b, None, f);
+}
+
+/// In [`proposal`] ne resta fuori una parte.
+pub(super) fn is_cut(f: &FileChange) -> bool {
+    lines(f) > MAX_LINES_WHOLE || f.diff.hunks.iter().flat_map(|h| &h.lines).any(|l| cols(&expand_tabs(&l.text)) > MAX_COLS_WHOLE)
+}
+
+fn draw(b: &mut Builder, first: Option<usize>, f: &FileChange) {
     let (w, h) = (b.cx.width, b.z(HEAD_H));
     let can_open = lines(f) > 0;
-    let open = can_open && b.cx.is_open(first, opens(f));
+    let open = can_open && first.is_none_or(|i| b.cx.is_open(i, opens(f)));
     b.block.open = open;
     let (name, path) = title(f);
     // Bordo intorno a tutto: l'altezza si sa alla fine.
     let border = b.block.doc.decos.len();
     b.deco(Deco::Outline { x: 0.5, y: 0.5, w: w - 1.0, h: 0.0, c: Paint::Border, r: RADIUS_CONTROL });
-    if can_open {
+    if can_open && let Some(first) = first {
         b.hot(Rect::new(1.0, 1.0, w - 2.0, h - 1.0), Action::Toggle(first), Look::Fill);
         b.deco(Deco::Glyph { code: glyph::tree_arrow(open), x: b.z(10.0), y: 0.0, w: b.z(10.0), h, size: b.z(8.0), c: Paint::Muted });
     }
@@ -74,7 +93,7 @@ pub fn card(b: &mut Builder, first: usize, f: &FileChange) {
         right -= b.label(kind, right, 0.0, h, b.z(120.0), true, Paint::Muted, " ") + b.z(8.0);
     }
     let mut diff = None;
-    if w > b.z(400.0) {
+    if first.is_some() && w > b.z(400.0) {
         let dw = b.label(tr("Apri diff"), right, 0.0, h, b.z(120.0), true, Paint::Muted, " ");
         diff = Some(Rect::new(right - dw, b.z(4.0), dw, h - b.z(8.0)));
         right -= dw + b.z(8.0);
@@ -82,9 +101,9 @@ pub fn card(b: &mut Builder, first: usize, f: &FileChange) {
     // Nell'ordine di lettura il nome viene prima, e ciò che sta a destra da sinistra a destra.
     let mut after = b.block.doc.pieces.split_off(from);
     after.reverse();
-    let x = b.z(28.0);
+    let x = b.z(if first.is_some() { 28.0 } else { 10.0 });
     let nw = b.mono(&name, x, 0.0, h, right - x - b.z(4.0), Paint::Fg, "\n");
-    if nw > 0.0 && f.kind != ChangeKind::Delete {
+    if first.is_some() && nw > 0.0 && f.kind != ChangeKind::Delete {
         b.hot(Rect::new(x, b.z(5.0), nw, h - b.z(10.0)), Action::File { path: path.to_string(), line: f.diff.first_line() }, Look::Underline);
     }
     b.block.doc.pieces.extend(after);
@@ -93,14 +112,14 @@ pub fn card(b: &mut Builder, first: usize, f: &FileChange) {
     }
     b.y = h;
     if open {
-        diff_lines(b, f);
+        diff_lines(b, f, first.is_none());
     }
     if let Some((Deco::Outline { h, .. }, _)) = b.block.doc.decos.get_mut(border) {
         *h = b.y - 1.0;
     }
 }
 
-fn expand_tabs(text: &str) -> String {
+pub(super) fn expand_tabs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut col = 0;
     for c in text.chars().filter(|c| *c == '\t' || !c.is_control()) {
@@ -116,13 +135,14 @@ fn expand_tabs(text: &str) -> String {
     out
 }
 
-fn diff_lines(b: &mut Builder, f: &FileChange) {
+fn diff_lines(b: &mut Builder, f: &FileChange, whole: bool) {
+    let (max_lines, max_cols) = if whole { (MAX_LINES_WHOLE, MAX_COLS_WHOLE) } else { (MAX_LINES, MAX_COLS) };
     let (w, lh, tx) = (b.cx.width, b.z(LINE_H), b.z(TEXT_X));
     let adv = b.block.doc.code_adv;
     b.deco(Deco::Fill { x: 1.0, y: b.y, w: w - 2.0, h: 1.0, c: Paint::Border, r: 0.0 });
     b.y += b.z(4.0);
     let top = b.y;
-    let mut left = MAX_LINES;
+    let mut left = max_lines;
     let mut widest = 0;
     let mut texts: Vec<(String, f32)> = Vec::new();
     for (i, hunk) in f.diff.hunks.iter().enumerate() {
@@ -150,7 +170,7 @@ fn diff_lines(b: &mut Builder, f: &FileChange) {
             if !sign.is_empty() {
                 b.deco(Deco::Mono { text: sign.into(), x: b.z(SIGN_X), y: b.y, h: lh, c: ink });
             }
-            let text = cut_cols(&expand_tabs(&l.text), MAX_COLS);
+            let text = cut_cols(&expand_tabs(&l.text), max_cols);
             widest = widest.max(cols(&text));
             texts.push((text, b.y));
             b.y += lh;
@@ -184,7 +204,7 @@ fn diff_lines(b: &mut Builder, f: &FileChange) {
             toggle: None,
         });
     }
-    let more = lines(f).saturating_sub(MAX_LINES);
+    let more = lines(f).saturating_sub(max_lines);
     if more > 0 {
         let y = b.y;
         b.label(&fill("altre righe: {}", &[&more.to_string()]), tx, y, lh, view, false, Paint::Muted, "\n");

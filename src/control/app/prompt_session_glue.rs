@@ -97,6 +97,7 @@ impl App {
             usage::Agent::Codex => Target::Codex,
             usage::Agent::OpenCode => Target::OpenCode,
             usage::Agent::Copilot => Target::Copilot,
+            usage::Agent::Antigravity => Target::Antigravity,
         };
         Some((dest, agent))
     }

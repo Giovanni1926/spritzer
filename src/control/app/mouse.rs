@@ -288,6 +288,7 @@ impl App {
             // Doppio click sul testo: selezione di parola (la gesture conta i click).
             self.selection_press(x, y);
             self.chat_log_press(x, y);
+            self.chat_log_word(x, y);
         }
     }
 
