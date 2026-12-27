@@ -100,6 +100,11 @@ impl App {
 
     fn drop_on_pane(&mut self, id: PaneId, paths: Vec<PathBuf>) {
         self.set_focus(id);
+        // Conversazione: immagini allegate, il resto menzionato con `@` (#248).
+        if self.panes[&id].chat().is_some() {
+            self.chat_add_paths(id, &paths);
+            return;
+        }
         let (program, cwd) = (self.panes[&id].program.clone(), self.panes[&id].cwd.clone());
         let strs: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let text = match &program {

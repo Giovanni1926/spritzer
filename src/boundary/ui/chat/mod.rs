@@ -11,11 +11,15 @@
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
 //! misure dell'ultima disposizione.
 
+pub mod attach;
 pub mod block;
 pub mod composer;
 mod file_card;
 pub mod input;
 pub mod log;
+pub mod options_bar;
+pub mod picker;
+pub mod popup;
 pub mod queue;
 mod status;
 mod steps;
@@ -23,6 +27,7 @@ mod track;
 pub mod usage;
 
 use crate::boundary::platform::gfx::{Draw, Renderer};
+use crate::entity::chat::options::Catalog;
 use crate::entity::chat::{Conversation, Engine};
 use crate::entity::geom::Rect;
 use crate::entity::theme::Theme;
@@ -109,7 +114,10 @@ fn now_ms() -> u64 {
 pub struct View {
     pub log: log::Log,
     pub composer: composer::Composer,
+    /// Menu `/` e `@` (#248).
+    pub menu: popup::Menu,
     queue: queue::QueueView,
+    pub options: options_bar::OptionsBar,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -121,9 +129,22 @@ impl View {
     pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<composer::Composing>) {
         let wanted = Wanted { composer: self.composer.layout(r, column(body).w, composing), queue: queue::wanted(conv.queue().len()) };
         self.parts = parts(body, wanted);
+        self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
         self.composer.place(self.parts.composer, self.parts.tools.h);
+        let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
+        self.menu.layout(body, self.parts.composer, x);
         self.queue.layout(r, self.parts.queue, conv);
         self.log.layout(r, self.parts.log, conv);
+    }
+
+    /// Tendine sotto il campo, dopo [`Self::layout`]: fra la matita e il pulsante. Sono le prime a
+    /// cedere quando lo spazio manca.
+    pub fn layout_options(&mut self, r: &Renderer, conv: &Conversation, engine: Engine, catalog: &Catalog) {
+        let tools = self.parts.tools;
+        let right = composer::button_rect(tools).x - composer::BUTTON_PAD;
+        let pencil = composer::cleaner_rect(tools);
+        let left = pencil.x + pencil.w + composer::BUTTON_PAD;
+        self.options.layout(r, left, right, tools, conv, engine, catalog);
     }
 
     /// Fasce dell'ultima disposizione.
@@ -133,22 +154,45 @@ impl View {
 
     /// `Invio`, `Esc` e `Tab` sono del registro: c'è un punto scelto lì e il campo è vuoto.
     pub fn log_has_keys(&self) -> bool {
-        self.log.has_focus() && !self.composer.has_text() && self.composer.editing().is_none()
+        self.log.has_focus() && !self.composer.has_content() && self.composer.editing().is_none()
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
         self.log.draw(d, t, p.log, engine, focused);
-        status::draw(d, t, p.status, conv, self.composer.has_text(), now_ms());
+        status::draw(d, t, p.status, conv, self.composer.has_content(), now_ms());
         let hover = match self.hover {
             Some(input::Part::Queue(i, part)) => Some((i, part)),
             _ => None,
         };
         self.queue.draw(d, t, conv, hover);
+        let option = match self.hover {
+            Some(input::Part::Option(s)) => Some(s),
+            _ => None,
+        };
         self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
+        self.options.draw(d, t, option);
+        if self.composer.strip_h() > 0.0 {
+            let over = match self.hover {
+                Some(input::Part::Unattach(i)) => Some(i),
+                _ => None,
+            };
+            self.composer.attached.draw(d, t, p.composer, over);
+        }
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);
+            attach::draw_attach(d, t, attach::attach_rect(p.tools), self.hover == Some(input::Part::Attach));
+            let over = self.hover == Some(input::Part::Cleaner);
+            self.composer.draw_cleaner(d, t, composer::cleaner_rect(p.tools), over);
+        }
+        // Il menu sta sopra tutto il resto: si disegna per ultimo.
+        if focused {
+            let over = match self.hover {
+                Some(input::Part::Menu(hit)) => Some(hit),
+                _ => None,
+            };
+            self.menu.draw(d, t, over);
         }
     }
 }
@@ -164,6 +208,29 @@ mod tests {
 
     fn wanted(composer: f32, queued: usize) -> Wanted {
         Wanted { composer, queue: queue::wanted(queued) }
+    }
+
+    /// Graffetta, matita, tendine e pulsante, nell'ordine e senza sovrapporsi a ogni larghezza.
+    #[test]
+    fn la_riga_degli_strumenti_non_si_sovrappone() {
+        use crate::entity::chat::options::Setting;
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let conv = Conversation::default();
+        for w in [900.0, 420.0, 300.0, 220.0, 160.0, 90.0, 50.0, 20.0] {
+            let mut v = View::default();
+            v.layout(&r, Rect::new(0.0, 0.0, w, 600.0), &conv, None);
+            v.layout_options(&r, &conv, Engine::Claude, &Catalog::default());
+            let tools = v.parts().tools;
+            let mut row = vec![attach::attach_rect(tools), composer::cleaner_rect(tools)];
+            row.extend([Setting::Mode, Setting::Model, Setting::Effort].into_iter().filter_map(|s| v.options.rect(s)));
+            row.push(composer::button_rect(tools));
+            for pair in row.windows(2) {
+                assert!(pair[0].x + pair[0].w <= pair[1].x + 0.01, "{w}: {row:?}");
+            }
+            if w >= 900.0 {
+                assert!(row.len() >= 5 && row[0].w > 0.0 && row[1].w > 0.0, "{row:?}");
+            }
+        }
     }
 
     #[test]

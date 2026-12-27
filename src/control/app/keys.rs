@@ -151,6 +151,11 @@ impl App {
         }
         // Menu a comparsa aperto: la tastiera è sua (i caratteri non arrivano al terminale).
         if let Some((m, _)) = self.menu.as_mut() {
+            use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_RETURN, VK_UP};
+            // Elenco con ricerca: gli altri tasti arrivano come caratteri, per la ricerca.
+            if m.has_search() && !matches!(vk, VK_ESCAPE | VK_RETURN | VK_UP | VK_DOWN | VK_HOME | VK_END) {
+                return true;
+            }
             let ev = m.key(vk);
             self.menu_event(ev);
             self.eat_char();
@@ -768,6 +773,14 @@ impl App {
             }
         };
         let Some(c) = char::from_u32(unit32) else { return };
+        if let Some((m, _)) = self.menu.as_mut()
+            && m.has_search()
+        {
+            if !sys && m.char(c) {
+                self.invalidate();
+            }
+            return;
+        }
         if !sys && self.finders_char(c) {
             return;
         }
@@ -829,6 +842,10 @@ impl App {
     }
 
     pub(super) fn paste(&mut self) {
+        // In una conversazione file e immagini diventano allegati o menzioni (#248).
+        if self.chat_paste() {
+            return;
+        }
         let Some(text) = clipboard::get_text() else { return };
         self.paste_text(&text);
     }
