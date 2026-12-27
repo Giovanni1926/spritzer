@@ -10,8 +10,9 @@
 //!
 //! Per ogni conversazione aperta ci sono quattro thread piccoli: lettore (stdout, sveglia la UI con
 //! `Wake::Chat`), stderr, scrittore (la UI non aspetta mai un agente che non legge) e attesa della
-//! fine del processo.
+//! fine del processo. Un quinto, solo all'avvio, chiude un agente che non si presenta.
 
+pub mod claude;
 pub mod fake;
 
 use crate::boundary::platform::child::{self, Proc};
@@ -55,6 +56,20 @@ pub trait Adapter: Send {
     /// Messaggio dell'agente. Tipi e campi sconosciuti si ignorano.
     fn message(&mut self, msg: Value, io: &mut Io);
     fn command(&mut self, cmd: ChatCommand, io: &mut Io);
+
+    /// Tempo massimo entro cui [`Self::ready`] deve diventare vera; `None` per non controllare.
+    fn startup_limit(&self) -> Option<Duration> {
+        None
+    }
+    /// La presentazione è finita, bene o male.
+    fn ready(&self) -> bool {
+        true
+    }
+    /// Tempo scaduto senza presentazione: qui si dice perché, poi il processo viene chiuso.
+    fn timed_out(&mut self, _io: &mut Io) {}
+    /// Processo finito da solo, prima di [`ChatEvent::Exited`]: per spiegare un errore che
+    /// l'agente ha scritto solo su stderr.
+    fn exited(&mut self, _stderr: &str, _io: &mut Io) {}
 }
 
 /// Come avviare un agente.
@@ -80,12 +95,16 @@ pub struct StartOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: PermissionMode,
+    /// L'utente si fida di questa cartella. I motori che eseguono hook e server MCP del progetto
+    /// senza chiederlo non partono finché è falso ([`ErrorKind::Untrusted`]).
+    pub trusted: bool,
 }
 
 /// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
 pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
     let (launch, adapter) = match fake::from_env(&options.cwd) {
         Some(fake) => fake?,
+        None if engine == Engine::Claude => claude::launch(options)?,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
     };
     ChatSession::start(key, &launch, adapter, job, inbox)
@@ -243,6 +262,26 @@ impl ChatSession {
 
         // Prima del lettore: la presentazione precede qualunque risposta.
         shared.run(&lines, |a, io| a.start(io));
+        let limit = lock(&shared.adapter).startup_limit();
+        if let Some(limit) = limit {
+            let (s, p, l) = (shared.clone(), proc.clone(), lines.clone());
+            let watch = move || {
+                if p.wait(Some(limit)).is_some() {
+                    return;
+                }
+                let mut late = false;
+                s.run(&l, |a, io| {
+                    late = !a.ready();
+                    if late {
+                        a.timed_out(io);
+                    }
+                });
+                if late {
+                    p.kill_tree();
+                }
+            };
+            thread("start", READER_STACK).spawn(watch).map_err(&failed)?;
+        }
         let session = Self { shared: shared.clone(), lines: lines.clone(), proc };
         thread("read", READER_STACK)
             .spawn(move || {
@@ -252,6 +291,7 @@ impl ChatSession {
                 let _ = errors.join();
                 if !shared.closed.load(Ordering::Relaxed) {
                     let stderr = String::from_utf8_lossy(&lock(&shared.stderr)).trim().to_string();
+                    shared.run(&lines, |a, io| a.exited(&stderr, io));
                     shared.inbox.push(shared.key, vec![ChatEvent::Exited { code: code.map(|c| c as i32), stderr }]);
                 }
             })
@@ -459,6 +499,42 @@ mod tests {
         let _ = std::fs::remove_file(file);
         assert!(matches!(&events[0].1, ChatEvent::Error { error } if error.kind == ErrorKind::Protocol));
         assert_eq!(events[1].1, ChatEvent::Text { item: "m".into(), text: "5".into() });
+    }
+
+    /// Adattatore di un agente che non si presenta mai.
+    struct Silent;
+
+    impl Adapter for Silent {
+        fn message(&mut self, _msg: Value, _io: &mut Io) {}
+        fn command(&mut self, _cmd: ChatCommand, _io: &mut Io) {}
+        fn startup_limit(&self) -> Option<Duration> {
+            Some(Duration::from_millis(300))
+        }
+        fn ready(&self) -> bool {
+            false
+        }
+        fn timed_out(&mut self, io: &mut Io) {
+            io.events.push(ChatEvent::Status { text: Some("tardi".into()) });
+        }
+        fn exited(&mut self, stderr: &str, io: &mut Io) {
+            io.events.push(ChatEvent::Status { text: Some(format!("fine{stderr}")) });
+        }
+    }
+
+    #[test]
+    fn a_silent_agent_is_closed_after_the_startup_limit() {
+        let inbox = Arc::new(ChatInbox::new(Waker::default()));
+        let l = launch("ping -n 60 127.0.0.1 >nul");
+        let _s = ChatSession::start(7, &l, Box::new(Silent), None, inbox.clone()).unwrap();
+        let start = Instant::now();
+        let mut events = Vec::new();
+        while !matches!(events.last(), Some((_, ChatEvent::Exited { .. }))) {
+            assert!(start.elapsed() < Duration::from_secs(15), "{events:?}");
+            events.extend(inbox.drain());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = |t: &str| (7, ChatEvent::Status { text: Some(t.into()) });
+        assert_eq!(events[..2], [status("tardi"), status("fine")]);
     }
 
     #[test]
