@@ -127,6 +127,11 @@ impl App {
             env.push(("SSH_ASKPASS_REQUIRE", "force".to_string()));
             env.push(("DISPLAY", "spritzer".to_string()));
         }
+        // Antigravity manda lo stato via OSC 7501 solo se il terminale risponde alla sua richiesta di
+        // supporto, che qui non ha risposta: lo si forza.
+        if let Some((k, v)) = forced_status_env(&program) {
+            env.push((k, v.to_string()));
+        }
         // Variabili «$env» solo per gli agenti (non per shell, WSL e sandbox): le proprie dell'app vincono.
         let (agent_vars, env_fp) = self.env_for_spawn(&program);
         for (k, v) in &agent_vars {
@@ -726,7 +731,7 @@ impl App {
                 p.infer.watch.due = None;
                 continue;
             }
-            let seen = prompt::awaiting_input(&p.vt.bottom_text(prompt::SCAN_ROWS));
+            let seen = prompt::awaiting_input_for(p.app(), &p.vt.bottom_text(prompt::SCAN_ROWS));
             if let Some(st) = p.infer.on_scan(seen, p.state.as_deref(), now) {
                 changes.push((*id, st.map(str::to_string)));
             }
@@ -878,6 +883,12 @@ impl PaneIo {
     }
 }
 
+/// Variabile che fa mandare lo stato via OSC 7501 agli agenti che aspettano una risposta del
+/// terminale prima di farlo: `AGY_CLI_OSC7501=on` per i pane di Antigravity.
+fn forced_status_env(program: &Program) -> Option<(&'static str, &'static str)> {
+    (program.app() == Some("antigravity")).then_some(("AGY_CLI_OSC7501", "on"))
+}
+
 pub(super) struct PaneState {
     pub(super) vt: VtPane,
     pub(super) pty: PaneIo,
@@ -914,6 +925,10 @@ impl PaneState {
     /// App in esecuzione: dichiarata via OSC 7501, altrimenti dal programma avviato, dal titolo
     /// o dai processi discendenti del pane (agente avviato dentro una shell).
     pub(super) fn app(&self) -> Option<&str> {
+        // Un pane di Antigravity resta tale qualunque nome dichiari via OSC 7501.
+        if self.program.app() == Some("antigravity") {
+            return self.program.app();
+        }
         self.reported_app
             .as_deref()
             .or(self.program.app())
@@ -930,9 +945,10 @@ impl PaneState {
         let _ = self.pty.write(bytes);
     }
 
-    /// Stato da ricavare senza OSC 7501: Claude Code o Codex che non l'hanno mai inviato.
+    /// Stato da ricavare senza OSC 7501: Claude Code, Codex o Antigravity che non l'hanno mai
+    /// inviato.
     pub(super) fn infers(&self) -> bool {
-        !self.reported && matches!(self.app(), Some("claude-code" | "codex"))
+        !self.reported && matches!(self.app(), Some("claude-code" | "codex" | "antigravity"))
     }
 
     /// Focus in/out al programma, solo se ha attivato la modalità 1004.
@@ -1029,6 +1045,22 @@ mod theme_tests {
             assert_eq!(vt.sel_color, to_rgb(resolved.app.terminal.selection()));
             let expected_ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(resolved.app.terminal.ansi[i]));
             assert_eq!(vt.ansi_palette(), Some(expected_ansi));
+        }
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    #[test]
+    fn status_env_only_for_antigravity_panes() {
+        let on = Some(("AGY_CLI_OSC7501", "on"));
+        assert_eq!(forced_status_env(&Program::Antigravity), on);
+        assert_eq!(forced_status_env(&Program::Resume { agent: "antigravity".into(), id: String::new(), fork: false }), on);
+        assert_eq!(forced_status_env(&Program::Template { name: "t".into(), command: "agy --mode plan".into() }), on);
+        for p in [Program::Shell, Program::Claude, Program::Codex, Program::Copilot, Program::GitBash] {
+            assert_eq!(forced_status_env(&p), None, "{p:?}");
         }
     }
 }

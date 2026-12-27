@@ -17,6 +17,7 @@ pub fn reply_agent(agent: Agent) -> ReplyAgent {
         Agent::Codex => ReplyAgent::Codex,
         Agent::OpenCode => ReplyAgent::OpenCode,
         Agent::Copilot => ReplyAgent::Copilot,
+        Agent::Antigravity => ReplyAgent::Other,
     }
 }
 

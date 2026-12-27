@@ -1299,7 +1299,7 @@ impl App {
             agent: self.is_agent_pane(id) && !p.back_to_shell(),
             bracketed_paste: p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false),
             dialog: p.state.as_deref() == Some("blocked")
-                || term_prompt::awaiting_input(&p.vt.bottom_text(term_prompt::SCAN_ROWS)),
+                || term_prompt::awaiting_input_for(p.app(), &p.vt.bottom_text(term_prompt::SCAN_ROWS)),
             working: p.state.as_deref() == Some("working"),
         })
     }

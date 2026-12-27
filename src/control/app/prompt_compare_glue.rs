@@ -116,6 +116,7 @@ impl App {
                     Some(usage::Agent::Codex) => Some("codex"),
                     Some(usage::Agent::OpenCode) => Some("opencode"),
                     Some(usage::Agent::Copilot) => Some("copilot"),
+                    Some(usage::Agent::Antigravity) => Some("antigravity"),
                     None => p.app(),
                 };
                 Some(Destination {

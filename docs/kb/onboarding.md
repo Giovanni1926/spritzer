@@ -9,8 +9,8 @@ colorato):
 
 - «Apri una cartella»: apre la scelta della cartella di Windows, poi il launcher già impostato su
   quella cartella; Esc nella scelta non fa nulla (Esc nel launcher lascia il workspace vuoto);
-- «Avvia Claude Code» e «Avvia Codex»: compaiono solo se il comando (`claude_command`,
-  `codex_command`) si trova nel PATH o nelle cartelle d'installazione note, e partono nella
+- «Avvia Claude Code», «Avvia Codex» e «Avvia Antigravity»: compaiono solo se il comando
+  (`claude_command`, `codex_command`, `antigravity_command`) si trova nel PATH o nelle cartelle d'installazione note, e partono nella
   cartella dell'utente; i comandi si rilevano all'avvio, quindi un cambio vale dal riavvio;
 - «Apri un terminale»: avvia la shell predefinita nella cartella dell'utente.
 
@@ -68,10 +68,11 @@ campo di ricerca arrotondato con l'anello del focus, aree in maiuscolo piccolo, 
 
 ## Avvio di un agente fallito
 
-Se un agente (Claude Code, Codex, opencode, GitHub Copilot) o un programma si chiude subito
+Se un agente (Claude Code, Codex, opencode, GitHub Copilot, Antigravity) o un programma si chiude subito
 perché il comando non esiste (codice 9009 di `cmd` o output «non è riconosciuto» / «is not
 recognized»), il messaggio dice quale comando è stato cercato e quale voce correggere in
-`config.toml` (`claude_command`, `codex_command`, `opencode_command`, `copilot_command`), con il
+`config.toml` (`claude_command`, `codex_command`, `opencode_command`, `copilot_command`,
+`antigravity_command`), con il
 pulsante «Apri config.toml» che apre il file nell'editor (lo crea con i valori correnti se non
 esiste). Negli altri casi resta il messaggio «Il programma si è chiuso subito (codice N)»; in
 entrambi i casi sotto ci sono le ultime righe dell'output.

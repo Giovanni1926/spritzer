@@ -246,6 +246,8 @@ pub enum Program {
     Codex,
     OpenCode,
     Copilot,
+    /// Antigravity CLI (`agy`).
+    Antigravity,
     /// Shell WSL nella distribuzione indicata.
     Wsl(String),
     /// Sandbox Linux: Alpine nel kernel Linux in WebAssembly di unkernel, eseguito nel WebView2
@@ -260,7 +262,8 @@ pub enum Program {
     /// («Apri nel terminale», src/boundary/system/sql.rs).
     Sql(String),
     /// Sessione esistente di un agente ripresa dalla sezione SESSIONI dell'explorer
-    /// (src/boundary/system/sessions.rs): `agent` è `"claude"`, `"codex"`, `"opencode"` o `"copilot"`; con `fork` si apre una
+    /// (src/boundary/system/sessions.rs): `agent` è `"claude"`, `"codex"`, `"opencode"`, `"copilot"` o
+    /// `"antigravity"`; con `fork` si apre una
     /// sessione nuova che parte da quella.
     Resume { agent: String, id: String, fork: bool },
 }
@@ -273,6 +276,7 @@ impl Program {
             Program::Resume { agent, fork: true, .. } if agent == "codex" => Program::Codex,
             Program::Resume { agent, fork: true, .. } if agent == "opencode" => Program::OpenCode,
             Program::Resume { agent, fork: true, .. } if agent == "copilot" => Program::Copilot,
+            Program::Resume { agent, fork: true, .. } if agent == "antigravity" => Program::Antigravity,
             Program::Resume { fork: true, .. } => Program::Claude,
             p => p.clone(),
         }
@@ -297,6 +301,7 @@ impl Program {
             Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), "codex"),
             Program::OpenCode => crate::boundary::system::programs::agent_command(config.opencode_command.trim(), "opencode"),
             Program::Copilot => crate::boundary::system::programs::agent_command(config.copilot_command.trim(), "copilot"),
+            Program::Antigravity => crate::boundary::system::programs::agent_command(config.antigravity_command.trim(), "antigravity"),
             Program::Wsl(distro) => return crate::boundary::system::programs::wsl_command(distro, cwd),
             // Nessun processo: la sandbox gira nel WebView2 (src/boundary/platform/win32/sandbox).
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
@@ -327,6 +332,7 @@ impl Program {
             "codex" => (first(&config.codex_command), Some("codex_command")),
             "opencode" => (first(&config.opencode_command), Some("opencode_command")),
             "copilot" => (first(&config.copilot_command), Some("copilot_command")),
+            "antigravity" => (first(&config.antigravity_command), Some("antigravity_command")),
             _ => (first(&config.claude_command), Some("claude_command")),
         };
         Some(match self {
@@ -335,6 +341,7 @@ impl Program {
             Program::Codex => agent("codex"),
             Program::OpenCode => agent("opencode"),
             Program::Copilot => agent("copilot"),
+            Program::Antigravity => agent("antigravity"),
             Program::Resume { agent: a, .. } => agent(a),
             Program::Template { command, .. } => (first(command), None),
             Program::GitBash | Program::Wsl(_) | Program::Ssh(_) | Program::Sql(_) => (first(&self.command_line(config, "")), None),
@@ -349,11 +356,13 @@ impl Program {
             Program::Codex => Some("codex"),
             Program::OpenCode => Some("opencode"),
             Program::Copilot => Some("copilot"),
+            Program::Antigravity => Some("antigravity"),
             Program::Template { command, .. } => crate::boundary::system::programs::app_from_command(command),
             Program::Ssh(_) | Program::Sql(_) => None,
             Program::Resume { agent, .. } if agent == "codex" => Some("codex"),
             Program::Resume { agent, .. } if agent == "opencode" => Some("opencode"),
             Program::Resume { agent, .. } if agent == "copilot" => Some("copilot"),
+            Program::Resume { agent, .. } if agent == "antigravity" => Some("antigravity"),
             Program::Resume { .. } => Some("claude-code"),
         }
     }
@@ -396,7 +405,7 @@ pub fn continue_args(agent: &str) -> &'static str {
 }
 
 /// Riga di comando che riprende (o, con `fork`, duplica) la sessione `id` dell'agente:
-/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`. Con l'id vuoto riprende
+/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`, `agy --conversation <id>`. Con l'id vuoto riprende
 /// l'ultima sessione della cartella ([`continue_args`]); vuota (= shell) se l'id non è valido.
 fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String {
     use crate::boundary::system::programs::{agent_command, quote_arg};
@@ -405,6 +414,7 @@ fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String 
             "codex" => agent_command(config.codex_command.trim(), "codex"),
             "opencode" => agent_command(config.opencode_command.trim(), "opencode"),
             "copilot" => agent_command(config.copilot_command.trim(), "copilot"),
+            "antigravity" => agent_command(config.antigravity_command.trim(), "antigravity"),
             _ => agent_command(config.claude_command.trim(), "claude"),
         };
         return format!("{base} {}", continue_args(agent));
@@ -425,6 +435,11 @@ fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String 
         "copilot" => {
             let base = agent_command(config.copilot_command.trim(), "copilot");
             format!("{base} --resume={id}")
+        }
+        // `agy` non ha un fork: si riprende la conversazione.
+        "antigravity" => {
+            let base = agent_command(config.antigravity_command.trim(), "antigravity");
+            format!("{base} --conversation {id}")
         }
         _ => {
             let base = agent_command(config.claude_command.trim(), "claude");
@@ -1309,6 +1324,11 @@ mod tests {
         assert!(Program::Codex.command_line(&c, "").ends_with("/c \"codex\""));
         assert!(Program::OpenCode.command_line(&c, "").ends_with("/c \"opencode\""));
         assert!(Program::Copilot.command_line(&c, "").ends_with("/c \"copilot\""));
+        assert!(Program::Antigravity.command_line(&c, "").ends_with("/c \"agy\""));
+        assert_eq!(Program::Antigravity.app(), Some("antigravity"));
+        assert!(Program::Antigravity.is_agent());
+        assert_eq!(Program::Antigravity.missing_command(&c), Some(("agy".into(), Some("antigravity_command"))));
+        assert_eq!(serde_json::to_value(Program::Antigravity).unwrap(), "antigravity");
         c.claude_command = "claude --continue".into();
         assert!(Program::Claude.command_line(&c, "").ends_with("/c \"claude --continue\""));
         c.shell_command = "cmd.exe /k".into();
@@ -1340,6 +1360,9 @@ mod tests {
         assert!(r("copilot", false).command_line(&c, "").ends_with("/c \"copilot --resume=ab-12\""));
         assert_eq!((r("claude", false).app(), r("codex", true).app()), (Some("claude-code"), Some("codex")));
         assert_eq!((r("opencode", false).app(), r("copilot", false).app()), (Some("opencode"), Some("copilot")));
+        assert!(r("antigravity", false).command_line(&c, "").ends_with("/c \"agy --conversation ab-12\""));
+        assert!(r("antigravity", true).command_line(&c, "").ends_with("/c \"agy --conversation ab-12\""));
+        assert_eq!((r("antigravity", false).app(), r("antigravity", true).persisted()), (Some("antigravity"), Program::Antigravity));
         // Id non valido: niente argomenti sulla riga di comando, si apre la shell.
         let bad = Program::Resume { agent: "claude".into(), id: "x\" & calc".into(), fork: false };
         assert_eq!(bad.command_line(&c, ""), Program::Shell.command_line(&c, ""));
@@ -1349,6 +1372,7 @@ mod tests {
         assert!(last("codex").command_line(&c, "").ends_with("/c \"codex resume --last\""));
         assert!(last("opencode").command_line(&c, "").ends_with("/c \"opencode --continue\""));
         assert!(last("copilot").command_line(&c, "").ends_with("/c \"copilot --continue\""));
+        assert!(last("antigravity").command_line(&c, "").ends_with("/c \"agy --continue\""));
         // Una ripresa si salva com'è, un fork come agente semplice.
         assert_eq!(r("claude", false).persisted(), r("claude", false));
         assert_eq!((r("claude", true).persisted(), r("codex", true).persisted()), (Program::Claude, Program::Codex));
@@ -1367,6 +1391,7 @@ mod tests {
             ("\"codex\"", Program::Codex),
             ("\"opencode\"", Program::OpenCode),
             ("\"copilot\"", Program::Copilot),
+            ("\"antigravity\"", Program::Antigravity),
             ("\"gitbash\"", Program::GitBash),
         ] {
             assert_eq!(serde_json::from_str::<Program>(json).unwrap(), p);
@@ -1390,23 +1415,24 @@ mod tests {
             codex: Found::InPath,
             opencode: Found::Missing,
             copilot: Found::Missing,
+            antigravity: Found::Missing,
             git_bash: None,
             wsl: vec![d("Ubuntu")],
         };
         // Raggruppate per tipo: «Shell» (PowerShell, Git Bash, sandbox, WSL), poi «Agenti».
         let items = items_for(&programs_from(Some(&one)));
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert_eq!(labels, ["Shell", "PowerShell", "Git Bash", "Linux sandbox", "WSL · Ubuntu", "Agenti", "Claude Code", "Codex", "opencode", "GitHub Copilot"]);
+        assert_eq!(labels, ["Shell", "PowerShell", "Git Bash", "Linux sandbox", "WSL · Ubuntu", "Agenti", "Claude Code", "Codex", "opencode", "GitHub Copilot", "Antigravity"]);
         assert!(items[0].header && items[5].header);
         assert!(!items[2].enabled, "Git Bash non trovato");
         assert!(!items[6].enabled);
         assert_eq!(items[6].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
         assert!(items[7].enabled);
         // Gli id restano l'indice nell'elenco dei programmi.
-        assert_eq!((items[1].id, items[6].id, items[4].id), (ID_PROGRAM, ID_PROGRAM + 2, ID_PROGRAM + 7));
+        assert_eq!((items[1].id, items[6].id, items[4].id), (ID_PROGRAM, ID_PROGRAM + 2, ID_PROGRAM + 8));
         let two = Detected { wsl: vec![d("Debian"), d("Ubuntu")], ..one };
         let items = items_for(&programs_from(Some(&two)));
-        assert_eq!(items.len(), 10);
+        assert_eq!(items.len(), 11);
         assert_eq!(items[4].label, "WSL");
         assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 7, ID_PROGRAM + 8]);
     }
@@ -1841,8 +1867,9 @@ mod tests {
         assert_eq!(plus_choice(12, &[]), Some(MenuChoice::Shell(Program::Claude)));
         assert_eq!(plus_choice(14, &[]), Some(MenuChoice::Shell(Program::OpenCode)));
         assert_eq!(plus_choice(15, &[]), Some(MenuChoice::Shell(Program::Copilot)));
-        assert_eq!(plus_choice(16, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
-        assert_eq!(plus_choice(17, &[]), None);
+        assert_eq!(plus_choice(16, &[]), Some(MenuChoice::Shell(Program::Antigravity)));
+        assert_eq!(plus_choice(17, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
+        assert_eq!(plus_choice(18, &[]), None);
         assert_eq!(plus_choice(0, &[]), None);
         assert_eq!(program_choice(13, &[]), Some(Some(Program::Codex)));
         assert_eq!(program_choice(0, &[]), None); // titolo disabilitato

@@ -52,6 +52,8 @@ pub enum Kind {
     Codex,
     OpenCode,
     Copilot,
+    /// Antigravity CLI (`agy` o `antigravity`).
+    Antigravity,
     /// Shell WSL nella distribuzione indicata.
     Wsl(String),
     /// Connessione SSH salvata (o alias di `~/.ssh/config`) con quel nome.
@@ -71,6 +73,7 @@ impl Term {
             "codex" => return Kind::Codex,
             "opencode" => return Kind::OpenCode,
             "copilot" => return Kind::Copilot,
+            "agy" | "antigravity" => return Kind::Antigravity,
             _ => {}
         }
         // I prefissi sono ASCII: l'indice in `lower` vale anche in `p`.
@@ -120,7 +123,8 @@ pub const HELP: &str = concat!(
     "\n",
     "  -w, --workspace <cartella>   apre (o riusa) il workspace di quella cartella e lo rende attivo\n",
     "  -t, --terminal <programma>   aggiunge un terminale: pwsh, powershell, cmd, shell, claude, codex,\n",
-    "                               opencode, copilot, wsl, wsl:<distro>, ssh:<connessione>\n",
+    "                               opencode, copilot, agy (antigravity), wsl, wsl:<distro>,\n",
+    "                               ssh:<connessione>\n",
     "                               o una riga di comando tra virgolette\n",
     "\n",
     "Opzioni del terminale indicato subito prima:\n",
@@ -283,6 +287,7 @@ mod tests {
         assert_eq!(k(" codex "), Kind::Codex);
         assert_eq!(k("opencode"), Kind::OpenCode);
         assert_eq!(k("COPILOT"), Kind::Copilot);
+        assert_eq!((k("agy"), k(" Antigravity ")), (Kind::Antigravity, Kind::Antigravity));
         assert_eq!(k("shell"), Kind::Shell);
         assert_eq!(k("pwsh"), Kind::Command("pwsh".into()));
         assert_eq!(k("wsl"), Kind::Command("wsl".into()));

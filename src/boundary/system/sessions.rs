@@ -61,6 +61,7 @@ pub fn agent_key(a: Agent) -> &'static str {
         Agent::Codex => "codex",
         Agent::OpenCode => "opencode",
         Agent::Copilot => "copilot",
+        Agent::Antigravity => "antigravity",
     }
 }
 
@@ -102,6 +103,8 @@ pub fn delete(s: &SessionInfo) -> std::io::Result<()> {
         }
         Agent::OpenCode => delete_opencode(&s.id),
         Agent::Copilot => delete_copilot(s),
+        // Le conversazioni di Antigravity non sono ancora elencate (nessuna da eliminare).
+        Agent::Antigravity => Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto"))),
     }
 }
 
