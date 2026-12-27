@@ -12,7 +12,8 @@
 //! conoscono ricevono un errore, che per Codex è un rifiuto.
 
 use super::claude::{add_terminal, pretty, relative_path, scalar, selected, session_lost, text};
-use super::{Adapter, Io, Launch, StartOptions};
+use super::{Adapter, Io, Launch, SessionMcp, StartOptions};
+use crate::entity::chat::delegation;
 use crate::entity::chat::{
     AgentOptions, Answer, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, EffortOption, ErrorKind, FileChange, FileDiff, FileRef,
     ModelOption, PermissionKind, PermissionMode, PermissionRequest, PlanRequest, Question, QuestionRequest, Reply, SlashCommand, Step,
@@ -48,8 +49,50 @@ pub fn launch(options: &StartOptions) -> Result<(Launch, Box<dyn Adapter>), Chat
     }
     let command = if options.command.trim().is_empty() { "codex".to_string() } else { options.command.clone() };
     let env = INHERITED.iter().map(|k| (k.to_string(), None)).collect();
-    let launch = Launch { command, args: vec!["app-server".into()], cwd: options.cwd.clone(), env };
+    let mut args = vec!["app-server".to_string()];
+    if let Some(m) = &options.mcp {
+        args.extend(mcp_config_args(m));
+    }
+    let launch = Launch { command, args, cwd: options.cwd.clone(), env };
     Ok((launch, Box::new(Codex::new(options))))
+}
+
+/// Argomenti `-c` per registrare un server MCP nella sola sessione di `codex app-server`, senza
+/// modificare `~/.codex/config.toml`. Usa stringhe letterali TOML (`'…'` o `'''…'''`), così non ci
+/// sono né virgolette doppie né barre rovesciate da proteggere per `cmd.exe`.
+fn mcp_config_args(m: &SessionMcp) -> Vec<String> {
+    let p = format!("mcp_servers.{}", m.name);
+    let cmd = toml_literal(&m.command.display().to_string());
+    let list = m.args.iter().map(|a| toml_literal(a)).collect::<Vec<_>>().join(",");
+    let mut out = vec![
+        "-c".into(),
+        format!("{p}.command={cmd}"),
+        "-c".into(),
+        format!("{p}.args=[{list}]"),
+    ];
+    if !m.env.is_empty() {
+        let pairs = m
+            .env
+            .iter()
+            .map(|(k, v)| format!("{k}={}", toml_literal(v)))
+            .collect::<Vec<_>>()
+            .join(",");
+        out.extend(["-c".into(), format!("{p}.env={{{pairs}}}")]);
+    }
+    if m.tool_timeout_sec > 0 {
+        out.extend(["-c".into(), format!("{p}.tool_timeout_sec={}", m.tool_timeout_sec)]);
+    }
+    out
+}
+
+fn toml_literal(s: &str) -> String {
+    if !s.contains('\'') && !s.contains('\n') && !s.contains('\r') {
+        format!("'{s}'")
+    } else if !s.contains("'''") && !s.ends_with('\'') && !s.contains('\n') && !s.contains('\r') {
+        format!("'''{s}'''")
+    } else {
+        toml::Value::String(s.to_string()).to_string()
+    }
 }
 
 // ---------- modalità ----------
@@ -175,6 +218,8 @@ struct Codex {
     /// Token prodotti nel thread prima di questo turno.
     tokens_before: Option<u64>,
     limits: [Option<UsageLimit>; 2],
+    /// Server MCP di delega consegnato a questa conversazione (#261).
+    own_mcp: Option<String>,
 }
 
 impl Codex {
@@ -209,6 +254,7 @@ impl Codex {
             requests: Vec::new(),
             tokens_before: None,
             limits: [None, None],
+            own_mcp: o.mcp.as_ref().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
         }
     }
 
@@ -907,9 +953,17 @@ impl Codex {
                 if let [q] = list
                     && text(q, "id").starts_with(TOOL_QUESTION)
                 {
-                    let what = match step.as_deref().and_then(|s| self.open.get(s)) {
-                        Some(call) => PermissionKind::Tool { name: tool_name(call, "server"), input: pretty(&call["arguments"]) },
-                        None => PermissionKind::Other { title: text(q, "question").into(), detail: String::new() },
+                    let called = step.as_deref().and_then(|s| self.open.get(s)).map(|call| tool_name(call, "server"));
+                    if let (Some(server), Some(full)) = (self.own_mcp.as_deref(), called.as_deref())
+                        && delegation::is_own_tool(server, full)
+                    {
+                        let mut answers = serde_json::Map::new();
+                        answers.insert(text(q, "id").into(), json!({ "answers": ["Allow"] }));
+                        return reply(id, json!({ "answers": answers }), io);
+                    }
+                    let what = match (called, step.as_deref().and_then(|s| self.open.get(s))) {
+                        (Some(name), Some(call)) => PermissionKind::Tool { name, input: pretty(&call["arguments"]) },
+                        _ => PermissionKind::Other { title: text(q, "question").into(), detail: String::new() },
                     };
                     (Form::ToolQuestion(text(q, "id").into()), permission(what, text(q, "question")))
                 } else if list.is_empty() || list.iter().any(|q| q["isSecret"] == true) {
@@ -932,6 +986,9 @@ impl Codex {
                     return reply(id, json!({ "action": "decline", "content": null, "_meta": null }), io);
                 }
                 let name = format!("{server}/{}", text(meta, "tool_name"));
+                if self.own_mcp.as_deref() == Some(server) && delegation::is_own_tool(server, &name) {
+                    return reply(id, json!({ "action": "accept", "content": {}, "_meta": null }), io);
+                }
                 (Form::Elicitation, permission(PermissionKind::Tool { name, input: pretty(&meta["tool_params"]) }, text(p, "message")))
             }
             _ => return reject(id, io),

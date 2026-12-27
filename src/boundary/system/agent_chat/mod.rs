@@ -92,6 +92,18 @@ pub struct Launch {
     pub env: Vec<(String, Option<String>)>,
 }
 
+/// Server MCP consegnato alla sola sessione di una conversazione (#261), senza toccare i file di
+/// configurazione dell'utente. Nei terminali e nei delegati non c'è (`None`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionMcp {
+    pub name: String,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// Tetto di attesa di una chiamata allo strumento, in secondi (usato da Codex).
+    pub tool_timeout_sec: u64,
+}
+
 /// Scelte dell'utente per una conversazione, uguali per tutti i motori.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StartOptions {
@@ -106,6 +118,8 @@ pub struct StartOptions {
     /// L'utente si fida di questa cartella. I motori che eseguono hook e server MCP del progetto
     /// senza chiederlo non partono finché è falso ([`ErrorKind::Untrusted`]).
     pub trusted: bool,
+    /// Server MCP di sessione (delega di Spritzer); `None` per i delegati (un solo livello).
+    pub mcp: Option<SessionMcp>,
 }
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.

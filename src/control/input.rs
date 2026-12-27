@@ -86,6 +86,8 @@ pub enum Wake {
     Prose,
     /// Eventi nuovi da una conversazione con un agente (src/boundary/system/agent_chat).
     Chat,
+    /// Chiamata MCP di delega da una conversazione (src/boundary/cli/mcp/delegate.rs).
+    Delegate,
     /// File di testo o diff finito di caricare in background (src/boundary/ui/explorer/file_load.rs).
     Editor,
 }

@@ -22,9 +22,23 @@ const CONFIG: &str = "OPENCODE_CONFIG";
 const CONTENT: &str = "OPENCODE_CONFIG_CONTENT";
 const ASK: &str = "experimental.tool.auto";
 
-/// Azioni che non cambiano niente: valgono le regole dell'utente (che di suo chiede per i `.env`).
-/// Tutte le altre chiedono, comprese quelle che nasceranno.
-const FREE: [&str; 8] = ["read", "glob", "grep", "skill", "todowrite", "question", "subagent", "opencode_list_mcp_resources"];
+/// Azioni che non cambiano niente (più gli strumenti di delega della sessione di Spritzer, #261):
+/// valgono le regole dell'utente (che di suo chiede per i `.env`). Tutte le altre chiedono,
+/// comprese quelle che nasceranno.
+const FREE: [&str; 12] = [
+    "read",
+    "glob",
+    "grep",
+    "skill",
+    "todowrite",
+    "question",
+    "subagent",
+    "opencode_list_mcp_resources",
+    "spritzer_delegate_delegate",
+    "spritzer_delegate_delegate_message",
+    "spritzer_delegate_delegate_result",
+    "spritzer_delegate_delegate_stop",
+];
 
 pub static PROFILE: Profile = Profile {
     engine: Engine::Opencode,
