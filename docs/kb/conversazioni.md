@@ -19,8 +19,8 @@ alto, il campo per scrivere in basso.
 
 Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può scrivere subito.
 
-- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code, Codex e opencode), con
-  «installato» o «non installato» e, se non è installato, il comando per installarlo.
+- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code, Codex, GitHub Copilot e
+  opencode), con «installato» o «non installato» e, se non è installato, il comando per installarlo.
 - **Modello iniziale** e **ragionamento** (nelle cartelle fidate): aprono gli stessi elenchi delle
   tendine sotto il campo.
 - **Agenti del progetto** (nelle cartelle fidate): quelli definiti in `.spritzer/agents.json`, con
@@ -274,6 +274,43 @@ impostazioni (`opencode_command`).
   se la configurazione globale di opencode imposta a `allow` la regola `experimental.tool.auto`.
 - Un comando dell'agente con `--auto`, che salta i permessi, non parte.
 - La sessione è una normale sessione di opencode: si ritrova anche con `opencode --session <id>`.
+
+## Con GitHub Copilot
+
+Nella schermata «Nuova conversazione» GitHub Copilot compare fra gli agenti, con «installato» o
+«non installato» (in PowerShell si installa con `npm install -g @github/copilot`, oppure con
+`winget install GitHub.Copilot`) e con i modelli, i livelli di ragionamento e le modalità che
+dichiara. Il supporto ACP di Copilot è in anteprima pubblica: serve GitHub Copilot CLI 1.0.129 o
+successivo, già installato e con l'accesso fatto con `copilot login`. Con una versione più vecchia
+la conversazione lo dice e non parte; se l'accesso manca o è scaduto dice il comando da usare. Il
+comando è quello delle impostazioni (`copilot_command`).
+
+| Permessi | Cosa fa Copilot |
+|---|---|
+| Chiede sempre | resta in modalità «Agent» con i permessi manuali di Copilot e chiede per comandi, modifiche, percorsi, pagine web e strumenti MCP |
+| Accetta le modifiche | resta in «Agent» e le modifiche ai file dentro la cartella della conversazione le accetta Spritzer; chiede lo stesso per i file fuori, per quelli in cartelle o con nomi che cominciano con un punto (`.git`, `.env`) e per i file protetti |
+| Pianifica | usa la modalità «Plan» di Copilot; vale dal messaggio dopo |
+
+- «Automatica» non c'è: la modalità «Autopilot» di Copilot accende l'accesso completo (tutti gli
+  strumenti, i percorsi e gli URL), quindi non viene offerta e, se la sessione ci parte dentro,
+  Spritzer la riporta in «Agent».
+- I modelli e i livelli di ragionamento compaiono solo se Copilot li dichiara: con alcuni account o
+  versioni in anteprima, per esempio quando il piano espone un solo modello, Copilot non li elenca e
+  le tendine restano nascoste.
+- I comandi del menu `/` sono quelli dichiarati da Copilot (`/compact`, `/review`, `/context`…),
+  comprese le skill abilitate del progetto e personali. I comandi che vivono solo nel terminale
+  (`/diff`, `/resume`, `/login`, `/theme`, `/settings`…) non compaiono: scritti a mano rimandano a
+  «Apri nel terminale», dove la sessione si riprende con `copilot --resume=<id>` (o
+  `copilot --continue` per l'ultima della cartella).
+- Per il processo della conversazione Spritzer toglie `COPILOT_ALLOW_ALL` e
+  `COPILOT_ASSISTED_APPROVAL`. Un comando delle impostazioni con `--yolo`, `--allow-all*`,
+  `--allow-tool`, `--allow-url`, `--assisted-approval` o `--autopilot` non parte.
+- Valgono comunque le regole di permesso già salvate in Copilot per quella macchina
+  (`~/.copilot/permissions-config.json`, `allowedUrls` in `settings.json` e le organizzazioni): i
+  comandi e i percorsi già approvati lì non richiedono di nuovo il permesso. Se Copilot modifica un
+  file senza aver chiesto, la conversazione si ferma con un errore.
+- Spritzer si presenta a Copilot come editor guidato da una persona (`interactive: true`).
+- La sessione è una normale sessione di Copilot CLI: si ritrova anche con `copilot --resume=<id>`.
 
 ## Scrivere
 

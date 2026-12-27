@@ -13,7 +13,7 @@
 //!   terminale (`fs`, `terminal`): l'agente usa i suoi strumenti, che passano dai permessi, e una
 //!   lettura o scrittura chiesta lo stesso a Spritzer si rifiuta.
 
-use super::claude::{image_data, inside, relative};
+use super::claude::{add_terminal, image_data, inside, relative};
 use super::{Adapter, Io, Launch, StartOptions};
 use crate::entity::chat::{
     AgentOptions, Answer, Attachment, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, EffortOption, Engine, ErrorKind, FileChange,
@@ -78,6 +78,10 @@ pub struct Profile {
     /// Il nome dei modelli è «Fornitore / Modello».
     pub provider_in_name: bool,
     pub tools: &'static [(&'static str, Special)],
+    /// Comandi che esistono solo nel terminale dell'agente: non li dichiara il protocollo, ma chi
+    /// li scrive a mano nella chat va mandato nel terminale. Si aggiungono solo se l'agente non li
+    /// dichiara già.
+    pub terminal_commands: &'static [&'static str],
     /// Chiavi di `_meta`: aggiornamento di un subagente, nuovo tentativo in corso.
     pub child_meta: &'static str,
     pub retry_meta: &'static str,
@@ -699,7 +703,8 @@ impl Acp {
                 io.events.push(ChatEvent::Todos { items });
             }
             "available_commands_update" => {
-                let commands = list(&u["availableCommands"]).filter_map(slash_command).collect();
+                let mut commands: Vec<SlashCommand> = list(&u["availableCommands"]).filter_map(slash_command).collect();
+                add_terminal(&mut commands, self.profile.terminal_commands.iter().copied());
                 io.events.push(ChatEvent::Commands { commands });
             }
             "config_option_update" => self.config(&u["configOptions"], io),
@@ -1047,6 +1052,9 @@ impl Adapter for Acp {
                 "fs": { "readTextFile": false, "writeTextFile": false },
                 "terminal": false,
                 "elicitation": { "form": {} },
+                // Spritzer è guidato da una persona: Copilot distingue gli editor interattivi dai
+                // client automatici a partire da questo annuncio.
+                "_meta": { "github.com/copilot": { "interactive": true } },
             },
             "clientInfo": { "name": "spritzer", "title": "Spritzer", "version": env!("CARGO_PKG_VERSION") },
         });
