@@ -216,6 +216,12 @@ test. Funzionamento e misure in [studi/STUDIO-ANALISI-PROSA.md](studi/STUDIO-ANA
 `system/sql_exec` (modulo `sql::exec`) esegue uno script in modo sincrono fuori dall'app (base di
 `spritzer-sql`, CLI e server MCP): stesso corpo del thread di connessione, un `Run` e un `Close`,
 eventi raccolti con `take` senza `Waker`; password solo dalla Gestione credenziali.
+Per i PDF: `system/pdf_assets` apre il documento (`platform::pdf`) in un thread worker e renderizza
+su richiesta le pagine visibili o vicine fuori dal thread UI, con cache in memoria limitata (±1
+pagina, voci massime, scarto delle più lontane), chiave `(documento, pagina, larghezza, altezza)`
+stabilizzata a multipli di 16 px, deduplica e limiti di sicurezza su dimensioni, pagine e coda;
+risveglio `Wake::Pdf`; la logica pura (chiavi, cache, stato, conversione errori/metadati) è testata
+senza PDF reali.
 Gli editor delle connessioni usano due widget generici di `ui`: `ui/form` (modulo a campi con
 modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per gruppo con ricerca).
 

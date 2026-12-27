@@ -80,6 +80,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Editor => 18,
         Wake::Chat => 20,
         Wake::Delegate => 21,
+        Wake::Pdf => 22,
     }
 }
 
@@ -107,6 +108,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         18 => Wake::Editor,
         20 => Wake::Chat,
         21 => Wake::Delegate,
+        22 => Wake::Pdf,
         _ => return None,
     })
 }

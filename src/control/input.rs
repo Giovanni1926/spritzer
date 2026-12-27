@@ -60,6 +60,8 @@ pub enum Wake {
     Browser,
     /// Un'immagine o un diagramma dell'anteprima Markdown è pronto (src/boundary/system/md_assets.rs).
     Assets,
+    /// Il documento PDF o una sua pagina è pronto (src/boundary/system/pdf_assets.rs).
+    Pdf,
     /// Sessioni degli agenti nuove per la sezione SESSIONI (src/boundary/system/sessions.rs).
     Sessions,
     /// Una risposta dell'API explorer è arrivata (src/boundary/system/api_client.rs).
