@@ -16,6 +16,7 @@ pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod copilot;
 pub mod fake;
 pub mod opencode;
 
@@ -110,7 +111,7 @@ pub struct StartOptions {
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
 pub fn has_engine(engine: Engine) -> bool {
-    matches!(engine, Engine::Claude | Engine::Codex | Engine::Opencode | Engine::Antigravity)
+    matches!(engine, Engine::Claude | Engine::Codex | Engine::Copilot | Engine::Opencode | Engine::Antigravity)
 }
 
 /// Avvia il motore di un agente. Con [`fake::ENV_FILE`] impostata parte invece l'agente finto.
@@ -124,6 +125,7 @@ pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>,
         Some(fake) => fake?,
         None if engine == Engine::Claude => claude::launch(options)?,
         None if engine == Engine::Codex => codex::launch(options)?,
+        None if engine == Engine::Copilot => acp::launch(&copilot::PROFILE, options)?,
         None if engine == Engine::Opencode => acp::launch(&opencode::PROFILE, options)?,
         None if engine == Engine::Antigravity => acp::launch(&antigravity::PROFILE, options)?,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
@@ -509,7 +511,7 @@ mod tests {
     #[test]
     fn only_agents_with_an_adapter_have_an_engine() {
         let engines = [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity];
-        assert_eq!(engines.map(has_engine), [true, true, false, true, true]);
+        assert_eq!(engines.map(has_engine), [true, true, true, true, true]);
     }
 
     /// Senza fiducia non parte niente, per nessun agente (nemmeno quello finto).

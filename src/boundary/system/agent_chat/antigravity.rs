@@ -36,6 +36,7 @@ pub static PROFILE: Profile = Profile {
     protected: &[],
     provider_in_name: false,
     tools: &[("ask_question", Special::Hidden)],
+    terminal_commands: &[],
     child_meta: "",
     retry_meta: "",
 };
