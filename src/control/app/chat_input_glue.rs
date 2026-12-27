@@ -17,7 +17,6 @@ use super::{App, GAP};
 use crate::boundary::platform::clipboard;
 use crate::boundary::system::chat_drafts;
 use crate::boundary::ui::blink;
-use crate::boundary::ui::chat::cards::By;
 use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
@@ -393,9 +392,7 @@ impl App {
                     RowPart::SendNow => self.chat_queue_now(id, &msg),
                 }
             }
-            Part::Card(act) => {
-                self.chat_card_press(id, act, By::Mouse);
-            }
+            Part::Card(act) => self.chat_card_click(id, act),
             Part::Attach => self.chat_pick_attachment(id),
             Part::Unattach(i) => {
                 self.chat_mut(id)?.view.composer.attached.remove(i);

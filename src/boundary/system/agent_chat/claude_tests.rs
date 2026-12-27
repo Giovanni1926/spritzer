@@ -486,6 +486,37 @@ fn model_and_effort_change_from_the_next_message() {
     assert_eq!(c.chat.effort(), Some("high"));
 }
 
+/// Con una modalità più larga l'agente potrebbe chiudere da sé la richiesta che si sta guardando:
+/// la modalità parte quando l'utente ha risposto.
+#[test]
+fn a_looser_mode_waits_for_the_open_request() {
+    let modes = |c: &Chat| c.sent.iter().filter(|m| m["request"]["subtype"] == "set_permission_mode").map(|m| m["request"]["mode"].clone()).collect::<Vec<_>>();
+    let mut c = Chat::ready();
+    c.user("vai");
+    c.message(permission("a", "Bash", json!({ "command": "npm test" })));
+    c.message(permission("b", "Bash", json!({ "command": "ls" })));
+    c.sent.clear();
+    let out = c.chat.set_mode(PermissionMode::AcceptEdits, 0);
+    c.act(out);
+    assert!(c.sent.is_empty());
+    c.answer("a", Reply::Allow);
+    assert!(modes(&c).is_empty(), "ne resta una");
+    c.answer("b", Reply::Deny { message: None });
+    assert_eq!(modes(&c), ["acceptEdits"]);
+    assert_eq!(c.chat.mode(), PermissionMode::AcceptEdits);
+
+    // Una più stretta vale subito, e prende il posto di quella che aspettava.
+    c.message(permission("d", "Bash", json!({ "command": "ls" })));
+    c.sent.clear();
+    for mode in [PermissionMode::Auto, PermissionMode::Ask] {
+        let out = c.chat.set_mode(mode, 0);
+        c.act(out);
+    }
+    assert_eq!(modes(&c), ["default"]);
+    c.message(json!({ "type": "control_cancel_request", "request_id": "d" }));
+    assert_eq!(modes(&c), ["default"]);
+}
+
 #[test]
 fn a_refused_mode_goes_back_and_the_agents_own_changes_are_followed() {
     let mut c = Chat::ready();

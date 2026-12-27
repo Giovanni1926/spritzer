@@ -258,6 +258,7 @@ impl App {
 
     /// Dispone le conversazioni a vista, prima del disegno.
     pub(super) fn layout_chats(&mut self) {
+        let covered = self.keys_elsewhere();
         let shown = self.shown().rects(self.pane_area(), GAP);
         self.chat_cards_hidden(&shown.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         let focus = self.tabs[self.active].layout.focus;
@@ -265,6 +266,7 @@ impl App {
         let composing = self.ime.as_ref().map(|c| Composing { text: &c.text, caret: c.caret });
         for (id, rect) in shown {
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
+                chat.view.covered = covered;
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
                 chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
             }

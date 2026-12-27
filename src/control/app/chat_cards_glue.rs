@@ -10,6 +10,7 @@
 use super::App;
 use super::panes::PaneState;
 use crate::boundary::ui::chat::cards::{Act, By, Taken};
+use crate::entity::i18n::tr;
 use crate::entity::layout::PaneId;
 use std::time::Instant;
 
@@ -62,18 +63,54 @@ impl App {
         }
     }
 
-    /// Preme un pulsante della scheda; `true` se ha avuto effetto.
-    pub(super) fn chat_card_press(&mut self, id: PaneId, act: Act, by: By) -> bool {
-        if by == By::Key && (self.held_key.is_repeat() || self.ime.is_some()) {
+    /// I tasti vanno a un menu, a una finestra dell'app o alla ricerca, non alla conversazione.
+    pub(super) fn keys_elsewhere(&self) -> bool {
+        self.menu.is_some()
+            || self.search.is_some()
+            || self.rename.is_some()
+            || self.settings.is_some()
+            || self.launcher.is_some()
+            || self.shortcuts.is_some()
+            || self.import_picker.is_some()
+            || self.ws_picker.is_some()
+            || self.env.open
+            || self.finders_open()
+            || self.usage_panel.is_open()
+            || self.browser_errors.is_open()
+            || self.subs.panel.is_open()
+    }
+
+    /// Prima di ogni tasto e click: finché un menu o la ricerca è aperto le schede non contano il
+    /// tempo, anche se si apre e si chiude fra due disegni.
+    pub(super) fn chat_cards_hold(&mut self) {
+        let elsewhere = self.keys_elsewhere();
+        for p in self.panes.values_mut() {
+            if let Some(chat) = p.chat_mut() {
+                chat.view.covered = elsewhere;
+                if chat.view.keys_covered() {
+                    chat.view.cards.hold();
+                }
+            }
+        }
+    }
+
+    /// Un tasto per la scheda; `true` se ha avuto effetto.
+    fn chat_card_key(&mut self, id: PaneId, act: Act) -> bool {
+        if self.held_key.is_repeat() || self.ime.is_some() {
             return false;
         }
+        let elsewhere = self.keys_elsewhere();
         let Some(chat) = self.chat_mut(id) else { return false };
-        // Il campo com'è adesso: la vista sa solo com'era all'ultimo disegno.
-        if by == By::Key && (!chat.view.composer.is_empty() || chat.view.composer.editing().is_some()) {
-            return false;
-        }
-        let taken = chat.view.cards.press(act, by, &chat.conversation, Instant::now());
+        chat.view.covered = elsewhere;
+        let taken = chat.view.card_key(act, &chat.conversation, Instant::now());
         self.chat_card_settle(id, taken)
+    }
+
+    /// Click su un pulsante o un'opzione della scheda.
+    pub(super) fn chat_card_click(&mut self, id: PaneId, act: Act) {
+        let Some(chat) = self.chat_mut(id) else { return };
+        let taken = chat.view.cards.press(act, By::Mouse, &chat.conversation, Instant::now());
+        self.chat_card_settle(id, taken);
     }
 
     /// Dà alla conversazione la risposta della scheda, se ce n'è una; `true` se la scheda ha usato
@@ -92,7 +129,7 @@ impl App {
     pub(super) fn chat_card_char(&mut self, c: char) -> bool {
         let id = self.tabs[self.active].layout.focus;
         let act = self.panes.get(&id).and_then(PaneState::chat).and_then(|chat| chat.view.cards.digit(c));
-        act.is_some_and(|act| self.chat_card_press(id, act, By::Key))
+        act.is_some_and(|act| self.chat_card_key(id, act))
     }
 
     /// `Invio` con una scheda aperta: manda il testo del campo come risposta o, a campo vuoto,
@@ -109,15 +146,14 @@ impl App {
         if repeat {
             return true;
         }
-        if !chat.view.composer.has_text() {
-            return self.chat_card_press(id, Act::Next, By::Key) || !now;
+        if chat.view.composer.is_empty() {
+            return self.chat_card_key(id, Act::Next) || !now;
         }
-        let words = chat.view.composer.text();
-        let taken = chat.view.cards.say(&words, &chat.conversation, Instant::now());
-        if taken == Taken::No {
-            return false;
+        // Solo allegati, o solo spazi: non è una risposta.
+        let taken = chat.view.card_say(&chat.conversation, Instant::now());
+        if taken != Taken::No && !chat.view.composer.is_empty() {
+            self.status_msg = tr("La risposta non può portare immagini: restano nel campo.").to_string();
         }
-        chat.view.composer.take();
         self.chat_card_settle(id, taken)
     }
 
@@ -132,7 +168,7 @@ impl App {
         if !chat.view.cards.is_visible() || !chat.view.composer.is_empty() {
             return false;
         }
-        self.chat_card_press(id, Act::Deny, By::Key);
+        self.chat_card_key(id, Act::Deny);
         true
     }
 

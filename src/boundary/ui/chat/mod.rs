@@ -139,6 +139,9 @@ pub struct View {
     queue: queue::QueueView,
     pub options: options_bar::OptionsBar,
     todos: todos::TodoView,
+    /// Un menu dell'app, una finestra o la ricerca prendono i tasti: non sono della scheda. Lo dice
+    /// chi dispone (`src/control/app/chat_cards_glue.rs`).
+    pub covered: bool,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -162,7 +165,7 @@ impl View {
         let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
         self.menu.layout(body, self.parts.composer, x);
         self.queue.layout(r, self.parts.queue, conv);
-        self.cards.place(self.parts.card, typing, std::time::Instant::now());
+        self.cards.place(self.parts.card, typing, self.keys_covered(), std::time::Instant::now());
         self.todos.layout(self.parts.todos, conv);
         self.log.layout(r, self.parts.log, conv);
     }

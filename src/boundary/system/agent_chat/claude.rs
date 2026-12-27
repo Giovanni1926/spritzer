@@ -202,6 +202,9 @@ struct Claude {
     answering: String,
     /// Un comando ha cambiato cartella: la shell resta lì per i comandi dopo, e dove non lo dice.
     shell_moved: bool,
+    /// Modalità più larga scelta con una richiesta aperta: si manda quando non aspetta più nessuno,
+    /// perché l'agente non risponda da sé a ciò che l'utente sta guardando.
+    held_mode: Option<PermissionMode>,
 }
 
 impl Claude {
@@ -234,6 +237,7 @@ impl Claude {
             turn_tokens: (0, 0),
             answering: String::new(),
             shell_moved: false,
+            held_mode: None,
         }
     }
 
@@ -371,7 +375,21 @@ impl Claude {
 
     fn set_mode(&mut self, mode: PermissionMode, io: &mut Io) {
         self.mode = mode;
+        self.held_mode = None;
+        if !self.requests.is_empty() && matches!(mode, PermissionMode::AcceptEdits | PermissionMode::Auto) {
+            self.held_mode = Some(mode);
+            return;
+        }
         self.ask(Asked::Mode, json!({ "subtype": "set_permission_mode", "mode": mode_id(mode) }), io);
+    }
+
+    /// Le richieste sono tutte chiuse: si manda la modalità che aspettava.
+    fn release_mode(&mut self, io: &mut Io) {
+        if self.requests.is_empty()
+            && let Some(mode) = self.held_mode.take()
+        {
+            self.set_mode(mode, io);
+        }
     }
 
     fn apply_deferred(&mut self, io: &mut Io) {
@@ -780,6 +798,8 @@ impl Claude {
             }
             Reply::Approve { mode } => {
                 self.mode = mode;
+                // La scelta fatta sul piano è l'ultima.
+                self.held_mode = None;
                 let set_mode = json!({ "type": "setMode", "mode": mode_id(mode), "destination": "session" });
                 json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": [set_mode] })
             }
@@ -913,6 +933,7 @@ impl Adapter for Claude {
             "result" => self.result(&msg, io),
             _ => {}
         }
+        self.release_mode(io);
     }
 
     fn command(&mut self, cmd: ChatCommand, io: &mut Io) {
@@ -926,7 +947,10 @@ impl Adapter for Claude {
                 }
             },
             ChatCommand::Interrupt => self.interrupt(io),
-            ChatCommand::Answer { id, reply } => self.answer(&id, reply, io),
+            ChatCommand::Answer { id, reply } => {
+                self.answer(&id, reply, io);
+                self.release_mode(io);
+            }
             // La modalità vale subito, come nel terminale: serve proprio mentre l'agente lavora.
             ChatCommand::SetMode { mode } if matches!(self.phase, Phase::Ready) => self.set_mode(mode, io),
             cmd => {

@@ -451,7 +451,11 @@ impl App {
             _ => {}
         }
         match &ev {
-            Event::KeyDown { key, .. } => self.held_key.press(*key),
+            Event::KeyDown { key, .. } => {
+                self.held_key.press(*key);
+                self.chat_cards_hold();
+            }
+            Event::MouseDown { .. } => self.chat_cards_hold(),
             Event::KeyUp { key, .. } => self.held_key.release(*key),
             _ => {}
         }

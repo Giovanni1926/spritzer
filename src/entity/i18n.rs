@@ -2819,6 +2819,7 @@ static EN: &[(&str, &str)] = &[
     ("Nessuna riga da mostrare", "No lines to show"),
     ("La modifica è troppo lunga: qui non si vede tutta", "The change is too long: not all of it is shown here"),
     ("Il piano è vuoto", "The plan is empty"),
+    ("La risposta non può portare immagini: restano nel campo.", "An answer cannot carry images: they stay in the field."),
     ("Il testo continua: scorri per leggerlo tutto", "There is more text: scroll to read it all"),
     ("Aspetta una tua risposta: ingrandisci il pane", "Waiting for your answer: make the pane larger"),
     // Conversazioni con gli agenti: errori del motore.

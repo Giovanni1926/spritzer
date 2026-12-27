@@ -10,7 +10,7 @@
 //! conversazione. Per le richieste di un delegato (#263) `asker` di [`Cards::draw`] è chi chiede.
 
 use super::block::{Block, Builder, Ctx, cols};
-use super::{file_card, queue};
+use super::{View, file_card, queue};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::rich::{Body as PieceBody, Deco, Paint};
 use crate::boundary::ui::scrollbar::{self, Bar};
@@ -68,6 +68,8 @@ pub enum Act {
 pub enum By {
     Key,
     Mouse,
+    /// Testo scritto nel campo.
+    Words,
 }
 
 /// Risposta da dare alla conversazione.
@@ -186,10 +188,17 @@ fn scope(rule: &Rule) -> String {
     }
 }
 
-/// Altezza da dare alla scheda in uno spazio alto `room`: lascia un quarto al registro se può, e 0 se
-/// non ci sta neanche il minimo.
+/// Altezza da dare alla scheda in uno spazio alto `room`: intera se ci sta, a costo di togliere il
+/// registro; se è più lunga il suo testo scorre e un quarto resta al registro. 0 se non ci sta neanche
+/// il minimo.
 pub(super) fn height(room: f32, (full, min): (f32, f32)) -> f32 {
-    if full <= 0.0 || min > room { 0.0 } else { full.min((room * 0.75).max(min)) }
+    if full <= 0.0 || min > room {
+        0.0
+    } else if full <= room {
+        full
+    } else {
+        (room * 0.75).max(min)
+    }
 }
 
 impl Cards {
@@ -251,8 +260,9 @@ impl Cards {
     }
 
     /// La scheda sta in `area` (alta 0 se non c'è posto), con lo spazio sotto compreso.
-    pub(super) fn place(&mut self, area: Rect, typing: bool, now: Instant) {
-        self.typing = typing;
+    /// `typing` = nel campo c'è qualcosa, `covered` = i tasti sono di un menu o di una ricerca.
+    pub(super) fn place(&mut self, area: Rect, typing: bool, covered: bool, now: Instant) {
+        self.typing = typing || covered;
         self.area = Rect { h: (area.h - GAP).max(0.0), ..area };
         if self.area.h <= 0.0 {
             self.view = Rect::default();
@@ -267,7 +277,12 @@ impl Cards {
         }
         self.view = Rect::new(a.x + PAD, top, a.w - 2.0 * PAD, h);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
-        self.guard.seen(typing, now);
+        self.guard.seen(typing, covered, now);
+    }
+
+    /// Un menu, un elenco o una ricerca prende i tasti.
+    pub fn hold(&mut self) {
+        self.guard.hold();
     }
 
     /// Il pane non si vede, o la finestra ha appena ripreso la tastiera: il mezzo secondo riparte
@@ -372,6 +387,7 @@ impl Cards {
         let time = match by {
             By::Key => !self.typing && self.guard.takes_keys(now),
             By::Mouse => self.guard.is_open(now),
+            By::Words => self.guard.takes_words(now),
         };
         self.is_visible() && same && time
     }
@@ -414,7 +430,7 @@ impl Cards {
     /// Testo scritto nel campo e mandato: risponde alla domanda, altrimenti rifiuta e dice che cosa
     /// fare invece.
     pub fn say(&mut self, words: &str, conv: &Conversation, now: Instant) -> Taken {
-        if words.trim().is_empty() || !self.accepts(conv, By::Mouse, now) {
+        if words.trim().is_empty() || !self.accepts(conv, By::Words, now) {
             return Taken::No;
         }
         if self.answering.as_ref().is_some_and(|a| a.question().is_some()) {
@@ -571,6 +587,48 @@ impl Cards {
         d.text_as(&label, r.x + BUTTON_PAD, center_y(r.y, r.h, 18.0), room + 4.0, 20.0, hex(ink), FONT_BODY, b.primary);
         d.text_as(key, r.x + r.w - BUTTON_PAD - kw, center_y(r.y, r.h, 16.0), kw + 2.0, 18.0, hex(ink).with_alpha(0.7), FONT_SMALL, false);
     }
+}
+
+impl View {
+    /// Prima della scheda i tasti sono di qualcun altro: un menu dell'app, la ricerca (`covered`), il
+    /// menu `/` e `@`.
+    pub fn keys_covered(&self) -> bool {
+        self.covered || self.menu.takes_keys()
+    }
+
+    /// Nel campo non c'è niente: un tasto da solo può essere per la scheda.
+    fn field_is_free(&self) -> bool {
+        self.composer.is_empty() && self.composer.editing().is_none()
+    }
+
+    /// Tasto per la scheda. Guarda il campo e i menu com'è adesso, non com'erano all'ultimo disegno.
+    pub fn card_key(&mut self, act: Act, conv: &Conversation, now: Instant) -> Taken {
+        if self.keys_covered() || !self.field_is_free() {
+            self.cards.hold();
+            return Taken::No;
+        }
+        self.cards.press(act, By::Key, conv, now)
+    }
+
+    /// `Invio` con del testo nel campo: se la scheda lo prende come risposta il testo lascia il
+    /// campo. Una risposta non porta immagini: gli allegati restano lì per il prossimo messaggio. Un
+    /// comando dell'agente (`/review`) non è una risposta e segue la strada di sempre.
+    pub fn card_say(&mut self, conv: &Conversation, now: Instant) -> Taken {
+        let words = self.composer.text();
+        if self.keys_covered() || self.composer.editing().is_some() || is_command(&words, conv) {
+            return Taken::No;
+        }
+        let taken = self.cards.say(&words, conv, now);
+        if taken != Taken::No {
+            self.composer.take();
+        }
+        taken
+    }
+}
+
+fn is_command(text: &str, conv: &Conversation) -> bool {
+    let name = text.trim_start().strip_prefix('/').and_then(|t| t.split_whitespace().next());
+    name.is_some_and(|n| conv.slash_commands().iter().any(|c| c.name == n))
 }
 
 // ---------- testo delle schede ----------

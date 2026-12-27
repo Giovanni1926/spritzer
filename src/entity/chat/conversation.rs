@@ -981,6 +981,31 @@ mod tests {
         assert!(c.apply(permission("p5", "npm test && del x"), 4).commands.is_empty());
     }
 
+    /// Un messaggio mandato altrove che dal campo (Prompt Cleaner) non risponde a niente.
+    #[test]
+    fn a_message_sent_while_a_request_waits_goes_in_the_queue() {
+        let mut c = chat();
+        c.send(UserMessage::text("vai"), 0);
+        c.apply(permission("p", "rm x"), 1);
+        let out = c.send(UserMessage::text("1"), 2);
+        assert!(out.commands.is_empty(), "{out:?}");
+        assert_eq!((c.pending().len(), c.queue().len()), (1, 1));
+        c.answer("p", Reply::Allow, None, 3);
+        assert_eq!(c.queue().len(), 1, "parte a turno finito");
+    }
+
+    #[test]
+    fn changing_mode_does_not_answer_an_open_request() {
+        for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto, PermissionMode::Plan, PermissionMode::Ask] {
+            let mut c = chat();
+            c.send(UserMessage::text("vai"), 0);
+            c.apply(permission("p", "rm x"), 1);
+            let out = c.set_mode(mode, 2);
+            assert!(!out.commands.iter().any(|c| matches!(c, ChatCommand::Answer { .. })), "{mode:?}");
+            assert_eq!((c.pending().len(), c.mode()), (1, mode));
+        }
+    }
+
     #[test]
     fn words_given_with_a_denial_are_read_as_a_message() {
         let mut c = chat();

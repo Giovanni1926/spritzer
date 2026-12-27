@@ -88,11 +88,19 @@ le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»)
 - Scrivere nel campo e premere `Invio` risponde con parole proprie: per una domanda è la risposta, per
   un permesso o un piano è un rifiuto con l'indicazione di che cosa fare. Il testo del permesso
   rifiutato resta fra i messaggi.
-- I tasti valgono solo a campo vuoto. Nel primo mezzo secondo la scheda non accetta né tasti né click,
-  anche quando prende il posto di un'altra o quando si torna alla finestra. Tenere premuto un tasto
-  risponde una volta sola.
-- Un testo lungo scorre con la rotella o con `PgSu`/`PgGiù`, i pulsanti restano fermi. Se nel pane la
-  scheda non ci sta non si può rispondere e la riga di stato chiede di ingrandirlo.
+- Una risposta non porta immagini: se nel campo ce ne sono, restano lì per il prossimo messaggio. Un
+  messaggio di sole immagini, un comando dell'agente (`/review`) e un prompt inviato da Prompt Cleaner
+  non sono risposte: vanno in coda.
+- I tasti valgono solo a campo vuoto, allegati compresi. Nel primo mezzo secondo la scheda non accetta
+  né tasti né click, anche quando prende il posto di un'altra o quando si torna alla finestra. Tenere
+  premuto un tasto risponde una volta sola.
+- Con il menu `/` o `@`, una tendina o la ricerca aperti i tasti sono loro; dopo averli chiusi per la
+  tastiera riparte il mezzo secondo.
+- Cambiare la modalità dei permessi non risponde alla richiesta aperta. Con Claude Code «Accetta le
+  modifiche» e «Automatica» partono dopo la risposta.
+- In un pane basso la scheda prende il posto di cose da fare, coda e messaggi. Un testo più lungo del
+  pane scorre con la rotella o con `PgSu`/`PgGiù`, i pulsanti restano fermi. Se la scheda non ci sta
+  comunque non si può rispondere e la riga di stato chiede di ingrandirlo.
 - I caratteri di controllo, invisibili o che cambiano il verso di lettura sono scritti per esteso,
   come `⟨U+202E⟩`.
 

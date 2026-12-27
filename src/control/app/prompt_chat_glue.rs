@@ -246,6 +246,8 @@ impl App {
         }
         let next = pasted_field(&chat.view.composer.text(), taken.as_deref(), text);
         chat.view.composer.set_text(&next);
+        // Una scheda aperta non deve prendere come risposta il prossimo tasto.
+        chat.view.cards.hold();
         self.prompt.chat.forget_origin();
         self.chat_draft_later();
         self.invalidate();

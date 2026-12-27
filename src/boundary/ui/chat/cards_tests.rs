@@ -1,7 +1,8 @@
 //! Test delle schede: che cosa si legge, quando si può rispondere e con che cosa.
 
 use super::*;
-use crate::entity::chat::{ChatEvent, Choice, FileDiff, PlanRequest, Question, QuestionRequest, UserMessage};
+use crate::boundary::ui::chat::popup::{Popup, Row};
+use crate::entity::chat::{Attachment, ChatEvent, Choice, FileDiff, SlashCommand, PlanRequest, Question, QuestionRequest, UserMessage};
 use std::time::Duration;
 
 const WIDTH: f32 = 700.0;
@@ -32,7 +33,7 @@ impl Test {
     fn see(&mut self, ms: u64, typing: bool) {
         let (full, _) = self.cards.layout(&self.r, WIDTH, &self.conv);
         let now = self.at(ms);
-        self.cards.place(Rect::new(10.0, 50.0, WIDTH, self.room.unwrap_or(full)), typing, now);
+        self.cards.place(Rect::new(10.0, 50.0, WIDTH, self.room.unwrap_or(full)), typing, false, now);
     }
 
     fn key(&mut self, c: char, ms: u64) -> Taken {
@@ -152,6 +153,7 @@ fn without_room_nothing_can_be_answered() {
     assert_eq!(height(100.0, (300.0, 150.0)), 0.0);
     assert_eq!(height(160.0, (300.0, 150.0)), 150.0);
     assert_eq!(height(1000.0, (300.0, 150.0)), 300.0);
+    assert_eq!(height(310.0, (300.0, 150.0)), 300.0, "intera, se ci sta");
     assert_eq!(height(1000.0, (3000.0, 150.0)), 750.0);
 }
 
@@ -306,7 +308,7 @@ fn a_plan_hides_nothing() {
         assert!(whole_markdown(plain).is_some(), "{plain}");
     }
     for hiding in [
-        "Testo <!-- rm -r x --> visibile",
+        "Testo\n\n<!-- rm -r x -->\n\nvisibile",
         "Testo <span title=\"rm\">x</span>",
         "Testo\n\n[x]: https://example.com \"rm -r x\"",
         "Testo\n\n<details><summary>s</summary>rm x</details>",
@@ -317,6 +319,10 @@ fn a_plan_hides_nothing() {
         t.see(0, false);
         assert!(t.text().contains(hiding), "si legge com'è scritto: {}", t.text());
     }
+    // In mezzo al testo un commento si legge com'è scritto.
+    let mut t = Test::new(vec![plan_event("Testo <!-- rm -r x --> visibile")]);
+    t.see(0, false);
+    assert!(t.text().contains("rm -r x"), "{}", t.text());
     let mut t = Test::new(vec![plan_event("Vedi [qui](https://example.com/a)")]);
     t.see(0, false);
     assert!(t.text().contains("https://example.com/a"), "{}", t.text());
@@ -339,4 +345,182 @@ fn the_card_goes_away_with_its_request() {
     t.conv.answer("a", Reply::Allow, None, 2);
     t.see(600, false);
     assert!(!t.cards.is_visible() && t.cards.shown.is_none() && t.cards.buttons.is_empty());
+}
+
+// ---------- la scheda insieme a campo, menu e ricerca ----------
+
+/// Vista intera con una richiesta aperta, disposta adesso.
+struct Whole {
+    r: Renderer,
+    view: View,
+    conv: Conversation,
+}
+
+impl Whole {
+    fn new(e: ChatEvent) -> Self {
+        let t = Test::new(vec![e]);
+        let mut w = Self { r: t.r, view: View::default(), conv: t.conv };
+        w.layout();
+        w
+    }
+
+    fn layout(&mut self) {
+        self.view.layout(&self.r, Rect::new(0.0, 0.0, 740.0, 700.0), &self.conv, None);
+    }
+
+    /// Adesso più `ms`: la disposizione usa l'orologio vero.
+    fn key(&mut self, act: Act, ms: u64) -> Taken {
+        self.view.card_key(act, &self.conv, Instant::now() + Duration::from_millis(ms))
+    }
+
+    fn say(&mut self, ms: u64) -> Taken {
+        self.view.card_say(&self.conv, Instant::now() + Duration::from_millis(ms))
+    }
+
+    fn attach(&mut self) {
+        self.view.composer.attached.add(Attachment { path: "C:\\non-esiste\\a.png".into(), mime: "image/png".into() });
+    }
+}
+
+const ALL: [Act; 3] = [Act::Allow, Act::Always, Act::Deny];
+
+#[test]
+fn attachments_alone_keep_the_keys_away_from_the_card() {
+    let mut w = Whole::new(command("a", "npm test"));
+    assert!(matches!(w.key(Act::Allow, 1000), Taken::Decided(_)));
+    w.attach();
+    for act in ALL {
+        assert_eq!(w.key(act, 1000), Taken::No, "{act:?}, prima ancora del disegno");
+    }
+    w.layout();
+    assert_eq!(w.key(Act::Allow, 1000), Taken::No);
+    assert_eq!(w.say(1000), Taken::No, "solo immagini: non è una risposta");
+    assert_eq!(w.view.composer.attached.len(), 1);
+}
+
+#[test]
+fn an_answer_in_words_leaves_the_attachments_in_the_field() {
+    for (e, id) in [(command("a", "npm test"), "a"), (questions(&[false]), "q")] {
+        let mut w = Whole::new(e);
+        w.attach();
+        w.view.composer.insert("così");
+        w.layout();
+        assert!(matches!(w.say(1000), Taken::Decided(d) if d.id == id));
+        assert!(!w.view.composer.has_text());
+        assert_eq!(w.view.composer.attached.len(), 1);
+    }
+}
+
+#[test]
+fn words_refused_by_the_card_stay_in_the_field() {
+    let mut w = Whole::new(command("a", "npm test"));
+    w.view.composer.insert("così");
+    w.layout();
+    assert_eq!(w.say(0), Taken::No, "primo mezzo secondo");
+    assert_eq!(w.view.composer.text(), "così");
+}
+
+#[test]
+fn the_field_menu_comes_before_the_card() {
+    let mut w = Whole::new(command("a", "npm test"));
+    let row = Row { name: "a.rs".into(), detail: String::new(), tag: "", insert: "@a.rs ".into() };
+    w.view.menu.show(Popup::new(vec![row], "", 1));
+    for act in ALL {
+        assert_eq!(w.key(act, 5000), Taken::No, "{act:?}");
+    }
+    w.view.composer.insert("@a");
+    assert_eq!(w.say(5000), Taken::No);
+    w.layout();
+    w.view.menu.popup = None;
+    w.view.composer.set_text("");
+    assert_eq!(w.key(Act::Allow, 5000), Taken::No, "chiuso, ma non ancora ridisegnato");
+    w.layout();
+    assert_eq!(w.key(Act::Allow, 300), Taken::No, "riparte il mezzo secondo");
+    assert!(matches!(w.key(Act::Allow, 1000), Taken::Decided(_)));
+}
+
+#[test]
+fn the_terminal_notice_takes_esc() {
+    let mut w = Whole::new(command("a", "npm test"));
+    w.view.menu.notice = Some("login".into());
+    assert_eq!(w.key(Act::Deny, 5000), Taken::No);
+    w.view.menu.dismissed = true;
+    w.layout();
+    assert!(matches!(w.key(Act::Deny, 1000), Taken::Decided(_)));
+}
+
+#[test]
+fn dropdowns_and_search_come_before_the_card() {
+    let mut w = Whole::new(command("a", "npm test"));
+    w.view.covered = true;
+    for act in ALL {
+        assert_eq!(w.key(act, 5000), Taken::No, "{act:?}");
+    }
+    w.view.composer.insert("no");
+    assert_eq!(w.say(5000), Taken::No);
+    w.view.composer.set_text("");
+    w.layout();
+    assert!(w.view.cards.typing, "i tasti non si mostrano sui pulsanti");
+    w.view.covered = false;
+    w.layout();
+    assert_eq!(w.key(Act::Allow, 300), Taken::No);
+    assert!(matches!(w.key(Act::Allow, 1000), Taken::Decided(_)));
+}
+
+#[test]
+fn agent_commands_are_not_answers() {
+    let mut w = Whole::new(command("a", "npm test"));
+    let commands = vec![SlashCommand { name: "review".into(), ..Default::default() }];
+    w.conv.apply(ChatEvent::Commands { commands }, 2);
+    w.view.composer.insert("/review src");
+    w.layout();
+    assert_eq!(w.say(1000), Taken::No, "va in coda");
+    w.view.composer.set_text("/altro no");
+    w.layout();
+    assert!(matches!(w.say(1000), Taken::Decided(_)));
+}
+
+/// Un testo messo nel campo da Prompt Cleaner non risponde, e il tasto dopo neanche.
+#[test]
+fn pasted_text_answers_nothing_by_itself() {
+    let mut w = Whole::new(command("a", "npm test"));
+    w.view.composer.set_text("1");
+    w.view.cards.hold();
+    assert_eq!(w.key(Act::Allow, 5000), Taken::No);
+    assert_eq!(w.say(5000), Taken::No, "Invio subito dopo");
+    assert_eq!((w.conv.pending().len(), w.view.composer.text().as_str()), (1, "1"));
+}
+
+#[test]
+fn in_a_low_pane_everything_else_gives_way_to_the_card() {
+    use crate::entity::chat::{Todo, TodoStatus};
+    let mut w = Whole::new(command("a", "npm test"));
+    let items = (0..6).map(|i| Todo { text: format!("voce {i}"), status: TodoStatus::Pending }).collect();
+    w.conv.apply(ChatEvent::Todos { items }, 2);
+    for i in 0..4 {
+        w.conv.send(UserMessage::text(format!("coda {i}")), 3);
+    }
+    w.layout();
+    w.view.toggle_todos(&w.conv);
+    let (full, min) = w.view.cards.layout(&w.r, 700.0, &w.conv);
+    let mut seen = (false, false);
+    for h in (60..700).step_by(5) {
+        w.view.layout(&w.r, Rect::new(0.0, 0.0, 740.0, h as f32), &w.conv, None);
+        let p = w.view.parts();
+        let above = p.composer.y;
+        if p.card.h == 0.0 {
+            seen.0 = true;
+            assert!(above < min, "{h}: ci sarebbe stata");
+            assert_eq!(w.key(Act::Allow, 5000), Taken::No, "{h}");
+        } else {
+            assert!(p.card.h >= full || above < full, "{h}: {p:?}");
+            if p.todos.h + p.queue.h > 0.0 {
+                seen.1 = true;
+                assert!(p.card.h >= full, "{h}: cede prima il resto");
+            }
+        }
+        let bands = [p.log, p.todos, p.status, p.queue, p.card, p.composer];
+        assert!(bands.windows(2).all(|b| (b[0].y + b[0].h - b[1].y).abs() < 0.01), "{h}: {p:?}");
+    }
+    assert_eq!(seen, (true, true));
 }
