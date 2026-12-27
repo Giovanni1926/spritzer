@@ -10,6 +10,9 @@
 //! - dopo l'ultimo blocco c'è posto per la coda ([`Log::tail_rect`]): ciò che si muove mentre
 //!   l'agente ragiona sta lì, fuori dai blocchi, e si può ridisegnare da solo.
 
+mod find;
+mod marks;
+
 use super::block::{self, Action, Block, Ctx, Look};
 use super::track::{PAD_TOP, Track};
 use super::{column, spritz};
@@ -48,6 +51,10 @@ enum Spot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Press {
     Spot { spot: Spot, x: f32, y: f32 },
+    /// Si sta selezionando del testo.
+    Select { anchor: marks::Point },
+    /// Pulsante «Copia»: (riga, riquadro).
+    Copy((usize, usize)),
     /// Barra verticale: scarto dal bordo del pollice.
     Bar { off: f32 },
     /// Barra orizzontale di un riquadro.
@@ -88,6 +95,8 @@ pub struct Log {
     press: Option<Press>,
     /// Ultima posizione del mouse, per la barra di scorrimento.
     mouse: Option<(f32, f32)>,
+    /// Selezione, ricerca e pulsante «Copia».
+    marks: marks::Marks,
     /// Blocchi impaginati finora.
     #[cfg(test)]
     built: usize,
@@ -113,23 +122,36 @@ impl Log {
         self.tail = self.reasoning.map_or(0.0, |_| spritz::height(zoom, r.dpi / 96.0));
         self.live = matches!(entries.last().map(|e| &e.kind), Some(EntryKind::Text { done: false, .. }));
         let kept = self.items.update(entries);
-        let cx = Ctx { r, entries, width, zoom, open: &self.open };
+        self.refresh_find(r, entries, width, zoom);
+        let reveal = self.take_reveal();
+        let open = self.marks.find.as_ref().map_or(&self.open, |f| &f.open);
+        let cx = Ctx { r, entries, width, zoom, open };
         #[cfg(test)]
         let built = &mut self.built;
-        self.track.update(
-            self.items.list(),
-            kept,
-            area.h,
-            self.tail,
-            |i| block::guess(entries, i, width, zoom),
-            |i, old| {
-                #[cfg(test)]
-                {
-                    *built += 1;
-                }
-                block::build(&cx, i, old)
-            },
-        );
+        let (items, tail) = (self.items.list(), self.tail);
+        // Cambia il contatore dei test.
+        #[allow(unused_mut)]
+        let mut update = |track: &mut Track<Block>, kept: usize| {
+            track.update(
+                items,
+                kept,
+                area.h,
+                tail,
+                |i| block::guess(entries, i, width, zoom),
+                |i, old| {
+                    #[cfg(test)]
+                    {
+                        *built += 1;
+                    }
+                    block::build(&cx, i, old)
+                },
+            );
+        };
+        update(&mut self.track, kept);
+        if let Some(at) = reveal {
+            find::reveal(&mut self.track, &cx, at);
+            update(&mut self.track, items.len());
+        }
         let away = !self.track.scroll.follow && area.h > 3.0 * END_H;
         self.end_button = away.then(|| {
             let w = (r.ui_text_width_sized(tr("Vai in fondo"), FONT_BODY, false) + 42.0).min(area.w);
@@ -137,6 +159,7 @@ impl Log {
         });
         // Sotto il mouse fermo può essere arrivato altro.
         self.hover = self.mouse.and_then(|(x, y)| self.spot_at(x, y));
+        self.marks.over = self.mouse.and_then(|(x, y)| self.copy_at(x, y));
     }
 
     // ---------- scorrimento ----------
@@ -237,7 +260,7 @@ impl Log {
 
     /// Il punto è su qualcosa che si preme (cursore a manina).
     pub fn hand_at(&self, x: f32, y: f32) -> bool {
-        self.spot_at(x, y).is_some()
+        self.copy_hit(x, y).is_some() || self.spot_at(x, y).is_some()
     }
 
     /// Movimento del mouse; `true` se c'è da ridisegnare.
@@ -254,13 +277,31 @@ impl Log {
                 g.scroll = g.scroll_for_thumb(x - ox - g.x - off);
                 return g.scroll != before;
             }
+            Some(Press::Select { anchor }) => {
+                self.mouse = Some((x, y));
+                self.select_from(anchor, x, y);
+                return true;
+            }
+            // Trascinare da un punto da premere seleziona il testo.
+            Some(Press::Spot { spot: Spot::Hot { .. }, x: x0, y: y0 }) if (x - x0).abs() + (y - y0).abs() > SLOP => {
+                if let Some(anchor) = self.point_at(x0, y0) {
+                    self.press = Some(Press::Select { anchor });
+                    self.mouse = Some((x, y));
+                    self.select_from(anchor, x, y);
+                    return true;
+                }
+            }
             _ => {}
         }
         let near = |m: Option<(f32, f32)>| self.bar().is_some_and(|b| m.is_some_and(|(x, y)| b.near_thumb(x, y)));
         let bar = near(self.mouse) != near(Some((x, y)));
+        let before = self.mouse;
         self.mouse = Some((x, y));
         let hover = self.spot_at(x, y);
-        let changed = hover != self.hover;
+        let over = self.copy_at(x, y);
+        let on_copy = |o: Option<(usize, usize)>, m: Option<(f32, f32)>| o.and_then(|(f, i)| self.copy_rect(f, i)).zip(m).is_some_and(|(r, (x, y))| r.contains(x, y));
+        let changed = hover != self.hover || over != self.marks.over || on_copy(over, before) != on_copy(over, Some((x, y)));
+        self.marks.over = over;
         self.hover = hover;
         changed || bar
     }
@@ -268,13 +309,18 @@ impl Log {
     /// Il mouse è uscito; `true` se c'è da ridisegnare.
     pub fn mouse_leave(&mut self) -> bool {
         let bar = self.mouse.take().is_some_and(|(x, y)| self.bar().is_some_and(|b| b.near_thumb(x, y)));
-        self.hover.take().is_some() || bar
+        let copy = self.marks.over.take().is_some();
+        self.hover.take().is_some() || copy || bar
     }
 
     /// Tasto sinistro premuto; `true` se il registro aspetta il rilascio.
     pub fn mouse_down(&mut self, x: f32, y: f32) -> bool {
         self.focus = None;
         self.press = None;
+        if let Some(at) = self.copy_hit(x, y) {
+            self.press = Some(Press::Copy(at));
+            return true;
+        }
         let spot = self.spot_at(x, y);
         if spot != Some(Spot::End)
             && let Some(bar) = self.bar()
@@ -289,6 +335,7 @@ impl Log {
             return self.press.is_some();
         }
         if let Some(spot) = spot {
+            self.marks.sel = None;
             self.press = Some(Press::Spot { spot, x, y });
             return true;
         }
@@ -301,6 +348,11 @@ impl Log {
             let off = if rel >= thumb && rel <= thumb + g.thumb_w() { rel - thumb } else { g.thumb_w() / 2.0 };
             g.scroll = g.scroll_for_thumb(rel - off);
             self.press = Some(Press::HBar { first, region, off });
+        } else if self.area.contains(x, y)
+            && let Some(anchor) = self.point_at(x, y)
+        {
+            self.marks.sel = None;
+            self.press = Some(Press::Select { anchor });
         }
         self.press.is_some()
     }
@@ -308,7 +360,11 @@ impl Log {
     /// Tasto rilasciato: un click su un punto lo attiva. Restituisce ciò che il registro non sa
     /// fare da solo.
     pub fn mouse_up(&mut self, x: f32, y: f32) -> Option<Action> {
-        let Some(Press::Spot { spot, x: x0, y: y0 }) = self.press.take() else { return None };
+        let (spot, x0, y0) = match self.press.take() {
+            Some(Press::Spot { spot, x, y }) => (spot, x, y),
+            Some(Press::Copy(at)) => return self.copy_action(at).filter(|_| self.copy_hit(x, y) == Some(at)),
+            _ => return None,
+        };
         if (x - x0).abs() + (y - y0).abs() > SLOP {
             return None;
         }
@@ -338,6 +394,9 @@ impl Log {
         // Se è aperta lo si vede da ciò che mostra: la regola predefinita cambia da riga a riga.
         let Some(open) = self.block(first).map(|b| b.open) else { return };
         self.open.insert(first, !open);
+        if let Some(f) = &mut self.marks.find {
+            f.dismissed.insert(first);
+        }
         self.track.stale(first);
         self.moved = true;
     }
@@ -367,7 +426,8 @@ impl Log {
         if self.track.slots().last().is_none_or(|s| s.item.end > entries.len()) {
             return;
         }
-        let cx = Ctx { r, entries, width, zoom, open: &self.open };
+        let open = self.marks.find.as_ref().map_or(&self.open, |f| &f.open);
+        let cx = Ctx { r, entries, width, zoom, open };
         let current = match self.focus {
             Some(Spot::Hot { first, index }) => self.track.index(first).map(|i| (i, index)),
             _ => None,
@@ -455,6 +515,7 @@ impl Log {
         if let Some(bar) = self.bar() {
             bar.draw(d, t, self.mouse);
         }
+        self.draw_copy(d, t);
         if let Some(r) = self.end_button {
             self.draw_end(d, t, r);
         }
@@ -474,7 +535,7 @@ impl Log {
         let top = self.area.y - oy;
         let mut paper = b.doc.paper(ox, oy, top, top + self.area.h);
         paper.under(d, t);
-        // Qui, fra gli sfondi e il testo, vanno occorrenze trovate e selezione (`Paper::mark`).
+        self.draw_marks(&mut paper, d, t, first, b, focused);
         paper.text(d, t, t);
         let hot = match self.press {
             Some(Press::HBar { first: f, region, .. }) if f == first => Some(region),

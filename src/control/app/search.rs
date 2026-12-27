@@ -8,6 +8,7 @@
 //! scrollback, colonna) e il viewport viene portato sulla occorrenza corrente.
 
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::entity::layout::PaneId;
 use crate::entity::theme::Theme;
 
 const BAR_W: f32 = 420.0;
@@ -23,11 +24,37 @@ pub struct Search {
     matches: Vec<(u32, u16)>,
     /// Indice della occorrenza corrente in `matches`.
     cur: usize,
+    /// Conversazione in cui si cerca: le occorrenze le trova il suo registro (#246).
+    chat: Option<PaneId>,
 }
 
 impl Search {
     pub fn new(rows: Vec<String>) -> Self {
-        Self { query: String::new(), rows, matches: Vec::new(), cur: 0 }
+        Self { query: String::new(), rows, matches: Vec::new(), cur: 0, chat: None }
+    }
+
+    /// Ricerca in una conversazione: qui restano testo, conto e occorrenza corrente.
+    pub fn in_chat(pane: PaneId) -> Self {
+        Self { chat: Some(pane), ..Self::new(Vec::new()) }
+    }
+
+    pub fn chat(&self) -> Option<PaneId> {
+        self.chat
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Numero dell'occorrenza corrente.
+    pub fn index(&self) -> usize {
+        self.cur
+    }
+
+    /// Conto e occorrenza corrente trovati dal registro di una conversazione.
+    pub fn set_count(&mut self, count: usize, cur: usize) {
+        self.matches = vec![(0, 0); count];
+        self.cur = cur.min(count.saturating_sub(1));
     }
 
     /// Aggiunge un carattere alla query e ricalcola le occorrenze.
@@ -143,6 +170,19 @@ mod tests {
         assert_eq!(s.current(), Some((0, 0)));
         s.prev();
         assert_eq!(s.current(), Some((1, 0)));
+    }
+
+    #[test]
+    fn in_a_chat_the_count_comes_from_the_log() {
+        let mut s = Search::in_chat(PaneId(7));
+        s.push_char('a');
+        assert_eq!((s.chat(), s.query(), s.count()), (Some(PaneId(7)), "a", 0));
+        s.set_count(3, 1);
+        s.next();
+        s.next();
+        assert_eq!(s.index(), 0, "gira");
+        s.set_count(2, 9);
+        assert_eq!(s.index(), 1);
     }
 
     #[test]
