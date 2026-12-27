@@ -2811,6 +2811,60 @@ static EN: &[(&str, &str)] = &[
     ("Claude Code si è fermato per un errore", "Claude Code stopped because of an error"),
     ("Riassumo la conversazione", "Summarizing the conversation"),
     ("Il servizio non risponde: riprovo", "The service is not responding: retrying"),
+    // Motore ACP e opencode (src/boundary/system/agent_chat/acp.rs, opencode.rs).
+    (
+        "Il comando dell'agente contiene un'opzione che salta i permessi: toglila dalle impostazioni",
+        "The agent's command contains an option that skips permissions: remove it from the settings",
+    ),
+    ("L'agente non ha aperto la conversazione", "The agent did not open the conversation"),
+    ("L'agente non ha accettato il modello scelto", "The agent did not accept the chosen model"),
+    ("L'agente non ha accettato il livello di ragionamento scelto", "The agent did not accept the chosen reasoning level"),
+    ("L'agente non ha accettato la modalità scelta", "The agent did not accept the chosen mode"),
+    ("L'agente parla una versione del protocollo che Spritzer non conosce", "The agent speaks a protocol version Spritzer does not know"),
+    ("L'agente non sa riprendere una conversazione: aprine una nuova", "The agent cannot resume a conversation: open a new one"),
+    (
+        "L'agente risponde in un formato che questa versione di Spritzer non conosce",
+        "The agent replies in a format this version of Spritzer does not know",
+    ),
+    (
+        "L'agente ha cambiato da solo la modalità dei permessi: Spritzer rimette «Chiede sempre»",
+        "The agent changed the permission mode on its own: Spritzer is switching back to \"Always ask\"",
+    ),
+    (
+        "L'agente non accetta una modalità che chiede i permessi: la conversazione non può andare avanti",
+        "The agent does not accept a mode that asks for permission: the conversation cannot continue",
+    ),
+    ("Il modello scelto non è fra quelli dell'agente", "The chosen model is not one of the agent's models"),
+    ("L'agente si è fermato per un errore", "The agent stopped because of an error"),
+    ("Il modello si è rifiutato di rispondere", "The model refused to answer"),
+    ("L'agente si è fermato al limite di lunghezza di una risposta", "The agent stopped at the length limit of a reply"),
+    ("Limite di utilizzo dell'agente raggiunto", "Agent usage limit reached"),
+    (
+        "L'agente ha modificato un file senza chiedere il permesso: la conversazione si ferma. Controlla le sue regole sui permessi",
+        "The agent changed a file without asking for permission: the conversation is stopped. Check its permission rules",
+    ),
+    (
+        "L'agente ha chiesto un permesso senza una sola scelta «consenti una volta»: Spritzer l'ha rifiutato",
+        "The agent asked for permission without a single \"allow once\" choice: Spritzer denied it",
+    ),
+    ("L'agente non risponde: prova ad aprirlo nel terminale", "The agent is not responding: try opening it in the terminal"),
+    (
+        "Conferma di fidarti di questa cartella prima di avviare opencode: esegue i plugin e i server MCP del progetto",
+        "Confirm that you trust this folder before starting opencode: it runs the project's plugins and MCP servers",
+    ),
+    (
+        "opencode è troppo vecchio per le conversazioni: aggiornalo con «opencode upgrade»",
+        "opencode is too old for conversations: update it with \"opencode upgrade\"",
+    ),
+    (
+        "Accesso di opencode mancante o scaduto: aprilo nel terminale e usa «opencode auth login»",
+        "opencode sign-in missing or expired: open it in the terminal and use \"opencode auth login\"",
+    ),
+    ("Impossibile preparare le regole sui permessi di opencode", "Cannot prepare opencode's permission rules"),
+    (
+        "La variabile OPENCODE_CONFIG_CONTENT non è un oggetto JSON: correggila o toglila",
+        "The OPENCODE_CONFIG_CONTENT variable is not a JSON object: fix it or remove it",
+    ),
 ];
 
 #[cfg(test)]

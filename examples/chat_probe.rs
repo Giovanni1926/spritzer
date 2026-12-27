@@ -12,9 +12,10 @@
 //!
 //! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, altrimenti
 //! si rifiuta; alle domande si risponde con la prima opzione. `--trust` dichiara fidata la cartella
-//! (senza, Claude Code non parte). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
-//! `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto), `--interrupt-after MS`,
-//! `--timeout S` (predefinito 120).
+//! (senza, l'agente non parte). `--list` non manda messaggi: avvia l'agente, stampa sessione,
+//! modelli, modalità e comandi, e chiude (nessun turno, nessun consumo).
+//! `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`, `--resume ID`, `--cwd DIR`,
+//! `--command CMD`, `--speed N` (finto), `--interrupt-after MS`, `--timeout S` (predefinito 120).
 //!
 //! Codice di uscita: 0 se l'ultimo turno è finito, 1 se è fallito o interrotto, 2 per un uso
 //! sbagliato, 3 a tempo scaduto.
@@ -22,7 +23,7 @@
 use spritzer::boundary::platform::pty::Job;
 use spritzer::boundary::system::agent_chat::{ChatInbox, ChatSession, StartOptions, fake, open};
 use spritzer::control::input::Waker;
-use spritzer::entity::chat::{Activity, Answer, ChatError, Conversation, Engine, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
+use spritzer::entity::chat::{Activity, Answer, ChatError, ChatEvent, Conversation, Engine, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -45,7 +46,7 @@ fn main() {
     let Some(agent) = args.next() else { usage("manca l'agente") };
     let mut options = StartOptions { cwd: std::env::current_dir().unwrap_or_default(), ..Default::default() };
     let (mut messages, mut allow, mut always, mut speed) = (Vec::new(), false, false, 1.0);
-    let (mut interrupt_after, mut timeout) = (None, 120);
+    let (mut interrupt_after, mut timeout, mut list) = (None, 120, false);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
             messages.push(a);
@@ -54,6 +55,10 @@ fn main() {
         if a == "--allow" || a == "--always" {
             allow = true;
             always |= a == "--always";
+            continue;
+        }
+        if a == "--list" {
+            list = true;
             continue;
         }
         if a == "--trust" {
@@ -117,6 +122,25 @@ fn main() {
             session.command(c);
         }
     };
+    if list {
+        let (start, mut ready) = (Instant::now(), None);
+        // I comandi arrivano poco dopo gli elenchi.
+        while ready.is_none_or(|t: Instant| t.elapsed() < Duration::from_secs(1)) && start.elapsed() < Duration::from_secs(timeout) {
+            let _ = wake.recv_timeout(Duration::from_millis(100));
+            for (_, ev) in inbox.drain() {
+                if matches!(ev, ChatEvent::Options { .. } | ChatEvent::Error { .. } | ChatEvent::Exited { .. }) {
+                    ready = Some(Instant::now());
+                }
+                done(chat.apply(ev, now()));
+            }
+        }
+        let o = chat.options();
+        eprintln!("{} modelli, modalità {:?}, {} comandi, in uso {:?} {:?} {:?}", o.models.len(), o.modes, chat.slash_commands().len(), chat.model(), chat.effort(), chat.mode());
+        // Il drop chiude l'agente con calma, come quando si chiude il pane.
+        drop(session);
+        std::thread::sleep(Duration::from_secs(2));
+        std::process::exit(if o.modes.is_empty() { 1 } else { 0 });
+    }
     for m in messages {
         done(chat.send(UserMessage::text(m), now()));
     }

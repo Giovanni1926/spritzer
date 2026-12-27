@@ -627,8 +627,10 @@ impl Conversation {
         Some(&mut entry.kind)
     }
 
+    /// Da qui in poi valgono gli id dei blocchi di testo. A turno chiuso solo l'ultimo blocco: è
+    /// quello che un agente al lavoro in secondo piano sta ancora scrivendo.
     fn turn_first(&self) -> usize {
-        self.turn.map_or(self.entries.len(), |t| t.first)
+        self.turn.map_or(self.entries.len().saturating_sub(1), |t| t.first)
     }
 
     fn step_mut(&mut self, id: &str) -> Option<&mut StepState> {
@@ -783,6 +785,19 @@ mod tests {
 
     fn end(end: TurnEnd) -> ChatEvent {
         ChatEvent::TurnEnded { end }
+    }
+
+    #[test]
+    fn text_after_the_turn_joins_the_same_block() {
+        let mut c = chat();
+        c.send(UserMessage::text("ciao"), 0);
+        c.apply(text("a", "prima"), 0);
+        c.apply(end(TurnEnd::Completed), 0);
+        for part in ["un ", "pezzo"] {
+            c.apply(text("b", part), 0);
+        }
+        let last = &c.entries().last().unwrap().kind;
+        assert!(matches!(last, EntryKind::Text { text, .. } if text == "un pezzo"), "{last:?}");
     }
 
     #[test]

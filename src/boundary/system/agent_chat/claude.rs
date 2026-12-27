@@ -857,15 +857,8 @@ impl Claude {
         }
     }
 
-    /// Percorso relativo alla cartella della conversazione, con le barre dritte; fuori resta com'è.
     fn relative(&self, path: &str) -> String {
-        let (key, cwd) = (file_key(path), file_key(&self.cwd));
-        let inside = key.strip_prefix(cwd.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'));
-        match inside {
-            // Le due chiavi sono lunghe quanto i percorsi: cambiano solo lettere ASCII e barre.
-            Some(rest) if !rest.is_empty() && !rest.split('/').any(|p| p == "..") => path[path.len() - rest.len()..].replace('\\', "/"),
-            _ => path.to_string(),
-        }
+        relative(&self.cwd, path)
     }
 }
 
@@ -1067,17 +1060,21 @@ fn user_content(message: &UserMessage) -> Vec<Value> {
     content
 }
 
-/// Immagine da mandare nel messaggio. `None` se il formato non è fra quelli accettati, se è troppo
-/// grande o se non si legge.
 fn image(a: &Attachment) -> Option<Value> {
+    let data = image_data(a)?;
+    Some(json!({ "type": "image", "source": { "type": "base64", "media_type": a.mime, "data": data } }))
+}
+
+/// Immagine da mandare nel messaggio, in base64. `None` se il formato non è fra quelli accettati, se
+/// è troppo grande o se non si legge.
+pub(super) fn image_data(a: &Attachment) -> Option<String> {
     use base64::Engine as _;
     if !matches!(a.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
         return None;
     }
     let size = std::fs::metadata(&a.path).ok()?.len();
     let bytes = (size > 0 && size <= MAX_IMAGE).then(|| std::fs::read(&a.path).ok()).flatten()?;
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Some(json!({ "type": "image", "source": { "type": "base64", "media_type": a.mime, "data": data } }))
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 /// Strumenti che la chat mostra in altro modo (schede, elenco delle cose da fare) o che riguardano
@@ -1099,6 +1096,20 @@ fn tool_name(name: &str) -> String {
 
 fn file_path(input: &Value) -> &str {
     input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or_default()
+}
+
+/// Percorso relativo alla cartella `cwd`, con le barre dritte. `None` se è fuori o è la cartella
+/// stessa.
+pub(super) fn inside(cwd: &str, path: &str) -> Option<String> {
+    let (key, cwd) = (file_key(path), file_key(cwd));
+    let rest = key.strip_prefix(cwd.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'))?;
+    // Le due chiavi sono lunghe quanto i percorsi: cambiano solo lettere ASCII e barre.
+    (!rest.is_empty() && !rest.split('/').any(|p| p == "..")).then(|| path[path.len() - rest.len()..].replace('\\', "/"))
+}
+
+/// Come [`inside`]; un percorso fuori resta com'è.
+pub(super) fn relative(cwd: &str, path: &str) -> String {
+    inside(cwd, path).unwrap_or_else(|| path.to_string())
 }
 
 /// Forma con cui confrontare due percorsi, lunga quanto l'originale.

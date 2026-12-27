@@ -78,6 +78,28 @@ può partire non compare nessun errore). Intanto si vede l'ultimo elenco ricevut
 da quando Spritzer è aperto; se non ce n'è, «Elenco non ancora disponibile», che si riempie da sé.
 In un pane stretto i nomi si accorciano.
 
+## opencode
+
+Serve opencode 2.6.4 o successivo; con uno più vecchio l'errore dice come aggiornarlo. Modelli,
+livelli e comandi `/` sono quelli della sua configurazione, e l'accesso è quello già fatto con
+`opencode auth login`.
+
+- **Permessi**: di suo opencode fa tutto senza chiedere. In una conversazione chiede invece prima di
+  ogni comando, modifica, pagina web e strumento MCP, anche se le sue regole lo consentono o se nel
+  terminale si era scelto «sempre». I suoi divieti restano divieti. Leggere, cercare nel progetto e
+  avviare un subagente seguono le regole di opencode; anche il subagente chiede.
+- I file di configurazione di opencode non cambiano: Spritzer gli passa le sue regole all'avvio, da
+  `%LOCALAPPDATA%\spritzer\agents\opencode.json`. L'opencode dei terminali resta com'è.
+- **«Accetta le modifiche»** vale per i file dentro la cartella della conversazione. Chiede lo stesso
+  per i file fuori, per quelli in cartelle o con nomi che cominciano con un punto (`.git`, `.env`) e
+  per `opencode.json`.
+- **«Pianifica»** usa l'agente «plan» di opencode, e vale dal messaggio dopo.
+- Se si rifiuta un permesso scrivendo cosa fare invece, l'indicazione arriva a opencode appena si
+  ferma, nello stesso turno.
+- Se opencode modifica un file senza aver chiesto, la conversazione si ferma con un errore. Succede
+  se la configurazione globale di opencode imposta a `allow` la regola `experimental.tool.auto`.
+- Un comando dell'agente con `--auto`, che salta i permessi, non parte.
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,
