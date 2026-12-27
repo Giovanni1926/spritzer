@@ -44,7 +44,13 @@ $Scatti = @(
     @{ Nome = 'dettagli';     File = 'dettagli.html';   Query = '';                     W = 820;  H = 960; Scala = 2; PerTema = $true },
     @{ Nome = 'icone';        File = 'icone.html';      Query = '';                     W = 720;  H = 1180; Scala = 2; PerTema = $false },
     @{ Nome = 'animazioni';   File = 'animazioni.html'; Query = '';                     W = 820;  H = 370;  Scala = 2; PerTema = $false },
-    @{ Nome = 'livelli';      File = 'livelli.html';    Query = '';                     W = 1200; H = 1410; Scala = 1; PerTema = $false }
+    @{ Nome = 'livelli';      File = 'livelli.html';    Query = '';                     W = 1200; H = 1410; Scala = 1; PerTema = $false },
+    @{ Nome = 'chat-nuova'; File = 'chat-agenti.html'; Query = 'stato=nuova&foto=1'; W = 1600; H = 1000; Scala = 1; PerTema = $false },
+    @{ Nome = 'chat-ragiona'; File = 'chat-agenti.html'; Query = 'stato=ragiona&foto=1'; W = 1600; H = 1000; Scala = 1; PerTema = $false },
+    @{ Nome = 'chat-lavoro'; File = 'chat-agenti.html'; Query = 'stato=lavoro&foto=1'; W = 1600; H = 1000; Scala = 1; PerTema = $false },
+    @{ Nome = 'chat-permesso'; File = 'chat-agenti.html'; Query = 'stato=permesso&foto=1'; W = 1600; H = 1000; Scala = 1; PerTema = $true },
+    @{ Nome = 'chat-finito'; File = 'chat-agenti.html'; Query = 'stato=finito&foto=1'; W = 1600; H = 1000; Scala = 1; PerTema = $false },
+    @{ Nome = 'chat-delega'; File = 'chat-agenti.html'; Query = 'stato=delega&foto=1'; W = 1600; H = 1000; Scala = 1; PerTema = $false }
 )
 
 if ($Pagine) {
