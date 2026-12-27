@@ -99,6 +99,8 @@ fn command_of(engine: Engine, config: &Config) -> String {
 
 fn start_options(engine: Engine, conv: &Conversation, config: &Config, cwd: &str) -> StartOptions {
     StartOptions {
+        // La fiducia la chiede la schermata «Nuova conversazione» (#253): fino ad allora no.
+        trusted: false,
         command: command_of(engine, config),
         cwd: PathBuf::from(cwd),
         resume: conv.session().map(str::to_string),
