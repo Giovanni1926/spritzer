@@ -17,6 +17,10 @@ pub struct SavedPane {
     pub cwd: String,
     #[serde(flatten, with = "compat")]
     pub program: Program,
+    /// File dei messaggi di una conversazione (`chat_store`). La 0.2.3 ignora i campi che non
+    /// conosce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
 /// Programma di un pane, scritto in modo che anche le versioni vecchie leggano il file: la 0.2.3
@@ -138,8 +142,8 @@ mod tests {
             sidebar: false,
             sidebar_ui: SidebarState { collapsed: true, ws_folded: false, agents_folded: true, agents_collapsed: true, hidden: false },
             panes: HashMap::from([
-                ("1".into(), SavedPane { cwd: "C:\\proj".into(), program: Program::Shell }),
-                ("2".into(), SavedPane { cwd: "C:\\proj\\src".into(), program: Program::Chat(crate::entity::chat::Engine::Codex) }),
+                ("1".into(), SavedPane { cwd: "C:\\proj".into(), ..Default::default() }),
+                ("2".into(), SavedPane { cwd: "C:\\proj\\src".into(), program: Program::Chat(crate::entity::chat::Engine::Codex), chat: Some("1a-2b".into()) }),
             ]),
             names: HashMap::from([("2".into(), "agente".into())]),
         };
@@ -176,7 +180,7 @@ mod tests {
         assert!(s.sidebar);
         assert!(s.tabs[0].settings.is_empty(), "layout vecchio senza impostazioni del workspace");
         assert_eq!(s.sidebar_ui, SidebarState::default());
-        assert_eq!(s.panes["3"], SavedPane { cwd: "D:\\x".into(), program: Program::Shell });
+        assert_eq!(s.panes["3"], SavedPane { cwd: "D:\\x".into(), ..Default::default() });
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
@@ -211,7 +215,7 @@ mod tests {
     }
 
     fn pane(program: Program) -> SavedPane {
-        SavedPane { cwd: "C:\\p".into(), program }
+        SavedPane { cwd: "C:\\p".into(), program, chat: None }
     }
 
     #[test]
@@ -225,6 +229,17 @@ mod tests {
             assert_eq!(old, v023::SavedPane { cwd: "C:\\p".into(), program: v023::Program::Shell });
             assert_eq!(serde_json::from_value::<SavedPane>(json).unwrap(), pane(program));
         }
+    }
+
+    /// Il file dei messaggi è un campo in più: la 0.2.3 lo salta e tiene il resto del layout.
+    #[test]
+    fn file_della_chat_ignorato_dalla_0_2_3() {
+        let saved = SavedPane { chat: Some("1a-2b".into()), ..pane(Program::Chat(crate::entity::chat::Engine::Claude)) };
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json["chat"], "1a-2b");
+        let old: v023::SavedPane = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(old, v023::SavedPane { cwd: "C:\\p".into(), program: v023::Program::Shell });
+        assert_eq!(serde_json::from_value::<SavedPane>(json).unwrap(), saved);
     }
 
     /// I programmi della 0.2.3 si scrivono come prima, senza il campo aggiuntivo.

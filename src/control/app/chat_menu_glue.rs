@@ -130,8 +130,9 @@ impl App {
     /// Avvia l'agente per sapere che cosa sa fare, una volta per pane.
     fn chat_learn_agent(&mut self, id: PaneId) {
         let unknown = self.panes.get(&id).and_then(|p| p.chat()).is_some_and(|c| commands::accepts_images(c.conversation.options(), None).is_none());
-        if unknown && self.chat_input.menu.woken.insert(id) {
-            self.chat_wake_agent(id);
+        // Se la sessione è aperta altrove si riprova al prossimo gesto.
+        if unknown && !self.chat_input.menu.woken.contains(&id) && self.chat_warm(id) {
+            self.chat_input.menu.woken.insert(id);
         }
     }
 

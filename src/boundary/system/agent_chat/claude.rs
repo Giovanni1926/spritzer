@@ -21,6 +21,10 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+#[path = "claude_history.rs"]
+mod history;
+pub use history::history;
+
 /// Prima versione con cui il protocollo è stato provato.
 const MIN_VERSION: (u32, u32, u32) = (2, 1, 358);
 /// Tempo massimo per la presentazione. Di solito basta un secondo, ma hook e antivirus allungano.

@@ -1,7 +1,8 @@
-//! Ciò che l'utente ha scritto e non è ancora partito: testo del campo e messaggi in coda. Resta
-//! alla riapertura di Spritzer (file in `src/boundary/system/chat_drafts.rs`).
+//! Ciò che l'utente ha scritto e non è ancora partito: testo del campo e messaggio in coda che sta
+//! riscrivendo. Resta alla riapertura di Spritzer (file in `src/boundary/system/chat_drafts.rs`).
+//! La coda sta fra gli eventi della conversazione (`src/boundary/system/chat_store.rs`).
 
-use super::{ChatEvent, Conversation, Recorded, UserMessage};
+use super::UserMessage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -10,70 +11,38 @@ use std::collections::BTreeMap;
 pub struct Draft {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
-    /// Provvisorio: quando gli eventi della conversazione si salveranno (#254) la coda verrà da lì.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub queue: Vec<UserMessage>,
+    /// Messaggio in coda che si sta riscrivendo, con il testo di adesso.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<UserMessage>,
 }
 
 /// Bozze di tutte le conversazioni aperte, per id del pane.
 pub type Drafts = BTreeMap<u32, Draft>;
 
 impl Draft {
-    /// Bozza di una conversazione. `edit` è il messaggio in coda che si sta riscrivendo, con il
-    /// testo di adesso: si salva quello.
-    pub fn of(text: String, conv: &Conversation, edit: Option<(&str, String)>) -> Self {
-        let mut queue: Vec<UserMessage> = conv.queue().iter().map(|q| q.message.clone()).collect();
-        if let Some((id, now)) = edit.filter(|(_, now)| !now.trim().is_empty())
-            && let Some(m) = queue.iter_mut().find(|m| m.id == id)
-        {
-            m.text = now;
-        }
-        Self { text, queue }
+    /// `edit` è l'id del messaggio in coda che si sta riscrivendo, con il testo di adesso. Svuotarlo
+    /// senza salvare non lo toglie dalla coda.
+    pub fn of(text: String, edit: Option<(&str, String)>) -> Self {
+        let edit = edit.filter(|(_, now)| !now.trim().is_empty());
+        Self { text, edit: edit.map(|(id, now)| UserMessage { id: id.into(), ..UserMessage::text(now) }) }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.queue.is_empty()
-    }
-
-    /// Conversazione vuota con i messaggi rimasti in coda, fermi: li fa partire l'utente.
-    pub fn conversation(&self) -> Conversation {
-        let queued = |m: &UserMessage| Recorded { at: 0, event: ChatEvent::Queued { message: m.clone() } };
-        Conversation::restore(self.queue.iter().map(queued)).0
+        self.text.trim().is_empty() && self.edit.is_none()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::Activity;
 
     #[test]
-    fn la_coda_torna_ferma_con_il_testo_in_modifica() {
-        let mut c = Conversation::default();
-        for t in ["uno", "due", "tre"] {
-            c.send(UserMessage::text(t), 1);
-        }
-        let id = c.queue()[0].message.id.clone();
-        let d = Draft::of("bozza".into(), &c, Some((&id, "due bis".into())));
-        assert!(!d.is_empty());
-        let d: Draft = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
-        assert_eq!(d.text, "bozza");
-        let mut back = d.conversation();
-        assert_eq!(back.queue().iter().map(|q| (q.message.text.as_str(), q.held)).collect::<Vec<_>>(), [("due bis", true), ("tre", true)]);
-        assert_eq!(back.activity(), Activity::New);
-        // I messaggi nuovi non riusano gli id di quelli in coda.
-        back.send(UserMessage::text("nuovo"), 2);
-        back.send(UserMessage::text("altro"), 3);
-        assert_eq!(back.queue().len(), 3);
-    }
-
-    #[test]
-    fn svuotare_il_testo_in_modifica_non_perde_il_messaggio() {
-        let mut c = Conversation::default();
-        c.send(UserMessage::text("uno"), 1);
-        c.send(UserMessage::text("due"), 1);
-        let id = c.queue()[0].message.id.clone();
-        assert_eq!(Draft::of(String::new(), &c, Some((&id, " ".into()))).queue[0].text, "due");
-        assert!(Draft { text: " \n".into(), queue: Vec::new() }.is_empty());
+    fn testo_e_messaggio_in_modifica() {
+        let d = Draft::of("bozza".into(), Some(("u2", "due bis".into())));
+        let back: Draft = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+        assert_eq!(back.edit.map(|m| (m.id, m.text)), Some(("u2".into(), "due bis".into())));
+        assert!(Draft::of(" \n".into(), Some(("u2", " ".into()))).is_empty());
+        assert!(!Draft::of(String::new(), Some(("u2", "x".into()))).is_empty());
     }
 }

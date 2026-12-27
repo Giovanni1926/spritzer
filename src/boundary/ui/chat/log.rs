@@ -619,6 +619,33 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_session_offers_a_new_conversation() {
+        use crate::entity::chat::{ChatError, ErrorKind};
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("ciao"), 1);
+        c.apply(ChatEvent::Error { error: ChatError::new(ErrorKind::SessionLost, "Persa") }, 2);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        assert_eq!(click(&mut log, &Action::NewChat), Some(Action::NewChat));
+    }
+
+    /// Il file di un allegato può sparire: il messaggio resta e lo dice.
+    #[test]
+    fn a_missing_attachment_leaves_the_message_readable() {
+        use crate::entity::chat::Attachment;
+        let image = |path: &str| Attachment { path: path.into(), mime: "image/png".into() };
+        let r = renderer();
+        let mut c = Conversation::default();
+        let attachments = vec![image("C:\\manca-davvero\\schermo.png"), image("image.png")];
+        c.send(UserMessage { attachments, ..UserMessage::text("guarda qui") }, 1);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let t = &texts(&log)[0];
+        assert!(t.starts_with("guarda qui") && t.contains("schermo.png (") && t.ends_with("), image.png"), "{t}");
+    }
+
+    #[test]
     fn a_recorded_turn_becomes_rows_and_cards() {
         let r = renderer();
         let c = fixture();

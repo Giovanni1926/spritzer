@@ -141,15 +141,17 @@ Sezione «Sessioni» in fondo alla colonna dell'albero: le sessioni degli agenti
 esatta del workspace, raggruppate per agente (Claude Code, Codex, opencode, GitHub Copilot) e
 comprimibili. Si aggiorna ogni 5 s quando è aperta.
 
-- Click su una sessione: se gira già in un terminale porta il fuoco lì, altrimenti apre un
-  terminale che la riprende (`claude --resume`, `codex resume`, `opencode --session`, `copilot
-  --resume`).
-- Menu del tasto destro: riprendi, fork (non per Copilot, la cui CLI non lo offre), vai al
-  terminale, copia id, rinomina (con «Ripristina il titolo originale»; il nome sta solo in
+- Click su una sessione: se è già aperta, in un terminale o in una conversazione, porta il fuoco lì;
+  se Spritzer ne ha i messaggi la riapre in conversazione, altrimenti apre un terminale che la
+  riprende (`claude --resume`, `codex resume`, `opencode --session`, `copilot --resume`).
+- Menu del tasto destro: riprendi in conversazione (solo Claude Code, vedi
+  [conversazioni.md](conversazioni.md#riprendere-una-sessione)), riprendi nel terminale, fork (non
+  per Copilot, la cui CLI non lo offre), vai al terminale o alla conversazione, copia id, rinomina (con «Ripristina il titolo originale»; il nome sta solo in
   Spritzer), gruppi, elimina.
 - Gruppi con nome: crea, sposta, togli dal gruppo, rinomina, elimina; comprimibili.
 - Eliminazione con conferma: cancella il transcript (o la sessione nel database di opencode, o la
-  cartella di stato di Copilot); rifiutata se la sessione è attiva o aperta in un terminale.
+  cartella di stato di Copilot) e i messaggi della sua conversazione; rifiutata se la sessione è
+  attiva o aperta in un pane.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
 - In Prompt Cleaner, se il prompt porta a file che la sessione di destinazione non ha
