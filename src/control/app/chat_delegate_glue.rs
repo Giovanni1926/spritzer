@@ -28,6 +28,7 @@ use crate::entity::chat::delegation::{
     self, CheckError, DelegateCard, DelegateDecision, DelegateOutcome, DelegateStatus, CODEX_TOOL_TIMEOUT_SEC, ENV_ADDR,
     ENV_TOKEN, FLAG_DELEGATE, MCP_SERVER,
 };
+use crate::entity::chat::options::Catalog;
 use crate::entity::chat::project_agents::ProjectAgent;
 use crate::entity::chat::{
     ChatError, ChatEvent, Conversation, Engine, EntryKind, ErrorKind, Pending, PermissionMode, Reply, Rule, TurnEnd, UserMessage,
@@ -62,6 +63,8 @@ pub struct ParentView {
     pub touched: Vec<(u64, String)>,
     pub trust_file: Option<PathBuf>,
     pub book_file: Option<PathBuf>,
+    /// Modelli dichiarati dai motori: servono a risolvere e validare l'agente al volo.
+    pub catalog: Catalog,
     /// Id delle deleghe già presenti nella conversazione: i nuovi non li riusano (#262).
     pub existing_delegates: Vec<String>,
 }
@@ -595,6 +598,7 @@ impl DelegateHub {
             folder_key.as_deref(),
             trusted,
             &parent.off,
+            &parent.catalog,
             target,
             task,
         );
@@ -1147,6 +1151,7 @@ fn parent_view(
     id: PaneId,
     trust_file: Option<PathBuf>,
     book_file: Option<PathBuf>,
+    catalog: &Catalog,
 ) -> Option<ParentView> {
     let p = panes.get(&id)?;
     let chat = p.chat()?;
@@ -1168,13 +1173,14 @@ fn parent_view(
         touched: delegation::delegator_touches(chat.conversation.entries()),
         trust_file,
         book_file,
+        catalog: catalog.clone(),
         existing_delegates,
     })
 }
 
 impl App {
     fn parent_view_of(&self, id: PaneId) -> Option<ParentView> {
-        parent_view(&self.panes, &self.tabs, id, trust::path(), disk::book_path())
+        parent_view(&self.panes, &self.tabs, id, trust::path(), disk::book_path(), &self.chat_catalog)
     }
 
     fn parent_slot_info(&self, id: PaneId) -> Option<SlotInfo> {
@@ -1187,6 +1193,7 @@ impl App {
             off,
             trust_file: trust::path(),
             book_file: disk::book_path(),
+            catalog: self.chat_catalog.clone(),
             wait_limit: None,
         })
     }
@@ -1251,11 +1258,11 @@ impl App {
     /// Eventi dei delegati e chiamate del ponte MCP (`Wake::Delegate`).
     pub(super) fn delegate_wake(&mut self) {
         let notices = {
-            let App { delegate, panes, config, job, tabs, .. } = self;
+            let App { delegate, panes, config, job, tabs, chat_catalog, .. } = self;
             let trust_file = trust::path();
             let book_file = disk::book_path();
             delegate.pump(config, job.as_ref(), &mut |pane| {
-                parent_view(panes, tabs, PaneId(pane), trust_file.clone(), book_file.clone())
+                parent_view(panes, tabs, PaneId(pane), trust_file.clone(), book_file.clone(), chat_catalog)
             })
         };
         for notice in notices {
@@ -1758,6 +1765,7 @@ mod tests {
             off: BTreeSet::new(),
             trust_file: None,
             book_file: None,
+            catalog: Catalog::default(),
             wait_limit: None,
         };
         let a = hub.register(1, info(Engine::Claude)).expect("ponte di delega partito");
