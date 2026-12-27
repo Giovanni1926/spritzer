@@ -265,7 +265,8 @@ pub enum Program {
     /// sessione nuova che parte da quella.
     Resume { agent: String, id: String, fork: bool },
     /// Conversazione con un agente, disegnata da Spritzer: non ha un terminale e il processo parte
-    /// al primo messaggio (src/control/app/chat_glue.rs). In `layout.json` è `{"chat":"claude"}`.
+    /// al primo messaggio (src/control/app/chat_glue.rs). In `layout.json` è `{"chat":"claude"}`
+    /// nel campo `program_ext` (src/boundary/system/persist.rs).
     Chat(Engine),
 }
 

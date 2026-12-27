@@ -15,7 +15,55 @@ pub const VERSION: u64 = 1;
 #[serde(default)]
 pub struct SavedPane {
     pub cwd: String,
+    #[serde(flatten, with = "compat")]
     pub program: Program,
+}
+
+/// Programma di un pane, scritto in modo che anche le versioni vecchie leggano il file: la 0.2.3
+/// scarta l'intero layout se in `program` trova un valore che non conosce, ma ignora i campi in
+/// più. Un programma nuovo si scrive quindi in `program_ext`, con una shell in `program`.
+mod compat {
+    use super::Program;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::Value;
+
+    /// Programmi e agenti che la 0.2.3 sa leggere. Elenco chiuso: quelli nuovi non si aggiungono.
+    const KNOWN: [&str; 12] =
+        ["shell", "gitbash", "claude", "codex", "opencode", "copilot", "wsl", "sandbox", "template", "ssh", "sql", "resume"];
+    const KNOWN_AGENTS: [&str; 4] = ["claude", "codex", "opencode", "copilot"];
+
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Fields {
+        program: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        program_ext: Option<Value>,
+    }
+
+    /// `program` è la forma JSON di [`Program`]: una stringa o un oggetto con una sola chiave.
+    fn known(program: &Value) -> bool {
+        let name = program.as_str().or_else(|| program.as_object()?.keys().next().map(String::as_str));
+        let agent = program.pointer("/resume/agent").and_then(Value::as_str);
+        name.is_some_and(|n| KNOWN.contains(&n)) && agent.is_none_or(|a| KNOWN_AGENTS.contains(&a))
+    }
+
+    pub fn serialize<S: Serializer>(p: &Program, s: S) -> Result<S::Ok, S::Error> {
+        let program = serde_json::to_value(p).map_err(serde::ser::Error::custom)?;
+        let fields = if known(&program) {
+            Fields { program, program_ext: None }
+        } else {
+            Fields { program: "shell".into(), program_ext: Some(program) }
+        };
+        fields.serialize(s)
+    }
+
+    /// Un valore sconosciuto o rotto (scritto da una versione più nuova) non fa perdere il file:
+    /// vale `program`, o una shell.
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Program, D::Error> {
+        let f = Fields::deserialize(d)?;
+        let read = |v: Value| serde_json::from_value(v).ok();
+        Ok(f.program_ext.and_then(read).or_else(|| read(f.program)).unwrap_or_default())
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -130,5 +178,91 @@ mod tests {
         assert_eq!(s.sidebar_ui, SidebarState::default());
         assert_eq!(s.panes["3"], SavedPane { cwd: "D:\\x".into(), program: Program::Shell });
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    /// `SavedPane` e `Program` come nella 0.2.3.
+    mod v023 {
+        use serde::Deserialize;
+
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        #[serde(default)]
+        pub struct SavedPane {
+            pub cwd: String,
+            pub program: Program,
+        }
+
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum Program {
+            #[default]
+            Shell,
+            GitBash,
+            Claude,
+            Codex,
+            OpenCode,
+            Copilot,
+            Wsl(String),
+            Sandbox,
+            Template { name: String, command: String },
+            Ssh(String),
+            Sql(String),
+            Resume { agent: String, id: String, fork: bool },
+        }
+    }
+
+    fn pane(program: Program) -> SavedPane {
+        SavedPane { cwd: "C:\\p".into(), program }
+    }
+
+    #[test]
+    fn programma_nuovo_leggibile_dalla_0_2_3() {
+        let resume = |agent: &str| Program::Resume { agent: agent.into(), id: "s".into(), fork: false };
+        for program in [Program::Chat(crate::entity::chat::Engine::Claude), resume("antigravity")] {
+            let json = serde_json::to_value(pane(program.clone())).unwrap();
+            assert_eq!(json["program"], "shell");
+            assert_eq!(json["program_ext"], serde_json::to_value(&program).unwrap());
+            let old: v023::SavedPane = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(old, v023::SavedPane { cwd: "C:\\p".into(), program: v023::Program::Shell });
+            assert_eq!(serde_json::from_value::<SavedPane>(json).unwrap(), pane(program));
+        }
+    }
+
+    /// I programmi della 0.2.3 si scrivono come prima, senza il campo aggiuntivo.
+    #[test]
+    fn programmi_noti_scritti_come_prima() {
+        let s = || "x".to_string();
+        let all = [
+            Program::Shell,
+            Program::GitBash,
+            Program::Claude,
+            Program::Codex,
+            Program::OpenCode,
+            Program::Copilot,
+            Program::Wsl(s()),
+            Program::Sandbox,
+            Program::Template { name: s(), command: s() },
+            Program::Ssh(s()),
+            Program::Sql(s()),
+            Program::Resume { agent: "codex".into(), id: s(), fork: false },
+        ];
+        for program in all {
+            let json = serde_json::to_value(pane(program.clone())).unwrap();
+            assert_eq!(json, serde_json::json!({ "cwd": "C:\\p", "program": program }));
+            assert!(serde_json::from_value::<v023::SavedPane>(json.clone()).is_ok(), "{json}");
+            assert_eq!(serde_json::from_value::<SavedPane>(json).unwrap(), pane(program));
+        }
+    }
+
+    #[test]
+    fn programma_sconosciuto_o_rotto() {
+        let read = |json: &str| serde_json::from_str::<SavedPane>(json).unwrap().program;
+        assert_eq!(read(r#"{"program":"codex","program_ext":{"futuro":1}}"#), Program::Codex);
+        assert_eq!(read(r#"{"program":"codex","program_ext":{"chat":7}}"#), Program::Codex);
+        assert_eq!(read(r#"{"program":"codex","program_ext":null}"#), Program::Codex);
+        assert_eq!(read(r#"{"program":"futuro"}"#), Program::Shell);
+        assert_eq!(read(r#"{"cwd":"C:\\p"}"#), Program::Shell);
+        // Forma di prima del campo aggiuntivo.
+        assert_eq!(read(r#"{"program":{"chat":"claude"}}"#), Program::Chat(crate::entity::chat::Engine::Claude));
+        assert_eq!(read(r#"{"program":{"wsl":"Ubuntu"}}"#), Program::Wsl("Ubuntu".into()));
     }
 }
