@@ -417,5 +417,7 @@ fn una_modifica_senza_permesso_ferma_la_conversazione() {
     assert_eq!((c.errors().len(), c.chat.activity()), (0, Activity::Working));
     c.update(with_status(edit("u", "C:\\prova\\b.rs"), "completed"));
     assert_eq!((c.methods(), c.chat.activity()), (vec!["session/cancel"], Activity::Failed));
-    assert_eq!(c.chat.entries().iter().filter(|e| matches!(&e.kind, EntryKind::Step(s) if s.status == StepStatus::Done)).count(), 1);
+    // Tutt'e due le modifiche sono avvenute, quindi i loro passi restano «fatti»: è la seconda, non
+    // chiesta, a fermare la conversazione.
+    assert_eq!(c.chat.entries().iter().filter(|e| matches!(&e.kind, EntryKind::Step(s) if s.status == StepStatus::Done)).count(), 2);
 }
