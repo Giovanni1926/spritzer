@@ -13,6 +13,8 @@ use crate::entity::theme::mix;
 
 // ---------- Comandi della tabella dello studio ----------
 
+/// Conversazione con un agente (tab di un pane).
+pub const CHAT: char = '\u{E8BD}';
 /// Impostazioni.
 pub const SETTINGS: char = '\u{E713}';
 /// Esplora file.
@@ -235,6 +237,7 @@ mod tests {
     fn codes_of_the_study() {
         // Tabella della sezione 6 dello studio.
         let table = [
+            (CHAT, 0xE8BD),
             (SETTINGS, 0xE713),
             (FOLDER, 0xE8B7),
             (REPAIR, 0xE90F),

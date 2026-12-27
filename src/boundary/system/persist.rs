@@ -91,7 +91,7 @@ mod tests {
             sidebar_ui: SidebarState { collapsed: true, ws_folded: false, agents_folded: true, agents_collapsed: true, hidden: false },
             panes: HashMap::from([
                 ("1".into(), SavedPane { cwd: "C:\\proj".into(), program: Program::Shell }),
-                ("2".into(), SavedPane { cwd: "C:\\proj\\src".into(), program: Program::Claude }),
+                ("2".into(), SavedPane { cwd: "C:\\proj\\src".into(), program: Program::Chat(crate::entity::chat::Engine::Codex) }),
             ]),
             names: HashMap::from([("2".into(), "agente".into())]),
         };

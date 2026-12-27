@@ -3,7 +3,7 @@
 //! delle tab, tastiera, mouse e menu dei profili del popover, salvataggio in config.toml, variabili
 //! all'avvio di un agente e riavvio con resume dei pannelli partiti con valori vecchi.
 
-use super::{App, MenuCtx, PaneIo, PaneState, STATUS_H};
+use super::{App, MenuCtx, PaneState, STATUS_H};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::sessions;
@@ -30,6 +30,9 @@ fn colors(t: &Theme) -> PromptColors {
 
 /// Agente di un programma, se è un agente a cui passare le variabili (non shell né sandbox).
 pub(super) fn program_target(p: &Program) -> Option<Target> {
+    if matches!(p, Program::Chat(_)) {
+        return None;
+    }
     p.app().and_then(Target::from_app)
 }
 
@@ -643,9 +646,9 @@ impl App {
                 .and_then(|f| crate::boundary::cli::statusline::pane_transcript(&f))
                 .and_then(|t| t.file_stem().map(|s| s.to_string_lossy().into_owned()));
             if sid.is_none()
-                && let PaneIo::Pty(pty) = &p.pty
+                && let Some(pid) = p.pid()
             {
-                sid = sessions::claude_session_of(&crate::boundary::platform::os::process_tree(pty.pid));
+                sid = sessions::claude_session_of(&crate::boundary::platform::os::process_tree(pid));
             }
         }
         if sid.is_none()
@@ -735,7 +738,7 @@ mod tests {
         assert_eq!(program_target(&Program::Template { name: "t".into(), command: "agy --mode plan".into() }), Some(Target::Antigravity));
         assert_eq!(program_target(&Program::Resume { agent: "codex".into(), id: "x".into(), fork: false }), Some(Target::Codex));
         assert_eq!(program_target(&Program::Template { name: "t".into(), command: "opencode --x".into() }), Some(Target::OpenCode));
-        for p in [Program::Shell, Program::GitBash, Program::Wsl("Ubuntu".into()), Program::Sandbox, Program::Ssh("h".into())] {
+        for p in [Program::Shell, Program::GitBash, Program::Wsl("Ubuntu".into()), Program::Sandbox, Program::Ssh("h".into()), Program::Chat(crate::entity::chat::Engine::Claude)] {
             assert_eq!(program_target(&p), None, "{p:?}");
         }
     }

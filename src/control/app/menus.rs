@@ -2,6 +2,7 @@
 //! menu della barra delle tab (`tabs_menu`, `plus_menu`).
 
 use super::App;
+use crate::boundary::system::programs::Group;
 use crate::boundary::ui::explorer;
 use crate::boundary::ui::header::{self, MenuCmd, TabCmd};
 use crate::boundary::ui::launcher::{Launcher, LauncherEvent};
@@ -30,7 +31,7 @@ impl App {
         let tab = &self.tabs[self.active];
         let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let page = page_names(tab, |p| self.pane_name(p));
-        let prompt_ok = self.panes.get(&pane).is_some_and(|p| p.app().is_some() || p.state.is_some());
+        let prompt_ok = self.is_agent_pane(pane);
         let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
         self.open_menu(menu, MenuCtx::Header(pane), x, y);
     }
@@ -96,6 +97,7 @@ impl App {
             }
             MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.remote_launchables()) {
                 Some(workspace::MenuChoice::Shell(p)) => self.new_shell(p),
+                Some(workspace::MenuChoice::NewChat) => self.new_chat(),
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
                 Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
                 Some(workspace::MenuChoice::OpenWorktree(i)) => self.open_worktree(i, at),
@@ -183,6 +185,9 @@ impl App {
     /// Launcher (`Ctrl+B Spazio`): programmi avviabili e template di config.toml.
     pub(super) fn open_launcher(&mut self) {
         let mut entries = crate::boundary::system::programs::programs();
+        // Dopo shell, agenti e sandbox, prima delle distribuzioni WSL.
+        let base = entries.iter().take_while(|e| e.group == Group::Base).count();
+        entries.insert(base, workspace::chat_launchable(super::chat_glue::DEFAULT_ENGINE));
         entries.extend(crate::boundary::system::programs::templates_from(&self.config.templates));
         entries.extend(self.remote_launchables());
         self.menu = None;

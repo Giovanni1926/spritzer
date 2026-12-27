@@ -3,6 +3,7 @@
 pub mod agent_logos;
 pub mod aim;
 pub mod blink;
+pub mod chat;
 pub mod conn_list;
 pub mod env_popover;
 pub mod explorer;

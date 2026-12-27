@@ -207,6 +207,8 @@ pub fn deck_tab_at(pane: Rect, labels: &[String], x: f32, y: f32) -> Option<usiz
 /// Cosa mostra l'intestazione oltre al fondo.
 pub struct HeaderView<'a> {
     pub name: &'a str,
+    /// Titolo della conversazione, dopo il nome dell'agente e più tenue.
+    pub title: Option<&'a str>,
     pub focused: bool,
     /// Stato dell'agente: colore del pallino (`state_color`) ed etichetta a destra del nome.
     pub state: Option<(Color, &'a str)>,
@@ -322,6 +324,12 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
             let fg = hex(if focused { t.fg } else { t.muted });
             d.push_clip(x, h.y, (name_end - x).max(0.0), h.h);
             d.ui_text_sized(v.name, x, ty, (name_end - x).max(0.0) + 8.0, th, fg, size, focused);
+            if let Some(title) = v.title {
+                let tx = x + d.r.ui_text_width_sized(v.name, size, focused);
+                let room = (name_end - tx).max(0.0);
+                let text = crate::control::workspace::fit_text(&format!(" · {title}"), room, |s: &str| d.r.ui_text_width_sized(s, size, false));
+                d.ui_text_sized(&text, tx, ty, room + 8.0, th, hex(t.muted), size, false);
+            }
             d.pop_clip();
         }
     }

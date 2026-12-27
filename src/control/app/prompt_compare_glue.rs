@@ -111,7 +111,7 @@ impl App {
                     return None;
                 }
                 let target = self.prompt_target(id);
-                let app = match usage::detect(p.app(), &p.vt.title) {
+                let app = match usage::detect(p.app(), p.title()) {
                     Some(usage::Agent::Claude) => Some("claude"),
                     Some(usage::Agent::Codex) => Some("codex"),
                     Some(usage::Agent::OpenCode) => Some("opencode"),

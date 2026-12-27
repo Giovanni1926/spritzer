@@ -300,6 +300,7 @@ Prefisso `Ctrl+B`, stile tmux:
 | `,` | impostazioni |
 | `[` | copy mode |
 | `Spazio` | launcher |
+| `g` | nuova conversazione con un agente (vedi [conversazioni.md](conversazioni.md)) |
 | `u` | pannello consumo |
 | `E` | errori del browser |
 | `N` | invia le note del browser all'agente |

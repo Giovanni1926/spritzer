@@ -43,6 +43,8 @@ pub enum Icon {
     Ssh,
     /// Motore di database (connessioni SQL): forma e colore propri di ogni motore.
     Sql(Engine),
+    /// Conversazione con un agente: fumetto bianco su accento.
+    Chat,
     /// Munaciello: Prompt Cleaner ([`munaciello`]).
     Munaciello,
 }
@@ -227,6 +229,12 @@ impl Icon {
                 d.ellipse(cx, cy, s * 0.32, s * 0.32, white, w);
                 d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
                 d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
+            }
+            Icon::Chat => {
+                d.fill_round(x, y, s, s, r, hex(t.accent).with_alpha(alpha));
+                let ink = hex(crate::entity::style::tones(t).on_accent).with_alpha(alpha);
+                d.fill_round(x + s * 0.2, y + s * 0.24, s * 0.6, s * 0.4, s * 0.1, ink);
+                d.polyline(&[(x + s * 0.32, y + s * 0.6), (x + s * 0.32, y + s * 0.8), (x + s * 0.54, y + s * 0.6)], ink, None);
             }
             Icon::Munaciello => munaciello(d, x, y, s, alpha),
             Icon::Sql(e) => {

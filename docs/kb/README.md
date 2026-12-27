@@ -15,6 +15,7 @@ Ultimo aggiornamento: 2026-12-27
 | [workspace.md](workspace.md) | workspace, tab dei terminali, terminali in background, persistenza, impostazioni del workspace, avvio da riga di comando |
 | [onboarding.md](onboarding.md) | schermata di primo avvio, foglio delle scorciatoie, avvio fallito di un agente, sito web |
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
+| [conversazioni.md](conversazioni.md) | conversazioni con gli agenti in un pane: apertura, stato, messaggi, campo per scrivere, chiusura |
 | [finestra-prompt.md](finestra-prompt.md) | Prompt Cleaner: destinazione, «Prima» e «Dopo», note del lint e checklist, analisi della prosa, riferimenti e materiale incollato, file `.prompt.md` e bozze, libreria e variabili, allegati e screenshot di una regione, invio, coda, più destinazioni e confronto fra destinazioni, budget, costo e statistiche, impostazioni e scorciatoie |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |

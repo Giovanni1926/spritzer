@@ -6,6 +6,7 @@ use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
 use crate::boundary::platform::window;
+use crate::boundary::system::agent_chat::ChatInbox;
 use crate::boundary::system::usage;
 use crate::control::input::{Mods, Wake};
 use crate::control::pty::Inbox;
@@ -52,6 +53,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             win,
             renderer,
             inbox: Arc::new(Inbox::new(waker.clone())),
+            chat_inbox: Arc::new(ChatInbox::new(waker.clone())),
+            chat_usage_shown: false,
             job: Job::new().ok(),
             tabs: vec![Tab::new("1".into(), Layout::new(PaneId(0)), String::new())],
             active: 0,

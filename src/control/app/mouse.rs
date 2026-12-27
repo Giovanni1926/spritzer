@@ -1003,7 +1003,10 @@ impl App {
         let Some(id) = layout.pane_at(area, GAP, x, y).or(Some(layout.focus)) else { return };
         let rect = layout.rects(area, GAP).into_iter().find(|(p, _)| *p == id).map(|(_, r)| r);
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        if self.chat_wheel(id, delta) {
+            return;
+        }
+        let Some(p) = self.panes.get_mut(&id).and_then(|p| p.term_mut()) else { return };
         let lines = (delta.abs() / 40).max(1) as usize; // 120 = 3 righe
         let up = delta > 0;
 

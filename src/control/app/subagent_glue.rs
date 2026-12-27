@@ -2,7 +2,7 @@
 //! dati in `src/entity/subagent.rs`): quali pane osservare, ultimo elenco per pane, righe
 //! piegabili sotto l'agente e pannello di dettaglio (`src/boundary/ui/subagent_panel.rs`).
 
-use super::{App, PaneIo};
+use super::App;
 use crate::boundary::system::{subagents, usage};
 use crate::boundary::ui::subagent_panel::{self, Click};
 use crate::control::workspace::{self, AgentShape, SubRow};
@@ -37,11 +37,11 @@ impl App {
     pub(super) fn sync_subagents(&mut self) {
         let mut now: Vec<PaneId> = Vec::new();
         for (id, p) in &self.panes {
-            if !matches!(usage::detect(p.app(), &p.vt.title), Some(usage::Agent::Claude)) {
+            if !matches!(usage::detect(p.app(), p.title()), Some(usage::Agent::Claude)) {
                 continue;
             }
-            let PaneIo::Pty(pty) = &p.pty else { continue };
-            subagents::watch(key(*id), pty.pid, PathBuf::from(&p.cwd));
+            let Some(pid) = p.pid() else { continue };
+            subagents::watch(key(*id), pid, PathBuf::from(&p.cwd));
             now.push(*id);
         }
         let gone: Vec<PaneId> = self.subs.watched.iter().filter(|id| !now.contains(id)).copied().collect();

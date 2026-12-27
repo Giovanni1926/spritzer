@@ -90,7 +90,7 @@ impl App {
     pub(super) fn prompt_session_context(&self) -> SessionContext {
         let dest = self.prompt.destination;
         let pane = dest.and_then(|id| self.panes.get(&id));
-        let detected = pane.and_then(|p| usage::detect(p.app(), &p.vt.title));
+        let detected = pane.and_then(|p| usage::detect(p.app(), p.title()));
         let agent = match detected {
             Some(usage::Agent::Claude) => Some("claude"),
             Some(usage::Agent::Codex) => Some("codex"),

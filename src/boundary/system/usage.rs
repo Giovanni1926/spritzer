@@ -2043,34 +2043,39 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
             d.ui_text(&crate::entity::i18n::fill("{} · nessuna sessione trovata per questa cartella", &[agent_name(v.agent)]), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(t.muted));
         }
         Some(s) => {
-            let ms = meters(v.agent, s, v.now);
-            let fit = ((r.w * 0.55) / METER_W).floor().max(0.0) as usize;
-            let shown = &ms[..ms.len().min(fit)];
-            let meters_w = shown.len() as f32 * METER_W;
-            d.ui_text(&summary(v.agent, s, &v.plan), r.x + 8.0, r.y + 3.0, (r.w - meters_w - 16.0).max(0.0), r.h, hex(t.fg));
-            let mut x = r.x + r.w - meters_w;
-            for m in shown {
-                d.ui_text(&m.label, x, r.y + 3.0, 52.0, r.h, hex(t.muted));
-                let (bx, by, bw, bh) = (x + 54.0, r.y + r.h / 2.0 - 3.0, 54.0, 6.0);
-                let (text_x, text_w) = if m.bar {
-                    d.fill(bx, by, bw, bh, hex(t.surface));
-                    if m.segs.is_empty() {
-                        d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
-                    } else {
-                        seg_bar(d, t, bx, by, bw, bh, &m.segs);
-                    }
-                    (bx + bw + 6.0, METER_W - 54.0 - bw - 10.0)
-                } else {
-                    (bx, METER_W - 54.0 - 6.0)
-                };
-                let tc = if m.bar && m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
-                d.ui_text(&m.text, text_x, r.y + 3.0, text_w, r.h, hex(tc));
-                x += METER_W;
-            }
+            draw_strip(d, t, r, &summary(v.agent, s, &v.plan), &meters(v.agent, s, v.now));
         }
     }
     if let Some(p) = v.popup {
         draw_popup(d, t, p, &popup_lines(v.agent, v.snap.as_ref(), &v.plan, v.now), v.pinned);
+    }
+}
+
+/// Riassunto a sinistra e misuratori a destra, quanti ce ne stanno. La usano anche le conversazioni
+/// (src/boundary/ui/chat/usage.rs).
+pub fn draw_strip(d: &mut Draw, t: &Theme, r: Rect, summary: &str, ms: &[Meter]) {
+    let fit = ((r.w * 0.55) / METER_W).floor().max(0.0) as usize;
+    let shown = &ms[..ms.len().min(fit)];
+    let meters_w = shown.len() as f32 * METER_W;
+    d.ui_text(summary, r.x + 8.0, r.y + 3.0, (r.w - meters_w - 16.0).max(0.0), r.h, hex(t.fg));
+    let mut x = r.x + r.w - meters_w;
+    for m in shown {
+        d.ui_text(&m.label, x, r.y + 3.0, 52.0, r.h, hex(t.muted));
+        let (bx, by, bw, bh) = (x + 54.0, r.y + r.h / 2.0 - 3.0, 54.0, 6.0);
+        let (text_x, text_w) = if m.bar {
+            d.fill(bx, by, bw, bh, hex(t.surface));
+            if m.segs.is_empty() {
+                d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
+            } else {
+                seg_bar(d, t, bx, by, bw, bh, &m.segs);
+            }
+            (bx + bw + 6.0, METER_W - 54.0 - bw - 10.0)
+        } else {
+            (bx, METER_W - 54.0 - 6.0)
+        };
+        let tc = if m.bar && m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
+        d.ui_text(&m.text, text_x, r.y + 3.0, text_w, r.h, hex(tc));
+        x += METER_W;
     }
 }
 

@@ -10,6 +10,7 @@
 use super::file_finder_glue::FileFinderUi;
 use super::ime::Composition;
 use super::links::LinkHover;
+use super::panes::PaneBody;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
 use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, anim_glue, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, paste_glue, search, selection, ssh_upload, titlebar, update_glue};
@@ -18,6 +19,7 @@ use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
 use crate::boundary::ui::aim;
+use crate::boundary::ui::chat::usage::UsageBar;
 use crate::boundary::ui::env_popover;
 use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::boundary::ui::launcher::Launcher;
@@ -28,6 +30,7 @@ use crate::control::workspace::{self, SidebarState};
 use crate::entity::agent_env::AgentEnv;
 use crate::entity::anim::OpenFx;
 use crate::entity::geom::Color;
+use crate::entity::i18n::tr;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
@@ -67,6 +70,8 @@ struct PanesView {
     area: Rect,
     rects: Vec<(PaneId, Rect)>,
     focus: PaneId,
+    /// La tastiera è del pane con il focus, non dell'editor o di un pannello.
+    keyboard: bool,
     multi: bool,
     names: Vec<(PaneId, String)>,
     renaming: Option<(PaneId, String, bool)>,
@@ -94,6 +99,8 @@ struct StatusView {
     index_badge: Option<index_glue::IndexBadge>,
     queue_view: Option<(Rect, crate::entity::upload::Summary)>,
     usage_bar: Option<usage::View>,
+    /// Consumo della conversazione con il focus, al posto di `usage_bar`.
+    chat_usage: Option<UsageBar>,
 }
 
 /// Pannelli che velano la finestra: consumo, errori del browser, subagent, impostazioni.
@@ -228,6 +235,7 @@ impl App {
         let covered = self.editor_covered();
         let usage_bar = self.usage_strip().zip(self.usage_target()).map(|(r, tg)| self.usage.view(r, tg.agent, &self.config));
         let (client_w, client_h) = self.client_dip();
+        self.layout_chats();
         let mut panes_view = self.panes_view();
         let left = self.left_column_view();
         let agents = self.agents_view(self.pane_slot(), client_w);
@@ -245,6 +253,7 @@ impl App {
             index_badge: self.index_badge(),
             queue_view: self.upload_rect(),
             usage_bar,
+            chat_usage: self.chat_usage_bar(),
         };
         panes_view.drop_pane = self.tree_drop_pane();
         // Pulsante e popover «$env» (src/control/app/env_glue.rs).
@@ -370,6 +379,7 @@ impl App {
         if self.usage.sync(self.usage_target()) {
             self.relayout();
         }
+        self.sync_chat_usage();
         // Subagent: pane con Claude Code da osservare (src/control/app/subagent_glue.rs).
         self.sync_subagents();
         // Fatti della sessione di destinazione: pane con un agente da osservare (src/control/app/session_facts_glue.rs).
@@ -441,6 +451,7 @@ impl App {
         PanesView {
             area,
             focus: tab.layout.focus,
+            keyboard: self.ime_target(),
             multi: rects.len() > 1,
             rects,
             names,
@@ -499,16 +510,17 @@ impl App {
             .into_iter()
             .filter_map(|(ti, id)| {
                 let p = self.panes.get(&id)?;
-                let title = match (p.app(), p.vt.title.is_empty()) {
-                    (Some(app), _) => app.to_string(),
-                    (None, false) => p.vt.title.clone(),
-                    (None, true) => "shell".to_string(),
+                let title = match (p.chat(), p.app(), p.title()) {
+                    (Some(chat), _, _) => chat.engine.name().to_string(),
+                    (None, Some(app), _) => app.to_string(),
+                    (None, None, "") => "shell".to_string(),
+                    (None, None, title) => title.to_string(),
                 };
-                let state = p.state.as_deref().map(|s| format!(" · {s}")).unwrap_or_default();
+                let state = shown_state(p).map(|s| format!(" · {s}")).unwrap_or_default();
                 let (subs, open) = self.sub_rows(id);
                 Some(workspace::AgentRow {
                     title: format!("{title}{state}"),
-                    sub: format!("{} · {} · {}", p.pty.label(), self.tabs[ti].name, workspace::basename(&p.cwd)),
+                    sub: format!("{} · {} · {}", p.label(), self.tabs[ti].name, workspace::basename(&p.cwd)),
                     dot: self.pane_state_color(t, id, p.state.as_deref()),
                     selected: ti == self.active && id == focus,
                     subs,
@@ -523,11 +535,11 @@ impl App {
             return self.status_msg.clone();
         }
         let Some(p) = self.focused() else { return String::new() };
-        let mut s = format!("● {}", p.pty.label());
-        if let Some(app) = p.app() {
+        let mut s = format!("● {}", p.label());
+        if let Some(app) = p.chat().map(|c| c.engine.name()).or(p.app()) {
             s.push_str(&format!("  ·  {app}"));
         }
-        if let Some(st) = &p.state {
+        if let Some(st) = shown_state(p) {
             s.push_str(&format!(" [{st}]"));
         }
         if !p.cwd.is_empty() {
@@ -542,6 +554,15 @@ impl App {
         s.push_str("    ");
         s.push_str(crate::entity::i18n::tr("Ctrl+B per i comandi"));
         s
+    }
+}
+
+/// Stato in colonna Agenti e barra di stato: per i terminali quello dichiarato dall'agente, per una
+/// conversazione l'etichetta dell'intestazione («al lavoro»), assente a riposo.
+fn shown_state(p: &PaneState) -> Option<&str> {
+    match p.chat() {
+        Some(_) => style::state_label(p.state.as_deref()).map(tr),
+        None => p.state.as_deref(),
     }
 }
 
@@ -673,8 +694,14 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         // Stato dell'agente: pallino ed etichetta nell'intestazione, barretta in cima al pane.
         let state = v.states.iter().find(|(pid, _)| pid == id).and_then(|(_, c)| *c);
         header::draw_frame(d, t, *r, style::pane_accent(*id == focus, multi), state);
+        // Conversazione: agente, poi titolo.
+        let (name, title) = match p.chat() {
+            Some(chat) => (chat.engine.name(), Some(name).filter(|n| *n != chat.engine.name())),
+            None => (name, None),
+        };
         let view = header::HeaderView {
             name,
+            title,
             focused: *id == focus,
             state: state.zip(style::state_label(p.state.as_deref())),
             editing,
@@ -684,7 +711,10 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         };
         header::draw(d, t, *r, &view);
         let b = header::body_rect(*r);
-        d.pane(&p.vt, b.x + 2.0, b.y + 1.0, b.w - 4.0, b.h - 2.0, *id == focus);
+        match &p.body {
+            PaneBody::Term(p) => d.pane(&p.vt, b.x + 2.0, b.y + 1.0, b.w - 4.0, b.h - 2.0, *id == focus),
+            PaneBody::Chat(c) => c.view.draw(d, t, c.engine, &c.conversation, *id == focus && v.keyboard),
+        }
         if let Some((_, text, frac)) = upload_view.as_ref().filter(|(pid, _, _)| pid == id) {
             ssh_upload::draw_strip(d, t, b, text, *frac);
         }
@@ -692,15 +722,17 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         if let Some(h) = link_hover.filter(|h| h.pane == *id) {
             d.link_underline(b.x + 2.0, b.y + 1.0, h.start, h.end, h.row, hex(t.accent));
         }
-        // Composizione IME in linea sul cursore del pane con focus.
+        // Composizione IME in linea sul cursore del pane con focus (una conversazione la disegna
+        // nel suo campo).
         if *id == focus
+            && let Some(p) = p.term()
             && let (Some(comp), Some(cur)) = (ime, p.vt.cursor.filter(|_| !p.vt.in_copy_mode()))
         {
             d.push_clip(b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0));
             d.ime_composition(b.x + 2.0, b.y + 1.0, (cur.x, cur.y), &comp.text, &comp.attrs, comp.caret, rgb(p.vt.fg), rgb(p.vt.bg));
             d.pop_clip();
         }
-        if p.vt.in_copy_mode() {
+        if let Some(p) = p.term().filter(|p| p.vt.in_copy_mode()) {
             selection::draw_copy_badge(d, t, *r, p.vt.copy_selecting());
         }
         // Terminale che riceverebbe la voce trascinata dall'albero.
@@ -750,6 +782,9 @@ fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[
     // Barra consumo agenti.
     if let Some(v) = &v.usage_bar {
         usage::draw(d, t, v);
+    }
+    if let Some(u) = &v.chat_usage {
+        u.draw(d, t);
     }
 }
 

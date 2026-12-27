@@ -93,7 +93,7 @@ impl App {
     fn prompt_dest_agent(&self) -> Option<(PaneId, Target)> {
         let dest = self.prompt.destination?;
         let pane = self.panes.get(&dest)?;
-        let agent = match usage::detect(pane.app(), &pane.vt.title)? {
+        let agent = match usage::detect(pane.app(), pane.title())? {
             usage::Agent::Claude => Target::Claude,
             usage::Agent::Codex => Target::Codex,
             usage::Agent::OpenCode => Target::OpenCode,

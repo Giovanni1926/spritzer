@@ -4,7 +4,7 @@
 //! transcript, gruppi dell'utente (modello in `src/entity/session_groups.rs`, salvati da
 //! `src/boundary/system/session_groups.rs`).
 
-use super::{App, MenuCtx, PaneIo};
+use super::{App, MenuCtx};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::window::{MessageKind, PromptColors};
 use crate::boundary::system::sessions::{self, SessionInfo, agent_key};
@@ -296,10 +296,7 @@ impl App {
     /// della sessione; per tutti, un pane avviato da spritzer per riprendere proprio quella.
     fn session_pane(&self, s: &SessionInfo) -> Option<PaneId> {
         if let Some(pid) = s.active_pid {
-            let found = self.panes.iter().find(|(_, p)| match &p.pty {
-                PaneIo::Pty(pty) => crate::boundary::platform::os::process_tree(pty.pid).contains(&pid),
-                _ => false,
-            });
+            let found = self.panes.iter().find(|(_, p)| p.pid().is_some_and(|root| crate::boundary::platform::os::process_tree(root).contains(&pid)));
             if let Some((id, _)) = found {
                 return Some(*id);
             }

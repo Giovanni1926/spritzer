@@ -131,7 +131,8 @@ opencode e GitHub Copilot CLI.
 
 ## Launcher
 
-`Ctrl+B Spazio` apre il launcher con i programmi avviabili, le connessioni SSH e i template degli
+`Ctrl+B Spazio` apre il launcher con i programmi avviabili, «Nuova conversazione» (vedi
+[conversazioni.md](conversazioni.md)), le connessioni SSH e i template degli
 agenti definiti in `config.toml` (`[[templates]]`).
 
 ## Sessioni

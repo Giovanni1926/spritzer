@@ -53,10 +53,12 @@ impl App {
         }
         self.note_input();
         if let Some(p) = self.focused_mut() {
-            p.vt.scroll_to_bottom();
+            // Una conversazione non ha un programma a cui scrivere.
+            let Some(term) = p.term_mut() else { return };
+            term.vt.scroll_to_bottom();
             // Scrivere toglie la selezione (come negli altri terminali).
-            p.vt.clear_selection();
-            p.write(bytes);
+            term.vt.clear_selection();
+            term.write(bytes);
             if p.state.as_deref() == Some("blocked") {
                 p.infer.on_user_input();
             }
@@ -398,13 +400,17 @@ impl App {
     /// Tasti per il terminale con il focus: `Shift+Invio`, Ctrl+S/Ctrl+X in win32-input-mode e
     /// tasti speciali codificati da libghostty-vt.
     fn key_terminal(&mut self, vk: u16, chord: Chord) -> bool {
+        // Conversazione: i tasti sono del suo campo (src/control/app/chat_input_glue.rs).
+        if let Some(eaten) = self.chat_key(chord) {
+            return eaten;
+        }
         let Chord { ctrl, alt, shift, .. } = chord;
         // `Shift+Invio`: a capo senza inviare (opzione `shift_enter`). Con il protocollo kitty attivo
         // lo codifica l'encoder (`CSI 13;2u`), altrimenti si mandano i byte scelti (`ESC CR`).
         let shift_enter = vk == crate::entity::keys::VK_RETURN && shift && !ctrl && !alt;
         if shift_enter {
             use crate::entity::config::ShiftEnterSeq;
-            let Some(p) = self.panes.get(&self.tabs[self.active].layout.focus) else { return false };
+            let Some(p) = self.focused_term() else { return false };
             let kitty = p.vt.terminal().kitty_keyboard_flags().is_ok_and(|f| !f.is_empty());
             if let ShiftEnterSeq::Bytes(b) = self.config.shift_enter.sequence(kitty) {
                 self.send_input(b);
@@ -416,8 +422,7 @@ impl App {
         // (Claude Code li ignora), quindi si manda l'evento completo in win32-input-mode
         // (pressione e rilascio), come Windows Terminal. La sandbox Linux non è ConPTY.
         if ctrl && !alt && let Some(seq) = keys::win32_ctrl_seq(vk, shift) {
-            let focus = self.tabs[self.active].layout.focus;
-            if self.panes.get(&focus).is_some_and(|p| matches!(p.pty, PaneIo::Pty(_))) {
+            if self.focused_term().is_some_and(|p| matches!(p.pty, PaneIo::Pty(_))) {
                 self.send_input(&seq);
                 self.eat_char();
                 return true;
@@ -435,7 +440,7 @@ impl App {
         if alt {
             mods |= key::Mods::ALT;
         }
-        let Some(p) = self.panes.get(&self.tabs[self.active].layout.focus) else { return false };
+        let Some(p) = self.panes.get(&self.tabs[self.active].layout.focus).and_then(|p| p.term()) else { return false };
         let Ok(mut ev) = key::Event::new() else { return false };
         ev.set_action(key::Action::Press).set_key(k).set_mods(mods);
         self.encoder.set_options_from_terminal(p.vt.terminal());
@@ -479,7 +484,7 @@ impl App {
             | A::FontReset
             | A::ScrollPageUp
             | A::ScrollPageDown => self.pane_action(a),
-            A::NewTab | A::NextTab | A::PrevTab | A::GotoTab(_) | A::CloseTab | A::Workspaces | A::Launcher => self.workspace_action(a),
+            A::NewTab | A::NextTab | A::PrevTab | A::GotoTab(_) | A::CloseTab | A::Workspaces | A::Launcher | A::NewChat => self.workspace_action(a),
             A::Explorer
             | A::Settings
             | A::Usage
@@ -565,9 +570,13 @@ impl App {
             Action::Paste => self.paste(),
             Action::FontBigger | Action::FontSmaller | Action::FontReset => self.font_action(a),
             Action::ScrollPageUp | Action::ScrollPageDown => {
-                if let Some(p) = self.focused_mut() {
+                let up = a == Action::ScrollPageUp;
+                if self.chat_scroll_page(up) {
+                    return;
+                }
+                if let Some(p) = self.focused_term_mut() {
                     let rows = p.vt.size().1 as isize;
-                    p.vt.scroll(if a == Action::ScrollPageUp { -rows } else { rows });
+                    p.vt.scroll(if up { -rows } else { rows });
                     p.vt.refresh();
                 }
                 self.invalidate();
@@ -619,7 +628,8 @@ impl App {
         self.relayout();
     }
 
-    /// Azioni sui workspace: nuovo, successivo, precedente, per numero, chiusura, scelta, launcher.
+    /// Azioni sui workspace: nuovo, successivo, precedente, per numero, chiusura, scelta, launcher,
+    /// nuova conversazione.
     fn workspace_action(&mut self, a: Action) {
         match a {
             Action::NewTab => self.new_tab(),
@@ -638,6 +648,7 @@ impl App {
             Action::CloseTab => self.close_tab(),
             Action::Workspaces => self.toggle_ws_picker(),
             Action::Launcher => self.open_launcher(),
+            Action::NewChat => self.new_chat(),
             _ => {}
         }
     }
@@ -796,6 +807,13 @@ impl App {
         if self.copy_mode_char(c) {
             return;
         }
+        if self.focused_chat().is_some() {
+            // Alt+tasto e i caratteri di controllo (Ctrl+lettera) non sono testo.
+            if !sys && !c.is_control() {
+                self.input_text(c.encode_utf8(&mut [0u8; 4]));
+            }
+            return;
+        }
         let mut bytes = Vec::with_capacity(4);
         if sys {
             bytes.push(0x1b); // Alt+tasto
@@ -819,7 +837,7 @@ impl App {
     /// In un pane agente e con un numero di righe sufficiente, prima propone in un
     /// popup sul pane di aprire il blocco in Prompt Cleaner (I-07, #139).
     pub(super) fn paste_text(&mut self, text: &str) {
-        if self.config.proposes_paste(self.focused().is_some_and(|p| p.app().is_some()), text) {
+        if self.config.proposes_paste(self.focused().is_some_and(|p| p.term().is_some() && p.app().is_some()), text) {
             let pane = self.tabs[self.active].layout.focus;
             self.paste_proposal = Some(PendingPaste { pane, text: text.to_string() });
             self.invalidate();
@@ -835,12 +853,16 @@ impl App {
     pub(super) fn paste_to(&mut self, pane: PaneId, text: &str, send: bool) {
         self.note_input();
         let Some(p) = self.panes.get_mut(&pane) else { return };
-        let bracketed = p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);
+        let Some(term) = p.term_mut() else {
+            self.chat_insert(pane, text);
+            return;
+        };
+        let bracketed = term.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);
         let bytes = paste_bytes(text, bracketed, send);
-        p.vt.scroll_to_bottom();
+        term.vt.scroll_to_bottom();
         // Scrivere toglie la selezione (come negli altri terminali).
-        p.vt.clear_selection();
-        p.write(&bytes);
+        term.vt.clear_selection();
+        term.write(&bytes);
         if p.state.as_deref() == Some("blocked") {
             p.infer.on_user_input();
         }
@@ -928,7 +950,11 @@ impl App {
 
     /// `Ctrl+Shift+F`: apre la barra di ricerca sul pane con focus.
     pub(super) fn open_search(&mut self) {
-        let rows = self.focused().map(|p| p.vt.screen_rows()).unwrap_or_default();
+        // Si cerca nel testo del terminale: una conversazione non ne ha uno.
+        if self.focused().is_some_and(|p| p.chat().is_some()) {
+            return;
+        }
+        let rows = self.focused_term().map(|p| p.vt.screen_rows()).unwrap_or_default();
         self.search = Some(search::Search::new(rows));
         self.invalidate();
     }
@@ -941,7 +967,7 @@ impl App {
     /// Porta il viewport sull'occorrenza corrente della ricerca.
     pub(super) fn scroll_to_match(&mut self) {
         let Some((row, _)) = self.search.as_ref().and_then(|s| s.current()) else { return };
-        if let Some(p) = self.focused_mut() {
+        if let Some(p) = self.focused_term_mut() {
             p.vt.scroll_to_row(row as usize);
             p.vt.refresh();
         }

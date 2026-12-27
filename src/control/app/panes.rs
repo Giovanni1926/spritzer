@@ -7,9 +7,11 @@ use crate::boundary::platform::pty::{Pty, Spawn};
 use crate::boundary::platform::sandbox::{self, Sandbox};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::usage;
+use super::chat_glue::ChatPane;
 use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
+use crate::entity::i18n::tr;
 use crate::entity::layout::{self, Axis, Layout, PaneId};
 use crate::entity::onboarding::HintEvent;
 use crate::entity::prompt::queue as prompt_queue;
@@ -30,8 +32,12 @@ impl App {
             return;
         }
         let Some(p) = self.focused() else { return };
-        let Some(c) = p.vt.cursor else { return };
         let focus = self.tabs[self.active].layout.focus;
+        let Some(p) = p.term() else {
+            self.chat_update_ime_pos(focus);
+            return;
+        };
+        let Some(c) = p.vt.cursor else { return };
         let Some(rect) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(i, _)| *i == focus).map(|(_, r)| r) else {
             return;
         };
@@ -72,8 +78,11 @@ impl App {
     /// Nome mostrato nell'intestazione del pane.
     pub(super) fn pane_name(&self, id: PaneId) -> String {
         let Some(p) = self.panes.get(&id) else { return "shell".into() };
-        let custom = self.names.get(&id).map(String::as_str).or(p.program.label());
-        header::display_name(custom, p.app(), &p.vt.title, &p.cwd)
+        let custom = self.names.get(&id).map(String::as_str);
+        if let Some(chat) = p.chat() {
+            return chat.name(custom);
+        }
+        header::display_name(custom.or(p.program.label()), p.app(), p.title(), &p.cwd)
     }
 
     /// Avvia la rinomina in linea del pane con focus.
@@ -105,6 +114,12 @@ impl App {
     /// Avvia `program` in una ConPTY nella cartella `cwd` (o nella home se non esiste più).
     pub(super) fn spawn_pane(&mut self, id: PaneId, cwd: &str, program: Program) -> std::result::Result<(), String> {
         let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
+        // Conversazione: nessun processo finché non si manda il primo messaggio.
+        if let Program::Chat(engine) = program {
+            let body = PaneBody::Chat(Box::new(ChatPane::new(engine)));
+            self.panes.insert(id, PaneState::new(body, program, cwd, None));
+            return Ok(());
+        }
         // Lo script bash dell'integrazione OSC 133 va su disco prima di avviare la shell.
         if program == Program::GitBash && self.config.shell_integration {
             let _ = crate::boundary::system::programs::ensure_bash_integration();
@@ -159,8 +174,7 @@ impl App {
         };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
         apply_theme_to(&mut vt, self.terminal_theme);
-        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
-        self.panes.insert(id, state);
+        self.panes.insert(id, PaneState::new(PaneBody::Term(Box::new(TermPane { vt, pty })), program, cwd, env_fp));
         Ok(())
     }
 
@@ -195,9 +209,8 @@ impl App {
         if !self.panes.contains_key(&id) {
             return;
         }
-        let ok = self.confirm_busy(&[id], "Chiudere il terminale?", "Chiudi", |what| {
-            crate::entity::i18n::fill("{}\n\nChiudere il terminale comunque?", &[what])
-        });
+        let (title, text) = self.close_texts(id);
+        let ok = self.confirm_busy(&[id], title, "Chiudi", |what| crate::entity::i18n::fill(text, &[what]));
         if ok {
             self.remove_pane(id);
         }
@@ -228,7 +241,7 @@ impl App {
             // Con il browser aperto (o lo zoom) si vede solo il pane con il focus: va ridisegnato.
             let f = self.tabs[t].layout.focus;
             if let Some(p) = self.panes.get_mut(&f) {
-                p.vt.refresh();
+                p.refresh();
             }
         }
         self.status_msg = crate::entity::i18n::fill("«{}» è in background", &[&self.pane_name(id)]);
@@ -262,7 +275,7 @@ impl App {
         self.place_new_pane(target, axis, id);
         self.tabs[self.active].layout.focus = id;
         if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
+            p.refresh();
         }
         if let Some(p) = self.focused() {
             p.focus_event(true);
@@ -294,10 +307,10 @@ impl App {
             return;
         };
         if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
+            p.refresh();
         }
         if let Some(p) = self.panes.get_mut(&out) {
-            p.vt.refresh();
+            p.refresh();
         }
         if let Some(p) = self.focused() {
             p.focus_event(true);
@@ -327,10 +340,10 @@ impl App {
             return;
         }
         if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
+            p.refresh();
         }
         if let Some(p) = self.panes.get_mut(&out) {
-            p.vt.refresh();
+            p.refresh();
         }
         if let Some(p) = self.focused() {
             p.focus_event(true);
@@ -399,7 +412,7 @@ impl App {
         }
         tab.layout.focus = id;
         if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
+            p.refresh();
         }
         if let Some(p) = self.focused() {
             p.focus_event(true);
@@ -484,7 +497,7 @@ impl App {
         if let Some(next) = self.tabs[t].drop_pane(id, placeholder)
             && let Some(p) = self.panes.get_mut(&next)
         {
-            p.vt.refresh();
+            p.refresh();
         }
         if !self.tabs[t].keep(|id| self.panes.contains_key(&id)) {
             // Segnaposto rimasto senza terminali (non dovrebbe capitare): via la tab.
@@ -571,7 +584,7 @@ impl App {
         // Con il browser aperto (o lo zoom) si vede solo il pane con il focus: cambia quello mostrato.
         if self.browser_shown || self.tabs[self.active].layout.zoomed {
             if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.refresh();
+                p.refresh();
             }
             self.relayout();
             self.update_title();
@@ -594,9 +607,10 @@ impl App {
                     // Caricamento SSH in corso su questo pane: l'output non va al VT.
                     let Some(data) = self.upload_filter(id, data) else { continue };
                     let Some(p) = self.panes.get_mut(&id) else { continue };
-                    let res = p.vt.feed(&data);
+                    let Some(term) = p.term_mut() else { continue };
+                    let res = term.vt.feed(&data);
                     // Risposte alle interrogazioni del programma (DA, colori, dimensioni...).
-                    p.write(&res.replies);
+                    term.write(&res.replies);
                     // Comandi terminati (OSC 133): alimentano il contesto dei prompt e terminal_tail (#163).
                     for cmd in &res.finished_commands {
                         crate::boundary::cli::mcp::terminal_command_finished(
@@ -645,7 +659,8 @@ impl App {
                         p.infer.watch.touch(now);
                         if res.title_changed
                             && p.app() == Some("claude-code")
-                            && let Some(st) = p.infer.on_title(&p.vt.title, p.state.as_deref(), now)
+                            && let PaneBody::Term(term) = &p.body
+                            && let Some(st) = p.infer.on_title(&term.vt.title, p.state.as_deref(), now)
                         {
                             new_state = Some(st.map(str::to_string));
                         }
@@ -662,7 +677,8 @@ impl App {
                     // chiude, quindi ciò che ha scritto si mostra in un messaggio.
                     if p.program != Program::Shell && p.started.elapsed() < START_FAIL {
                         let (command, key) = p.program.missing_command(&self.config).unwrap_or_default();
-                        start_error = start_failure(code, &p.vt.screen_rows(), &command, key).or(start_error);
+                        let rows = p.term().map(|t| t.vt.screen_rows()).unwrap_or_default();
+                        start_error = start_failure(code, &rows, &command, key).or(start_error);
                     }
                     self.remove_pane(id);
                 }
@@ -671,7 +687,7 @@ impl App {
         // Solo i pane visibili preparano le righe da disegnare; gli altri al cambio tab.
         for id in self.tabs[self.active].layout.panes() {
             if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.refresh();
+                p.refresh();
             }
         }
         if title_dirty {
@@ -731,7 +747,8 @@ impl App {
                 p.infer.watch.due = None;
                 continue;
             }
-            let seen = prompt::awaiting_input_for(p.app(), &p.vt.bottom_text(prompt::SCAN_ROWS));
+            let PaneBody::Term(term) = &p.body else { continue };
+            let seen = prompt::awaiting_input_for(p.app(), &term.vt.bottom_text(prompt::SCAN_ROWS));
             if let Some(st) = p.infer.on_scan(seen, p.state.as_deref(), now) {
                 changes.push((*id, st.map(str::to_string)));
             }
@@ -750,7 +767,7 @@ impl App {
     /// Segnale da `spritzer.exe hook` (WM_COPYDATA) per il pane `pane`.
     pub(super) fn on_hook(&mut self, pane: u32, sig: prompt::Signal) {
         let id = PaneId(pane);
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        let Some(p) = self.panes.get_mut(&id).filter(|p| p.term().is_some()) else { return };
         p.hooked = true;
         let before = p.state.clone();
         let reported = p.reported;
@@ -812,7 +829,11 @@ impl App {
         let previous = pane.state.clone();
         pane.state = new_state;
         let working = pane.state.as_deref() == Some("working");
-        let passage = prompt_queue::passage(previous.as_deref(), pane.state.as_deref(), pane.app().is_some());
+        // Coda dei prompt e micropiano seguono solo gli agenti nei terminali.
+        let passage = match pane.term() {
+            Some(_) => prompt_queue::passage(previous.as_deref(), pane.state.as_deref(), pane.app().is_some()),
+            None => prompt_queue::Passage::None,
+        };
         let watching = id == focus && self.win.is_foreground();
         let audible = !(self.config.sound_only_unfocused && watching);
         match pane.state.as_deref() {
@@ -843,7 +864,13 @@ impl App {
     }
 
     pub(super) fn update_title(&self) {
-        let title = self.focused().map(|p| p.program.label().map_or_else(|| p.vt.title.clone(), str::to_string)).filter(|t| !t.is_empty());
+        let title = self
+            .focused()
+            .map(|p| match p.chat() {
+                Some(chat) => chat.name(None),
+                None => p.program.label().unwrap_or(p.title()).to_string(),
+            })
+            .filter(|t| !t.is_empty());
         let text = match title {
             Some(t) => format!("{t} — Spritzer"),
             None => "Spritzer".to_string(),
@@ -889,9 +916,27 @@ fn forced_status_env(program: &Program) -> Option<(&'static str, &'static str)> 
     (program.app() == Some("antigravity")).then_some(("AGY_CLI_OSC7501", "on"))
 }
 
-pub(super) struct PaneState {
+/// Terminale di un pane: griglia e programma che ci scrive.
+pub(super) struct TermPane {
     pub(super) vt: VtPane,
     pub(super) pty: PaneIo,
+}
+
+impl TermPane {
+    pub(super) fn write(&self, bytes: &[u8]) {
+        let _ = self.pty.write(bytes);
+    }
+}
+
+/// Contenuto di un pane: un terminale o una conversazione con un agente (#243). Un pane non
+/// implica un PTY: chi ha bisogno del terminale passa da [`PaneState::term`].
+pub(super) enum PaneBody {
+    Term(Box<TermPane>),
+    Chat(Box<ChatPane>),
+}
+
+pub(super) struct PaneState {
+    pub(super) body: PaneBody,
     /// Programma con cui il pane è stato avviato (si riavvia uguale alla riapertura).
     pub(super) program: Program,
     /// Stato agente: idle/working/done/blocked/error. Da OSC 7501 o, per Claude Code e Codex
@@ -914,9 +959,63 @@ pub(super) struct PaneState {
 }
 
 impl PaneState {
-    /// Processo radice del pane (la ConPTY); `None` in una sandbox.
+    pub(super) fn new(body: PaneBody, program: Program, cwd: String, env_fp: Option<(crate::entity::agent_env::Target, u64)>) -> Self {
+        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp }
+    }
+
+    pub(super) fn term(&self) -> Option<&TermPane> {
+        match &self.body {
+            PaneBody::Term(t) => Some(t),
+            PaneBody::Chat(_) => None,
+        }
+    }
+
+    pub(super) fn term_mut(&mut self) -> Option<&mut TermPane> {
+        match &mut self.body {
+            PaneBody::Term(t) => Some(t),
+            PaneBody::Chat(_) => None,
+        }
+    }
+
+    pub(super) fn chat(&self) -> Option<&ChatPane> {
+        match &self.body {
+            PaneBody::Chat(c) => Some(c),
+            PaneBody::Term(_) => None,
+        }
+    }
+
+    pub(super) fn chat_mut(&mut self) -> Option<&mut ChatPane> {
+        match &mut self.body {
+            PaneBody::Chat(c) => Some(c),
+            PaneBody::Term(_) => None,
+        }
+    }
+
+    /// Titolo del terminale (OSC 0/2); vuoto in una conversazione, che ha il suo
+    /// ([`ChatPane::name`]).
+    pub(super) fn title(&self) -> &str {
+        self.term().map_or("", |t| &t.vt.title)
+    }
+
+    /// Prepara le righe da disegnare del terminale; una conversazione si disegna dal suo modello.
+    pub(super) fn refresh(&mut self) {
+        if let Some(t) = self.term_mut() {
+            t.vt.refresh();
+        }
+    }
+
+    /// Che cosa c'è nel pane, per colonna Agenti e barra di stato: «pid N», «sandbox»,
+    /// «conversazione».
+    pub(super) fn label(&self) -> String {
+        match &self.body {
+            PaneBody::Term(t) => t.pty.label(),
+            PaneBody::Chat(_) => tr("conversazione").to_string(),
+        }
+    }
+
+    /// Processo radice del terminale (la ConPTY); `None` in una sandbox e in una conversazione.
     pub(super) fn pid(&self) -> Option<u32> {
-        match &self.pty {
+        match &self.term()?.pty {
             PaneIo::Pty(pty) => Some(pty.pid),
             PaneIo::Sandbox(_) => None,
         }
@@ -932,28 +1031,31 @@ impl PaneState {
         self.reported_app
             .as_deref()
             .or(self.program.app())
-            .or_else(|| usage::detect_pane(None, &self.vt.title, self.pid()).map(usage::app_name))
+            .or_else(|| usage::detect_pane(None, self.title(), self.pid()).map(usage::app_name))
     }
 
     /// Una shell in cui l'agente è uscito, anche se il suo ultimo stato è rimasto: il comando è
     /// terminato (OSC 133) e il titolo non è più di un agente.
     pub(super) fn back_to_shell(&self) -> bool {
-        self.program.app().is_none() && self.vt.command_ended() && usage::detect(None, &self.vt.title).is_none()
+        self.program.app().is_none() && self.term().is_some_and(|t| t.vt.command_ended()) && usage::detect(None, self.title()).is_none()
     }
 
+    /// Scrive al programma del terminale; in una conversazione non fa nulla.
     pub(super) fn write(&self, bytes: &[u8]) {
-        let _ = self.pty.write(bytes);
+        if let Some(t) = self.term() {
+            t.write(bytes);
+        }
     }
 
     /// Stato da ricavare senza OSC 7501: Claude Code, Codex o Antigravity che non l'hanno mai
     /// inviato.
     pub(super) fn infers(&self) -> bool {
-        !self.reported && matches!(self.app(), Some("claude-code" | "codex" | "antigravity"))
+        !self.reported && self.term().is_some() && matches!(self.app(), Some("claude-code" | "codex" | "antigravity"))
     }
 
     /// Focus in/out al programma, solo se ha attivato la modalità 1004.
     pub(super) fn focus_event(&self, gained: bool) {
-        if self.vt.mode(Mode::FOCUS_EVENT) {
+        if self.term().is_some_and(|t| t.vt.mode(Mode::FOCUS_EVENT)) {
             self.write(if gained { b"\x1b[I" } else { b"\x1b[O" });
         }
     }
