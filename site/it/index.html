@@ -77,7 +77,7 @@
       <div class="hero hero-wide">
         <div class="hero-copy">
           <h1>Terminali e agenti AI in una sola finestra</h1>
-          <p class="lead">Spritzer è un'app Windows nativa, scritta in Rust con Direct2D. Divide la finestra in pane per terminali e agenti AI (Claude Code, Codex, opencode, GitHub Copilot CLI) e ci mette accanto editor, explorer, ricerca, SQL, API, SSH, un browser di debug e una sandbox Linux.</p>
+          <p class="lead">Spritzer è un'app Windows nativa, scritta in Rust con Direct2D. Divide la finestra in pane per terminali, conversazioni e agenti AI (Claude Code, Codex, opencode, GitHub Copilot CLI, Antigravity) e ci mette accanto editor, explorer, ricerca, SQL, API, SSH, un browser di debug e una sandbox Linux.</p>
           <div class="install">
             <p>In PowerShell, senza diritti di amministratore:</p>
             <div class="install-row">
@@ -104,8 +104,18 @@
         <div class="showcase">
           <article class="showcase-item">
             <div class="showcase-text">
+              <h3>Conversazioni con gli agenti</h3>
+              <p>Una chat dentro un pane, al posto del terminale: scegli agente, modello, ragionamento e permessi, usa <code>/</code> per i comandi e <code>@</code> per i file, rispondi alle schede di permesso e delega a un agente del progetto scritto in <code>.spritzer/agents.json</code>. Se serve il terminale, <strong>Apri nel terminale</strong> riprende la stessa sessione e si torna indietro con un click.</p>
+              <p><a href="guide/conversations.html">Guida alle conversazioni</a></p>
+            </div>
+            <figure class="shot">
+              <img src="../assets/shots/it/chat-new.webp" alt="La schermata Nuova conversazione con gli agenti, il modello iniziale e gli agenti del progetto" width="1600" height="1000" loading="lazy">
+            </figure>
+          </article>
+          <article class="showcase-item">
+            <div class="showcase-text">
               <h3>Terminali e agenti, uno accanto all'altro</h3>
-              <p>Ogni pane è un terminale vero (ConPTY) e si divide come in tmux. Lancia Claude Code, Codex, opencode o GitHub Copilot CLI: lo stato dell'agente compare come barretta colorata in cima al pane, pallino ed etichetta nell'intestazione e pallino nella tab, e la taskbar lampeggia quando aspetta te.</p>
+              <p>Ogni pane è un terminale vero (ConPTY) e si divide come in tmux. Lancia Claude Code, Codex, opencode, GitHub Copilot CLI o Antigravity: lo stato dell'agente compare come barretta colorata in cima al pane, pallino ed etichetta nell'intestazione e pallino nella tab, e la taskbar lampeggia quando aspetta te.</p>
               <p><a href="guide/agents.html">Guida a terminali e agenti</a></p>
             </div>
             <figure class="shot">

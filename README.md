@@ -20,13 +20,28 @@ Every terminal is a pane with a local ConPTY and a VT emulator (libghostty). Pan
 
 <p align="center"><img src="site/assets/shots/en/agents.webp" alt="Terminals and agents in split panes" width="800"></p>
 
-- PowerShell, Git Bash and WSL shells, plus Claude Code, Codex, opencode and GitHub Copilot CLI, from the `+` button or the launcher (`Ctrl+B Space`).
+- PowerShell, Git Bash and WSL shells, plus Claude Code, Codex, opencode, GitHub Copilot CLI and Antigravity, from the `+` button or the launcher (`Ctrl+B Space`).
 - Vertical and horizontal splits, resizing, zoom, swap and renamable pane headers.
 - Tabs and workspaces with saved layouts, and terminals you can send to the background.
 - Selection and copy, and `Ctrl+click` on the paths and links the shell prints.
 - Files dropped on a terminal.
 
 Guides: [terminals](https://giovanni1926.github.io/spritzer/en/guide/terminals.html), [workspaces and tabs](https://giovanni1926.github.io/spritzer/en/guide/workspace.html), [Claude Code and Codex integration](https://giovanni1926.github.io/spritzer/en/guide/agents-integration.html).
+
+## Conversations with agents
+
+A conversation is a chat with an agent inside a pane, in place of the terminal (Ctrl+B g, "New conversation" in the `▾` menu or from the launcher). Each agent uses its own sign-in and its own limits: Spritzer does not merge subscriptions.
+
+<p align="center"><img src="site/assets/shots/en/chat-new.webp" alt="The New conversation screen with the agents, the initial model and the project agents" width="800"></p>
+
+- Agents Claude Code, Codex, GitHub Copilot CLI, opencode and Antigravity, with model, reasoning and permissions that can be changed halfway through a conversation too.
+- Commands and skills with `/`, workspace files with `@`, image attachments, queued messages, search in the chat and Prompt Cleaner from the pencil under the field.
+- Permission, question and plan cards above the field, with `1`, `2` and `Esc`; "Always allow" applies only to that conversation.
+- Project agents in `.spritzer/agents.json` (name, engine, model, reasoning and goal), with trust, switches and delegation: a card with live steps, the delegate's pane, a row in the Agents column, permissions reported in the chat and a warning when the same file changes in two places.
+- "Open in terminal" resumes the same session and "Back to the conversation" goes back; a conversation can also be resumed from Sessions.
+- Messages stay on the computer only, in `%LOCALAPPDATA%\spritzer\chats`, and remain 30 days after the pane is closed; unsent drafts in `chat-drafts.json`.
+
+Guide: [conversations with agents](https://giovanni1926.github.io/spritzer/en/guide/conversations.html).
 
 ## The Agents column and usage
 
@@ -36,8 +51,8 @@ Spritzer reads what each agent is doing and shows it next to the terminals, and 
 
 - The state of each agent (working, waiting for input, finished, blocked) as a coloured bar at the top of the pane, a dot and label in the pane header and a dot on the tab, and a taskbar flash when one waits for you.
 - Sounds for finished and waiting agents, which you can limit to when the window is not focused.
-- A column with the agents of your terminals and, under each, its subagents read from the transcripts, with a detail view for each.
-- A Sessions list to resume, fork, rename and group past sessions of Claude Code, Codex, opencode and GitHub Copilot CLI.
+- A column with the agents of your terminals and conversations and, under each, its subagents read from the transcripts and the delegate's row, with a detail view for each.
+- A Sessions list to resume (in a conversation too, for Claude Code), fork, rename and group past sessions of Claude Code, Codex, opencode and GitHub Copilot CLI.
 - A usage panel (`Ctrl+B u`) with the 5-hour and weekly limits of Claude Code and the usage of Codex, opencode and Copilot CLI, a usage bar for the selected pane and the context breakdown.
 
 <p align="center"><img src="site/assets/shots/en/usage.webp" alt="The usage panel" width="800"></p>
@@ -138,6 +153,7 @@ Guide: [variables for agents](https://giovanni1926.github.io/spritzer/en/guide/e
 <p align="center"><img src="site/assets/shots/en/settings.webp" alt="The settings panel" width="800"></p>
 
 - Settings (`Ctrl+,`) for theme, language, sizes, the Claude Code and Codex integrations and shortcuts.
+- Conversations with agents (`Ctrl+B g`), project agents and delegation, besides terminals.
 - A first-run box to open a folder or start Claude Code or Codex, and hints the first time you reach a feature.
 - A shortcuts sheet on `F1`.
 
@@ -193,9 +209,10 @@ The [getting started guide](https://giovanni1926.github.io/spritzer/en/guide/get
 Spritzer collects no telemetry and contacts no servers of its own. Network connections start only
 from your actions: pages you open in the debug browser, remote images in a Markdown preview, the
 Linux sandbox network (through a local Wisp server on 127.0.0.1), SSH connections you start, and
-the agents (Claude Code, Codex) you run in the terminals, under their own terms. The usage panel
-reads only local files of the agents. Settings and data stay on your PC, in `%APPDATA%\spritzer`
-and `%LOCALAPPDATA%\spritzer`.
+the agents (Claude Code, Codex, opencode, GitHub Copilot CLI, Antigravity) you run in terminals or
+conversations, each with its own sign-in and terms. The usage panel reads only local files of the
+agents. Settings and data stay on your PC, in `%APPDATA%\spritzer` and `%LOCALAPPDATA%\spritzer`;
+conversation messages live in `%LOCALAPPDATA%\spritzer\chats`.
 
 ## License
 
