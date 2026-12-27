@@ -40,8 +40,11 @@ Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può 
 ### Agenti del progetto
 
 Sotto «Modello iniziale», nelle cartelle fidate, c'è l'elenco «Può delegare agli agenti del
-progetto (.spritzer/agents.json)». Un progetto senza questo file non delega, e non esistono agenti
-personali: gli unici agenti a cui una conversazione può delegare sono quelli scritti nel progetto.
+progetto (.spritzer/agents.json)». Un progetto senza questo file non delega agli agenti configurati,
+e non esistono agenti personali: gli agenti che compaiono in questo elenco sono quelli scritti nel
+progetto. In più, se l'utente chiede esplicitamente di delegare a un motore o a un modello (per
+esempio «delega a opencode con deepseek/deepseek-flash»), la conversazione può avviare un agente al
+volo senza passare da questo file (vedi «Delegare a un agente del progetto»).
 
 - Il file sta in `.spritzer/agents.json` nella cartella del progetto. Ogni agente ha un `name`, un
   `engine` (`claude`, `codex`, `copilot`, `opencode` o `antigravity`), un `goal` (che cosa fa e
@@ -419,6 +422,12 @@ conto suo. Lo decide l'agente stesso: quando l'utente glielo chiede o quando il 
 nell'obiettivo di uno degli agenti accesi (l'elenco degli agenti attivi con il loro obiettivo è
 nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 
+- Se l'utente chiede esplicitamente un motore o un modello che non è fra gli agenti configurati (per
+  esempio «delega a opencode con deepseek/deepseek-flash»), l'agente delegante avvia un **agente al
+  volo** con quel motore, modello e ragionamento: non serve scriverlo in `.spritzer/agents.json` né
+  accettarlo, esiste solo per quella delega. Nella scheda e nei messaggi compare il nome del modello
+  (oppure «agente al volo» se il modello non è indicato) accanto al motore. Cartella fidata,
+  «Pianifica», una delega alla volta e le regole dei permessi valgono allo stesso modo.
 - Si delega solo dalle conversazioni, non dai terminali. Si può avviare una delega alla volta per
   conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
   delega.
