@@ -11,6 +11,7 @@ mod confirm;
 mod frame;
 pub mod http;
 pub mod os;
+pub mod pdf;
 mod prompt;
 pub mod render;
 pub mod sandbox;

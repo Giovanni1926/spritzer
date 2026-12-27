@@ -65,12 +65,18 @@
 //!   l'indicizzazione gentile).
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
 //!   Option<Watch>`, fermato quando `Watch` viene distrutto): percorsi creati, eliminati, rinominati.
+//! - [`pdf`]: lettura di documenti PDF in sola lettura: `Document::open(path, password)` apre il
+//!   file (bloccante, da usare fuori dal thread UI; `Some(password)` per i documenti protetti),
+//!   `page_count`/`pages`/`page_size` danno numero e dimensioni DIP delle pagine,
+//!   `render_page(index, width, height) -> Result<Raster, String>` renderizza una pagina in BGRA
+//!   premoltiplicato opaco alla dimensione richiesta; niente testo (le pagine sono immagini).
+//!   `Document` è `Send + Sync`, chiude i propri handle WinRT all'uscita e non espone tipi WinRT.
 
 #[cfg(windows)]
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, capture, child, clipboard, conn_registry, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, capture, child, clipboard, conn_registry, conpty as pty, dpapi, http, os, pdf, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(
