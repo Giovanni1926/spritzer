@@ -8,6 +8,7 @@ use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
 use crate::boundary::platform::window::Window;
 use crate::boundary::platform::browser;
+use crate::boundary::system::agent_chat::ChatInbox;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn, Rename};
 use crate::boundary::ui::launcher::Launcher;
@@ -26,6 +27,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod chat_glue;
+mod chat_input_glue;
 mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
@@ -116,7 +119,7 @@ mod shortcuts_glue;
 
 pub use startup::run;
 use menus::MenuCtx;
-use panes::{PaneIo, PaneState, apply_theme_to};
+use panes::{PaneIo, PaneState, TermPane, apply_theme_to};
 use startup::{host_threads, sandbox_mount};
 
 /// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
@@ -197,6 +200,10 @@ struct App {
     win: Window,
     renderer: Renderer,
     inbox: Arc<Inbox>,
+    /// Eventi delle conversazioni con gli agenti (src/control/app/chat_glue.rs).
+    chat_inbox: Arc<ChatInbox>,
+    /// La barra consumo mostra i dati di una conversazione (la striscia toglie spazio ai pane).
+    chat_usage_shown: bool,
     /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
     job: Option<Job>,
     tabs: Vec<Tab>,
@@ -504,7 +511,8 @@ impl App {
             Wake::Git => self.on_git(false),
             Wake::GitRemovals => self.on_git(true),
             Wake::Sessions => self.on_sessions(),
-            Wake::Update | Wake::Upload | Wake::Integrations | Wake::Chat => self.invalidate(),
+            Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
+            Wake::Chat => self.drain_chats(),
             // File caricati in background (editor o diff): si applicano e si ridisegna.
             Wake::Editor => {
                 self.explorer.on_file_loads();
@@ -741,6 +749,24 @@ impl App {
 
     fn focused(&self) -> Option<&PaneState> {
         self.panes.get(&self.tabs[self.active].layout.focus)
+    }
+
+    /// Terminale del pane con il focus; `None` se è una conversazione.
+    fn focused_term(&self) -> Option<&TermPane> {
+        self.focused()?.term()
+    }
+
+    fn focused_term_mut(&mut self) -> Option<&mut TermPane> {
+        self.focused_mut()?.term_mut()
+    }
+
+    /// Terminale del pane `id`; `None` se non c'è o è una conversazione.
+    fn term(&self, id: PaneId) -> Option<&TermPane> {
+        self.panes.get(&id)?.term()
+    }
+
+    fn term_mut(&mut self, id: PaneId) -> Option<&mut TermPane> {
+        self.panes.get_mut(&id)?.term_mut()
     }
 
     fn focused_mut(&mut self) -> Option<&mut PaneState> {

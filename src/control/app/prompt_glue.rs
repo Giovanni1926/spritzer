@@ -301,8 +301,10 @@ impl App {
         self.open_prompt_window(PromptOpen::Text { text: text.to_string(), pane });
     }
 
+    /// Terminale in cui gira un agente: un posto dove si può incollare un prompt. Una
+    /// conversazione riceve i messaggi dal suo campo, non da qui.
     pub(super) fn is_agent_pane(&self, id: PaneId) -> bool {
-        self.panes.get(&id).is_some_and(|p| p.app().is_some() || p.state.is_some())
+        self.panes.get(&id).is_some_and(|p| p.term().is_some() && (p.app().is_some() || p.state.is_some()))
     }
 
     fn current_agent_focus(&self) -> Option<PaneId> {
@@ -1295,11 +1297,12 @@ impl App {
     /// un dialogo appena comparso può non essere ancora nello stato del pane.
     pub(super) fn prompt_target(&self, id: PaneId) -> Option<Target> {
         let p = self.panes.get(&id)?;
+        let vt = &p.term()?.vt;
         Some(Target {
             agent: self.is_agent_pane(id) && !p.back_to_shell(),
-            bracketed_paste: p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false),
+            bracketed_paste: vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false),
             dialog: p.state.as_deref() == Some("blocked")
-                || term_prompt::awaiting_input(&p.vt.bottom_text(term_prompt::SCAN_ROWS)),
+                || term_prompt::awaiting_input(&vt.bottom_text(term_prompt::SCAN_ROWS)),
             working: p.state.as_deref() == Some("working"),
         })
     }
@@ -1477,7 +1480,7 @@ impl App {
     /// Scrive `text` nel pane `id` (bracketed paste se attivo, escape colori rimossi) e preme
     /// Invio se richiesto.
     pub(super) fn paste_to_pane(&mut self, id: PaneId, text: &str, enter: bool) {
-        let Some(p) = self.panes.get(&id) else { return };
+        let Some(p) = self.term(id) else { return };
         let bracketed = p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         let mut bytes = Vec::with_capacity(text.len() + 12);
@@ -1492,9 +1495,11 @@ impl App {
             bytes.extend_from_slice(b"\r");
         }
         if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.scroll_to_bottom();
-            p.vt.clear_selection();
-            p.write(&bytes);
+            if let Some(term) = p.term_mut() {
+                term.vt.scroll_to_bottom();
+                term.vt.clear_selection();
+                term.write(&bytes);
+            }
             if p.state.as_deref() == Some("blocked") {
                 p.infer.on_user_input();
             }

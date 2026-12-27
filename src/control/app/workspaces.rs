@@ -298,7 +298,7 @@ impl App {
             }
             for id in self.tabs[self.active].layout.panes() {
                 if let Some(p) = self.panes.get_mut(&id) {
-                    p.vt.refresh();
+                    p.refresh();
                 }
             }
         }
@@ -415,7 +415,7 @@ impl App {
         }
         for id in self.tabs[idx].layout.panes() {
             if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.refresh();
+                p.refresh();
             }
         }
         self.restore_workspace_doc();

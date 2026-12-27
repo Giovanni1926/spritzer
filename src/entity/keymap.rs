@@ -34,6 +34,8 @@ pub enum Action {
     Settings,
     Usage,
     Launcher,
+    /// Conversazione nuova con un agente, in un pane.
+    NewChat,
     CopyMode,
     SidebarCollapse,
     SidebarHide,
@@ -122,6 +124,7 @@ const NAMES: &[(&str, Action)] = &[
     ("settings", Action::Settings),
     ("usage", Action::Usage),
     ("launcher", Action::Launcher),
+    ("new-chat", Action::NewChat),
     ("copy-mode", Action::CopyMode),
     ("sidebar-collapse", Action::SidebarCollapse),
     ("sidebar-hide", Action::SidebarHide),
@@ -266,6 +269,7 @@ pub fn action_label(a: Action) -> String {
         Settings => tr("Impostazioni").into(),
         Usage => tr("Pannello consumo agenti").into(),
         Launcher => tr("Launcher dei programmi").into(),
+        NewChat => tr("Nuova conversazione").into(),
         CopyMode => tr("Modalità copia").into(),
         SidebarCollapse => tr("Comprimi o espandi la sidebar").into(),
         SidebarHide => tr("Nascondi o mostra la sidebar").into(),
@@ -334,7 +338,7 @@ pub fn action_area(a: Action) -> Area {
         NewTab | NextTab | PrevTab | GotoTab(_) | CloseTab | Workspaces | Launcher | SidebarCollapse | SidebarHide | Settings | ShowShortcuts => Area::Tabs,
         Explorer | FormatDocument | CloseFileTab | NextFileTab | PrevFileTab | OpenToSide => Area::Explorer,
         Search | FindFile | FindInFiles => Area::Search,
-        Usage | BrowserForwardNotes | BrowserErrors | BrowserOpenClipboard | BrowserAnnotate => Area::Agents,
+        NewChat | Usage | BrowserForwardNotes | BrowserErrors | BrowserOpenClipboard | BrowserAnnotate => Area::Agents,
         PromptWindow | PromptSend | PromptPasteAndSend | PromptCopy | PromptCapture | PromptUndo | PromptPrevNote | PromptNextNote | PromptApplyNote => Area::Prompt,
     }
 }
@@ -371,6 +375,7 @@ pub fn action_catalog() -> Vec<ActionInfo> {
         CloseTab,
         Workspaces,
         Launcher,
+        NewChat,
         SidebarCollapse,
         SidebarHide,
         Settings,
@@ -714,6 +719,7 @@ impl Keymap {
             ch(',', Settings),
             ch('u', Usage),
             ch(' ', Launcher),
+            ch('g', NewChat),
             ch('s', SidebarCollapse),
             ch('S', SidebarHide),
             ch('w', Workspaces),
@@ -1081,6 +1087,7 @@ mod tests {
         assert_eq!(Action::from_name("goto-tab-3"), Some(Action::GotoTab(2)));
         assert_eq!(Action::from_name("goto-tab-0"), None);
         assert_eq!(Action::from_name("Split-Vertical"), Some(Action::SplitVertical));
+        assert_eq!(Action::from_name("new-chat"), Some(Action::NewChat));
     }
 
     #[test]
@@ -1105,6 +1112,7 @@ mod tests {
         assert_eq!(pc(','), Some(Action::Settings));
         assert_eq!(pc('u'), Some(Action::Usage));
         assert_eq!(pc(' '), Some(Action::Launcher));
+        assert_eq!(pc('g'), Some(Action::NewChat));
         assert_eq!(pc('['), Some(Action::CopyMode));
         assert_eq!(pc('s'), Some(Action::SidebarCollapse));
         assert_eq!(pc('S'), Some(Action::SidebarHide));

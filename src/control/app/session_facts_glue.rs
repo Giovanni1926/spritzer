@@ -17,8 +17,12 @@ impl App {
     pub(super) fn sync_session_facts(&mut self) {
         let mut now: Vec<PaneId> = Vec::new();
         for (id, p) in &self.panes {
+            // Una conversazione riceve questi dati dal suo motore, non dal transcript.
+            if p.term().is_none() {
+                continue;
+            }
             let pid = p.pid();
-            let Some((agent, processes)) = usage::detect_pane_agent(p.app(), &p.vt.title, pid) else { continue };
+            let Some((agent, processes)) = usage::detect_pane_agent(p.app(), p.title(), pid) else { continue };
             let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
             session_facts::watch(u64::from(id.0), usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid, processes });
             now.push(*id);

@@ -13,8 +13,8 @@ use crate::entity::theme::Theme;
 use crate::entity::titlebar::{self as tb, CaptionBtn, CaptionState, Fixed};
 
 /// Una tab dei terminali nella barra: pillola con raggio 6 (`selected` l'attiva con
-/// l'indicatore d'accento, `hover_chrome` sotto il mouse), pallino di stato, glifo del
-/// terminale, nome e «×» (solo sull'attiva e su quella sotto il mouse; rossa sotto il mouse).
+/// l'indicatore d'accento, `hover_chrome` sotto il mouse), pallino di stato, glifo
+/// (terminale o conversazione), nome e «×» (solo sull'attiva e su quella sotto il mouse; rossa sotto il mouse).
 #[allow(clippy::too_many_arguments)]
 pub fn tab(
     d: &mut Draw,
@@ -23,6 +23,7 @@ pub fn tab(
     r: Rect,
     look: TabLook,
     indicator: Option<Rect>,
+    glyph_code: char,
     label: &str,
     dot: Option<Color>,
     close: Option<bool>,
@@ -45,7 +46,7 @@ pub fn tab(
     if let Some(c) = dot {
         d.ellipse(p.dot.0, p.dot.1, style::TAB_DOT / 2.0, style::TAB_DOT / 2.0, c, None);
     }
-    d.glyph(tb::GLYPH_TERMINAL, p.glyph.x, p.glyph.y, p.glyph.w, p.glyph.h, tb::TERMINAL_GLYPH_SIZE, fg.with_alpha(0.8));
+    d.glyph(glyph_code, p.glyph.x, p.glyph.y, p.glyph.w, p.glyph.h, tb::TERMINAL_GLYPH_SIZE, fg.with_alpha(0.8));
     let fit = crate::control::workspace::fit_text(label, p.label.w, |s: &str| d.r.ui_text_width(s));
     d.push_clip(p.label.x, r.y, p.label.w, r.h);
     d.text(&fit, p.label.x, style::text_top(r.y, r.h), p.label.w + 4.0, r.h, fg, crate::boundary::platform::gfx::Font::Ui);

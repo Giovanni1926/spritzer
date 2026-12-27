@@ -80,7 +80,7 @@ impl App {
             return None;
         }
         let p = self.panes.get(&id)?;
-        let app = match usage::detect(p.app(), &p.vt.title) {
+        let app = match usage::detect(p.app(), p.title()) {
             Some(usage::Agent::Claude) => Some("claude"),
             Some(usage::Agent::Codex) => Some("codex"),
             Some(usage::Agent::OpenCode) => Some("opencode"),
@@ -155,7 +155,7 @@ impl App {
             pane_map(&whole.rects(Rect::new(0.0, 0.0, MAP_W, MAP_H), 2.0), id)
         });
         TargetLook {
-            icon: usage::detect(p.app(), &p.vt.title).map(Icon::agent),
+            icon: usage::detect(p.app(), p.title()).map(Icon::agent),
             state: p.state.clone(),
             map: map.flatten(),
             has_agents,
@@ -175,8 +175,9 @@ impl App {
             .filter(|(id, _)| chosen.contains(id))
             .filter_map(|(id, pane)| {
                 let p = self.panes.get(&id)?;
-                let rows: Vec<String> = p.vt.lines.iter().map(|l| row_text(l)).collect();
-                let row = aim::prompt_row(rows.iter().map(String::as_str), p.vt.cursor.map(|c| c.y as usize));
+                let vt = &p.term()?.vt;
+                let rows: Vec<String> = vt.lines.iter().map(|l| row_text(l)).collect();
+                let row = aim::prompt_row(rows.iter().map(String::as_str), vt.cursor.map(|c| c.y as usize));
                 let b = header::body_rect(pane);
                 let y = (b.y + 1.0 + row as f32 * ch).min(b.y + b.h - ch).max(b.y);
                 let row = Rect::new(b.x + 2.0, y, (b.w - 4.0).max(0.0), ch);

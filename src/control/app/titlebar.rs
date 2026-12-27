@@ -290,7 +290,8 @@ pub(super) fn draw_title_bar(d: &mut Draw, t: &Theme, v: &TitleView, panes: &Has
         let dot = v.dots.get(id).copied().flatten().or_else(|| state_color(t, panes.get(id).and_then(|p| p.state.as_deref())));
         let close = (*id == v.focus || hover).then_some(v.tab_close_hover == Some(*id));
         let ind = (*id == v.focus).then(|| v.indicator).flatten();
-        ui::tab(d, t, &o, *r, look, ind, label, dot, close);
+        let glyph = if panes.get(id).is_some_and(|p| p.chat().is_some()) { style::glyph::CHAT } else { crate::entity::titlebar::GLYPH_TERMINAL };
+        ui::tab(d, t, &o, *r, look, ind, glyph, label, dot, close);
         if v.swap_tab == Some(*id) {
             header::draw_drop_target(d, t, *r, style::RADIUS_POPUP);
         }

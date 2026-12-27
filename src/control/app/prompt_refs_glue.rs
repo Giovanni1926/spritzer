@@ -465,7 +465,7 @@ impl App {
         let Some(dest) = self.prompt.destination else { return Default::default() };
         let Some(cwd) = self.panes.get(&dest).map(|p| p.cwd.clone()) else { return Default::default() };
         let error = |id: &crate::entity::layout::PaneId| {
-            let c = self.panes.get(id)?.vt.commands().pop()?;
+            let c = self.term(*id)?.vt.commands().pop()?;
             let code = c.exit_code.filter(|c| *c != 0)?;
             let line = error_line(&c.output).unwrap_or_default();
             let command = c.command.lines().next().unwrap_or_default().trim().to_string();

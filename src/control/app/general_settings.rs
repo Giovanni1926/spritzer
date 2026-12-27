@@ -848,7 +848,7 @@ impl App {
         self.terminal_theme = themes.terminal;
         self.editor_theme = themes.editor;
         if terminal_changed {
-            for p in self.panes.values_mut() {
+            for p in self.panes.values_mut().filter_map(|p| p.term_mut()) {
                 apply_theme_to(&mut p.vt, themes.terminal);
                 p.vt.refresh();
             }

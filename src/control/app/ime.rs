@@ -63,7 +63,7 @@ impl App {
     pub(super) fn ime_update(&mut self, u: ImeUpdate) {
         if let Some(text) = u.result {
             self.high_surrogate = None;
-            self.send_input(text.as_bytes());
+            self.input_text(&text);
         }
         self.ime = Some(Composition { text: u.text, attrs: u.attrs, caret: u.caret });
         self.update_ime_pos();
@@ -89,6 +89,6 @@ impl App {
         };
         let Some(c) = char::from_u32(unit32) else { return };
         let mut buf = [0u8; 4];
-        self.send_input(c.encode_utf8(&mut buf).as_bytes());
+        self.input_text(c.encode_utf8(&mut buf));
     }
 }

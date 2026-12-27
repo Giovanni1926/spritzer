@@ -1,6 +1,7 @@
 //! Workspace (tab legata a una cartella), programmi da avviare nelle nuove shell, voci del menu `▾`
 //! della barra delle tab e sidebar (espansa/compressa).
 
+use crate::entity::chat::Engine;
 use crate::entity::config::Config;
 use crate::entity::layout::{Axis, Layout, PaneId, Rect};
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -263,6 +264,9 @@ pub enum Program {
     /// (src/boundary/system/sessions.rs): `agent` è `"claude"`, `"codex"`, `"opencode"` o `"copilot"`; con `fork` si apre una
     /// sessione nuova che parte da quella.
     Resume { agent: String, id: String, fork: bool },
+    /// Conversazione con un agente, disegnata da Spritzer: non ha un terminale e il processo parte
+    /// al primo messaggio (src/control/app/chat_glue.rs). In `layout.json` è `{"chat":"claude"}`.
+    Chat(Engine),
 }
 
 impl Program {
@@ -298,6 +302,8 @@ impl Program {
             Program::OpenCode => crate::boundary::system::programs::agent_command(config.opencode_command.trim(), "opencode"),
             Program::Copilot => crate::boundary::system::programs::agent_command(config.copilot_command.trim(), "copilot"),
             Program::Wsl(distro) => return crate::boundary::system::programs::wsl_command(distro, cwd),
+            // Nessun terminale: il motore si avvia per conto suo.
+            Program::Chat(_) => return String::new(),
             // Nessun processo: la sandbox gira nel WebView2 (src/boundary/platform/win32/sandbox).
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
             Program::Template { command, .. } => command.trim().to_string(),
@@ -330,7 +336,7 @@ impl Program {
             _ => (first(&config.claude_command), Some("claude_command")),
         };
         Some(match self {
-            Program::Shell | Program::Sandbox => return None,
+            Program::Shell | Program::Sandbox | Program::Chat(_) => return None,
             Program::Claude => agent("claude"),
             Program::Codex => agent("codex"),
             Program::OpenCode => agent("opencode"),
@@ -355,6 +361,10 @@ impl Program {
             Program::Resume { agent, .. } if agent == "opencode" => Some("opencode"),
             Program::Resume { agent, .. } if agent == "copilot" => Some("copilot"),
             Program::Resume { .. } => Some("claude-code"),
+            Program::Chat(engine) => Some(match engine {
+                Engine::Claude => "claude-code",
+                other => other.id(),
+            }),
         }
     }
 
@@ -491,6 +501,8 @@ pub use crate::entity::doc_tabs::fit_tabs;
 pub enum MenuChoice {
     /// Nuova shell nel workspace attivo.
     Shell(Program),
+    /// Conversazione nuova nel workspace attivo.
+    NewChat,
     /// Nuovo workspace: si sceglie prima la cartella, poi il programma.
     Workspace,
     /// Apre il popup di scelta del workspace attivo.
@@ -507,6 +519,7 @@ const ID_NEW_WORKTREE: u32 = 2;
 const ID_PICK_WS: u32 = 3;
 /// Nel menu del programma del nuovo workspace: nessun terminale (workspace vuoto).
 const ID_NO_TERMINAL: u32 = 4;
+const ID_NEW_CHAT: u32 = 5;
 const ID_WORKTREE: u32 = 100;
 /// Connessioni SSH: `ID_SSH` + indice nell'elenco di `ssh::launchables` (i worktree stanno sotto).
 const ID_SSH: u32 = 10_000;
@@ -594,12 +607,13 @@ fn program_from_id(id: u32) -> Option<Program> {
     crate::boundary::system::programs::programs().into_iter().nth(i).filter(|l| l.enabled).map(|l| l.program)
 }
 
-/// Menu `▾`: nuova shell (sottomenu con il programma, connessioni `ssh` comprese) e nuovo
-/// workspace da cartella.
+/// Menu `▾`: nuova shell (sottomenu con il programma, connessioni `ssh` comprese), nuova
+/// conversazione e nuovo workspace da cartella.
 pub fn plus_menu(ssh: &[Launchable]) -> Menu {
     Menu {
         items: vec![
             MenuItem::sub("Nuova shell qui", program_items(ssh)),
+            MenuItem::new(ID_NEW_CHAT, "Nuova conversazione"),
             MenuItem::new(ID_WORKSPACE, "Nuovo workspace da cartella…"),
             MenuItem::separator(),
             MenuItem::new(ID_PICK_WS, "Scegli workspace…"),
@@ -636,6 +650,9 @@ pub fn plus_choice(id: u32, ssh: &[Launchable]) -> Option<MenuChoice> {
     if id == ID_WORKSPACE {
         return Some(MenuChoice::Workspace);
     }
+    if id == ID_NEW_CHAT {
+        return Some(MenuChoice::NewChat);
+    }
     if id == ID_PICK_WS {
         return Some(MenuChoice::PickWorkspace);
     }
@@ -646,6 +663,20 @@ pub fn plus_choice(id: u32, ssh: &[Launchable]) -> Option<MenuChoice> {
         return Some(MenuChoice::OpenWorktree((id - ID_WORKTREE) as usize));
     }
     program_from_id(id).map(MenuChoice::Shell)
+}
+
+/// Voce del launcher per una conversazione nuova.
+pub fn chat_launchable(engine: Engine) -> Launchable {
+    Launchable {
+        program: Program::Chat(engine),
+        label: crate::entity::i18n::tr("Nuova conversazione").into(),
+        detail: String::new(),
+        icon: crate::boundary::ui::icons::Icon::Chat,
+        enabled: true,
+        note: String::new(),
+        cwd: None,
+        group: crate::boundary::system::programs::Group::Base,
+    }
 }
 
 /// Seconda scelta dopo la cartella: quale programma avviare nel nuovo workspace.
@@ -1368,6 +1399,8 @@ mod tests {
             ("\"opencode\"", Program::OpenCode),
             ("\"copilot\"", Program::Copilot),
             ("\"gitbash\"", Program::GitBash),
+            ("{\"chat\":\"claude\"}", Program::Chat(Engine::Claude)),
+            ("{\"chat\":\"antigravity\"}", Program::Chat(Engine::Antigravity)),
         ] {
             assert_eq!(serde_json::from_str::<Program>(json).unwrap(), p);
             assert_eq!(serde_json::to_string(&p).unwrap(), json);
@@ -1849,7 +1882,11 @@ mod tests {
         let pm = program_menu("C:\\x\\proj", &[]);
         assert_eq!(program_choice(pm.items.last().unwrap().id, &[]), Some(None), "ultima voce: nessun terminale");
         assert_eq!(program_menu("C:\\x\\proj", &[]).items[0].label, "Avvia in proj");
-        assert_eq!(plus_menu(&[]).items.len(), 4);
+        let plus = plus_menu(&[]).items;
+        assert_eq!(plus.len(), 5);
+        assert_eq!(plus[1].label, "Nuova conversazione");
+        assert_eq!(plus_choice(plus[1].id, &[]), Some(MenuChoice::NewChat));
+        assert_eq!(program_choice(ID_NEW_CHAT, &[]), None, "un workspace nuovo parte da un terminale");
     }
 
     #[test]

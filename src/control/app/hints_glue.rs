@@ -41,7 +41,7 @@ pub(super) fn mark_seen(seen: &mut Vec<String>, id: &str) -> bool {
 
 /// Il pane è un Claude Code in esecuzione da 30 s o più senza OSC 7501 né hook.
 fn pane_is_silent(p: &super::panes::PaneState) -> bool {
-    state_is_silent(p.app() == Some("claude-code"), p.reported, p.hooked, p.started.elapsed())
+    state_is_silent(p.term().is_some() && p.app() == Some("claude-code"), p.reported, p.hooked, p.started.elapsed())
 }
 
 /// Parte del riquadro del suggerimento sotto il punto: la «✕» o il resto del riquadro.
@@ -173,7 +173,7 @@ impl App {
         }
         self.panes
             .values()
-            .filter(|p| !p.reported && !p.hooked && p.app() == Some("claude-code"))
+            .filter(|p| p.term().is_some() && !p.reported && !p.hooked && p.app() == Some("claude-code"))
             .map(|p| p.started + SILENCE_AFTER)
             .map(|d| if d <= now { now + SILENCE_RETRY } else { d })
             .min()
