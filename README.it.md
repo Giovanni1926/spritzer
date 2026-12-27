@@ -66,7 +66,7 @@ Guide: [agenti e colonna Agenti](https://giovanni1926.github.io/spritzer/it/guid
 - Un albero di file che si aggiorna quando agenti o altri programmi cambiano i file, con selezione multipla, trascinamento, copia, taglia e incolla.
 - Stato git e worktree nell'explorer.
 - Tab dei file, vista divisa e finestre staccate, cerca e sostituisci, formattazione e scelta della codifica.
-- Anteprima Markdown, visualizzatori di immagini e diff.
+- Anteprima Markdown, visualizzatore PDF, visualizzatori di immagini e diff.
 
 <p align="center"><img src="site/assets/shots/it/markdown-preview.webp" alt="Un file Markdown in anteprima" width="800"></p>
 
