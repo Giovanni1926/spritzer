@@ -272,17 +272,21 @@ impl App {
             && let Some(first) = chat.conversation.queue().first().map(|q| q.message.id.clone())
         {
             self.chat_queue_now(id, &first);
+        } else if !now {
+            // Niente da mandare: Invio apre o chiude le cose da fare.
+            chat.view.toggle_todos(&chat.conversation);
         }
     }
 
     /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti interrompe il
-    /// turno, altrimenti toglie la selezione.
+    /// turno, altrimenti chiude le cose da fare o toglie la selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
+            && !chat.view.close_todos()
         {
             chat.view.composer.deselect();
         }
@@ -384,6 +388,11 @@ impl App {
             }
             // I click sul menu li prende prima `chat_popup_click`.
             Part::Text | Part::Menu(_) => {}
+            Part::Todos => {
+                if let Some(chat) = self.chat_mut(id) {
+                    chat.view.toggle_todos(&chat.conversation);
+                }
+            }
         }
         self.chat_draft_later();
         Some(None)
@@ -463,6 +472,7 @@ impl App {
             Part::Attach => "Allega un file",
             Part::Unattach(_) => "Togli l'allegato",
             Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) => return None,
+            Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
         };
         Some((r, tr(text).to_string()))
     }

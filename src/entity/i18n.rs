@@ -530,6 +530,7 @@ static EN: &[(&str, &str)] = &[
     ("immagine non incollata: {}", "image not pasted: {}"),
     ("Allega un file", "Attach a file"),
     ("Togli l'allegato", "Remove the attachment"),
+    ("Elenco delle cose da fare (Invio a campo vuoto)", "To-do list (Enter on an empty field)"),
     ("testo delle conversazioni non salvato: {}", "conversation text not saved: {}"),
     // Conversazioni salvate e riprese (src/control/app/chat_store_glue.rs, sessions_glue.rs).
     ("messaggi della conversazione non salvati: {}", "conversation messages not saved: {}"),
