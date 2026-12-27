@@ -91,7 +91,7 @@ fn decided(id: &str, reply: Reply, always: Option<Rule>) -> Taken {
 fn no_answer_is_taken_in_the_first_half_second() {
     let mut t = Test::new(vec![command("a", "npm test")]);
     t.see(0, false);
-    for act in [Act::Allow, Act::Always, Act::Deny] {
+    for act in [Act::Allow, Act::Always, Act::AllowAll, Act::Deny] {
         assert_eq!(t.press(act, By::Key, 499), Taken::No, "{act:?}");
         assert_eq!(t.press(act, By::Mouse, 499), Taken::No, "{act:?}");
     }
@@ -161,7 +161,7 @@ fn without_room_nothing_can_be_answered() {
 fn always_says_what_it_covers() {
     let mut t = Test::new(vec![command("a", "npm test -- cart")]);
     t.see(0, false);
-    assert_eq!(t.acts(), [Act::Allow, Act::Always, Act::Deny]);
+    assert_eq!(t.acts(), [Act::Allow, Act::Always, Act::AllowAll, Act::Deny]);
     assert_eq!(t.cards.buttons[1].label, fill("Consenti sempre «{}»", &["npm test"]));
     let Taken::Decided(d) = t.key('2', 600) else { panic!() };
     let rule = d.always.unwrap();
@@ -170,6 +170,36 @@ fn always_says_what_it_covers() {
     assert!(text.contains("npm test -- cart") && text.contains(&scope_for(&rule, false)) && text.contains("C:\\prova"), "{text}");
     assert_eq!(t.cards.tip(Act::Always), Some(scope_for(&rule, false)));
     assert_eq!(t.cards.tip(Act::Allow), None);
+    assert!(t.cards.tip(Act::AllowAll).is_some_and(|tip| tip.contains("domande e piani")));
+}
+
+#[test]
+fn allow_all_has_key_3_click_and_fits_the_card() {
+    let mut t = Test::new(vec![command("a", "npm test -- cart")]);
+    t.see(0, false);
+    assert_eq!(t.acts(), [Act::Allow, Act::Always, Act::AllowAll, Act::Deny]);
+    let all = t.cards.buttons.iter().find(|b| b.act == Act::AllowAll).unwrap();
+    assert_eq!((all.label.as_str(), all.key), (tr("Consenti tutto"), "3"));
+    assert_eq!(t.cards.tip(Act::AllowAll), Some(tr("«Consenti tutto» vale per tutte le richieste di permesso di questa conversazione, finché resta aperta; domande e piani restano da rispondere").to_string()));
+    let want = decided("a", Reply::AllowAll, None);
+    assert_eq!(t.key('3', 600), want);
+    assert_eq!(t.press(Act::AllowAll, By::Mouse, 600), want);
+
+    // Il tasto 3 c'è anche quando «Consenti sempre» non è proposto.
+    let mut t = Test::new(vec![command("b", "npm test && calc")]);
+    t.see(0, false);
+    assert_eq!(t.acts(), [Act::Allow, Act::AllowAll, Act::Deny]);
+    assert_eq!(t.key('3', 600), decided("b", Reply::AllowAll, None));
+
+    // In un pane stretto i quattro pulsanti vanno a capo restando dentro la scheda.
+    let mut t = Test::new(vec![command("a", "npm test -- cart")]);
+    let (full, _) = t.cards.layout(&t.r, 240.0, &t.conv);
+    assert!(t.cards.buttons_h > BUTTON_H, "andati a capo");
+    for b in &t.cards.buttons {
+        assert!(b.at.x >= 0.0 && b.at.x + b.at.w <= 240.0 + 0.01, "{:?}", b.at);
+        assert!(b.at.y + b.at.h <= t.cards.buttons_h + 0.01, "{:?}", b.at);
+    }
+    assert!(full > 0.0);
 }
 
 #[test]
@@ -177,9 +207,10 @@ fn chained_commands_have_no_always() {
     for c in ["npm test && calc", "npm test; calc", "npm test | calc", "npm test\ncalc", "npm test $(calc)", "npm test > x", "npm test %x%"] {
         let mut t = Test::new(vec![command("a", c)]);
         t.see(0, false);
-        assert_eq!(t.acts(), [Act::Allow, Act::Deny], "{c}");
+        assert_eq!(t.acts(), [Act::Allow, Act::AllowAll, Act::Deny], "{c}");
         assert_eq!(t.key('2', 900), Taken::No, "{c}");
         assert_eq!(t.press(Act::Always, By::Mouse, 900), Taken::No, "{c}");
+        assert!(matches!(t.key('3', 901), Taken::Decided(d) if d.reply == Reply::AllowAll), "{c}");
     }
 }
 
@@ -296,6 +327,7 @@ fn a_plan_is_approved_in_two_ways() {
     assert_eq!(t.key('2', 600), decided("p", Reply::Approve { mode: PermissionMode::Ask }, None));
     assert_eq!(t.press(Act::Deny, By::Key, 600), decided("p", Reply::Deny { message: None }, None));
     assert_eq!(t.press(Act::Allow, By::Mouse, 600), Taken::No, "non è un permesso");
+    assert_eq!(t.press(Act::AllowAll, By::Mouse, 600), Taken::No, "non è un permesso");
 }
 
 #[test]
@@ -408,7 +440,7 @@ impl Whole {
     }
 }
 
-const ALL: [Act; 3] = [Act::Allow, Act::Always, Act::Deny];
+const ALL: [Act; 4] = [Act::Allow, Act::Always, Act::AllowAll, Act::Deny];
 
 #[test]
 fn attachments_alone_keep_the_keys_away_from_the_card() {

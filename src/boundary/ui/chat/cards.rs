@@ -50,6 +50,8 @@ const MAX_LABEL: usize = 40;
 pub enum Act {
     Allow,
     Always,
+    /// Consente questa richiesta e tutte le successive di permesso della conversazione.
+    AllowAll,
     /// Rifiuta il permesso, non rispondere, continua a pianificare.
     Deny,
     /// Approva il piano e accetta le modifiche ai file.
@@ -330,6 +332,7 @@ impl Cards {
                     let short = label.chars().count() <= MAX_LABEL;
                     add(Act::Always, if short { fill("Consenti sempre «{}»", &[&label]) } else { tr("Consenti sempre").into() }, "2", true);
                 }
+                add(Act::AllowAll, tr("Consenti tutto").into(), "3", true);
                 add(Act::Deny, tr("Rifiuta").into(), "Esc", true);
             }
             Some(Pending::Plan(_)) => {
@@ -420,6 +423,7 @@ impl Cards {
         let answers = match act {
             Act::Allow => return self.decide(Reply::Allow, None),
             Act::Always => return self.decide(Reply::Allow, self.rule.clone()),
+            Act::AllowAll => return self.decide(Reply::AllowAll, None),
             Act::Deny => return self.decide(Reply::Deny { message: None }, None),
             Act::ApproveEdits => return self.decide(Reply::Approve { mode: PermissionMode::AcceptEdits }, None),
             Act::ApproveAsking => return self.decide(Reply::Approve { mode: PermissionMode::Ask }, None),
@@ -484,7 +488,14 @@ impl Cards {
 
     /// Spiegazione di un pulsante.
     pub fn tip(&self, act: Act) -> Option<String> {
-        (act == Act::Always).then(|| self.rule.as_ref().map(|r| scope_for(r, self.delegated))).flatten()
+        match act {
+            Act::Always => self.rule.as_ref().map(|r| scope_for(r, self.delegated)),
+            Act::AllowAll => Some(
+                tr("«Consenti tutto» vale per tutte le richieste di permesso di questa conversazione, finché resta aperta; domande e piani restano da rispondere")
+                    .to_string(),
+            ),
+            _ => None,
+        }
     }
 
     fn max_scroll(&self) -> f32 {

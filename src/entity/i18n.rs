@@ -2890,6 +2890,11 @@ static EN: &[(&str, &str)] = &[
     ("Consenti", "Allow"),
     ("Consenti sempre", "Always allow"),
     ("Consenti sempre «{}»", "Always allow “{}”"),
+    ("Consenti tutto", "Allow all"),
+    (
+        "«Consenti tutto» vale per tutte le richieste di permesso di questa conversazione, finché resta aperta; domande e piani restano da rispondere",
+        "“Allow all” applies to every permission request in this conversation while it stays open; questions and plans still need an answer",
+    ),
     ("Rifiuta", "Deny"),
     ("Approva", "Approve"),
     ("Approva e accetta le modifiche", "Approve and accept edits"),
@@ -3158,6 +3163,21 @@ mod tests {
         );
         assert_eq!(t(Lang::En, "file non PDF"), "not a PDF file");
         assert_eq!(t(Lang::En, "PDF non leggibile"), "unreadable PDF");
+    }
+
+    #[test]
+    fn chat_cards_are_translated_in_english() {
+        assert_eq!(t(Lang::It, "Consenti tutto"), "Consenti tutto");
+        assert_eq!(t(Lang::En, "Consenti tutto"), "Allow all");
+        assert_eq!(t(Lang::En, "Consenti"), "Allow");
+        assert_eq!(t(Lang::En, "Consenti sempre"), "Always allow");
+        assert_eq!(
+            t(
+                Lang::En,
+                "«Consenti tutto» vale per tutte le richieste di permesso di questa conversazione, finché resta aperta; domande e piani restano da rispondere"
+            ),
+            "“Allow all” applies to every permission request in this conversation while it stays open; questions and plans still need an answer"
+        );
     }
 
     #[test]

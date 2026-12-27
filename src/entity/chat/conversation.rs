@@ -80,7 +80,7 @@ impl Pending {
     pub fn accepts(&self, reply: &Reply) -> bool {
         match (self, reply) {
             (_, Reply::Deny { .. }) => true,
-            (Pending::Permission(_), Reply::Allow) | (Pending::Plan(_), Reply::Approve { .. }) => true,
+            (Pending::Permission(_), Reply::Allow | Reply::AllowAll) | (Pending::Plan(_), Reply::Approve { .. }) => true,
             (Pending::Question(q), Reply::Answers { answers }) => q.accepts(answers),
             _ => false,
         }
@@ -126,6 +126,9 @@ pub struct Conversation {
     pending: Vec<Pending>,
     queue: Queue,
     rules: Vec<Rule>,
+    /// «Consenti tutto»: i permessi, in attesa e futuri, si consentono da soli. Non si salva e non
+    /// vale per domande e piani.
+    allow_all: bool,
     session: Option<String>,
     title: Option<String>,
     version: Option<String>,
@@ -158,8 +161,9 @@ impl Conversation {
     }
 
     /// Riapre una conversazione dai suoi eventi, senza rifare nessun comando. Il turno rimasto a
-    /// metà risulta interrotto, richieste e regole «sempre» non valgono più e la coda resta ferma.
-    /// Anche una modalità che lascia fare senza chiedere va scelta di nuovo: si torna a chiedere.
+    /// metà risulta interrotto, richieste, regole «sempre» e «consenti tutto» non valgono più e la
+    /// coda resta ferma. Anche una modalità che lascia fare senza chiedere va scelta di nuovo: si
+    /// torna a chiedere.
     /// Restituisce anche gli eventi nuovi, da aggiungere a quelli salvati.
     pub fn restore(events: impl IntoIterator<Item = Recorded>) -> (Self, Vec<Recorded>) {
         let mut c = Self::default();
@@ -191,6 +195,7 @@ impl Conversation {
         }
         c.pending.clear();
         c.rules.clear();
+        c.allow_all = false;
         c.queue.hold_all();
         c.status = None;
         if matches!(c.mode, PermissionMode::AcceptEdits | PermissionMode::Auto) {
@@ -241,6 +246,11 @@ impl Conversation {
 
     pub fn rules(&self) -> &[Rule] {
         &self.rules
+    }
+
+    /// «Consenti tutto» è attivo su questa conversazione.
+    pub fn allow_all(&self) -> bool {
+        self.allow_all
     }
 
     /// Allinea le richieste di un delegato riportate in questa conversazione (#263): toglie le
@@ -462,14 +472,19 @@ impl Conversation {
 
     /// Risponde a una richiesta. `always` è la regola da ricordare («Consenti sempre»): vale solo
     /// con [`Reply::Allow`] e se copre la richiesta; subito dopo si consentono anche le altre in
-    /// attesa che copre. Una risposta del tipo sbagliato o a una richiesta già chiusa non fa nulla.
+    /// attesa che copre. [`Reply::AllowAll`] accende «Consenti tutto» su questa conversazione:
+    /// consente la richiesta corrente e tutte le altre di permesso, in attesa o successive, sempre
+    /// con [`Reply::Allow`] verso il motore e senza creare regole. Una risposta del tipo sbagliato
+    /// o a una richiesta già chiusa non fa nulla.
     pub fn answer(&mut self, id: &str, reply: Reply, always: Option<Rule>, now: u64) -> Outcome {
         let mut out = Outcome::default();
         let Some(asked) = self.pending.iter().find(|p| p.id() == id) else { return out };
         if !asked.accepts(&reply) {
             return out;
         }
-        let rule = always.filter(|r| matches!(asked, Pending::Permission(p) if reply == Reply::Allow && r.covers(p)));
+        let allow_all = reply == Reply::AllowAll;
+        let reply = if allow_all { Reply::Allow } else { reply };
+        let rule = always.filter(|r| !allow_all && matches!(asked, Pending::Permission(p) if reply == Reply::Allow && r.covers(p)));
         let mode = match reply {
             Reply::Approve { mode } => Some(mode),
             _ => None,
@@ -480,9 +495,26 @@ impl Conversation {
         if mode.is_some() {
             self.record(ChatEvent::Selected { model: None, effort: None, mode }, now, &mut out);
         }
-        if has_rule {
+        if allow_all {
+            self.allow_all = true;
+        }
+        if has_rule || allow_all {
             self.allow_covered(now, &mut out);
         }
+        out
+    }
+
+    /// Accende «Consenti tutto» senza rispondere a una scheda (per esempio dalla chat delegante,
+    /// per un permesso riportato di un delegato): i permessi in attesa e quelli successivi di
+    /// questa conversazione si consentono da soli. Domande e piani restano da rispondere.
+    pub fn allow_all_permissions(&mut self, now: u64) -> Outcome {
+        let mut out = Outcome::default();
+        if self.allow_all {
+            return out;
+        }
+        self.allow_all = true;
+        self.changes += 1;
+        self.allow_covered(now, &mut out);
         out
     }
 
@@ -509,8 +541,8 @@ impl Conversation {
 
     // ---------- eventi del motore ----------
 
-    /// Applica un evento del motore e ciò che ne segue: i permessi già consentiti con «sempre» si
-    /// danno da soli e a turno finito parte il prossimo messaggio in coda.
+    /// Applica un evento del motore e ciò che ne segue: i permessi già consentiti con «sempre» o
+    /// con «consenti tutto» si danno da soli e a turno finito parte il prossimo messaggio in coda.
     pub fn apply(&mut self, event: ChatEvent, now: u64) -> Outcome {
         let mut out = Outcome::default();
         let was_working = self.turn.is_some();
@@ -538,9 +570,10 @@ impl Conversation {
 
     fn allow_covered(&mut self, now: u64, out: &mut Outcome) {
         // Le richieste rimandate da un delegato non si rispondono con le regole della chat
-        // delegante: hanno le loro, nella conversazione del delegato (#263).
+        // delegante: hanno le loro, nella conversazione del delegato (#263). «Consenti tutto» della
+        // chat delegante invece le consente, ma lo smista chi tiene la delega (`chat_delegate_glue`).
         let covered = |p: &Pending| {
-            matches!(p, Pending::Permission(r) if r.delegate.is_none() && self.rules.iter().any(|rule| rule.covers(r)))
+            matches!(p, Pending::Permission(r) if r.delegate.is_none() && (self.allow_all || self.rules.iter().any(|rule| rule.covers(r))))
         };
         let ids: Vec<String> = self.pending.iter().filter(|p| covered(p)).map(|p| p.id().to_string()).collect();
         for id in ids {
@@ -1075,6 +1108,93 @@ mod tests {
         assert_eq!(out.commands, [allow("p4")]);
         assert!(matches!(out.events[1].event, ChatEvent::Answered { auto: true, .. }));
         assert!(c.apply(permission("p5", "npm test && del x"), 4).commands.is_empty());
+    }
+
+    #[test]
+    fn allow_all_answers_permissions_but_leaves_questions_and_plans() {
+        let mut c = chat();
+        c.send(UserMessage::text("vai"), 0);
+        c.apply(permission("p1", "npm test -- a"), 1);
+        c.apply(permission("p2", "git push"), 1);
+        c.apply(ChatEvent::Question { request: QuestionRequest { id: "q1".into(), questions: vec![Question::default()] } }, 2);
+        let allow = |id: &str| ChatCommand::Answer { id: id.into(), reply: Reply::Allow };
+        let out = c.answer("p1", Reply::AllowAll, None, 3);
+        assert!(c.allow_all());
+        assert_eq!(out.commands, [allow("p1"), allow("p2")], "anche quella già in attesa");
+        assert!(matches!(out.events[0].event, ChatEvent::Answered { reply: Some(Reply::Allow), auto: false, .. }));
+        assert!(matches!(out.events[1].event, ChatEvent::Answered { ref id, reply: Some(Reply::Allow), auto: true, .. } if id == "p2"));
+        assert!(c.rules().is_empty(), "«Consenti tutto» non crea regole");
+        assert_eq!(c.pending().len(), 1, "la domanda resta da rispondere");
+        assert!(matches!(c.pending()[0], Pending::Question(_)));
+        // Anche una domanda fatta dopo resta una scheda.
+        let out = c.apply(ChatEvent::Question { request: QuestionRequest { id: "q2".into(), questions: vec![Question::default()] } }, 4);
+        assert!(out.commands.is_empty());
+        assert_eq!(c.pending().len(), 2);
+        // I permessi successivi si consentono da soli e senza regole.
+        let out = c.apply(permission("p3", "rm -r x"), 5);
+        assert_eq!(out.commands, [allow("p3")]);
+        assert!(matches!(out.events[1].event, ChatEvent::Answered { ref id, reply: Some(Reply::Allow), auto: true, .. } if id == "p3"));
+        assert!(c.rules().is_empty());
+        // Il piano resta da approvare.
+        let out = c.apply(ChatEvent::Plan { request: PlanRequest { id: "pl".into(), text: "# Piano".into() } }, 6);
+        assert!(out.commands.is_empty());
+        assert!(c.pending().iter().any(|p| p.id() == "pl"));
+        assert!(c.pending().iter().all(|p| !matches!(p, Pending::Permission(_))));
+    }
+
+    #[test]
+    fn allow_all_permissions_answers_the_open_permission_without_a_card() {
+        let mut c = chat();
+        c.send(UserMessage::text("vai"), 0);
+        c.apply(permission("p1", "git push"), 1);
+        let out = c.allow_all_permissions(2);
+        assert!(c.allow_all());
+        assert_eq!(out.commands, [ChatCommand::Answer { id: "p1".into(), reply: Reply::Allow }]);
+        assert!(matches!(out.events[0].event, ChatEvent::Answered { ref id, auto: true, .. } if id == "p1"));
+        assert!(out.events.iter().all(|r| !matches!(&r.event, ChatEvent::Answered { rule: Some(_), .. })));
+        assert_eq!(c.allow_all_permissions(3), Outcome::default(), "già attivo");
+        assert_eq!(c.apply(permission("p2", "rm x"), 4).commands, [ChatCommand::Answer { id: "p2".into(), reply: Reply::Allow }]);
+    }
+
+    #[test]
+    fn allow_all_does_not_survive_reopening() {
+        let mut c = chat();
+        let mut log = Vec::new();
+        log.extend(c.send(UserMessage::text("vai"), 1).events);
+        log.extend(c.apply(permission("p1", "npm test"), 2).events);
+        log.extend(c.answer("p1", Reply::AllowAll, None, 3).events);
+        assert!(c.allow_all());
+        log.extend(c.apply(permission("p2", "git push"), 4).events);
+        let (mut r, _) = Conversation::restore(log);
+        assert!(!r.allow_all());
+        assert!(r.rules().is_empty());
+        let out = r.apply(permission("p3", "rm x"), 5);
+        assert!(out.commands.is_empty(), "a conversazione riaperta si torna a chiedere");
+        assert_eq!(r.pending().len(), 1);
+        // Una domanda non accetta «Consenti tutto».
+        r.apply(ChatEvent::Question { request: QuestionRequest { id: "q".into(), questions: vec![Question::default()] } }, 6);
+        assert!(r.answer("q", Reply::AllowAll, None, 7).commands.is_empty());
+        assert!(!r.allow_all());
+    }
+
+    #[test]
+    fn allow_all_leaves_mirrored_delegate_requests_to_the_delegation() {
+        let mut c = chat();
+        c.send(UserMessage::text("vai"), 0);
+        c.allow_all_permissions(1);
+        let mirrored = Pending::Permission(PermissionRequest {
+            id: "delegate-d1-p1".into(),
+            what: PermissionKind::Command { command: "cargo test".into() },
+            cwd: Some("C:\\p".into()),
+            asker: Some("documentatore (GitHub Copilot)".into()),
+            delegate: Some("d1".into()),
+            ..Default::default()
+        });
+        c.set_mirrored("delegate-", vec![mirrored]);
+        assert!(c.pending().iter().any(|p| p.id() == "delegate-d1-p1"));
+        let out = c.apply(permission("own", "rm x"), 2);
+        assert_eq!(out.commands, [ChatCommand::Answer { id: "own".into(), reply: Reply::Allow }]);
+        assert!(c.pending().iter().any(|p| p.id() == "delegate-d1-p1"), "lo smista la delega");
     }
 
     /// Un messaggio mandato altrove che dal campo (Prompt Cleaner) non risponde a niente.

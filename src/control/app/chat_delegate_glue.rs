@@ -56,6 +56,8 @@ pub struct ParentView {
     /// Agenti del progetto spenti in questa conversazione.
     pub off: BTreeSet<String>,
     pub mode: PermissionMode,
+    /// La conversazione delegante ha «Consenti tutto»: anche i permessi del delegato passano da soli.
+    pub allow_all: bool,
     /// File toccati dal delegante con il momento dell'evento, per l'avviso sui file in comune (#263).
     pub touched: Vec<(u64, String)>,
     pub trust_file: Option<PathBuf>,
@@ -409,6 +411,7 @@ impl DelegateHub {
         pane: u32,
         event: ChatEvent,
         parent_mode: PermissionMode,
+        parent_allow_all: bool,
         parent_touched: &[(u64, String)],
         notices: &mut Vec<Notice>,
     ) {
@@ -457,7 +460,7 @@ impl DelegateHub {
         }
         let pending: Vec<_> = run.conversation.pending().to_vec();
         for p in pending {
-            match delegation::decide_permission(&run.cwd, run.parent_mode, &p) {
+            match delegation::decide_permission(&run.cwd, run.parent_mode, parent_allow_all, &p) {
                 DelegateDecision::Allow => {
                     let out = run.conversation.answer(p.id(), Reply::Allow, None, now);
                     if let Some(session) = &run.session {
@@ -918,6 +921,20 @@ impl DelegateHub {
         self.answer_run(pane, &run_id, id, reply, always)
     }
 
+    /// «Consenti tutto» nella chat delegante: consente i permessi in attesa del delegato `pane`.
+    pub fn consent_all_pending(&mut self, pane: u32) -> bool {
+        let now = now_ms();
+        let Some(run) = self.slots.get_mut(&pane).and_then(|s| s.run.as_mut()) else { return false };
+        let ids: Vec<String> = run.conversation.pending().iter().filter_map(|p| matches!(p, Pending::Permission(_)).then(|| p.id().to_string())).collect();
+        let mut changed = false;
+        for id in ids {
+            let out = run.conversation.answer(&id, Reply::Allow, None, now);
+            if let Some(session) = &run.session { out.commands.into_iter().for_each(|cmd| session.command(cmd)); }
+            changed |= !out.events.is_empty();
+        }
+        changed
+    }
+
     /// «Ferma» dalla scheda o dal campo del pane del delegato. `true` se c'era un turno in corso.
     pub fn stop_ui(&mut self, pane: u32, id: &str) -> bool {
         let Some(slot) = self.slots.get_mut(&pane) else { return false };
@@ -1071,8 +1088,8 @@ impl DelegateHub {
         let events = self.inbox.drain();
         for (key, event) in events {
             let Some(pane) = self.keys.get(&key).copied() else { continue };
-            let (mode, touched) = parents(pane).map(|p| (p.mode, p.touched)).unwrap_or_default();
-            self.handle_event(key, pane, event, mode, &touched, &mut notices);
+            let (mode, allow_all, touched) = parents(pane).map(|p| (p.mode, p.allow_all, p.touched)).unwrap_or_default();
+            self.handle_event(key, pane, event, mode, allow_all, &touched, &mut notices);
         }
         let commands = self.server.as_ref().map(DelegateServer::drain).unwrap_or_default();
         for cmd in commands {
@@ -1134,6 +1151,7 @@ fn parent_view(
         cwd: PathBuf::from(&p.cwd),
         off: pane_off(tabs, id, &chat.start.project.off),
         mode: chat.conversation.mode(),
+        allow_all: chat.conversation.allow_all(),
         touched: delegation::delegator_touches(chat.conversation.entries()),
         trust_file,
         book_file,
@@ -1243,6 +1261,15 @@ impl App {
     /// Allinea le schede nelle conversazioni deleganti, le richieste in sospeso e i pane dei
     /// delegati allo stato del hub (#262, #263).
     pub(super) fn delegate_sync(&mut self) {
+        // «Consenti tutto» nella chat delegante consente da soli anche i permessi in attesa dei delegati.
+        let consenting: Vec<u32> = self.delegate.panes().into_iter().filter(|p| {
+            self.panes.get(&PaneId(*p)).and_then(PaneState::chat).is_some_and(|c| c.conversation.allow_all())
+        }).collect();
+        let mut consented = false;
+        for pane in consenting {
+            consented |= self.delegate.consent_all_pending(pane);
+        }
+        if consented { self.invalidate(); }
         let mut cards = self.delegate.cards();
         for (pane, card) in &mut cards {
             if !card.is_active() {
@@ -1571,6 +1598,35 @@ mod tests {
         // Una nuova delega non eredita le regole di quella finita.
         let fresh = hub_con_richiesta("p1", "cargo test");
         assert!(fresh.conversation(1, "d1").unwrap().rules().is_empty());
+    }
+
+    #[test]
+    fn consenti_tutto_del_delegante_consente_le_richieste_del_delegato() {
+        let mut hub = hub_con_richiesta("p1", "cargo test");
+        assert!(hub.consent_all_pending(1));
+        assert!(hub.conversation(1, "d1").unwrap().pending().is_empty());
+        assert!(hub.mirrored_pending(1).is_empty());
+        assert!(!hub.consent_all_pending(1), "niente più in attesa");
+        assert!(hub.slots.get(&1).unwrap().run.as_ref().unwrap().denials.is_empty());
+        // Un permesso che arriva dopo, con «Consenti tutto» nella chat delegante, si consente da solo.
+        let mut hub = hub_con_richiesta("p1", "cargo test");
+        assert!(hub.answer_mirrored(1, "delegate-d1-p1", Reply::Allow, None));
+        {
+            let run = hub.slots.get_mut(&1).unwrap().run.as_mut().unwrap();
+            run.key = Some(9);
+        }
+        let mut notices = Vec::new();
+        let request = crate::entity::chat::PermissionRequest {
+            id: "p2".into(),
+            what: crate::entity::chat::PermissionKind::Command { command: "git push".into() },
+            cwd: Some("C:\\p".into()),
+            ..Default::default()
+        };
+        hub.handle_event(9, 1, ChatEvent::Permission { request }, PermissionMode::Ask, true, &[], &mut notices);
+        assert!(hub.conversation(1, "d1").unwrap().pending().is_empty());
+        assert!(hub.mirrored_pending(1).is_empty());
+        assert!(notices.is_empty());
+        assert!(hub.slots.get(&1).unwrap().run.as_ref().unwrap().denials.is_empty());
     }
 
     #[test]

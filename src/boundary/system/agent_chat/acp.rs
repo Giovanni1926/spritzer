@@ -1051,7 +1051,7 @@ impl Acp {
         let r = self.requests.remove(i);
         let question = matches!(r.kind, RequestKind::Form(_));
         let (response, message) = match (&r.kind, reply) {
-            (RequestKind::Permission { allow, .. }, Reply::Allow) => (verdict(&r.rpc, Some(allow)), None),
+            (RequestKind::Permission { allow, .. }, Reply::Allow | Reply::AllowAll) => (verdict(&r.rpc, Some(allow)), None),
             (RequestKind::Permission { reject, tool, .. }, reply) => {
                 self.denied.insert(tool.clone());
                 let message = if let Reply::Deny { message } = reply { message } else { None };
