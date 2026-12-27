@@ -13,7 +13,7 @@ use crate::boundary::platform::{capture, clipboard, gfx};
 use crate::boundary::ui::blink;
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::popup::{Hit, Popup, Row};
-use crate::entity::chat::commands::{self, Trigger};
+use crate::entity::chat::commands::{self, CommandMenu, Trigger};
 use crate::entity::chat::{Attachment, SlashCommand};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
@@ -35,6 +35,8 @@ pub(super) struct ChatMenu {
     round: u64,
     /// Pane il cui agente è già stato avviato da qui.
     woken: HashSet<PaneId>,
+    /// Pane il cui agente non è partito: i comandi non si aspettano.
+    failed: HashSet<PaneId>,
 }
 
 /// Cosa fa un tasto con l'elenco aperto.
@@ -60,8 +62,8 @@ fn menu_key(c: Chord) -> Option<MenuKey> {
     })
 }
 
-fn command_rows(commands: &[SlashCommand], query: &str) -> Vec<Row> {
-    commands::menu(commands, query)
+fn command_rows(commands: Vec<&SlashCommand>) -> Vec<Row> {
+    commands
         .into_iter()
         .map(|c| {
             let name = match &c.hint {
@@ -100,7 +102,6 @@ impl App {
         let notice = commands::terminal_command(&composer.text(), chat.conversation.slash_commands()).map(str::to_string);
         let before = composer.before_cursor().to_string();
         let trigger = commands::trigger(&before, composer.on_first_line()).filter(|_| composer.selected().is_none());
-        let declared = commands::accepts_images(chat.conversation.options(), None).is_some() || !chat.conversation.slash_commands().is_empty();
         let menu = &mut chat.view.menu;
         if trigger.is_none() && notice.is_none() {
             menu.dismissed = false;
@@ -111,27 +112,35 @@ impl App {
             return;
         };
         match trigger {
-            Trigger::Command(query) => {
-                let rows = command_rows(chat.conversation.slash_commands(), query);
-                if !rows.is_empty() {
-                    chat.view.menu.show(Popup::new(rows, "", trigger.len()));
-                } else if !declared {
-                    chat.view.menu.show(Popup::new(Vec::new(), tr("In attesa dei comandi dell'agente…"), trigger.len()));
-                    self.chat_learn_agent(id);
-                } else {
-                    // Nome sconosciuto: è testo.
-                    chat.view.menu.popup = None;
-                }
-            }
+            Trigger::Command(query) => self.chat_command_menu(id, query, trigger.len()),
             Trigger::File(query) => self.chat_file_menu(id, query, trigger.len()),
         }
+    }
+
+    fn chat_command_menu(&mut self, id: PaneId, query: &str, replace: usize) {
+        if self.chat_mut(id).is_some_and(|c| c.conversation.awaiting_commands()) {
+            self.chat_learn_agent(id);
+        }
+        let failed = self.chat_input.menu.failed.contains(&id);
+        let Some(chat) = self.chat_mut(id) else { return };
+        let conv = &chat.conversation;
+        let popup = match commands::command_menu(conv.slash_commands(), query, conv.awaiting_commands() && !failed) {
+            CommandMenu::Rows(rows) => Popup::new(command_rows(rows), "", replace),
+            CommandMenu::Waiting => Popup::new(Vec::new(), tr("In attesa dei comandi dell'agente…"), replace),
+            // Nome sconosciuto: è testo.
+            CommandMenu::Closed => {
+                chat.view.menu.popup = None;
+                return;
+            }
+        };
+        chat.view.menu.show(popup);
     }
 
     /// Avvia l'agente per sapere che cosa sa fare, una volta per pane.
     fn chat_learn_agent(&mut self, id: PaneId) {
         let unknown = self.panes.get(&id).and_then(|p| p.chat()).is_some_and(|c| commands::accepts_images(c.conversation.options(), None).is_none());
-        if unknown && self.chat_input.menu.woken.insert(id) {
-            self.chat_wake_agent(id);
+        if unknown && self.chat_input.menu.woken.insert(id) && !self.chat_wake_agent(id) {
+            self.chat_input.menu.failed.insert(id);
         }
     }
 
@@ -386,7 +395,7 @@ mod tests {
             SlashCommand { name: "note".into(), skill: true, ..Default::default() },
             SlashCommand { name: "login".into(), terminal: true, ..Default::default() },
         ];
-        let rows = command_rows(&commands, "");
+        let rows = command_rows(commands::menu(&commands, ""));
         assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.tag, r.insert.as_str())).collect::<Vec<_>>(), [
             ("/review [branch]", "", "/review "),
             ("/note", "skill", "/note "),

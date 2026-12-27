@@ -49,6 +49,28 @@ pub fn menu<'a>(commands: &'a [SlashCommand], query: &str) -> Vec<&'a SlashComma
     shown().filter(starts).chain(shown().filter(|c| !starts(c) && c.name.to_lowercase().contains(&q))).collect()
 }
 
+/// Che cosa mostra il menu `/`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommandMenu<'a> {
+    Rows(Vec<&'a SlashCommand>),
+    /// L'agente non ha ancora dichiarato i comandi.
+    Waiting,
+    /// Niente da proporre: ciò che è scritto è testo.
+    Closed,
+}
+
+/// `awaiting` è [`super::Conversation::awaiting_commands`], a meno che l'agente non sia partito.
+pub fn command_menu<'a>(commands: &'a [SlashCommand], query: &str, awaiting: bool) -> CommandMenu<'a> {
+    let rows = menu(commands, query);
+    if !rows.is_empty() {
+        CommandMenu::Rows(rows)
+    } else if awaiting {
+        CommandMenu::Waiting
+    } else {
+        CommandMenu::Closed
+    }
+}
+
 /// Nome del comando solo da terminale scritto a inizio messaggio, se c'è. Un nome sconosciuto non
 /// è niente: parte come testo.
 pub fn terminal_command<'a>(text: &str, commands: &'a [SlashCommand]) -> Option<&'a str> {
@@ -86,7 +108,7 @@ pub fn mention(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::ModelOption;
+    use crate::entity::chat::{ChatError, ChatEvent, Conversation, ErrorKind, ModelOption, UserMessage};
 
     fn cmd(name: &str, terminal: bool) -> SlashCommand {
         SlashCommand { name: name.into(), terminal, ..Default::default() }
@@ -122,6 +144,52 @@ mod tests {
         assert_eq!(terminal_command("/review", &all), None);
         assert_eq!(terminal_command("/boh", &all), None, "sconosciuto: è testo");
         assert_eq!(terminal_command("vai /login", &all), None);
+    }
+
+    /// Ciò che il menu mostra scrivendo `/` dopo ognuno degli eventi, nell'ordine in cui arrivano.
+    fn shown(events: Vec<ChatEvent>) -> Vec<&'static str> {
+        let mut c = Conversation::default();
+        let look = |c: &Conversation| match command_menu(c.slash_commands(), "", c.awaiting_commands()) {
+            CommandMenu::Rows(_) => "voci",
+            CommandMenu::Waiting => "attesa",
+            CommandMenu::Closed => "niente",
+        };
+        let mut out = vec![look(&c)];
+        for e in events {
+            c.apply(e, 1);
+            out.push(look(&c));
+        }
+        out
+    }
+
+    fn options() -> ChatEvent {
+        ChatEvent::Options { options: AgentOptions { images: true, ..Default::default() } }
+    }
+
+    fn declared(names: &[&str]) -> ChatEvent {
+        ChatEvent::Commands { commands: names.iter().map(|n| cmd(n, false)).collect() }
+    }
+
+    #[test]
+    fn attesa_dei_comandi_in_ogni_ordine() {
+        // Le opzioni arrivano in un giro e i comandi in un altro: si aspetta ancora.
+        assert_eq!(shown(vec![options(), declared(&["a"])]), ["attesa", "attesa", "voci"]);
+        assert_eq!(shown(vec![declared(&["a"]), options()]), ["attesa", "voci", "voci"]);
+        assert_eq!(shown(vec![options(), declared(&[])]), ["attesa", "attesa", "niente"], "elenco vuoto");
+        let session = ChatEvent::Session { id: None, title: None, version: None };
+        assert_eq!(shown(vec![session, options()]), ["attesa", "attesa", "attesa"]);
+    }
+
+    #[test]
+    fn l_attesa_finisce_anche_senza_comandi() {
+        let exited = ChatEvent::Exited { code: Some(1), stderr: String::new() };
+        let error = ChatEvent::Error { error: ChatError::new(ErrorKind::Process, "no") };
+        let user = ChatEvent::User { message: UserMessage::text("ciao") };
+        for end in [exited, error, ChatEvent::TurnStarted, user] {
+            assert_eq!(shown(vec![options(), end.clone()]), ["attesa", "attesa", "niente"], "{end:?}");
+            // Se poi arrivano, si vedono.
+            assert_eq!(shown(vec![end, declared(&["a"])]), ["attesa", "niente", "voci"]);
+        }
     }
 
     #[test]
