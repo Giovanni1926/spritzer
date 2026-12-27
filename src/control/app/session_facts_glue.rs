@@ -18,7 +18,9 @@ impl App {
         let mut now: Vec<PaneId> = Vec::new();
         for (id, p) in &self.panes {
             let pid = p.pid();
-            let Some((agent, processes)) = usage::detect_pane_agent(p.app(), &p.vt.title, pid) else { continue };
+            // Di Antigravity non si leggono ancora i transcript.
+            let found = usage::detect_pane_agent(p.app(), &p.vt.title, pid).filter(|(a, _)| *a != usage::Agent::Antigravity);
+            let Some((agent, processes)) = found else { continue };
             let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
             session_facts::watch(u64::from(id.0), usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid, processes });
             now.push(*id);

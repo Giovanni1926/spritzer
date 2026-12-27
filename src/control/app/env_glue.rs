@@ -76,11 +76,11 @@ impl App {
     }
 
     /// Impronte attuali per ogni agente (indice in `Target::AGENTS`).
-    fn env_current(&self) -> [u64; 4] {
+    fn env_current(&self) -> [u64; 5] {
         Target::AGENTS.map(|t| self.config.agent_env.fingerprint(t, &agent_env::process_env))
     }
 
-    fn env_is_outdated(p: &PaneState, cur: &[u64; 4]) -> bool {
+    fn env_is_outdated(p: &PaneState, cur: &[u64; 5]) -> bool {
         agent_env::outdated(p.env_fp, |t| Target::AGENTS.iter().position(|a| *a == t).map_or(0, |i| cur[i]))
     }
 
@@ -731,6 +731,8 @@ mod tests {
     #[test]
     fn only_agents_get_variables() {
         assert_eq!(program_target(&Program::Claude), Some(Target::Claude));
+        assert_eq!(program_target(&Program::Antigravity), Some(Target::Antigravity));
+        assert_eq!(program_target(&Program::Template { name: "t".into(), command: "agy --mode plan".into() }), Some(Target::Antigravity));
         assert_eq!(program_target(&Program::Resume { agent: "codex".into(), id: "x".into(), fork: false }), Some(Target::Codex));
         assert_eq!(program_target(&Program::Template { name: "t".into(), command: "opencode --x".into() }), Some(Target::OpenCode));
         for p in [Program::Shell, Program::GitBash, Program::Wsl("Ubuntu".into()), Program::Sandbox, Program::Ssh("h".into())] {

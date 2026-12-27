@@ -12,13 +12,15 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 - La scelta è raggruppata per tipo, con un'icona per voce:
   - **Shell**: PowerShell, Git Bash (se c'è Git for Windows), WSL con la scelta della
     distribuzione (se WSL è installato);
-  - **Agenti**: Claude Code, Codex, opencode, GitHub Copilot CLI, ognuno con il segno del suo
-    marchio (raggiera di Claude, fiore di OpenAI, cornice di opencode, visore di Copilot);
+  - **Agenti**: Claude Code, Codex, opencode, GitHub Copilot CLI, Antigravity, ognuno con la sua
+    icona (raggiera di Claude, fiore di OpenAI, cornice di opencode, visore di Copilot; per
+    Antigravity un arco sollevato da terra con un punto sopra, su blu);
   - **SSH**: le connessioni salvate, per gruppo (vedi [ssh.md](ssh.md));
   - **Linux sandbox** (sotto).
 - All'avvio Spritzer controlla quali CLI degli agenti sono installate: quelle mancanti restano
   nei menu disattivate con «non installato». I comandi si possono cambiare in `config.toml`
-  (es. `opencode_command`, `copilot_command`).
+  (es. `opencode_command`, `copilot_command`, `antigravity_command`, di default `agy`). `agy` si
+  cerca anche in `%LOCALAPPDATA%\agy\bin`.
 - Un programma che esce con un errore entro 5 s dall'avvio (es. `claude` installato male) lascia
   nel pane il codice di uscita e le ultime righe scritte, invece di sparire.
 

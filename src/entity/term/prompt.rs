@@ -1,5 +1,5 @@
 //! Riconoscimento a schermo di un agente che attende il tuo input (stato `blocked`), per
-//! Claude Code e Codex quando non inviano OSC 7501.
+//! Claude Code, Codex e Antigravity quando non inviano OSC 7501.
 //!
 //! Si guardano solo le ultime [`SCAN_ROWS`] righe dell'area attiva, e solo dopo che è arrivato
 //! output: i dialoghi di permesso, le domande (AskUserQuestion), l'approvazione del piano e le
@@ -18,6 +18,11 @@
 //!   mentre mostra un dialogo**: lo spinner sparisce prima che il dialogo sia a schermo.
 //! - Codex (non verificato dal vivo): `› 1. Yes, proceed (y)` ... `Press enter to confirm or
 //!   esc to cancel`.
+//!
+//! Antigravity (`agy` 1.6.3, testi letti dall'eseguibile, non verificati dal vivo): il cursore
+//! non è noto, quindi si cercano insieme la domanda (`Run this command?`, `Requesting permission
+//! for:`, `Do you trust the contents of this project?`, …) e una riga di scelta che inizia con
+//! `Yes, ` o `No, ` (vedi [`awaiting_input_for`]).
 //!
 //! Il risultato va confermato da due letture uguali a distanza di [`SCAN_DELAY`] (vedi
 //! [`Watch`]): un ridisegno di Ink spezzato tra due letture non fa lampeggiare lo stato.
@@ -107,6 +112,40 @@ pub fn awaiting_input(lines: &[String]) -> bool {
             .get(sel + 1)
             .is_some_and(|l| l.starts_with("  ") && strip_frame(l).chars().next().is_some_and(char::is_alphanumeric));
         indented && below && hint
+    })
+}
+
+/// Domande dei dialoghi di Antigravity (in minuscolo).
+const AGY_QUESTIONS: &[&str] = &[
+    "do you want to proceed?",
+    "run this command?",
+    "allow access to this",
+    "allow calling this tool?",
+    "requesting permission for",
+    "do you trust the contents of this project?",
+];
+
+/// Riga di scelta di Antigravity: `Yes, …` / `No, …` dopo cornice, cursore e numero.
+fn is_agy_choice(line: &str) -> bool {
+    let l = strip_frame(line).trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_digit() || matches!(c, '>' | '❯' | '›' | '▸' | '▶' | '●' | '○' | '.' | ')')
+    });
+    let l = l.to_lowercase();
+    l.starts_with("yes, ") || l.starts_with("no, ")
+}
+
+/// Come [`awaiting_input`], con in più i dialoghi propri dell'agente `app` (nome come in
+/// `PaneState::app`): per Antigravity domanda e almeno una scelta nelle righe sotto.
+pub fn awaiting_input_for(app: Option<&str>, lines: &[String]) -> bool {
+    if awaiting_input(lines) {
+        return true;
+    }
+    if app != Some("antigravity") {
+        return false;
+    }
+    lines.iter().enumerate().any(|(i, l)| {
+        let q = l.to_lowercase();
+        AGY_QUESTIONS.iter().any(|c| q.contains(c)) && lines.iter().skip(i + 1).take(8).any(|c| is_agy_choice(c))
     })
 }
 
@@ -325,6 +364,25 @@ mod tests {
             "  Would you like to run the following command?\n\n  $ cargo test\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for this command (a)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel",
         );
         assert!(awaiting_input(&codex));
+    }
+
+    #[test]
+    fn antigravity_dialogs() {
+        let agy = Some("antigravity");
+        let cmd = lines("  Run this command?\n\n  $ cargo test\n\n  > Yes, allow once\n    Yes, and always allow 'cargo' (Persist to settings)\n    No, deny access");
+        assert!(awaiting_input_for(agy, &cmd));
+        // Solo per Antigravity: per gli altri il cursore `>` non basta.
+        assert!(!awaiting_input_for(Some("claude-code"), &cmd));
+        assert!(!awaiting_input(&cmd));
+        let trust = lines("│ Do you trust the contents of this project?\n│ 1. Yes, I trust this folder\n│ 2. No, exit");
+        assert!(awaiting_input_for(agy, &trust));
+        // Domanda senza scelte, scelte senza domanda, scelte troppo lontane: non è un dialogo.
+        assert!(!awaiting_input_for(agy, &lines("Run this command?\nsto pensando")));
+        assert!(!awaiting_input_for(agy, &lines("  Yes, allow once\n  No, deny access")));
+        let far = format!("Run this command?\n{}Yes, allow once", "x\n".repeat(10));
+        assert!(!awaiting_input_for(agy, &lines(&far)));
+        // I dialoghi comuni valgono anche per lui.
+        assert!(awaiting_input_for(agy, &lines("Press Enter to continue")));
     }
 
     #[test]

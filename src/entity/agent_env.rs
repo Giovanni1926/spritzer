@@ -1,5 +1,5 @@
 //! Variabili d'ambiente globali passate solo ai pannelli degli agenti (Claude, Codex, opencode,
-//! Copilot), non alle shell semplici né alla sandbox Linux. Sezione `[agent_env]` di config.toml.
+//! Copilot, Antigravity), non alle shell semplici né alla sandbox Linux. Sezione `[agent_env]` di config.toml.
 //!
 //! - Variabili comuni (`vars`) e profili con nome (`profiles`, `active`): quelle del profilo
 //!   attivo vincono sulle comuni.
@@ -24,10 +24,11 @@ pub enum Target {
     Codex,
     OpenCode,
     Copilot,
+    Antigravity,
 }
 
 impl Target {
-    pub const AGENTS: [Target; 4] = [Target::Claude, Target::Codex, Target::OpenCode, Target::Copilot];
+    pub const AGENTS: [Target; 5] = [Target::Claude, Target::Codex, Target::OpenCode, Target::Copilot, Target::Antigravity];
 
     /// Vero se una variabile con questo bersaglio vale per `agent`.
     pub fn matches(self, agent: Target) -> bool {
@@ -45,6 +46,7 @@ impl Target {
             "codex" => Some(Target::Codex),
             "opencode" => Some(Target::OpenCode),
             "copilot" => Some(Target::Copilot),
+            "antigravity" | "agy" | "antigravity-cli" => Some(Target::Antigravity),
             _ => None,
         }
     }
@@ -56,6 +58,7 @@ impl Target {
             Target::Codex => "codex",
             Target::OpenCode => "opencode",
             Target::Copilot => "copilot",
+            Target::Antigravity => "antigravity",
         }
     }
 
@@ -67,17 +70,20 @@ impl Target {
             Target::Codex => "Codex",
             Target::OpenCode => "opencode",
             Target::Copilot => "Copilot",
+            Target::Antigravity => "Antigravity",
         }
     }
 
-    /// Bersaglio seguente (clic sulla cella): Tutti → Claude → Codex → opencode → Copilot → Tutti.
+    /// Bersaglio seguente (clic sulla cella): Tutti → Claude → Codex → opencode → Copilot →
+    /// Antigravity → Tutti.
     pub fn next(self) -> Target {
         match self {
             Target::All => Target::Claude,
             Target::Claude => Target::Codex,
             Target::Codex => Target::OpenCode,
             Target::OpenCode => Target::Copilot,
-            Target::Copilot => Target::All,
+            Target::Copilot => Target::Antigravity,
+            Target::Antigravity => Target::All,
         }
     }
 }
@@ -715,8 +721,13 @@ mod tests {
         assert_eq!(Target::from_app("claude-code"), Some(Target::Claude));
         assert_eq!(Target::from_app("opencode"), Some(Target::OpenCode));
         assert_eq!(Target::from_app("pwsh"), None);
+        assert_eq!(Target::from_app("antigravity"), Some(Target::Antigravity));
+        assert_eq!(Target::from_app("agy"), Some(Target::Antigravity));
+        assert_eq!((Target::Antigravity.agent_key(), Target::Antigravity.label()), ("antigravity", "Antigravity"));
+        assert!(Target::AGENTS.contains(&Target::Antigravity));
+        assert_eq!((Target::Copilot.next(), Target::Antigravity.next()), (Target::Antigravity, Target::All));
         let mut t = Target::All;
-        for _ in 0..5 {
+        for _ in 0..6 {
             t = t.next();
         }
         assert_eq!(t, Target::All);
@@ -897,6 +908,14 @@ mod tests {
             ["PLAIN", "DISABLED_SECRET", "BROKEN_SECRET", "EMPTY_SECRET", "PROFILE_ONLY"].contains(&n.as_str())
         }));
         assert_eq!(vals.iter().filter(|(n, _)| n == "db_password").count(), 1);
+    }
+
+    #[test]
+    fn antigravity_targets_in_toml() {
+        let e: AgentEnv = toml::from_str("[[vars]]\nname = \"K\"\nvalue = \"1\"\ntarget = \"antigravity\"\n").unwrap();
+        assert_eq!(e.vars[0].target, Target::Antigravity);
+        assert_eq!(e.resolve(Target::Antigravity, &sys), vec![("K".to_string(), "1".to_string())]);
+        assert!(e.resolve(Target::Claude, &sys).is_empty());
     }
 
     #[test]
