@@ -5,11 +5,13 @@
 //! (`keys.rs`), che quindi valgono anche con il cursore nel campo; il mouse da `selection.rs`,
 //! come per la selezione nei terminali.
 //!
-//! Punti di innesto: il menu `/` e `@` (#248) prende i tasti all'inizio di [`App::chat_key`]; gli
-//! allegati (#248) entrano in [`message`]; le azioni degli strumenti del campo (#249, #252) e delle
-//! schede (#250) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
+//! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248).
+//!
+//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250) sono
+//! voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
 use super::chat_glue::ChatPane;
+use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::platform::clipboard;
@@ -20,7 +22,7 @@ use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
 use crate::entity::chat::options::Setting;
-use crate::entity::chat::{Draft, Drafts, Engine, UserMessage};
+use crate::entity::chat::{Attachment, Draft, Drafts, Engine, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
@@ -53,6 +55,8 @@ pub(super) struct ChatInput {
     saved: Drafts,
     draft_armed: bool,
     clock_on: bool,
+    /// Menu `/` e `@` (#248).
+    pub(super) menu: ChatMenu,
 }
 
 impl ChatInput {
@@ -119,8 +123,8 @@ fn key(c: Chord) -> Option<Key> {
 }
 
 /// Messaggio da mandare con ciò che è scritto nel campo.
-fn message(text: String) -> UserMessage {
-    UserMessage::text(text)
+fn message(text: String, attachments: Vec<Attachment>) -> UserMessage {
+    UserMessage { attachments, ..UserMessage::text(text) }
 }
 
 /// Bozza di una conversazione: ciò che l'utente ha scritto e non è ancora partito.
@@ -153,6 +157,14 @@ impl App {
     pub(super) fn chat_key(&mut self, chord: Chord) -> Option<bool> {
         self.focused_chat()?;
         let id = self.tabs[self.active].layout.focus;
+        if self.chat_menu_key(id, chord) {
+            self.note_input();
+            blink::input();
+            self.eat_char();
+            self.chat_draft_later();
+            self.invalidate();
+            return Some(true);
+        }
         let Some(k) = key(chord) else { return Some(false) };
         self.note_input();
         blink::input();
@@ -179,6 +191,7 @@ impl App {
             }
             _ => self.chat_edit_text(id, k),
         }
+        self.chat_menu_sync(id);
         self.eat_char();
         self.chat_draft_later();
         self.invalidate();
@@ -222,6 +235,7 @@ impl App {
     pub(super) fn chat_insert(&mut self, id: PaneId, text: &str) {
         let Some(chat) = self.chat_mut(id) else { return };
         chat.view.composer.insert(text);
+        self.chat_menu_sync(id);
         blink::input();
         self.chat_draft_later();
         self.invalidate();
@@ -239,10 +253,15 @@ impl App {
             }
             return;
         }
+        if self.chat_send_blocked(id) {
+            return;
+        }
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
-        if let Some(text) = chat.view.composer.take() {
-            self.chat_send(id, message(text));
+        let text = chat.view.composer.take();
+        let attachments = chat.view.composer.attached.take();
+        if text.is_some() || !attachments.is_empty() {
+            self.chat_send(id, message(text.unwrap_or_default(), attachments));
             if busy && now {
                 self.chat_act(id, |c, at| {
                     let last = c.queue().last().map(|q| q.message.id.clone()).unwrap_or_default();
@@ -315,7 +334,7 @@ impl App {
     // ---------- mouse ----------
 
     /// Conversazione e parte del campo o della coda sotto il punto, con la sua zona.
-    fn chat_part_at(&self, x: f32, y: f32) -> Option<(PaneId, Part, Rect)> {
+    pub(super) fn chat_part_at(&self, x: f32, y: f32) -> Option<(PaneId, Part, Rect)> {
         let id = self.shown().pane_at(self.pane_area(), GAP, x, y)?;
         let chat = self.panes.get(&id)?.chat()?;
         chat.view.part_at(x, y, &chat.conversation).map(|(p, r)| (id, p, r))
@@ -337,6 +356,7 @@ impl App {
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
             chat.view.composer.sync(&self.renderer);
             chat.view.press_text(x, y, count, extend);
+            self.chat_menu_sync(id);
             return Some(Some(id));
         }
         // Il secondo click di un doppio cadrebbe sul pulsante che ha preso il posto del primo.
@@ -348,6 +368,7 @@ impl App {
                 self.chat_interrupt(id);
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
+            Part::Cleaner => self.chat_prompt_cleaner(id),
             Part::Option(setting) => self.chat_open_options(id, setting),
             Part::Queue(i, row) => {
                 let msg = self.panes.get(&id)?.chat()?.conversation.queue().get(i)?.message.id.clone();
@@ -357,7 +378,12 @@ impl App {
                     RowPart::SendNow => self.chat_queue_now(id, &msg),
                 }
             }
-            Part::Text => {}
+            Part::Attach => self.chat_pick_attachment(id),
+            Part::Unattach(i) => {
+                self.chat_mut(id)?.view.composer.attached.remove(i);
+            }
+            // I click sul menu li prende prima `chat_popup_click`.
+            Part::Text | Part::Menu(_) => {}
         }
         self.chat_draft_later();
         Some(None)
@@ -427,13 +453,16 @@ impl App {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
             Part::Button(Button::Save) => "Salva il messaggio in coda (Invio)",
+            Part::Cleaner => "Apri in Prompt Cleaner",
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
             Part::Option(Setting::Mode) => "Permessi",
             Part::Option(Setting::Model) => "Modello",
             Part::Option(Setting::Effort) => "Livello di ragionamento",
-            Part::Text | Part::Queue(_, RowPart::Text) => return None,
+            Part::Attach => "Allega un file",
+            Part::Unattach(_) => "Togli l'allegato",
+            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) => return None,
         };
         Some((r, tr(text).to_string()))
     }

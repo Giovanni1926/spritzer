@@ -100,6 +100,42 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
   quadrato che lo interrompe; mentre si modifica un messaggio in coda è una spunta che lo salva.
 - Il testo incollato va nel campo e non parte da solo.
 
+### Comandi e skill con `/`
+
+- `/` a inizio messaggio apre sopra il campo i comandi e le skill dichiarati dall'agente, con la
+  descrizione; l'elenco si filtra mentre si scrive. `↑` e `↓` scelgono, `Invio` o `Tab` (o un
+  click) mettono il nome nel campo, `Esc` chiude. Con il nome già scritto per intero `Invio` manda.
+- L'agente non ancora partito si avvia quando si scrive `/`, per dire che comandi ha.
+- I comandi che funzionano solo nel terminale (per esempio `/login`) non compaiono. Scritti a mano
+  non partono: sopra il campo compare «Apri nel terminale», che per ora dice di aprire l'agente in
+  un terminale. Un nome che l'agente non conosce parte come testo.
+
+### File con `@`
+
+`@` cerca fra i file del workspace (lo stesso indice di «Cerca file») e scrive il percorso,
+relativo alla cartella dell'agente. Valgono gli stessi tasti del menu `/`. Trascinare sul pane un
+file o una cartella, o incollarli da Esplora file, scrive la stessa menzione.
+
+### Immagini allegate
+
+- Un'immagine (PNG, JPEG, GIF, WebP) incollata, trascinata sul pane o scelta con la graffetta, in
+  basso a sinistra nel campo, diventa un allegato con miniatura in cima al campo; la «x» la toglie.
+  La graffetta con un file di altro tipo scrive la menzione `@`.
+- Un'immagine incollata dagli appunti si salva in `%LOCALAPPDATA%\spritzer\captures\`.
+- Si può mandare un messaggio di sole immagini. Se il modello non accetta immagini lo dice il campo
+  accanto alle miniature, e il messaggio non parte finché ci sono.
+- Gli allegati non ancora inviati non si salvano: chiudendo Spritzer si perdono.
+
+### Prompt Cleaner
+
+La matita nella riga sotto il testo apre [Prompt Cleaner](finestra-prompt.md) con questa
+conversazione come destinazione, con ciò che è scritto nel campo e con le immagini allegate (nella
+finestra hanno la miniatura e si possono togliere). Il campo resta com'è finché non si invia: poi
+perde testo (`Ctrl+Z` lo riporta) e allegati, a meno che nel frattempo non sia stato cambiato.
+Chiudere Prompt Cleaner senza inviare non tocca niente. Se la finestra aveva già un altro testo,
+quello del campo lo sostituisce (`Ctrl+Z` nella finestra lo riporta); con un file `.prompt.md`
+collegato si aggiunge in fondo. La matita è spenta mentre si modifica un messaggio in coda.
+
 ### Riga di stato
 
 Sopra il campo: che cosa fa l'agente, da quanto e con quanti token («Al lavoro 18 s · 1,2k token»)
@@ -121,8 +157,7 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 
 ## Cosa non vale per una conversazione
 
-Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali. Una conversazione
-non è fra le destinazioni di Prompt Cleaner.
+Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali.
 
 ## Cosa si salva
 

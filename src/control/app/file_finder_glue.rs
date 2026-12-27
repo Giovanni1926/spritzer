@@ -108,11 +108,11 @@ impl FileFinderUi {
 }
 
 /// Elenco da calcolare su [`ListWorker`].
-struct ListReq {
-    round: u64,
-    query: String,
-    snap: Option<Arc<Snapshot>>,
-    docs: Vec<DocRef>,
+pub(super) struct ListReq {
+    pub round: u64,
+    pub query: String,
+    pub snap: Option<Arc<Snapshot>>,
+    pub docs: Vec<DocRef>,
 }
 
 /// Thread che calcola gli elenchi grandi. Tiene solo l'ultima richiesta: quelle superate da una
@@ -125,7 +125,7 @@ pub(super) struct ListWorker {
 }
 
 impl ListWorker {
-    fn new(waker: Waker) -> Option<Self> {
+    pub(super) fn new(waker: Waker) -> Option<Self> {
         let (tx, rx) = mpsc::channel::<ListReq>();
         let latest = Arc::new(AtomicU64::new(0));
         let done: Arc<Mutex<Option<(u64, List)>>> = Arc::new(Mutex::new(None));
@@ -154,12 +154,12 @@ impl ListWorker {
         Some(Self { tx, latest, done })
     }
 
-    fn ask(&self, req: ListReq) -> bool {
+    pub(super) fn ask(&self, req: ListReq) -> bool {
         self.latest.store(req.round, Ordering::Relaxed);
         self.tx.send(req).is_ok()
     }
 
-    fn take(&self) -> Option<(u64, List)> {
+    pub(super) fn take(&self) -> Option<(u64, List)> {
         self.done.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }

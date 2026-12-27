@@ -255,6 +255,7 @@ impl App {
             self.sub_panel_click(x, y);
             self.invalidate();
         } else if self.settings.is_none() && self.paste_proposal_click(x, y) {
+        } else if self.settings.is_none() && self.chat_popup_click(x, y) {
         } else {
             return false;
         }

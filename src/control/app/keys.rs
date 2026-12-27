@@ -842,6 +842,10 @@ impl App {
     }
 
     pub(super) fn paste(&mut self) {
+        // In una conversazione file e immagini diventano allegati o menzioni (#248).
+        if self.chat_paste() {
+            return;
+        }
         let Some(text) = clipboard::get_text() else { return };
         self.paste_text(&text);
     }
