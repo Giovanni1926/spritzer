@@ -3,14 +3,16 @@
 //! disegnate, così il registro resta virtualizzato. La corrispondenza è provata da un test: chi
 //! cambia cosa mostra un blocco deve cambiare anche questo file.
 
-use super::block::{cols, cut_cols, file_name};
-use super::{file_card, steps};
+use super::block::{self, Fold, Media, Open, cols, cut_cols, file_name};
+use super::{file_card, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
-use crate::boundary::ui::rich::{Style, code_lines, flatten};
+use crate::boundary::system::md_assets::{self, Request, State as Asset};
+use crate::boundary::ui::rich::{Style, code_lines, details_open, flatten};
 use crate::entity::chat::items::{Item, clean_output, duration, result, step_result, tail_lines, verb};
-use crate::entity::chat::{ChangeKind, Entry, EntryKind, FileChange, Reply, StepKind, StepState, TurnEnd};
+use crate::entity::chat::{ChangeKind, Entry, EntryKind, FileChange, Reply, StepKind, StepState, TurnEnd, visible};
+use crate::entity::chat::task::TaskView;
 use crate::entity::i18n::{fill, tr, tr_str};
-use crate::entity::text::markdown::{self, Block as MdBlock, Inline, Node};
+use crate::entity::text::markdown::{self, Block as MdBlock, Img, Inline, Node};
 use crate::entity::text::syntax::Lang;
 
 /// Un pezzo di testo e il separatore che lo precede quando si copia.
@@ -25,22 +27,26 @@ pub struct Measure<'a> {
     pub r: &'a Renderer,
     pub width: f32,
     pub zoom: f32,
+    pub media: Option<Media<'a>>,
 }
 
-/// La riga si apre e chiude, e com'è se l'utente non dice niente.
-pub fn openable(entries: &[Entry], item: &Item) -> Option<bool> {
+/// Nella riga c'è qualcosa che può essere chiuso: per cercarci dentro va guardata anche aperta.
+pub fn folds(entries: &[Entry], item: &Item) -> bool {
     let row = &entries[item.first..item.end];
     match &row[0].kind {
-        EntryKind::Thinking { text, .. } => (!text.trim().is_empty()).then_some(false),
-        EntryKind::Step(head) => (row.len() > 1 || steps::has_detail(head)).then_some(false),
-        EntryKind::File(f) => (file_card::lines(f) > 0).then(|| file_card::opens(f)),
-        EntryKind::Delegate(card) => Some(card.opens()),
-        _ => None,
+        EntryKind::Thinking { text, .. } => !text.trim().is_empty(),
+        EntryKind::Step(head) => row.len() > 1 || head.step.kind == StepKind::Task || steps::has_detail(head),
+        EntryKind::File(f) => file_card::lines(f) > 0,
+        EntryKind::Delegate(_) => true,
+        EntryKind::Text { text, .. } => text.contains("<details"),
+        EntryKind::Plan { request, .. } => request.text.contains("<details"),
+        _ => false,
     }
 }
 
-/// Pezzi della riga `item`, aperta o no.
-pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: bool) -> Vec<Part> {
+/// Pezzi della riga `item`, con aperto ciò che dice `open`.
+pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Part> {
+    let row_open = |default| open.is(Fold::Row(item.first), default);
     let mut out = Vec::new();
     let row = &entries[item.first..item.end];
     match &row[0].kind {
@@ -56,22 +62,17 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: bool) -> Vec<Par
                 push(&mut out, fill("Allegati: {}", &[&names.join(", ")]), "\n");
             }
         }
-        EntryKind::Text { text, .. } => markdown_parts(&markdown::parse(text.trim()), &mut out),
+        EntryKind::Text { text, done, .. } => markdown_parts(m, item, text.trim(), !*done, open, &mut out),
         EntryKind::Thinking { text, ended, .. } => {
             let ms = ended.unwrap_or(row[0].at).saturating_sub(row[0].at);
-            push(&mut out, tr("Ragionamento").to_string(), "\n");
-            if ms >= 1000 {
-                push(&mut out, duration(ms), " ");
-            }
-            if open && !text.trim().is_empty() {
-                markdown_parts(&markdown::parse(text.trim()), &mut out);
-            }
+            thought(m, item, Fold::Row(item.first), text, ms, open, &mut out);
         }
-        EntryKind::Step(_) => group(m, row, open, &mut out),
-        EntryKind::File(f) => card(m, f, open && file_card::lines(f) > 0, &mut out),
+        EntryKind::Step(s) if s.step.kind == StepKind::Task => task(m, entries, item, open, &mut out),
+        EntryKind::Step(_) => group(m, item, row, open, &mut out),
+        EntryKind::File(f) => card(m, f, file_card::lines(f) > 0 && row_open(file_card::opens(f)), &mut out),
         EntryKind::Plan { request, reply } => {
             push(&mut out, tr("Piano").to_string(), "\n");
-            markdown_parts(&markdown::parse(request.text.trim()), &mut out);
+            markdown_parts(m, item, request.text.trim(), false, open, &mut out);
             match reply {
                 Some(Reply::Approve { .. }) => push(&mut out, tr("Piano approvato").to_string(), "\n"),
                 Some(Reply::Deny { message }) => push(&mut out, denied(tr("Piano da rivedere"), message.as_deref()), "\n"),
@@ -112,7 +113,8 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: bool) -> Vec<Par
             if !card.task.trim().is_empty() {
                 push(&mut out, card.task.trim().to_string(), "\n");
             }
-            if open && card.is_active() {
+            let shown = row_open(card.opens());
+            if shown && card.is_active() {
                 for step in &card.steps {
                     push(&mut out, format!("{} {}", tr(verb(step.kind, false)), step.title), "\n");
                 }
@@ -124,8 +126,8 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: bool) -> Vec<Par
                 }
             }
             if let Some(report) = card.report.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-                if open || !card.is_active() {
-                    markdown_parts(&markdown::parse(report), &mut out);
+                if shown || !card.is_active() {
+                    markdown_parts(m, item, report, false, open, &mut out);
                 }
             }
         }
@@ -150,67 +152,101 @@ fn terminal(text: &str, out: &mut Vec<Part>) {
     }
 }
 
-fn group(m: &Measure, row: &[Entry], open: bool, out: &mut Vec<Part>) {
-    let all_steps: Vec<(&StepState, u64)> = row
-        .iter()
-        .filter_map(|e| match &e.kind {
-            EntryKind::Step(s) => Some((s, e.at)),
-            _ => None,
-        })
-        .collect();
-    let Some(&(head, _)) = all_steps.first() else { return };
-    let many = all_steps.len() > 1;
-    let mut all = Vec::new();
-    for n in all_steps.iter().flat_map(|(s, _)| steps::names(s)) {
-        if !all.contains(&n) {
-            all.push(n);
-        }
-    }
-    let verb = verb(head.step.kind, all.len() > 1);
-    let joined = all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
-    let said = result(&all_steps).0;
-    push(out, verb.to_string(), "\n");
-    if !joined.is_empty() {
-        push(out, joined.clone(), " ");
-    }
-    if !said.is_empty() {
-        push(out, said.clone(), " ");
-    }
-    if !open || !(many || steps::has_detail(head)) {
-        return;
-    }
-    // Il nome nella riga è accorciato? Allora il comando intero si vede sotto (`steps::row`).
+/// Il nome nella riga è accorciato? Allora il comando intero si vede sotto (`steps::row`). `x` è dove
+/// comincia il testo dopo l'icona.
+fn is_cut(m: &Measure, x: f32, verb: &str, names: &str, said: &str) -> bool {
     let z = m.zoom;
     let style = Style::message();
     let adv = m.r.mono_metrics_pt(style.code_pt * z).0.max(1.0);
     let ui = |t: &str| if t.is_empty() { 0.0 } else { m.r.ui_text_width_sized(t, style.body * z, false) };
-    let indent = steps::INDENT * z;
-    let x = if head.step.parent.is_some() { indent } else { 0.0 } + indent;
     let x = x + ui(verb) + 8.0 * z;
     let right = m.width - 22.0 * z;
-    let used = ui(&said).min((right - x) * 0.45).max(0.0);
+    let used = ui(said).min((right - x) * 0.45).max(0.0);
     let max_w = right - x - if used > 0.0 { used + 12.0 * z } else { 0.0 };
-    let shown = cols(&cut_cols(&joined, (max_w / adv).max(0.0) as usize));
-    let cut = shown < cols(&joined);
-    for (s, at) in &all_steps {
-        if many {
-            let mut names = steps::names(s);
-            for (n, f) in names.iter_mut().zip(&s.step.files) {
-                n.0 = steps::located(f);
-            }
-            let joined = names.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
-            if !joined.is_empty() {
-                push(out, joined, "\n");
-            }
-            let said = step_result(s, *at).0;
-            if !said.is_empty() {
-                push(out, said, " ");
-            }
-        } else {
-            s.step.files.iter().for_each(|f| push(out, steps::located(f), "\n"));
-        }
-        detail(s, cut, out);
+    cols(&cut_cols(names, (max_w / adv).max(0.0) as usize)) < cols(names)
+}
+
+/// Riga di uno o più passi; restituisce i nomi uniti.
+fn step_row(h: &steps::Head, said: &str, out: &mut Vec<Part>) -> String {
+    let names = h.names.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
+    push(out, h.verb.clone(), "\n");
+    if !names.is_empty() {
+        push(out, names.clone(), " ");
     }
+    if !said.is_empty() {
+        push(out, said.to_string(), " ");
+    }
+    names
+}
+
+/// Ragionamento finito (`steps::thought`).
+fn thought(m: &Measure, item: &Item, fold: Fold, text: &str, ms: u64, open: &Open, out: &mut Vec<Part>) {
+    push(out, tr("Ragionamento").to_string(), "\n");
+    if ms >= 1000 {
+        push(out, duration(ms), " ");
+    }
+    if open.is(fold, false) && !text.trim().is_empty() {
+        markdown_parts(m, item, text.trim(), false, open, out);
+    }
+}
+
+fn group(m: &Measure, item: &Item, row: &[Entry], open: &Open, out: &mut Vec<Part>) {
+    let first = item.first;
+    let all: Vec<(&StepState, u64)> = steps::steps_of(row).map(|(_, s, at)| (s, at)).collect();
+    let Some(&(one, _)) = all.first() else { return };
+    let many = steps::parts_of(row).count() > 1;
+    let head = steps::head(&all);
+    let said = result(&all).0;
+    let names = step_row(&head, &said, out);
+    if !(many || steps::has_detail(one)) || !open.is(Fold::Row(first), false) {
+        return;
+    }
+    let indent = steps::INDENT * m.zoom;
+    let x = if one.step.parent.is_some() { indent } else { 0.0 } + indent;
+    if !many {
+        one.step.files.iter().for_each(|f| push(out, steps::located(f), "\n"));
+        return detail(one, is_cut(m, x, &head.verb, &names, &said), out);
+    }
+    for (i, part) in steps::parts_of(row) {
+        let fold = Fold::Step(first, first + i);
+        match part {
+            steps::Part::Step(s, at) => inner(m, fold, s, at, x, open, out),
+            steps::Part::Thought(text, ms) => thought(m, item, fold, text, ms, open, out),
+        }
+    }
+}
+
+/// Un passo dentro una riga aperta che comincia da `x` (`steps::inner_row`).
+fn inner(m: &Measure, fold: Fold, s: &StepState, at: u64, x: f32, open: &Open, out: &mut Vec<Part>) {
+    let head = steps::inner(s);
+    let said = step_result(s, at).0;
+    let names = step_row(&head, &said, out);
+    if steps::has_more(s) && open.is(fold, false) {
+        detail(s, is_cut(m, x + steps::INDENT * m.zoom, &head.verb, &names, &said), out);
+    }
+}
+
+/// Scheda di un subagente (`subagent_card.rs`).
+fn task(m: &Measure, entries: &[Entry], item: &Item, open: &Open, out: &mut Vec<Part>) {
+    let Some(t) = TaskView::of(entries, item.first) else { return };
+    let shown = open.is(Fold::Row(item.first), false);
+    push(out, subagent_card::title(t.step), "\n");
+    push(out, subagent_card::status(&t).0, " ");
+    if shown {
+        if let Some(d) = t.step.step.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+            push(out, visible(d), "\n");
+        }
+        for (i, s, at) in &t.steps {
+            inner(m, Fold::Step(item.first, *i), s, *at, subagent_card::PAD * m.zoom, open, out);
+        }
+        let said = t.step.output.trim();
+        if !said.is_empty() {
+            markdown_parts(m, item, said, t.running(), open, out);
+        }
+    } else if t.running() {
+        push(out, subagent_card::activity(&t), "\n");
+    }
+    subagent_card::buttons(&t, shown).into_iter().for_each(|b| push(out, b.to_string(), " "));
 }
 
 fn detail(s: &StepState, cut: bool, out: &mut Vec<Part>) {
@@ -267,62 +303,94 @@ fn card(m: &Measure, f: &FileChange, open: bool, out: &mut Vec<Part>) {
 }
 
 /// Pezzi di un testo Markdown, come li impagina `rich::markdown` per i messaggi.
-fn markdown_parts(nodes: &[Node], out: &mut Vec<Part>) {
-    let inline = |inl: &[Inline], out: &mut Vec<Part>| {
-        let text = flatten(inl).0;
-        if !text.is_empty() {
-            push(out, text, "\n");
-        }
-    };
-    for n in nodes {
-        match &n.block {
-            MdBlock::Heading { content, .. } => inline(content, out),
-            MdBlock::Paragraph(inl) => inline(inl, out),
-            MdBlock::List { items, .. } => items.iter().for_each(|i| markdown_parts(&i.body, out)),
-            MdBlock::Code { lang, text } => {
-                for runs in code_lines(Lang::from_name(lang), text) {
-                    push(out, runs.iter().map(|(s, _)| s.as_str()).collect(), "\n");
-                }
+struct Md<'a> {
+    media: Option<Media<'a>>,
+    hold: usize,
+    sections: Vec<bool>,
+    next: usize,
+}
+
+/// `item` è la riga che contiene il testo; `growing` = sta ancora arrivando.
+fn markdown_parts(m: &Measure, item: &Item, text: &str, growing: bool, open: &Open, out: &mut Vec<Part>) {
+    let nodes = markdown::parse(text);
+    let mut md = Md { media: m.media, hold: block::hold(&nodes, growing), sections: block::sections(&nodes, item.first, 0, open), next: 0 };
+    md.parts(&nodes, out);
+}
+
+impl Md<'_> {
+    fn parts(&mut self, nodes: &[Node], out: &mut Vec<Part>) {
+        let inline = |inl: &[Inline], out: &mut Vec<Part>| {
+            let text = flatten(inl).0;
+            if !text.is_empty() {
+                push(out, text, "\n");
             }
-            MdBlock::Quote(inner) | MdBlock::Alert { body: inner, .. } => markdown_parts(inner, out),
-            MdBlock::Rule => {}
-            MdBlock::Table(t) => {
-                if t.align.is_empty() {
-                    continue;
-                }
-                for row in std::iter::once(&t.head).chain(&t.rows) {
-                    for c in 0..t.align.len() {
-                        let text = flatten(row.get(c).map(Vec::as_slice).unwrap_or(&[])).0;
-                        push(out, text, if c == 0 { "\n" } else { "\t" });
+        };
+        for n in nodes {
+            match &n.block {
+                MdBlock::Heading { content, .. } => inline(content, out),
+                MdBlock::Paragraph(inl) => inline(inl, out),
+                MdBlock::List { items, .. } => items.iter().for_each(|i| self.parts(&i.body, out)),
+                MdBlock::Code { lang, text } => {
+                    if lang.eq_ignore_ascii_case("mermaid") && !text.trim().is_empty() && md_assets::MERMAID && n.line < self.hold && let Some(media) = self.media {
+                        // Il disegno non ha testo; se non è riuscito si vedono il motivo e il sorgente.
+                        let Some(Asset::Failed(e)) = md_assets::peek(&Request::Mermaid { code: text.clone(), dark: media.dark }) else { continue };
+                        push(out, fill("Diagramma non disegnabile: {}", &[&e]), "\n");
+                    }
+                    for runs in code_lines(Lang::from_name(lang), text) {
+                        push(out, runs.iter().map(|(s, _)| s.as_str()).collect(), "\n");
                     }
                 }
-            }
-            MdBlock::Images { items, .. } => {
-                let text = items.iter().map(|i| if i.alt.is_empty() { i.src.as_str() } else { i.alt.as_str() }).collect::<Vec<_>>().join(" ");
-                if !text.is_empty() {
-                    push(out, text, "\n");
+                MdBlock::Quote(inner) | MdBlock::Alert { body: inner, .. } => self.parts(inner, out),
+                MdBlock::Rule => {}
+                MdBlock::Table(t) => {
+                    if t.align.is_empty() {
+                        continue;
+                    }
+                    for row in std::iter::once(&t.head).chain(&t.rows) {
+                        for c in 0..t.align.len() {
+                            let text = flatten(row.get(c).map(Vec::as_slice).unwrap_or(&[])).0;
+                            push(out, text, if c == 0 { "\n" } else { "\t" });
+                        }
+                    }
                 }
-            }
-            MdBlock::Details { summary, body, .. } => {
-                if summary.is_empty() {
-                    push(out, tr("Dettagli").to_string(), "\n");
-                } else {
-                    inline(summary, out);
+                MdBlock::Images { items, .. } => {
+                    let drawn = |i: &Img| self.media.filter(|_| n.line < self.hold).and_then(|m| md_assets::on_disk(&i.src, m.base)).is_some_and(|r| !matches!(md_assets::peek(&r), Some(Asset::Failed(_))));
+                    let text = items.iter().filter(|i| !drawn(i)).map(|i| if i.alt.is_empty() { i.src.as_str() } else { i.alt.as_str() }).collect::<Vec<_>>().join(" ");
+                    if !text.is_empty() {
+                        push(out, text, "\n");
+                    }
                 }
-                markdown_parts(body, out);
+                MdBlock::Details { summary, body, .. } => {
+                    if summary.is_empty() {
+                        push(out, tr("Dettagli").to_string(), "\n");
+                    } else {
+                        inline(summary, out);
+                    }
+                    let open = self.media.is_none() || self.sections.get(self.next).copied().unwrap_or(true);
+                    self.next += 1;
+                    if open {
+                        self.parts(body, out);
+                    } else {
+                        // Le sezioni dentro una chiusa contano lo stesso.
+                        let mut inside = Vec::new();
+                        details_open(body, &mut inside);
+                        self.next += inside.len();
+                    }
+                }
+                MdBlock::Footnotes(notes) => notes.iter().for_each(|f| self.parts(&f.body, out)),
             }
-            MdBlock::Footnotes(notes) => notes.iter().for_each(|f| markdown_parts(&f.body, out)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::block::{self, Ctx};
+    use super::super::block::Ctx;
     use super::*;
     use crate::entity::chat::items::Items;
     use crate::entity::chat::{Conversation, Recorded};
-    use std::collections::HashMap;
+    use std::collections::HashSet;
+    use std::path::Path;
 
     fn conversation(file: &str) -> Conversation {
         let mut c = Conversation::default();
@@ -340,18 +408,21 @@ mod tests {
         let entries = c.entries();
         let mut items = Items::default();
         items.update(entries);
-        let m = Measure { r: &r, width, zoom: 1.0 };
+        let media = Some(Media { base: Path::new(""), dark: true });
+        let m = Measure { r: &r, width, zoom: 1.0, media };
         for item in items.list() {
-            for open in [false, true] {
-                if open && openable(entries, item).is_none() {
-                    continue;
-                }
-                let chosen: HashMap<usize, bool> = openable(entries, item).map(|_| (item.first, open)).into_iter().collect();
-                let cx = Ctx { r: &r, entries, width, zoom: 1.0, open: &chosen };
+            let mut closed = Open::default();
+            closed.set(Fold::Row(item.first), false);
+            // La riga aperta con i passi ancora chiusi, e aperta per intero.
+            let mut row = Open::default();
+            row.set(Fold::Row(item.first), true);
+            let whole = Open::default().with_whole(HashSet::from([item.first]));
+            for (open, how) in [(&closed, "no"), (&row, "sì"), (&whole, "tutta")] {
+                let cx = Ctx { r: &r, entries, width, zoom: 1.0, open, media };
                 let (built, _) = block::build(&cx, item, None);
                 let model = parts(&m, entries, item, open);
                 let shown: Vec<_> = built.doc.pieces.iter().map(|p| (p.text.as_str(), p.join)).collect();
-                assert_eq!(shown.len(), model.len(), "riga {} aperta {open}: {shown:?} / {model:?}", item.first);
+                assert_eq!(shown.len(), model.len(), "riga {} aperta {how}: {shown:?} / {model:?}", item.first);
                 for ((text, join), part) in shown.into_iter().zip(&model) {
                     let cut = text.strip_suffix('…').is_some_and(|t| part.text.starts_with(t));
                     assert!(text == part.text || cut, "riga {}: {text:?} / {:?}", item.first, part.text);
@@ -376,7 +447,7 @@ mod tests {
 
     #[test]
     fn markdown_keeps_the_order_of_the_layout() {
-        let text = "# Titolo\n\n> citazione\n\n- uno\n- due\n\n| a | b |\n|---|---|\n| 1 |   |\n\n```rust\n\tfn f() {}\n\n```\n\n<details><summary>S</summary>\n\ndentro\n</details>\n\n![alt](x.png)\n";
+        let text = "# Titolo\n\n> citazione\n\n- uno\n- due\n\n| a | b |\n|---|---|\n| 1 |   |\n\n```rust\n\tfn f() {}\n\n```\n\n<details><summary>S</summary>\n\ndentro\n\n<details open><summary>T</summary>\n\npiù dentro\n</details>\n</details>\n\n<details open><summary>U</summary>\n\naperta\n</details>\n\n![alt](x.png)\n\n![due](https://example.com/y.png)\n";
         let mut c = Conversation::default();
         c.apply(crate::entity::chat::ChatEvent::Text { item: "m".into(), text: text.into() }, 1);
         same_as_the_blocks(&c, 700.0);

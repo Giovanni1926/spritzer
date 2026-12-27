@@ -8,10 +8,11 @@ alto, il campo per scrivere in basso.
 - `Ctrl+B g`, «Nuova conversazione» nel menu `▾` o nel launcher (`Ctrl+B Spazio`). La scorciatoia
   si cambia in `config.toml` con l'azione `new-chat`.
 - Si apre nella cartella del workspace.
-- L'agente parte con il primo messaggio. In una cartella fidata, se Spritzer non ne conosce ancora
-  i modelli, parte appena si apre una conversazione nuova, senza mandare niente. Riaprire l'app con
-  molte conversazioni non avvia nulla. Se l'agente si chiude, riparte con il messaggio dopo e
-  riprende la sessione.
+- L'agente di una conversazione parte con il primo messaggio. In una cartella fidata, se Spritzer
+  non ne conosce ancora i modelli (nemmeno dopo la lettura fatta all'avvio, vedi
+  [Modello, ragionamento e permessi](#modello-ragionamento-e-permessi)), parte appena si apre una
+  conversazione nuova, senza mandare niente. Riaprire l'app con molte conversazioni non avvia i
+  loro agenti. Se l'agente si chiude, riparte con il messaggio dopo e riprende la sessione.
 - Una sessione già esistente si apre in conversazione dalla sezione Sessioni (vedi sotto).
 - Se l'agente non parte, l'errore appare fra i messaggi e si può riscrivere.
 
@@ -79,8 +80,9 @@ Gli agenti avviati da Spritzer non mostrano la propria domanda di fiducia, e un 
 eseguire comandi sul computer con gli hook e i server MCP. Per questo, alla prima conversazione in
 una cartella, la schermata chiede «Ti fidi di questa cartella?».
 
-- Prima di «Sì, mi fido» non parte nessun processo dell'agente, né per un messaggio né per leggere
-  l'elenco dei modelli. Un messaggio scritto resta nel campo.
+- Prima di «Sì, mi fido» nella cartella non parte nessun processo dell'agente, né per un messaggio
+  né per leggere l'elenco dei modelli (la lettura all'avvio avviene in una cartella vuota di
+  Spritzer, non nel progetto). Un messaggio scritto resta nel campo.
 - In una conversazione riaperta o ripresa la domanda compare sotto i messaggi, che restano
   leggibili, al primo gesto che ha bisogno dell'agente: un messaggio, `/`, un'immagine allegata o
   una tendina. Vale anche per un prompt mandato da Prompt Cleaner, che resta nella sua finestra.
@@ -107,16 +109,45 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
 - Chiudere una conversazione con l'agente al lavoro, o in attesa di una risposta, chiede conferma.
 - La barra del consumo mostra contesto e limiti comunicati dall'agente. A differenza di quella dei
   terminali non apre un dettaglio.
+- Le conversazioni possono avere un tema e una grandezza del testo propri (impostazioni, vedi
+  [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)). Il tema vale per tutto il pane,
+  intestazione compresa.
+
+### Agente a riposo
+
+Per liberare memoria, l'agente di una conversazione ferma da 5 minuti si spegne. Il pane e i
+messaggi restano come sono: al messaggio successivo l'agente riparte da solo e riprende la
+sessione. Non si spegne se:
+
+- sta lavorando o aspetta una risposta;
+- ha un passo o un subagente ancora in corso, o una delega;
+- ha comandi in secondo piano non ancora finiti o, con Claude Code, ha programmato sveglie nella
+  sessione;
+- nel campo c'è del testo o un allegato;
+- la sessione non si può riprendere.
 
 ## Messaggi
 
 - I messaggi dell'utente stanno in un riquadro, con gli allegati per nome. Le risposte sono in
-  Markdown: titoli, elenchi, tabelle, link, codice colorato. Le immagini non si scaricano: resta il
-  loro link. Il testo appare mentre arriva, con un cursore in fondo.
+  Markdown: titoli, elenchi, tabelle, link, codice colorato, diagrammi Mermaid, immagini e
+  sezioni `<details>` che si aprono e chiudono con un click sul titolo. Il testo appare mentre
+  arriva, con un cursore in fondo; un diagramma ancora incompleto resta testo finché non è finito.
+- Si vedono le immagini che stanno su un disco del computer (un percorso relativo parte dalla
+  cartella dell'agente). Quelle remote, incorporate nel testo o su una cartella di rete non si
+  caricano da sole, per sicurezza: resta il loro link. Un'immagine alta si vede rimpicciolita.
+- Un click su un diagramma o su un'immagine lo apre in una scheda del visore immagini, nel pannello
+  dell'editor, con zoom, minimappa e trascinamento (vedi [editor.md](editor.md#immagini)). Se
+  l'immagine è dentro un link si segue il link. La scheda di un diagramma non si ritrova alla
+  riapertura di Spritzer.
 - Ogni cosa che fa l'agente è una riga con l'esito a destra: «Letti cart.ts, discounts.ts · 90
-  righe», «Eseguito npm test · 27 test passati · 3,1 s». I passi vicini dello stesso tipo stanno
-  nella stessa riga; quelli di un subagente sono rientrati sotto il suo. Un click sulla riga mostra
-  percorsi, comando intero, parametri e uscita (le ultime 200 righe, al massimo 16 KB).
+  righe», «Eseguito npm test · 27 test passati · 3,1 s». I passi vicini stanno in una riga sola,
+  chiusa finché non la si apre: se sono di tipo diverso, o comandi o strumenti diversi, la riga ne dà
+  il conteggio («2 letture · 5 comandi · 1 ricerca»), con il passo in corso o quanti sono falliti.
+  I ragionamenti fra un passo e l'altro non spezzano la riga: aperta, si leggono al loro posto. Un
+  click apre la riga; in una riga con
+  più passi ognuno ha la sua, che si apre a sua volta se ha altro da mostrare: comando intero,
+  parametri e uscita (le ultime 200 righe, al massimo 16 KB). Le modifiche ai file con il loro
+  riquadro non entrano nel conteggio.
 - Mentre l'agente ragiona, sotto l'ultimo messaggio l'arancia del logo si spreme in un calice,
   diventa spritz e torna logo, in pixel art; accanto ci sono un verbo napoletano («Geoliering…»,
   «Sfogliatelling…») e da quanto sta ragionando («7 s»). Il verbo cambia a ogni ragionamento, senza
@@ -132,17 +163,37 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
 - I link del testo: le pagine web si aprono come quelle dei terminali (browser interno o di
   sistema), i file del progetto nell'editor, anche con la riga (`src/cart.ts:12`,
   `src/cart.ts#L12`). Altri tipi di link non si aprono.
-- La grandezza del testo segue quella del font dei terminali.
+- La grandezza del testo è quella dei terminali, se non si è scelta una propria: con una
+  conversazione a fuoco `Ctrl+=` e `Ctrl+-` cambiano solo il testo delle conversazioni e `Ctrl+0`
+  lo riporta a quello dei terminali.
 - La rotella, la barra a destra e `Shift+PgSu`/`Shift+PgGiù` scorrono. In fondo il pane segue i
   messaggi nuovi; se si è risaliti resta fermo dov'è e compare «Vai in fondo». Aprire una riga la
   lascia dov'è. Codice, tabelle e differenze larghe scorrono di lato con la loro barra, la rotella
   orizzontale o `Shift`+rotella.
-- Con la tastiera: `Alt+↑` e `Alt+↓` passano da un punto all'altro (righe da aprire, file, link),
+- Con la tastiera: `Alt+↑` e `Alt+↓` passano da un punto all'altro (righe e sezioni da aprire,
+  file, link, immagini),
   `Alt+Invio` lo attiva, `Alt+Fine` va in fondo. Con il campo vuoto valgono anche `Invio` per
   attivarlo, `Tab` e `Shift+Tab` per spostarsi ed `Esc` per tornare al campo; se nel campo c'è del
   testo questi tasti restano suoi, ed `Esc` con l'agente al lavoro lo interrompe. Scrivere o cliccare
   nel campo toglie il punto scelto.
 - Domande e piani compaiono fra i messaggi quando hanno avuto risposta; prima stanno nella scheda.
+
+### Subagenti
+
+Un subagente avviato dall'agente ha una scheda sua, con il nome del compito.
+
+- Chiusa, mentre lavora, mostra lo stato, la durata, il numero di passi e che cosa sta facendo, con
+  i pulsanti **Allarga** e **Apri in un pane**.
+- **Allarga** (o un click sull'intestazione) la espande lì dov'è: compito, passi e testi del
+  subagente, dal vivo. **Riduci** la richiude.
+- **Apri in un pane** lo segue in un pane accanto, in sola lettura: non c'è il campo per scrivere.
+  Se è già aperto ci porta. Chiudere quel pane non ferma il subagente; il pane si chiude con la
+  conversazione che lo ha avviato e non si ritrova alla riapertura di Spritzer.
+- A lavoro finito resta una riga con l'esito (finito, fallito, rifiutato, interrotto), la durata e
+  il numero di passi; si può sempre riaprire.
+- I passi di un subagente avviato da un altro subagente stanno nella stessa scheda.
+- Passi e testi dal vivo arrivano da Claude Code e Codex. Gli altri agenti non mandano gli
+  aggiornamenti dei loro subagenti: la scheda può restare senza passi.
 
 ### Cercare, selezionare, copiare
 
@@ -154,13 +205,15 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
   conversazione. La selezione resta mentre arriva altro testo.
 - `Ctrl+C`, `Ctrl+Shift+C` o il tasto destro copiano il testo selezionato come si legge. Con la
   selezione nel registro quella del campo sparisce, e viceversa.
-- Passando il mouse su una risposta o su un blocco di codice compare «Copia»: la risposta si copia
-  come Markdown, il codice senza recinti. Non c'è un'esportazione su file.
+- Passando il mouse su una risposta, un blocco di codice o un diagramma compare «Copia»: la
+  risposta si copia come Markdown, il codice senza recinti, del diagramma il sorgente. Non c'è
+  un'esportazione su file.
 
 ## Permessi, domande e piani
 
 Quando l'agente aspetta l'utente, sopra il campo compare una scheda al posto della riga di stato. Se
-le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»).
+le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»). In queste schede il
+testo da approvare resta tutto visibile: niente diagrammi disegnati, immagini o sezioni chiuse.
 
 - **Permesso**: il comando, le differenze dei file o l'indirizzo per intero, il motivo e la cartella.
   `1` consente, `2` consente sempre, `3` consente tutto, `Esc` rifiuta.
@@ -203,28 +256,36 @@ le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»)
 
 «Consenti tutto» (`3` o il pulsante) consente la richiesta corrente e salta tutte le richieste di
 permesso successive dell'agente in quella conversazione, anche se sono comandi concatenati o fuori
-dai casi di «Consenti sempre»: non chiede più e non crea regole. Domande e piani restano schede da
+dai casi di «Consenti sempre»: non chiede più e non crea regole. Si accende anche dalla tendina dei
+permessi, e da lì si spegne. Domande e piani restano schede da
 rispondere normalmente. Vale solo per la conversazione aperta e non sopravvive alla riapertura:
 come «Consenti sempre», si torna a chiedere. Nella chat delegante vale anche per le richieste di
 permesso riportate del delegato; nel pane del delegato vale solo per quella delega.
 
 ## Modello, ragionamento e permessi
 
-Sotto il campo, a sinistra del pulsante, ci sono le tendine. Si cambiano anche a metà
+Sotto il campo, a sinistra del pulsante, ci sono le tendine, a forma di pillola. Si cambiano anche a metà
 conversazione e la scelta vale dal messaggio dopo; con Claude Code la modalità dei permessi vale
 subito, anche sul turno in corso.
 
 - **Permessi**: «Chiede sempre», «Accetta le modifiche», «Pianifica» e, se l'agente la prevede,
-  «Automatica». Modalità senza controlli non ce ne sono.
+  «Automatica». In fondo c'è «Consenti tutto», con ogni agente: è lo stesso della scheda di una
+  richiesta (vedi [Permessi, domande e piani](#permessi-domande-e-piani)), si può accendere prima
+  di scrivere e da «Pianifica» passa a «Chiede sempre» consentendo da solo. Finché è acceso la
+  tendina dice «Consenti tutto» in un colore d'avviso; scegliere un'altra voce lo spegne. Non vale
+  alla riapertura né per una conversazione cominciata con `/new`.
 - **Modello**: l'elenco è quello che dichiara l'agente, con il fornitore a destra. Con più di 10
   voci c'è il campo di ricerca: si scrive per filtrare, `↑` e `↓` scorrono, `Invio` sceglie, `Esc`
   chiude.
 - **Ragionamento**: i livelli del modello scelto. Se il modello non ne ha, la tendina non c'è.
 
-Se l'agente non è ancora partito, aprire una tendina lo avvia per farsi dare gli elenchi (se non
-può partire, o la cartella non è fidata, non compare nessun errore). Intanto si vede l'ultimo elenco ricevuto da quell'agente
-da quando Spritzer è aperto; se non ce n'è, «Elenco non ancora disponibile», che si riempie da sé.
-In un pane stretto i nomi si accorciano.
+All'avvio Spritzer legge in secondo piano i modelli e i comandi `/` di tutti gli agenti installati e li ricorda
+fra un avvio e l'altro: le tendine sono pronte subito, con l'ultimo elenco conosciuto, che si
+aggiorna quando arriva quello nuovo. Se l'agente della conversazione non è ancora partito, aprire
+una tendina lo avvia per farsi dare gli elenchi (se non può partire, o la cartella non è fidata,
+non compare nessun errore). Se non c'è ancora un elenco compare «Elenco non ancora disponibile»,
+che si riempie da sé; se l'agente ha risposto senza dichiararne, «L'agente non dichiara modelli da
+scegliere». In un pane stretto i nomi si accorciano.
 
 ## Con Codex
 
@@ -249,8 +310,9 @@ scaduto la conversazione dice di usarlo. Il comando è quello delle impostazioni
   MCP che ha segnato come approvati.
 - Un comando consentito che fallisce per i limiti della cartella può chiedere di ripetersi senza
   limiti: è una richiesta a parte, che «consenti sempre» non copre.
-- Le skill di Codex sono nel menu `/`. I suoi comandi (`/compact`, `/review`, `/status`…)
-  funzionano solo nel terminale.
+- Le skill di Codex sono nel menu `/`. Ci sono anche `/compact`, `/review` (rilegge le
+  modifiche non committate, senza toccare i file) e `/init` (scrive `AGENTS.md`); una skill con lo
+  stesso nome vince. `/status`, `/mcp`, `/theme` e `/logout` funzionano solo nel terminale.
 - Se Codex chiede un dato riservato, come una password, la richiesta è rifiutata e la conversazione
   dice di aprirlo nel terminale.
 - La sessione è una normale sessione di Codex: si ritrova anche con `codex resume`.
@@ -337,7 +399,7 @@ comando è quello delle impostazioni (`copilot_command`).
   le tendine restano nascoste.
 - I comandi del menu `/` sono quelli dichiarati da Copilot (`/compact`, `/review`, `/context`…),
   comprese le skill abilitate del progetto e personali. I comandi che vivono solo nel terminale
-  (`/diff`, `/resume`, `/login`, `/theme`, `/settings`…) non compaiono: scritti a mano rimandano a
+  (`/diff`, `/login`, `/theme`, `/settings`…) non compaiono: scritti a mano rimandano a
   «Apri nel terminale», dove la sessione si riprende con `copilot --resume=<id>` (o
   `copilot --continue` per l'ultima della cartella).
 - Per il processo della conversazione Spritzer toglie `COPILOT_ALLOW_ALL` e
@@ -426,7 +488,8 @@ titolo la apre o la chiude.
 
 ## Scrivere
 
-Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,
+Il campo, con gli angoli arrotondati e un'ombra leggera, cresce con il testo fino a un terzo del
+pane, poi scorre. Le scorciatoie dell'app,
 `Ctrl+B` compreso, valgono anche con il cursore nel campo.
 
 | Tasti | Azione |
@@ -442,20 +505,38 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
 
 - Con il mouse: trascinamento per selezionare, doppio click per la parola, triplo per la riga,
   `Shift`+click per allungare la selezione. Il tasto destro copia la selezione o, se non c'è, incolla.
-- Il pulsante a destra manda il messaggio. Con l'agente al lavoro e il campo vuoto diventa un
+- Il pulsante tondo a destra manda il messaggio. Con l'agente al lavoro e il campo vuoto diventa un
   quadrato che lo interrompe; mentre si modifica un messaggio in coda è una spunta che lo salva.
 - Il testo incollato va nel campo e non parte da solo.
 
 ### Comandi e skill con `/`
 
-- `/` a inizio messaggio apre sopra il campo i comandi e le skill dichiarati dall'agente, con la
+- `/` a inizio messaggio apre sopra il campo i comandi di Spritzer (vedi sotto) e i comandi e le
+  skill dichiarati dall'agente, con la
   descrizione; l'elenco si filtra mentre si scrive. `↑` e `↓` scelgono, `Invio` o `Tab` (o un
   click) mettono il nome nel campo, `Esc` chiude. Con il nome già scritto per intero `Invio` manda.
-- L'agente non ancora partito si avvia quando si scrive `/`, per dire che comandi ha.
+- L'agente non ancora partito si avvia quando si scrive `/`, per dire che comandi ha. Intanto il menu
+  mostra quelli letti all'avvio.
 - I comandi che funzionano solo nel terminale (per esempio `/login`) non compaiono. Scritti a mano
   non partono: sopra il campo compare «Apri nel terminale», che apre il terminale nello stesso pane
   (vedi sotto); il comando va scritto lì, non parte da solo. Un nome che l'agente non conosce parte
   come testo.
+
+I comandi di Spritzer sono gli stessi con tutti gli agenti e valgono anche se la cartella non è
+fidata. `Invio` o un click nel menu li esegue subito; `Tab` li scrive nel campo, per aggiungere altro.
+
+| Comando | Cosa fa |
+|---|---|
+| `/new`, `/clear` | comincia una conversazione nuova nello stesso pane, con lo stesso agente, modello, ragionamento e permessi; quella di prima resta fra le sessioni. Il testo dopo il comando resta nel campo. Se l'agente lavora chiede conferma |
+| `/resume` | elenca le conversazioni della cartella con lo stesso agente e riprende quella scelta nello stesso pane; se è già aperta ci porta, se si può riprendere solo nel terminale lo dice e la apre lì |
+| `/model`, `/effort`, `/permissions` | aprono la tendina; il testo dopo il comando la filtra |
+| `/usage` | apre il pannello del consumo |
+| `/rename` | rinomina il pane, con il nome scritto dopo il comando o chiedendolo |
+| `/terminal` | continua nel terminale |
+| `/exit` | chiude il pane |
+
+Vincono sui comandi dell'agente con lo stesso nome, ma non sulle skill dell'utente. Nei pane delle
+deleghe non ci sono.
 
 ### File con `@`
 
@@ -546,6 +627,7 @@ Copy mode e variabili `$env` riguardano solo i terminali.
 
 - `layout.json` ricorda, per ogni workspace, le scelte dell'ultima conversazione (agente, modello,
   livello, permessi).
+- Gli ultimi elenchi di modelli degli agenti stanno in `%LOCALAPPDATA%\spritzer\chat-models.json`.
 - I messaggi di ogni conversazione stanno in `%LOCALAPPDATA%\spritzer\chats`, un file `.jsonl` per
   conversazione con accanto un piccolo `.json`, solo su questo computer. Si scrivono man mano: un
   arresto improvviso perde al massimo l'ultimo mezzo secondo.

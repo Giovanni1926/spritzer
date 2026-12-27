@@ -102,10 +102,11 @@ fn file_rows(origins: &[Origin], root: &Path, cwd: &Path) -> Vec<Row> {
 impl App {
     /// Rilegge ciò che si sta scrivendo e aggiorna elenco e proposta del terminale.
     pub(super) fn chat_menu_sync(&mut self, id: PaneId) {
-        let Some(chat) = self.chat_mut(id) else { return };
+        let known = self.chat_commands(id);
+        let Some(chat) = self.chat_mut(id).filter(|c| !c.view.read_only) else { return };
         // L'elenco del comando si misura sul testo, anche con più tasti fra due disegni.
         let composer = &chat.view.composer;
-        let notice = commands::terminal_command(&composer.text(), chat.conversation.slash_commands()).map(str::to_string);
+        let notice = commands::terminal_command(&composer.text(), &known).map(str::to_string);
         let before = composer.before_cursor().to_string();
         let trigger = commands::trigger(&before, composer.on_first_line()).filter(|_| composer.selected().is_none());
         let menu = &mut chat.view.menu;
@@ -131,9 +132,10 @@ impl App {
             self.chat_learn_agent(id);
         }
         let failed = self.chat_input.menu.failed.contains(&id);
+        let known = self.chat_commands(id);
         let Some(chat) = self.chat_mut(id) else { return };
         let conv = &chat.conversation;
-        let popup = match commands::command_menu(conv.slash_commands(), query, conv.awaiting_commands() && (!trusted || !failed)) {
+        let popup = match commands::command_menu(&known, query, conv.awaiting_commands() && (!trusted || !failed)) {
             CommandMenu::Rows(rows) => Popup::new(command_rows(rows), "", replace),
             CommandMenu::Waiting => Popup::new(Vec::new(), waiting_hint(trusted), replace),
             // Nome sconosciuto: è testo.
@@ -256,6 +258,10 @@ impl App {
                     return false;
                 }
                 self.chat_menu_choose(id);
+                // I comandi di Spritzer partono appena scelti; `Tab` li lascia completare.
+                if enter {
+                    self.chat_run_local(id);
+                }
                 true
             }
         }
@@ -296,6 +302,7 @@ impl App {
                 if let Some(p) = self.chat_mut(id).and_then(|c| c.view.menu.popup.as_mut()) {
                     p.select(i);
                     self.chat_menu_choose(id);
+                    self.chat_run_local(id);
                 }
             }
             Hit::OpenTerminal => {
@@ -325,9 +332,10 @@ impl App {
     /// Ciò che è scritto non può partire: comando da terminale o immagini che il modello non
     /// accetta.
     pub(super) fn chat_send_blocked(&mut self, id: PaneId) -> bool {
+        let known = self.chat_commands(id);
         let Some(chat) = self.chat_mut(id) else { return false };
         let conv = &chat.conversation;
-        if commands::terminal_command(&chat.view.composer.text(), conv.slash_commands()).is_some() {
+        if commands::terminal_command(&chat.view.composer.text(), &known).is_some() {
             chat.view.menu.dismissed = false;
             chat.view.menu.popup = None;
             self.chat_menu_sync(id);
@@ -342,7 +350,7 @@ impl App {
 
     /// Allega l'immagine `path` al messaggio che si sta scrivendo.
     fn chat_attach(&mut self, id: PaneId, path: &Path, mime: &str) {
-        let Some(chat) = self.chat_mut(id) else { return };
+        let Some(chat) = self.chat_mut(id).filter(|c| !c.view.read_only) else { return };
         chat.view.composer.attached.add(Attachment { path: path.to_string_lossy().into_owned(), mime: mime.to_string() });
         self.chat_learn_agent(id);
         self.invalidate();
@@ -350,6 +358,11 @@ impl App {
 
     /// File trascinati, incollati o scelti: le immagini si allegano, il resto si menziona con `@`.
     pub(super) fn chat_add_paths(&mut self, id: PaneId, paths: &[PathBuf]) {
+        if self.chat_mut(id).is_some_and(|c| c.view.read_only) {
+            self.status_msg = tr("Il pane di un subagente si legge soltanto").to_string();
+            self.invalidate();
+            return;
+        }
         let (_, cwd) = self.chat_dirs(id);
         let mut mentions = Vec::new();
         for path in paths {

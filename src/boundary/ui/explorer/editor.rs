@@ -2269,14 +2269,15 @@ impl Editor {
         }
     }
 
-    /// Fine della pressione: un click su un link esterno lo apre nel browser predefinito.
-    pub fn preview_mouse_up(&mut self) -> Option<crate::entity::text::md_link::LocalTarget> {
+    /// Fine della pressione: un click su un link esterno lo apre nel browser predefinito; file
+    /// locali e immagini li apre l'explorer.
+    pub fn preview_mouse_up(&mut self) -> Option<Follow> {
         match self.preview.as_mut().and_then(Preview::mouse_up)? {
             Follow::Url(url) => {
                 crate::boundary::platform::browser::open_external(&url);
                 None
             }
-            Follow::Local(t) => Some(t),
+            other => Some(other),
         }
     }
 

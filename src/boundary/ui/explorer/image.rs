@@ -13,6 +13,7 @@ use super::editor::{Btn, KeyOut, HEADER_H, STATUS_H};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
+use crate::entity::i18n::tr;
 use crate::entity::image_view::{self, Metrics, State, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
@@ -47,11 +48,14 @@ pub struct ImageViewer {
     view: State,
     /// Il cursore dello zoom ha il fuoco della tastiera (frecce, Home/Fine).
     slider_focused: bool,
+    /// Tipo mostrato nella barra di stato quando non è un file del disco (diagramma, immagine
+    /// remota): `path` allora serve solo per il nome e per riconoscere la scheda.
+    loose: Option<&'static str>,
 }
 
 impl ImageViewer {
     pub fn open(path: &Path) -> Self {
-        let req = Request::Image { src: path.display().to_string(), base: path.parent().map(Path::to_path_buf).unwrap_or_default() };
+        let req = Request::File(path.to_path_buf());
         Self {
             path: path.to_path_buf(),
             req,
@@ -59,7 +63,33 @@ impl ImageViewer {
             body: Rect::new(0.0, 0.0, 0.0, 0.0),
             view: State::new(),
             slider_focused: false,
+            loose: None,
         }
+    }
+
+    /// Un'immagine o un diagramma già mostrato in un testo Markdown, con lo stesso visore dei
+    /// file. `name` è il testo alternativo.
+    pub fn of(req: &Request, name: &str) -> Self {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let (title, kind) = match req {
+            Request::Image { src, base } => match md_assets::file_of(src, base) {
+                Some(path) => return Self::open(&path),
+                None => (name.trim(), "Web"),
+            },
+            Request::File(path) => return Self::open(path),
+            Request::Mermaid { .. } => (tr("Diagramma"), "Mermaid"),
+        };
+        // La stessa immagine riapre la sua scheda: il percorso finto viene dal contenuto.
+        let id = BuildHasherDefault::<DefaultHasher>::default().hash_one(req);
+        let title: String = title.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { ' ' } else { c }).take(60).collect();
+        let title = if title.trim().is_empty() { tr("Immagine").to_string() } else { title.trim().to_string() };
+        let path = PathBuf::from(format!("{kind}-{id:016x}")).join(title);
+        Self { req: req.clone(), loose: Some(kind), ..Self::open(&path) }
+    }
+
+    /// File sul disco, se lo è.
+    pub fn file(&self) -> Option<&Path> {
+        self.loose.is_none().then_some(self.path.as_path())
     }
 
     fn asset(&self) -> (Option<std::sync::Arc<crate::entity::geom::Raster>>, Option<String>) {
@@ -558,7 +588,7 @@ impl ImageViewer {
             let w2 = d.r.ui_text_width(&dims);
             d.ui_text(&dims, status.x + 12.0, status.y + 3.0, w2 + 4.0, status.h, hex(t.muted));
         }
-        let kind = self.path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_uppercase()).unwrap_or_default();
+        let kind = self.loose.map(str::to_string).or_else(|| self.path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_uppercase())).unwrap_or_default();
         let rail = self.slider_rail(r);
         let hit = self.slider_hit_rect(r);
         let hover_slider = hover.is_some_and(|(x, y)| hit.contains(x, y));
@@ -642,6 +672,18 @@ impl ImageViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagrammi_e_immagini_dei_testi_nel_visore() {
+        let mermaid = |code: &str| Request::Mermaid { code: code.into(), dark: true };
+        let a = ImageViewer::of(&mermaid("graph TD; A-->B"), "");
+        assert!(a.file().is_none(), "un diagramma non è un file");
+        assert_eq!(a.path.file_name().unwrap(), "Diagramma");
+        assert_eq!(a.path, ImageViewer::of(&mermaid("graph TD; A-->B"), "").path, "lo stesso diagramma riapre la sua scheda");
+        assert_ne!(a.path, ImageViewer::of(&mermaid("graph TD; A-->C"), "").path);
+        let disk = Request::Image { src: "logo.png".into(), base: PathBuf::from(r"C:\progetto") };
+        assert_eq!(ImageViewer::of(&disk, "x").file(), Some(Path::new(r"C:\progetto\logo.png")), "un'immagine del disco è il suo file");
+    }
 
     fn viewer() -> ImageViewer {
         // File inesistente: qui si provano solo geometria e interazioni, senza decodifica.

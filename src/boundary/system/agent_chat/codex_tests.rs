@@ -182,7 +182,7 @@ fn startup_declares_models_modes_and_skills() {
     assert_eq!((c.chat.model(), c.chat.agent_version()), (Some("gpt-6.3-astra"), Some("0.179.0")));
     assert_eq!(c.chat.session(), None, "un thread senza turni non si riprende");
     let shown: Vec<_> = c.chat.slash_commands().iter().filter(|c| !c.terminal).map(|c| (c.name.as_str(), c.skill)).collect();
-    assert_eq!(shown, [("rivedi", true)], "le skill spente non ci sono");
+    assert_eq!(shown, [("rivedi", true), ("compact", false), ("review", false), ("init", false)], "le skill spente non ci sono");
     assert!(c.errors().is_empty());
 }
 
@@ -687,4 +687,28 @@ fn limits_keep_the_window_that_was_not_updated() {
     c.message(json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": { "limitId": "altro", "primary": window(99, 300) } } }));
     assert_eq!(c.chat.usage().limits.iter().map(|l| (l.name.as_str(), l.used_percent)).collect::<Vec<_>>(), [("5h", 3.0), ("7d", 2.0)]);
     assert_eq!((window_name(90), window_name(0)), ("90m".into(), "0m".into()));
+}
+
+/// I comandi del terminale di Codex che qui funzionano: `/compact` è una richiesta, gli altri due un
+/// turno come gli altri.
+#[test]
+fn built_in_commands() {
+    let mut c = Chat::ready();
+    let ours: Vec<_> = c.adapter.built_in(" /review solo i test").into_iter().chain(c.adapter.built_in("/compact")).collect();
+    assert_eq!(ours, [("review", "solo i test"), ("compact", "")]);
+    assert!(c.adapter.built_in("/rivedi").is_none() && c.adapter.built_in("review").is_none());
+    c.user("/compact");
+    let sent = c.sent.last().unwrap();
+    assert_eq!((&sent["method"], &sent["params"]["threadId"]), (&json!("thread/compact/start"), &json!(THREAD)));
+    assert_eq!(c.chat.activity(), Activity::Working);
+
+    let mut c = Chat::ready();
+    c.user("/review solo i test");
+    let sent = c.sent.last().unwrap();
+    assert_eq!(sent["method"], "turn/start");
+    let text = sent["params"]["input"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with(REVIEW) && text.ends_with("solo i test"));
+
+    c.adapter.skills.push(("review".into(), "C:\\s\\SKILL.md".into()));
+    assert!(c.adapter.built_in("/review").is_none(), "la skill dell'utente vince");
 }

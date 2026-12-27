@@ -2,15 +2,15 @@
 //! stesso evidenziatore dell'editor (linguaggio dall'etichetta dopo ```).
 //!
 //! Tabelle e blocchi di codice più larghi della colonna scorrono in orizzontale dentro il loro
-//! riquadro. Immagini (locali, remote, SVG dei badge) e diagrammi ```mermaid, solo
-//! nell'anteprima, si preparano in background ([`md_assets`]): finché non sono pronti si vede un
+//! riquadro. Immagini (nell'anteprima anche remote, in una conversazione solo quelle sul disco) e
+//! diagrammi ```mermaid si preparano in background ([`md_assets`]): finché non sono pronti si vede un
 //! segnaposto, poi si reimpagina. Se non si possono mostrare restano il testo alternativo
 //! (immagini) o il sorgente (diagrammi).
 
 use super::{Body, Deco, Doc, HBAR, InlineCode, PLACEHOLDER_H, Paint, Pic, Piece, Region, UI_FONT, code_lines, flatten};
 use crate::boundary::platform::gfx::{Renderer, TextLayout};
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
-use crate::entity::geom::Raster;
+use crate::entity::geom::{Raster, Rect};
 use crate::entity::i18n::tr;
 use crate::entity::style::{RADIUS_CONTROL, glyph};
 use crate::entity::text::buffer::char_cols;
@@ -30,6 +30,9 @@ pub struct Style {
     /// Anteprima dell'editor: immagini e diagrammi, griglia nelle tabelle, bordo attorno al codice,
     /// `<details>` che si aprono con un click. Altrimenti messaggio di una conversazione.
     preview: bool,
+    /// Diagrammi, immagini e `<details>` che si aprono. Senza, si legge tutto il testo e non si
+    /// carica niente (la scheda che chiede di approvare un piano).
+    live: bool,
     /// Tema scuro (per i diagrammi).
     dark: bool,
     pub body: f32,
@@ -51,6 +54,7 @@ impl Style {
     pub fn preview(dark: bool) -> Self {
         Self {
             preview: true,
+            live: true,
             dark,
             body: 14.5,
             line: 1.33,
@@ -69,6 +73,7 @@ impl Style {
     pub fn message() -> Self {
         Self {
             preview: false,
+            live: false,
             dark: false,
             body: 13.0,
             line: 20.0 / 13.0,
@@ -81,6 +86,21 @@ impl Style {
             code_pad_y: 8.0,
         }
     }
+
+    /// Messaggi nel registro: con diagrammi, immagini sul disco e sezioni da aprire.
+    pub fn drawn(dark: bool) -> Self {
+        Self { live: true, dark, ..Self::message() }
+    }
+}
+
+/// Altezza massima di un'immagine in una conversazione, a zoom 1: per i dettagli c'è il visore.
+const MESSAGE_PIC_H: f32 = 420.0;
+
+/// L'immagine da mostrare in una conversazione: solo dal disco, perché l'indirizzo lo sceglie
+/// l'agente. `None` se resta un link (remota, o non si può leggere).
+pub fn shown_image(img: &Img, base: &Path) -> Option<Request> {
+    let req = md_assets::on_disk(&img.src, base)?;
+    (!matches!(md_assets::get(&req), Asset::Failed(_))).then_some(req)
 }
 
 /// Dove e come va impaginato un testo Markdown dentro un documento.
@@ -96,6 +116,9 @@ pub struct Place<'a> {
     pub open: &'a [bool],
     /// Scorrimento dei riquadri nell'impaginazione precedente.
     pub scroll: &'a [f32],
+    /// Dalla riga `hold` del sorgente in poi niente diagrammi né immagini: il testo sta ancora
+    /// arrivando e il blocco può essere a metà.
+    pub hold: usize,
 }
 
 impl Doc {
@@ -119,6 +142,8 @@ impl Doc {
             regions: std::mem::take(&mut self.regions),
             points: std::mem::take(&mut self.points),
             anchors: std::mem::take(&mut self.anchors),
+            codes: std::mem::take(&mut self.codes),
+            hold: at.hold,
             open: at.open,
             old_scroll: at.scroll,
             details: 0,
@@ -128,8 +153,8 @@ impl Doc {
             gap: 0.0,
         };
         let end = lay.blocks(nodes, at.x, at.w, at.y) - lay.gap;
-        let Lay { pieces, decos, regions, points, anchors, .. } = lay;
-        (self.pieces, self.decos, self.regions, self.points, self.anchors) = (pieces, decos, regions, points, anchors);
+        let Lay { pieces, decos, regions, points, anchors, codes, .. } = lay;
+        (self.pieces, self.decos, self.regions, self.points, self.anchors, self.codes) = (pieces, decos, regions, points, anchors, codes);
         end
     }
 }
@@ -224,6 +249,8 @@ struct Lay<'a> {
     points: Vec<(usize, f32)>,
     /// Ancore dei titoli (`titolo`) e delle note (`^etichetta`), minuscole → y.
     anchors: HashMap<String, f32>,
+    codes: Vec<(Rect, String)>,
+    hold: usize,
     open: &'a [bool],
     old_scroll: &'a [f32],
     details: usize,
@@ -341,7 +368,7 @@ impl Lay<'_> {
                 self.depth -= 1;
                 self.end(y - 4.0 * z, self.style.gap)
             }
-            Block::Code { lang, text } if md_assets::MERMAID && self.style.preview && lang.eq_ignore_ascii_case("mermaid") && !text.trim().is_empty() => {
+            Block::Code { lang, text } if md_assets::MERMAID && self.style.live && node.line < self.hold && lang.eq_ignore_ascii_case("mermaid") && !text.trim().is_empty() => {
                 let req = Request::Mermaid { code: text.clone(), dark: self.style.dark };
                 let (img, failed) = asset(&req);
                 if failed {
@@ -356,12 +383,13 @@ impl Lay<'_> {
                     return self.code(lang, text, x, w, y);
                 }
                 let (pw, ph) = match &img {
-                    Some(i) => pic_size(Some(i.size_dip()), None, None, w, w),
+                    Some(i) => self.fit_h(pic_size(Some(i.size_dip()), None, None, w, w)),
                     None => (w, 80.0),
                 };
                 let alt = tr("Diagramma Mermaid in preparazione…").to_string();
-                let mut pics = vec![Pic { req, img, failed, alt, x: 0.0, y: 0.0, w: pw, h: ph }];
+                let mut pics = vec![Pic { req, img, failed, alt, link: None, x: 0.0, y: 0.0, w: pw, h: ph }];
                 let h = flow(&mut pics, w, true);
+                self.codes.push((Rect::new(x, y, w, h), text.clone()));
                 self.push_pics(pics, x, y);
                 self.end(y + h, 12.0)
             }
@@ -383,8 +411,20 @@ impl Lay<'_> {
             // l'agente. Resta un link.
             Block::Images { items, .. } if !self.style.preview => {
                 let link = |i: &Img| Inline { text: if i.alt.is_empty() { i.src.clone() } else { i.alt.clone() }, link: Some(i.src.clone()), ..Inline::default() };
+                let draw = self.style.live && node.line < self.hold;
+                let (pics, links): (Vec<&Img>, Vec<&Img>) = items.iter().partition(|i| draw && shown_image(i, self.base).is_some());
+                if !pics.is_empty() {
+                    let pics: Vec<Img> = pics.into_iter().cloned().collect();
+                    let mut pics = self.image_pics(&pics, w);
+                    let h = flow(&mut pics, w, false);
+                    self.push_pics(pics, x, y);
+                    y = self.end(y + h, self.style.gap);
+                    if links.is_empty() {
+                        return y;
+                    }
+                }
                 let mut inl: Vec<Inline> = Vec::new();
-                for i in items {
+                for i in links {
                     if !inl.is_empty() {
                         inl.push(Inline { text: " ".into(), ..Inline::default() });
                     }
@@ -402,7 +442,7 @@ impl Lay<'_> {
             Block::Details { summary, body: inner, .. } => {
                 let idx = self.details;
                 self.details += 1;
-                let open = self.open.get(idx).copied().unwrap_or(!self.style.preview);
+                let open = self.open.get(idx).copied().unwrap_or(!self.style.live);
                 let tx = x + 18.0 * z;
                 self.decos.push((
                     Deco::Glyph { code: glyph::tree_arrow(open), x: tx - 17.0 * z, y, w: 12.0 * z, h: self.line(body), size: 8.0 * z, c: Paint::Accent },
@@ -410,7 +450,7 @@ impl Lay<'_> {
                 ));
                 let label = if summary.is_empty() { vec![Inline { text: tr("Dettagli").to_string(), ..Inline::default() }] } else { summary.clone() };
                 let ink = self.ink;
-                let h = self.text(&label, tx, y, w - 18.0 * z, body, false, ink, self.style.preview.then_some(idx));
+                let h = self.text(&label, tx, y, w - 18.0 * z, body, false, ink, self.style.live.then_some(idx));
                 y += h;
                 if open {
                     y += 6.0 * z;
@@ -439,6 +479,12 @@ impl Lay<'_> {
         }
     }
 
+    /// In una conversazione un'immagine alta si rimpicciolisce: il resto si guarda nel visore.
+    fn fit_h(&self, (w, h): (f32, f32)) -> (f32, f32) {
+        let max = MESSAGE_PIC_H * self.zoom;
+        if self.style.preview || h <= max { (w, h) } else { (w * max / h, max) }
+    }
+
     fn push_pics(&mut self, pics: Vec<Pic>, x: f32, y: f32) {
         for mut p in pics {
             p.x += x;
@@ -454,8 +500,8 @@ impl Lay<'_> {
                 let req = Request::Image { src: it.src.clone(), base: self.base.to_path_buf() };
                 let (img, failed) = asset(&req);
                 let label_w = self.r.ui_text_width(&it.alt).min(width) + 24.0;
-                let (w, h) = if failed { (label_w, PLACEHOLDER_H) } else { pic_size(img.as_ref().map(|i| i.size_dip()), it.width, it.height, label_w, width) };
-                Pic { req, img, failed, alt: it.alt.clone(), x: 0.0, y: 0.0, w, h }
+                let (w, h) = if failed { (label_w, PLACEHOLDER_H) } else { self.fit_h(pic_size(img.as_ref().map(|i| i.size_dip()), it.width, it.height, label_w, width)) };
+                Pic { req, img, failed, alt: it.alt.clone(), link: it.link.clone(), x: 0.0, y: 0.0, w, h }
             })
             .collect()
     }
@@ -515,6 +561,7 @@ impl Lay<'_> {
         } else {
             self.decos.push((Deco::Fill { x, y, w, h: box_h, c: Paint::Hover, r: RADIUS_CONTROL }, None));
         }
+        self.codes.push((Rect::new(x, y, w, box_h), text.to_string()));
         let region = scrolls.then(|| self.region(x + 1.0, y + 1.0, w - 2.0, box_h - 2.0 - HBAR, content_w));
         for (k, runs) in lines.into_iter().enumerate() {
             let text: String = runs.iter().map(|(s, _)| s.as_str()).collect();
@@ -667,7 +714,7 @@ mod tests {
 
     #[test]
     fn pictures_flow_in_rows() {
-        let pic = |w: f32, h: f32| Pic { req: Request::Mermaid { code: String::new(), dark: true }, img: None, failed: false, alt: String::new(), x: 0.0, y: 0.0, w, h };
+        let pic = |w: f32, h: f32| Pic { req: Request::Mermaid { code: String::new(), dark: true }, img: None, failed: false, alt: String::new(), link: None, x: 0.0, y: 0.0, w, h };
         let mut pics = vec![pic(60.0, 20.0), pic(60.0, 20.0), pic(60.0, 30.0)];
         let h = flow(&mut pics, 130.0, false);
         assert_eq!((pics[1].x, pics[1].y), (64.0, 0.0));

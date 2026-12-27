@@ -23,7 +23,7 @@ impl Test {
         for e in events {
             conv.apply(e, 1);
         }
-        Self { r: Renderer::new(96.0, "Consolas", BASE_PT).unwrap(), cards: Cards::default(), conv, start: Instant::now(), room: None }
+        Self { r: Renderer::new(96.0, "Consolas", 11.0).unwrap(), cards: Cards::default(), conv, start: Instant::now(), room: None }
     }
 
     fn at(&self, ms: u64) -> Instant {
@@ -31,7 +31,7 @@ impl Test {
     }
 
     fn see(&mut self, ms: u64, typing: bool) {
-        let (full, _) = self.cards.layout(&self.r, WIDTH, &self.conv);
+        let (full, _) = self.cards.layout(&self.r, WIDTH, 1.0, &self.conv);
         let now = self.at(ms);
         self.cards.place(Rect::new(10.0, 50.0, WIDTH, self.room.unwrap_or(full)), typing, false, now);
     }
@@ -193,7 +193,7 @@ fn allow_all_has_key_3_click_and_fits_the_card() {
 
     // In un pane stretto i quattro pulsanti vanno a capo restando dentro la scheda.
     let mut t = Test::new(vec![command("a", "npm test -- cart")]);
-    let (full, _) = t.cards.layout(&t.r, 240.0, &t.conv);
+    let (full, _) = t.cards.layout(&t.r, 240.0, 1.0, &t.conv);
     assert!(t.cards.buttons_h > BUTTON_H, "andati a capo");
     for b in &t.cards.buttons {
         assert!(b.at.x >= 0.0 && b.at.x + b.at.w <= 240.0 + 0.01, "{:?}", b.at);
@@ -560,7 +560,7 @@ fn in_a_low_pane_everything_else_gives_way_to_the_card() {
     }
     w.layout();
     w.view.toggle_todos(&w.conv);
-    let (full, min) = w.view.cards.layout(&w.r, 700.0, &w.conv);
+    let (full, min) = w.view.cards.layout(&w.r, 700.0, 1.0, &w.conv);
     let mut seen = (false, false);
     for h in (60..700).step_by(5) {
         w.view.layout(&w.r, Rect::new(0.0, 0.0, 740.0, h as f32), &w.conv, None);

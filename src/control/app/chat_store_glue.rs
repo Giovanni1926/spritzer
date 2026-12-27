@@ -169,14 +169,16 @@ impl App {
     /// Messaggi con cui aprire la sessione (quelli salvati, se ne ha, più quelli scambiati nel
     /// terminale), il loro file e l'eventuale avviso.
     fn session_content(&mut self, s: &SessionInfo) -> Option<(Engine, ChatFile, Vec<Recorded>, Option<String>)> {
-        let engine = chat_engine(s.agent).filter(|e| agent_chat::resumes(*e))?;
+        // I messaggi salvati da Spritzer bastano: l'agente riprende la sessione dal suo id.
+        let saved = self.session_chat(s);
+        let engine = chat_engine(s.agent).filter(|e| agent_chat::resumes(*e) || saved.is_some())?;
         let mut notice = None;
         let (history, cut) = agent_chat::history(engine, &s.path, &s.cwd).unwrap_or_else(|e| {
             notice = Some(fill("messaggi della sessione non letti: {}", &[&e.to_string()]));
             (Vec::new(), false)
         });
         let dir = chat_store::dir();
-        let (mut file, mut events) = match self.session_chat(s) {
+        let (mut file, mut events) = match saved {
             Some(id) => ChatFile::open(dir, &id, engine),
             None => (ChatFile::create(dir, engine), Vec::new()),
         };

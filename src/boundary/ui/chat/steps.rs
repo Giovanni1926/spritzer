@@ -1,9 +1,9 @@
 //! Passi dell'agente (strumenti) e ragionamento: una riga ciascuno, il dettaglio si apre sotto.
 
-use super::block::{Action, Builder, Look, cols, file_name};
-use crate::boundary::ui::rich::{Deco, Paint};
-use crate::entity::chat::items::{Tone, clean_output, duration, result, step_result, tail_lines, verb};
-use crate::entity::chat::{Entry, EntryKind, FileRef, StepKind, StepState};
+use super::block::{Action, Builder, Fold, Look, cols, file_name};
+use crate::boundary::ui::rich::{Body, Deco, Paint};
+use crate::entity::chat::items::{Tone, clean_output, duration, mixed, result, step_result, tail_lines, tally, verb};
+use crate::entity::chat::{Entry, EntryKind, FileRef, StepKind, StepState, StepStatus};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::tr;
 use crate::entity::style::glyph;
@@ -40,26 +40,33 @@ struct Row<'a> {
     /// Su cosa lavora, con il file da aprire se è un file.
     names: Vec<(String, Option<Action>)>,
     result: (String, Tone),
-    /// Riga da aprire o chiudere e com'è adesso.
-    toggle: Option<(usize, bool)>,
+    /// Cosa apre o chiude e com'è adesso.
+    toggle: Option<(Fold, bool)>,
 }
 
 /// Disegna la riga in `b.y`, che avanza; `true` se i nomi non ci stanno per intero.
 fn row(b: &mut Builder, row: Row) -> bool {
     let (y, h, w, gap) = (b.y, b.z(ROW_H), b.cx.width, b.z(8.0));
-    if let Some((first, open)) = row.toggle {
-        b.hot(Rect::new(row.x, y, w - row.x, h), Action::Toggle(first), Look::Fill);
+    if let Some((fold, open)) = row.toggle {
+        b.hot(Rect::new(row.x, y, w - row.x, h), Action::Toggle(fold, !open), Look::Fill);
         b.deco(Deco::Glyph { code: glyph::tree_arrow(open), x: w - b.z(14.0), y, w: b.z(12.0), h, size: b.z(8.0), c: Paint::Muted });
     }
-    b.block.open |= row.toggle.is_some_and(|(_, open)| open);
+    b.block.open |= matches!(row.toggle, Some((Fold::Row(_), true)));
     let mut x = row.x;
     if let Some(code) = row.icon {
         b.deco(Deco::Glyph { code, x, y, w: b.z(14.0), h, size: b.z(13.0), c: Paint::Muted });
         x += b.z(INDENT);
     }
-    if !row.verb.is_empty() {
-        x += b.label(row.verb, x, y, h, w - x - b.z(20.0), false, Paint::Muted, "\n") + gap;
-    }
+    // Un testo che non ha posto conta lo stesso fra i pezzi della riga, vuoto.
+    let blank = |b: &mut Builder, mark: usize, text: &str, join| {
+        if b.block.doc.pieces.len() == mark && !text.is_empty() {
+            b.piece(String::new(), Body::Mono(Vec::new()), Rect::new(x, y, 0.0, h), Paint::Muted, join);
+        }
+    };
+    let mark = b.block.doc.pieces.len();
+    let verb_w = if row.verb.is_empty() { 0.0 } else { b.label(row.verb, x, y, h, w - x - b.z(20.0), false, Paint::Muted, "\n") + gap };
+    blank(b, mark, row.verb, "\n");
+    let x = x + verb_w;
     // L'esito sta a destra, ma in un pane stretto lascia il posto al nome.
     let right = w - b.z(22.0);
     let (text, tone) = &row.result;
@@ -72,12 +79,16 @@ fn row(b: &mut Builder, row: Row) -> bool {
     let result_w = if row.names.is_empty() { room } else { (room * 0.45).min(room - b.z(80.0)) };
     let mark = b.block.doc.pieces.len();
     let used = b.label(text, right, y, h, result_w, true, ink, " ");
+    blank(b, mark, text, " ");
     // Nell'ordine di lettura l'esito viene dopo i nomi.
     let result = (b.block.doc.pieces.len() > mark).then(|| b.block.doc.pieces.pop()).flatten();
 
     let all = row.names.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
     let max_w = right - x - if used > 0.0 { used + b.z(12.0) } else { 0.0 };
-    let shown = b.mono(&all, x, y, h, max_w, Paint::Fg, if row.verb.is_empty() { "\n" } else { " " });
+    let join = if row.verb.is_empty() { "\n" } else { " " };
+    let mark = b.block.doc.pieces.len();
+    let shown = b.mono(&all, x, y, h, max_w, Paint::Fg, join);
+    blank(b, mark, &all, join);
     let adv = b.block.doc.code_adv;
     let mut nx = x;
     for (name, action) in row.names {
@@ -107,50 +118,118 @@ pub(super) fn names(s: &StepState) -> Vec<(String, Option<Action>)> {
     vec![(if lines.next().is_some() { format!("{first} …") } else { first }, None)]
 }
 
-/// Passi vicini dello stesso tipo.
-pub fn group(b: &mut Builder, first: usize, entries: &[Entry]) {
-    let steps: Vec<(&StepState, u64)> = entries
-        .iter()
-        .filter_map(|e| match &e.kind {
-            EntryKind::Step(s) => Some((s, e.at)),
-            _ => None,
-        })
-        .collect();
-    let Some(&(head, _)) = steps.first() else { return };
-    let many = steps.len() > 1;
-    // I passi di un subagente stanno rientrati sotto il suo.
-    let x = if head.step.parent.is_some() { b.z(INDENT) } else { 0.0 };
+/// Riga che riassume dei passi vicini.
+pub(super) struct Head {
+    icon: char,
+    pub verb: String,
+    pub names: Vec<(String, Option<Action>)>,
+}
+
+/// Passi che un verbo riassume: cosa hanno fatto e su cosa. Altrimenti quanti per tipo, e quello in
+/// corso.
+pub(super) fn head(steps: &[(&StepState, u64)]) -> Head {
+    if mixed(steps) {
+        let now = steps.iter().rev().find(|(s, _)| s.status == StepStatus::Running);
+        let kind = steps[0].0.step.kind;
+        let icon = if steps.iter().all(|(s, _)| s.step.kind == kind) { icon(kind) } else { glyph::REPAIR };
+        return Head { icon, verb: tally(steps), names: now.map_or(Vec::new(), |(s, _)| names(s)) };
+    }
     let mut all: Vec<(String, Option<Action>)> = Vec::new();
     for n in steps.iter().flat_map(|(s, _)| names(s)) {
         if !all.contains(&n) {
             all.push(n);
         }
     }
-    let can_open = many || has_detail(head);
+    let kind = steps.first().map_or(StepKind::Other, |(s, _)| s.step.kind);
+    Head { icon: icon(kind), verb: verb(kind, all.len() > 1).to_string(), names: all }
+}
+
+/// Riga di un passo dentro un gruppo aperto: come [`head`], con i percorsi interi.
+pub(super) fn inner(s: &StepState) -> Head {
+    let mut names = names(s);
+    for (n, f) in names.iter_mut().zip(&s.step.files) {
+        n.0 = located(f);
+    }
+    Head { icon: icon(s.step.kind), verb: verb(s.step.kind, names.len() > 1).to_string(), names }
+}
+
+/// Passi vicini: una riga per tutti e, aperta, una riga per ciascuno che si apre a sua volta. Un
+/// passo da solo mostra subito il suo dettaglio.
+pub fn group(b: &mut Builder, first: usize, entries: &[Entry]) {
+    let steps: Vec<(&StepState, u64)> = steps_of(entries).map(|(_, s, at)| (s, at)).collect();
+    let Some(&(one, _)) = steps.first() else { return };
+    let many = parts_of(entries).count() > 1;
+    // I passi di un subagente stanno rientrati sotto il suo.
+    let x = if one.step.parent.is_some() { b.z(INDENT) } else { 0.0 };
+    let can_open = many || has_detail(one);
     let open = can_open && b.cx.is_open(first, false);
-    let kind = head.step.kind;
-    let cut = row(b, Row { x, icon: Some(icon(kind)), verb: verb(kind, all.len() > 1), names: all, result: result(&steps), toggle: can_open.then_some((first, open)) });
+    let h = head(&steps);
+    let toggle = can_open.then_some((Fold::Row(first), open));
+    let cut = row(b, Row { x, icon: Some(h.icon), verb: &h.verb, names: h.names, result: result(&steps), toggle });
     if !open {
         return;
     }
     let x = x + b.z(INDENT);
-    for (s, at) in &steps {
-        if many {
-            let mut names = names(s);
-            for (n, f) in names.iter_mut().zip(&s.step.files) {
-                n.0 = located(f);
+    if !many {
+        files(b, one, x);
+        detail(b, one, x, cut);
+    } else {
+        for (i, part) in parts_of(entries) {
+            match part {
+                Part::Step(s, at) => inner_row(b, first, first + i, s, at, x),
+                Part::Thought(text, ms) => thought(b, Fold::Step(first, first + i), text, ms, x),
             }
-            row(b, Row { x, icon: None, verb: "", names, result: step_result(s, *at), toggle: None });
-        } else {
-            files(b, s, x);
         }
-        detail(b, s, x, cut);
     }
     b.y += b.z(6.0);
 }
 
+/// Riga del passo `index` dentro la riga `first`, con il suo dettaglio se è aperto.
+pub(super) fn inner_row(b: &mut Builder, first: usize, index: usize, s: &StepState, at: u64, x: f32) {
+    let fold = Fold::Step(first, index);
+    let open = has_more(s) && b.cx.open.is(fold, false);
+    let h = inner(s);
+    let toggle = has_more(s).then_some((fold, open));
+    let cut = row(b, Row { x, icon: Some(h.icon), verb: &h.verb, names: h.names, result: step_result(s, at), toggle });
+    if open {
+        detail(b, s, x + b.z(INDENT), cut);
+        b.y += b.z(6.0);
+    }
+}
+
+/// Passi di una riga: posto fra i suoi blocchi, passo, inizio.
+pub(super) fn steps_of(entries: &[Entry]) -> impl Iterator<Item = (usize, &StepState, u64)> {
+    entries.iter().enumerate().filter_map(|(i, e)| match &e.kind {
+        EntryKind::Step(s) => Some((i, s, e.at)),
+        _ => None,
+    })
+}
+
+/// Riga dentro un gruppo aperto.
+pub(super) enum Part<'a> {
+    /// Passo e quando è cominciato.
+    Step(&'a StepState, u64),
+    /// Ragionamento e quanto è durato, in millisecondi.
+    Thought(&'a str, u64),
+}
+
+/// Righe di un gruppo aperto, con il posto fra i suoi blocchi. Un ragionamento di cui l'agente non
+/// dà il testo non serve.
+pub(super) fn parts_of(entries: &[Entry]) -> impl Iterator<Item = (usize, Part<'_>)> {
+    entries.iter().enumerate().filter_map(|(i, e)| match &e.kind {
+        EntryKind::Step(s) => Some((i, Part::Step(s, e.at))),
+        EntryKind::Thinking { text, ended: Some(end), .. } if !text.trim().is_empty() => Some((i, Part::Thought(text, end.saturating_sub(e.at)))),
+        _ => None,
+    })
+}
+
+/// C'è altro da leggere oltre ai file.
+pub(super) fn has_more(s: &StepState) -> bool {
+    !s.output.trim().is_empty() || s.step.detail.as_deref().is_some_and(|d| !d.trim().is_empty()) || s.step.title.trim().contains('\n')
+}
+
 pub(super) fn has_detail(s: &StepState) -> bool {
-    !s.output.trim().is_empty() || s.step.detail.as_deref().is_some_and(|d| !d.trim().is_empty()) || !s.step.files.is_empty() || s.step.title.trim().contains('\n')
+    has_more(s) || !s.step.files.is_empty()
 }
 
 /// Percorso con la riga, se c'è.
@@ -213,12 +292,16 @@ pub fn terminal(b: &mut Builder, text: &str, x: f32, w: f32, ink: Paint) {
 
 /// Ragionamento finito, durato `ms`.
 pub fn thinking(b: &mut Builder, first: usize, text: &str, ms: u64) {
+    thought(b, Fold::Row(first), text, ms, 0.0);
+}
+
+fn thought(b: &mut Builder, fold: Fold, text: &str, ms: u64, x: f32) {
     let can_open = !text.trim().is_empty();
-    let open = can_open && b.cx.is_open(first, false);
+    let open = can_open && b.cx.open.is(fold, false);
     let time = if ms < 1000 { String::new() } else { duration(ms) };
-    row(b, Row { x: 0.0, icon: Some(glyph::THOUGHT), verb: tr("Ragionamento"), names: Vec::new(), result: (time, Tone::Plain), toggle: can_open.then_some((first, open)) });
+    row(b, Row { x, icon: Some(glyph::THOUGHT), verb: tr("Ragionamento"), names: Vec::new(), result: (time, Tone::Plain), toggle: can_open.then_some((fold, open)) });
     if open {
-        let x = b.z(INDENT);
+        let x = x + b.z(INDENT);
         b.y += b.z(2.0);
         b.markdown(&markdown::parse(text.trim()), x, b.cx.width - x, Paint::Muted);
         b.y += b.z(6.0);

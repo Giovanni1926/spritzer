@@ -13,7 +13,7 @@
 mod find;
 mod marks;
 
-use super::block::{self, Action, Block, Ctx, Look};
+use super::block::{self, Action, Block, Ctx, Fold, Look, Media, Open};
 use super::track::{PAD_TOP, Track};
 use super::{column, spritz};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
@@ -24,7 +24,7 @@ use crate::entity::geom::Rect;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::style::{FONT_BODY, RADIUS_CONTROL, RADIUS_POPUP, glyph, tones};
 use crate::entity::theme::Theme;
-use std::collections::HashMap;
+use std::path::PathBuf;
 
 const FONT: f32 = 13.0;
 /// Dimensione predefinita del font dei terminali (punti): lì i messaggi hanno la grandezza normale.
@@ -81,8 +81,33 @@ struct Key {
     zoom: f32,
     family: String,
     lang: Lang,
+    scene: Scene,
     /// Secondo corrente, solo mentre una scheda di delega lavora: la durata avanza.
     tick: u64,
+}
+
+impl Key {
+    fn media(&self) -> Media<'_> {
+        Media { base: &self.scene.base, dark: self.scene.dark }
+    }
+}
+
+/// Ciò che del registro decide chi possiede la vista.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scene {
+    /// Cartella di lavoro dell'agente, per le immagini.
+    pub base: PathBuf,
+    /// Il tema è scuro, per i diagrammi.
+    pub dark: bool,
+    /// Grandezza del testo in punti; `None` = quella dei terminali.
+    pub text: Option<f32>,
+}
+
+impl Scene {
+    /// Ingrandimento rispetto alla grandezza normale.
+    pub fn zoom(&self, r: &Renderer) -> f32 {
+        (self.text.unwrap_or(r.font_size()) / BASE_PT).clamp(0.7, 3.0)
+    }
 }
 
 fn now_ms() -> u64 {
@@ -93,8 +118,9 @@ fn now_ms() -> u64 {
 pub struct Log {
     items: Items,
     track: Track<Block>,
-    /// Righe aperte (`true`) o chiuse dall'utente.
-    open: HashMap<usize, bool>,
+    pub scene: Scene,
+    /// Righe, passi e sezioni aperti o chiusi dall'utente.
+    open: Open,
     key: Option<Key>,
     /// Conversazione e area dell'ultima disposizione.
     seen: Option<(u64, Rect)>,
@@ -126,10 +152,11 @@ pub struct Log {
 impl Log {
     pub fn layout(&mut self, r: &Renderer, area: Rect, conv: &Conversation) {
         let width = column(area).w;
-        let zoom = (r.font_size() / BASE_PT).clamp(0.7, 3.0);
-        let active_delegate = conv.entries().iter().any(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.is_active()));
-        let tick = if active_delegate { now_ms() / 1000 } else { 0 };
-        let key = Key { width, zoom, family: r.font_family().to_string(), lang: lang(), tick };
+        let zoom = self.scene.zoom(r);
+        // Le schede di deleghe e subagenti al lavoro mostrano da quanto.
+        let tick = if conv.has_timers() { now_ms() / 1000 } else { 0 };
+        let key = Key { width, zoom, family: r.font_family().to_string(), lang: lang(), scene: self.scene.clone(), tick };
+        self.take_assets();
         let same = self.key.as_ref() == Some(&key);
         let seen = Some((conv.changes(), area));
         if same && !self.moved && self.seen == seen {
@@ -137,7 +164,7 @@ impl Log {
         }
         if !same {
             self.track.stale_all();
-            self.key = Some(key);
+            self.key = Some(key.clone());
         }
         (self.seen, self.moved, self.area, self.zoom) = (seen, false, area, zoom);
         let entries = settled(conv);
@@ -145,10 +172,10 @@ impl Log {
         self.tail = self.reasoning.map_or(0.0, |_| spritz::height(zoom, r.dpi / 96.0));
         self.live = matches!(entries.last().map(|e| &e.kind), Some(EntryKind::Text { done: false, .. }));
         let kept = self.items.update(entries);
-        self.refresh_find(r, entries, width, zoom);
+        self.refresh_find(r, entries, width, zoom, key.media());
         let reveal = self.take_reveal();
         let open = self.marks.find.as_ref().map_or(&self.open, |f| &f.open);
-        let cx = Ctx { r, entries, width, zoom, open };
+        let cx = Ctx { r, entries, width, zoom, open, media: Some(key.media()) };
         #[cfg(test)]
         let built = &mut self.built;
         let (items, tail) = (self.items.list(), self.tail);
@@ -170,7 +197,19 @@ impl Log {
                 },
             );
         };
+        // Una scheda al lavoro aggiunge passi prima dei suoi pulsanti: il fuoco segue il suo.
+        let hot = |track: &Track<Block>, first: usize| track.index(first).and_then(|i| track.slots()[i].block.as_ref()).map(|b| b.hots.iter().map(|h| h.action.clone()).collect::<Vec<_>>());
+        let focused = match self.focus {
+            Some(Spot::Hot { first, index }) => hot(&self.track, first).and_then(|mut h| (index < h.len()).then(|| (first, index, h.swap_remove(index)))),
+            _ => None,
+        };
         update(&mut self.track, kept);
+        if let Some((first, index, action)) = focused
+            && let Some(now) = hot(&self.track, first)
+            && now.get(index) != Some(&action)
+        {
+            self.focus = now.iter().position(|a| *a == action).map(|index| Spot::Hot { first, index });
+        }
         if let Some(at) = reveal {
             find::reveal(&mut self.track, &cx, at);
             update(&mut self.track, items.len());
@@ -192,6 +231,17 @@ impl Log {
         // Sotto il mouse fermo può essere arrivato altro.
         self.hover = self.mouse.and_then(|(x, y)| self.spot_at(x, y));
         self.marks.over = self.mouse.and_then(|(x, y)| self.copy_at(x, y));
+    }
+
+    /// Immagini e diagrammi arrivati dall'ultima volta: le loro righe si reimpaginano.
+    fn take_assets(&mut self) {
+        let ready = |b: &Block| b.doc.assets_changed();
+        let rows: Vec<usize> = self.track.slots().iter().filter(|s| s.block.as_ref().is_some_and(ready)).map(|s| s.item.first).collect();
+        for first in rows {
+            self.track.redo(first);
+            self.recount(first);
+            self.moved = true;
+        }
     }
 
     // ---------- scorrimento ----------
@@ -224,7 +274,8 @@ impl Log {
         let Some(index) = conv.entries().iter().position(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.id == id)) else {
             return false;
         };
-        self.open.insert(index, true);
+        self.open.set(Fold::Row(index), true);
+        self.recount(index);
         self.reveal = Some(index);
         self.track.stale(index);
         self.moved = true;
@@ -421,8 +472,8 @@ impl Log {
 
     fn activate(&mut self, spot: Spot) -> Option<Action> {
         match self.action(spot)? {
-            Action::Toggle(first) => {
-                self.toggle(first);
+            Action::Toggle(fold, open) => {
+                self.toggle(fold, open);
                 None
             }
             Action::End => {
@@ -434,13 +485,17 @@ impl Log {
         }
     }
 
-    fn toggle(&mut self, first: usize) {
-        // Se è aperta lo si vede da ciò che mostra: la regola predefinita cambia da riga a riga.
-        let Some(open) = self.block(first).map(|b| b.open) else { return };
-        self.open.insert(first, !open);
+    pub(crate) fn toggle(&mut self, fold: Fold, open: bool) {
+        let first = fold.row();
         if let Some(f) = &mut self.marks.find {
             f.dismissed.insert(first);
+            // La ricerca aveva aperto la riga: chiudendo un passo il resto della riga resta in vista.
+            if f.forced.contains(&first) && fold != Fold::Row(first) {
+                self.open.set(Fold::Row(first), true);
+            }
         }
+        self.open.set(fold, open);
+        self.recount(first);
         self.track.stale(first);
         self.moved = true;
     }
@@ -471,7 +526,7 @@ impl Log {
             return;
         }
         let open = self.marks.find.as_ref().map_or(&self.open, |f| &f.open);
-        let cx = Ctx { r, entries, width, zoom, open };
+        let cx = Ctx { r, entries, width, zoom, open, media: Some(key.media()) };
         let current = match self.focus {
             Some(Spot::Hot { first, index }) => self.track.index(first).map(|i| (i, index)),
             _ => None,
@@ -715,13 +770,12 @@ mod tests {
         let t = texts(&log);
         assert!(t[0].starts_with("Collega i codici sconto"), "{t:#?}");
         assert_eq!(t[1], "Ragionamento|2,1 s");
-        assert_eq!(t[3], "Letti|cart.ts, discounts.ts|90 righe");
-        assert_eq!(t[4], "Cercato|applyDiscount|1 risultato");
-        assert!(t[6].starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{}", t[6]);
-        assert!(t[7].starts_with("tests/cart.test.ts|Apri diff|+6|"), "{}", t[7]);
-        assert_eq!(t[8], "Eseguito|npm test -- --reporter=dot|27 test passati · 5,7 s");
-        assert!(t[9].contains("Codice|Carrello|Sconto|Totale|WELCOME10|48,00 €"), "{}", t[9]);
-        assert_eq!(t.len(), 10);
+        assert_eq!(t[3], "2 letture · 1 ricerca");
+        assert!(t[5].starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{}", t[5]);
+        assert!(t[6].starts_with("tests/cart.test.ts|Apri diff|+6|"), "{}", t[6]);
+        assert_eq!(t[7], "Eseguito|npm test -- --reporter=dot|27 test passati · 5,7 s");
+        assert!(t[8].contains("Codice|Carrello|Sconto|Totale|WELCOME10|48,00 €"), "{}", t[8]);
+        assert_eq!(t.len(), 9);
         assert!(!log.live && log.tail == 0.0 && log.end_button.is_none());
     }
 
@@ -733,12 +787,13 @@ mod tests {
         let area = Rect { h: 5000.0, ..AREA };
         log.layout(&r, area, &c);
         let steps = log.track.slots()[3].item.first;
-        assert_eq!(click(&mut log, &Action::Toggle(steps)), None);
+        assert_eq!(click(&mut log, &Action::Toggle(Fold::Row(steps), true)), None);
         log.layout(&r, area, &c);
-        assert!(texts(&log)[3].contains("src/discounts.ts"), "{}", texts(&log)[3]);
-        click(&mut log, &Action::Toggle(steps));
+        let t = &texts(&log)[3];
+        assert!(t.contains("src/discounts.ts") && t.contains("Cercato|applyDiscount|1 risultato"), "{t}");
+        click(&mut log, &Action::Toggle(Fold::Row(steps), false));
         log.layout(&r, area, &c);
-        assert_eq!(texts(&log)[3], "Letti|cart.ts, discounts.ts|90 righe");
+        assert_eq!(texts(&log)[3], "2 letture · 1 ricerca");
         let file = Action::File { path: "src/cart.ts".into(), line: Some(2) };
         assert_eq!(click(&mut log, &file), Some(file.clone()), "alla riga modificata");
         let diff = Action::Diff("src/cart.ts".into());
@@ -748,10 +803,42 @@ mod tests {
         log.mouse_down(at.cx(), at.cy());
         assert_eq!(log.mouse_up(at.cx() + 30.0, at.cy()), None);
         // Una scheda aperta da sé si chiude al primo click.
-        let card = log.track.slots()[6].item.first;
-        click(&mut log, &Action::Toggle(card));
+        let card = log.track.slots()[5].item.first;
+        click(&mut log, &Action::Toggle(Fold::Row(card), false));
         log.layout(&r, area, &c);
-        assert_eq!(texts(&log)[6], "src/cart.ts|Apri diff|+4|−1");
+        assert_eq!(texts(&log)[5], "src/cart.ts|Apri diff|+4|−1");
+    }
+
+    /// Dentro una riga di passi ognuno si apre da solo, e una sezione `<details>` pure.
+    #[test]
+    fn steps_and_sections_open_one_by_one() {
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("vai"), 1);
+        for (id, kind, out) in [("a", StepKind::Read, "contenuto"), ("b", StepKind::Execute, "uscita")] {
+            c.apply(ChatEvent::Step { step: Step { id: id.into(), kind, title: id.into(), ..Default::default() } }, 2);
+            c.apply(ChatEvent::StepDone { id: id.into(), status: StepStatus::Done, summary: None, output: Some(out.into()), exit_code: None }, 3);
+        }
+        c.apply(ChatEvent::Text { item: "m".into(), text: "<details><summary>Altro</summary>\n\nnascosto\n</details>\n\nfine".into() }, 4);
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        assert_eq!(texts(&log)[1..], ["1 lettura · 1 comando", "Altro|fine"]);
+        click(&mut log, &Action::Toggle(Fold::Row(1), true));
+        log.layout(&r, AREA, &c);
+        assert_eq!(texts(&log)[1], "1 lettura · 1 comando|Letto|a|righe: 1|Eseguito|b|righe: 1");
+        click(&mut log, &Action::Toggle(Fold::Step(1, 2), true));
+        click(&mut log, &Action::Toggle(Fold::Section(3, 0), true));
+        log.layout(&r, AREA, &c);
+        assert_eq!(texts(&log)[1..], ["1 lettura · 1 comando|Letto|a|righe: 1|Eseguito|b|righe: 1|uscita", "Altro|nascosto|fine"]);
+        // Con la ricerca si apre ciò che contiene la parola; richiuso un passo il resto rimane.
+        log.find("contenuto");
+        log.layout(&r, AREA, &c);
+        assert_eq!(log.find_status(), Some((1, 0)));
+        assert!(texts(&log)[1].contains("|contenuto|"));
+        click(&mut log, &Action::Toggle(Fold::Step(1, 1), false));
+        log.layout(&r, AREA, &c);
+        assert_eq!(texts(&log)[1], "1 lettura · 1 comando|Letto|a|righe: 1|Eseguito|b|righe: 1|uscita");
+        assert_eq!(log.find_status(), Some((0, 0)));
     }
 
     #[test]
@@ -774,7 +861,7 @@ mod tests {
             assert!(s.y + s.h >= log.track.scroll.pos && s.y <= log.track.scroll.pos + AREA.h, "in vista");
         }
         assert!(seen.contains(&Action::Diff("src/cart.ts".into())), "{seen:?}");
-        assert!(matches!(seen.last(), Some(Action::Toggle(_))), "il primo punto è il ragionamento");
+        assert!(matches!(seen.last(), Some(Action::Toggle(..))), "il primo punto è il ragionamento");
         for _ in 0..seen.len() {
             log.focus_step(&r, &c, false);
         }

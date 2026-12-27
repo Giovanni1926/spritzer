@@ -127,6 +127,13 @@ fn process_pairs() -> Vec<(u32, u32)> {
     process_entries().into_iter().map(|p| (p.pid, p.parent)).collect()
 }
 
+/// L'unità `letter` è una condivisione di rete collegata a una lettera.
+pub fn network_drive(letter: u8) -> bool {
+    let root = windows::core::HSTRING::from(format!("{}:\\", letter as char));
+    // 4 = DRIVE_REMOTE. SAFETY: `root` è una stringa terminata che vive per tutta la chiamata.
+    unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&root) == 4 }
+}
+
 /// Pid dei processi in esecuzione (vuoto se l'elenco non è leggibile).
 pub fn running_pids() -> std::collections::HashSet<u32> {
     process_pairs().into_iter().map(|(p, _)| p).collect()

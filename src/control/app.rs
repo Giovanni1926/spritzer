@@ -28,6 +28,7 @@ use std::time::Duration;
 
 mod browser_panel;
 mod chat_cards_glue;
+mod chat_command_glue;
 mod chat_delegate_glue;
 mod chat_glue;
 pub use chat_delegate_glue::{DelegateHub, Notice, ParentView};
@@ -270,6 +271,14 @@ struct App {
     theme: &'static Theme,
     /// Tema dei terminali: da `terminal_theme`, oppure `theme` se vuoto/sconosciuto.
     terminal_theme: &'static Theme,
+    /// Tema delle conversazioni: da `chat_theme`, oppure `theme` se vuoto/sconosciuto.
+    chat_theme: &'static Theme,
+    /// Lettura dei modelli degli agenti, all'avvio.
+    chat_models: crate::boundary::system::chat_models::Refresh,
+    /// Comandi e skill di base di ogni agente, per il menu `/` prima che l'agente risponda.
+    chat_known_commands: crate::boundary::system::chat_models::Commands,
+    /// Il timer che spegne gli agenti a riposo è acceso.
+    chat_idle_on: bool,
     /// Tema dell'editor (sintassi): da `editor_theme`, oppure `theme` se vuoto/sconosciuto.
     editor_theme: &'static Theme,
     /// Pannello impostazioni aperto: riga selezionata.
@@ -620,6 +629,7 @@ impl App {
             ssh_upload::TICK_TIMER => self.upload_tick(),
             selection::SEL_TIMER => self.selection_tick(),
             chat_find_glue::CHAT_SEL_TIMER => self.chat_select_tick(),
+            chat_glue::IDLE_TIMER => self.chat_idle_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
             tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),

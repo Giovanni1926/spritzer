@@ -25,6 +25,7 @@ mod question;
 mod queue;
 pub mod spritz;
 pub mod start;
+pub mod task;
 mod visible;
 
 pub use conversation::{Activity, Conversation, Entry, EntryKind, Outcome, Pending, StepState};

@@ -1,5 +1,5 @@
-//! Righe del registro come le vede l'utente: i passi vicini dello stesso tipo stanno in una riga
-//! sola, il passo che ha prodotto una modifica lascia il posto alla scheda del file, ciò che non ha
+//! Righe del registro come le vede l'utente: i passi vicini, anche di tipo diverso, stanno in una
+//! riga sola, il passo che ha prodotto una modifica lascia il posto alla scheda del file, ciò che non ha
 //! niente da mostrare non occupa spazio.
 //!
 //! [`Items`] si aggiorna da ciò che è cambiato: a ogni frammento che arriva si rifà solo l'ultimo
@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::entity::i18n::{fill, tr};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Riga del registro: i blocchi `first..end` della conversazione, tutti dello stesso genere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,13 +35,28 @@ impl Items {
     }
 
     /// Allinea le righe ai blocchi `entries`. Restituisce quante, dall'inizio, sono rimaste com'erano.
+    ///
+    /// Un subagente in secondo piano lavora anche nei turni dopo: la sua riga sta in quello in cui è
+    /// partito, e si riparte da lì.
     pub fn update(&mut self, entries: &[Entry]) -> usize {
         let same = self.revs.iter().zip(entries).take_while(|(r, e)| **r == e.rev).count();
         if same == entries.len() && same == self.revs.len() {
             return self.list.len();
         }
         // Le righe dipendono solo da ciò che sta nel loro turno: si riparte dal suo messaggio.
-        let from = entries[..same].iter().rposition(|e| matches!(e.kind, EntryKind::User(_))).unwrap_or(0);
+        let turn_of = |i: usize| entries[..i].iter().rposition(|e| matches!(e.kind, EntryKind::User(_))).unwrap_or(0);
+        let mut from = turn_of(same);
+        let mut late: Vec<&str> = entries[from..].iter().filter_map(|e| parent(&e.kind)).collect();
+        late.sort_unstable();
+        late.dedup();
+        while let Some(id) = late.pop() {
+            if let Some(i) = entries[..from].iter().position(|e| matches!(&e.kind, EntryKind::Step(s) if s.step.id == id)) {
+                // Nei turni che si aggiungono possono esserci passi di altri subagenti.
+                let start = turn_of(i + 1);
+                late.extend(entries[start..from].iter().filter_map(|e| parent(&e.kind)));
+                from = start;
+            }
+        }
         self.revs.truncate(from);
         self.revs.extend(entries[from..].iter().map(|e| e.rev));
         let kept = self.list.partition_point(|i| i.first < from);
@@ -59,21 +74,46 @@ fn group(entries: &[Entry], from: usize, out: &mut Vec<Item>) {
             _ => None,
         })
         .collect();
+    // Riga di ogni subagente, e di quelli avviati da lui: i suoi passi stanno lì.
+    let mut tasks: HashMap<&str, usize> = HashMap::new();
     for (i, e) in entries.iter().enumerate().skip(from) {
+        if let EntryKind::Step(s) = &e.kind {
+            let row = s.step.parent.as_deref().and_then(|p| tasks.get(p).copied());
+            if s.step.kind == StepKind::Task {
+                tasks.insert(&s.step.id, row.unwrap_or(out.len()));
+            }
+            if let Some(row) = row {
+                out[row].sig = sig(out[row].sig, i, e.rev);
+                continue;
+            }
+        }
         if hidden(&e.kind, &changed) {
             continue;
         }
         if let Some(last) = out.last_mut()
             && last.first >= from
-            && last.end == i
             && together(&entries[last.first].kind, &e.kind)
+            // In mezzo solo ciò che non si vede, e nessun passo: la riga mostra tutti i suoi.
+            && !entries[last.end..i].iter().any(|e| matches!(e.kind, EntryKind::Step(_)))
         {
             last.end = i + 1;
             last.sig = sig(last.sig, i, e.rev);
             continue;
         }
-        let slim = matches!(e.kind, EntryKind::Step(_) | EntryKind::Thinking { .. });
+        let slim = match &e.kind {
+            EntryKind::Step(s) => s.step.kind != StepKind::Task,
+            EntryKind::Thinking { .. } => true,
+            _ => false,
+        };
         out.push(Item { first: i, end: i + 1, sig: sig(0, i, e.rev), slim });
+    }
+}
+
+/// Subagente di cui fa parte un passo.
+fn parent(kind: &EntryKind) -> Option<&str> {
+    match kind {
+        EntryKind::Step(s) => s.step.parent.as_deref(),
+        _ => None,
     }
 }
 
@@ -92,13 +132,15 @@ fn hidden(kind: &EntryKind, changed: &HashSet<&str>) -> bool {
     }
 }
 
-/// Due passi vicini stanno nella stessa riga: stesso tipo, stesso subagente.
+/// `b` sta nella riga che comincia con `a`: passi vicini dello stesso subagente, qualunque cosa
+/// facciano, e i ragionamenti in mezzo (molti modelli ragionano prima di ogni comando).
 fn together(a: &EntryKind, b: &EntryKind) -> bool {
     match (a, b) {
         (EntryKind::Step(a), EntryKind::Step(b)) => {
             let (a, b) = (&a.step, &b.step);
-            a.kind == b.kind && a.parent == b.parent && a.kind != StepKind::Task
+            a.parent == b.parent && a.kind != StepKind::Task && b.kind != StepKind::Task
         }
+        (EntryKind::Step(a), EntryKind::Thinking { .. }) => a.step.parent.is_none() && a.step.kind != StepKind::Task,
         _ => false,
     }
 }
@@ -130,6 +172,41 @@ pub fn verb(kind: StepKind, many: bool) -> &'static str {
     })
 }
 
+/// Un verbo solo non li riassume: tipi diversi, oppure comandi o strumenti diversi, i cui nomi in
+/// fila non si leggerebbero.
+pub fn mixed(steps: &[(&StepState, u64)]) -> bool {
+    steps.windows(2).any(|w| {
+        let (a, b) = (&w[0].0.step, &w[1].0.step);
+        a.kind != b.kind || (matches!(a.kind, StepKind::Execute | StepKind::Tool) && a.title.trim() != b.title.trim())
+    })
+}
+
+/// Riassunto di passi diversi, nell'ordine in cui compaiono: «3 letture · 2 comandi».
+pub fn tally(steps: &[(&StepState, u64)]) -> String {
+    let mut counts: Vec<(StepKind, usize)> = Vec::new();
+    for (s, _) in steps {
+        match counts.iter_mut().find(|(k, _)| *k == s.step.kind) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((s.step.kind, 1)),
+        }
+    }
+    let say = |(kind, n): &(StepKind, usize)| {
+        let (one, many) = match kind {
+            StepKind::Read => ("1 lettura", "{} letture"),
+            StepKind::Search => ("1 ricerca", "{} ricerche"),
+            StepKind::Execute => ("1 comando", "{} comandi"),
+            StepKind::Edit => ("1 modifica", "{} modifiche"),
+            StepKind::Delete => ("1 eliminazione", "{} eliminazioni"),
+            StepKind::Move => ("1 spostamento", "{} spostamenti"),
+            StepKind::Fetch => ("1 pagina scaricata", "{} pagine scaricate"),
+            StepKind::Tool => ("1 strumento", "{} strumenti"),
+            StepKind::Task | StepKind::Other => ("1 passo", "{} passi"),
+        };
+        if *n == 1 { tr(one).to_string() } else { fill(many, &[&n.to_string()]) }
+    };
+    counts.iter().map(say).collect::<Vec<_>>().join(" · ")
+}
+
 /// Esito di una riga di passi: quello del passo se è uno solo, altrimenti quanti sono falliti o la
 /// somma dei riassunti.
 pub fn result(steps: &[(&StepState, u64)]) -> (String, Tone) {
@@ -144,6 +221,10 @@ pub fn result(steps: &[(&StepState, u64)]) -> (String, Tone) {
     // Un altro stato fra i passi (in corso, rifiutato, interrotto) conta più dei riassunti.
     if let Some((s, at)) = steps.iter().rev().find(|(s, _)| s.status != StepStatus::Done) {
         return step_result(s, *at);
+    }
+    // Righe lette e risultati trovati non si sommano: lo dice già il riassunto.
+    if mixed(steps) {
+        return (String::new(), Tone::Plain);
     }
     let sum = sum_counts(steps.iter().map(|(s, _)| s.summary.as_deref()));
     let done = steps.first().is_some_and(|(s, _)| s.step.kind == StepKind::Execute);
@@ -273,6 +354,43 @@ mod tests {
         ChatEvent::File { change: FileChange { id: id.into(), step: Some(step.into()), path: "a".into(), ..Default::default() } }
     }
 
+    /// Un modello che ragiona prima di ogni comando: una riga sola, con dentro i ragionamenti.
+    #[test]
+    fn i_ragionamenti_fra_i_comandi_non_spezzano_la_riga() {
+        let think = |id: &str| ChatEvent::Thinking { item: id.into(), text: "uhm".into() };
+        let thought = |id: &str| ChatEvent::ThinkingDone { item: id.into(), text: None };
+        let events = vec![think("r0"), thought("r0"), step("a", StepKind::Execute), think("r1"), thought("r1"), step("b", StepKind::Execute), think("r2"), thought("r2"), step("c", StepKind::Read), text("m", "fatto")];
+        let c = chat(events);
+        let mut items = Items::default();
+        items.update(c.entries());
+        assert_eq!(spans(&items), [(0, 1), (1, 2), (2, 7), (7, 8)]);
+        let steps: Vec<_> = c.entries()[2..5].iter().filter_map(|e| if let EntryKind::Step(s) = &e.kind { Some((s, e.at)) } else { None }).collect();
+        assert!(mixed(&steps) && tally(&steps) == "2 comandi", "comandi diversi si contano");
+    }
+
+    /// Due subagenti in secondo piano partiti in turni diversi: a ogni passo le righe sono quelle
+    /// che verrebbero rifacendole da capo.
+    #[test]
+    fn subagenti_di_turni_diversi() {
+        let child = |id: &str, of: &str| ChatEvent::Step { step: Step { id: id.into(), kind: StepKind::Read, title: id.into(), parent: Some(of.into()), ..Default::default() } };
+        let end = || ChatEvent::TurnEnded { end: TurnEnd::Completed };
+        let mut c = Conversation::default();
+        let mut items = Items::default();
+        let turns = [vec![step("t1", StepKind::Task)], vec![step("t2", StepKind::Task), child("x", "t1")], vec![child("y", "t2"), child("z", "t1")]];
+        for (n, events) in turns.into_iter().enumerate() {
+            c.send(UserMessage::text("vai"), n as u64);
+            for e in events {
+                c.apply(e, 1);
+                items.update(c.entries());
+                let mut fresh = Items::default();
+                fresh.update(c.entries());
+                assert_eq!(items.list(), fresh.list());
+            }
+            c.apply(end(), 2);
+        }
+        assert_eq!(items.list().len(), 5, "tre messaggi e due subagenti");
+    }
+
     fn spans(i: &Items) -> Vec<(usize, usize)> {
         i.list().iter().map(|i| (i.first, i.end)).collect()
     }
@@ -299,20 +417,44 @@ mod tests {
     }
 
     #[test]
-    fn neighbours_of_the_same_kind_share_a_row() {
+    fn neighbouring_steps_share_a_row() {
         let c = chat(vec![step("a", StepKind::Read), step("b", StepKind::Read), step("c", StepKind::Search), text("m", "ok"), step("d", StepKind::Read)]);
         let mut i = Items::default();
         i.update(c.entries());
-        assert_eq!(spans(&i), [(0, 1), (1, 3), (3, 4), (4, 5), (5, 6)]);
-        assert_eq!(i.list().iter().map(|i| i.slim).collect::<Vec<_>>(), [false, true, true, false, true]);
-        // Subagenti mai insieme, né i passi di subagenti diversi.
+        assert_eq!(spans(&i), [(0, 1), (1, 4), (4, 5), (5, 6)]);
+        assert_eq!(i.list().iter().map(|i| i.slim).collect::<Vec<_>>(), [false, true, false, true]);
+        // Un testo vuoto in mezzo non si vede e non divide.
+        let c = chat(vec![step("a", StepKind::Read), text("m", " \n"), step("b", StepKind::Execute)]);
+        let mut i = Items::default();
+        i.update(c.entries());
+        assert_eq!(spans(&i), [(0, 1), (1, 4)]);
+        // Neanche un passo nascosto finisce dentro la riga degli altri.
+        let c = chat(vec![step("a", StepKind::Read), step("e", StepKind::Edit), step("b", StepKind::Read), file("f", "e")]);
+        let mut i = Items::default();
+        i.update(c.entries());
+        assert_eq!(spans(&i), [(0, 1), (1, 2), (3, 4), (4, 5)]);
+        // Subagenti mai insieme; i loro passi stanno nella riga di ciascuno.
         let mut c = chat(vec![step("t1", StepKind::Task), step("t2", StepKind::Task)]);
         for (id, parent) in [("x", "t1"), ("y", "t2")] {
             c.apply(ChatEvent::Step { step: Step { id: id.into(), kind: StepKind::Read, parent: Some(parent.into()), ..Default::default() } }, 50);
         }
         let mut i = Items::default();
         i.update(c.entries());
-        assert_eq!(spans(&i).len(), 5);
+        assert_eq!(spans(&i), [(0, 1), (1, 2), (2, 3)]);
+        // Anche se arrivano nel turno dopo.
+        c.apply(ChatEvent::TurnEnded { end: TurnEnd::Completed }, 60);
+        c.send(UserMessage::text("due"), 61);
+        i.update(c.entries());
+        let before = i.list().to_vec();
+        c.apply(ChatEvent::Step { step: Step { id: "z".into(), kind: StepKind::Read, parent: Some("t1".into()), ..Default::default() } }, 62);
+        i.update(c.entries());
+        assert_eq!(spans(&i), [(0, 1), (1, 2), (2, 3), (5, 6)]);
+        assert!(before[1].sig != i.list()[1].sig && before[2].sig == i.list()[2].sig);
+        // Di un subagente che non c'è restano righe normali.
+        let c = chat(vec![ChatEvent::Step { step: Step { id: "o".into(), parent: Some("perso".into()), ..Default::default() } }]);
+        let mut i = Items::default();
+        i.update(c.entries());
+        assert_eq!(spans(&i), [(0, 1), (1, 2)]);
     }
 
     #[test]
@@ -397,6 +539,18 @@ mod tests {
         let run = state(StepKind::Read, StepStatus::Running, None);
         assert_eq!(result(&[(&a, 0), (&run, 0), (&b, 0)]).0, "in corso");
         assert_eq!(sum_counts(["18446744073709551615 x", "2 x"].into_iter().map(Some)), None);
+    }
+
+    #[test]
+    fn different_steps_are_counted_by_kind() {
+        let of = |kind| state(kind, StepStatus::Done, Some("3 righe"));
+        let (read, run, find) = (of(StepKind::Read), of(StepKind::Execute), of(StepKind::Search));
+        let all = [(&read, 0), (&run, 0), (&read, 0), (&find, 0)];
+        assert_eq!(tally(&all), "2 letture · 1 comando · 1 ricerca");
+        assert!(mixed(&all) && !mixed(&[(&read, 0), (&read, 0)]));
+        assert_eq!(result(&all), (String::new(), Tone::Plain), "righe di cose diverse non si sommano");
+        let bad = state(StepKind::Execute, StepStatus::Failed, None);
+        assert_eq!(result(&[(&read, 0), (&bad, 0)]), ("1 fallito".into(), Tone::Bad));
     }
 
     #[test]

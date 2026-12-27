@@ -231,6 +231,10 @@ struct Claude {
     has_status: bool,
     blocks: Blocks,
     uses: HashMap<String, ToolUse>,
+    /// Lavori in secondo piano non ancora finiti (id del passo) e sveglie: finirebbero con il
+    /// processo.
+    background: HashSet<String>,
+    alarms: bool,
     requests: Vec<Request>,
     /// Attività create con `TaskCreate`, con il loro id.
     tasks: Vec<(String, Todo)>,
@@ -282,6 +286,8 @@ impl Claude {
             has_status: false,
             blocks: Blocks::default(),
             uses: HashMap::new(),
+            background: HashSet::new(),
+            alarms: false,
             requests: Vec::new(),
             tasks: Vec::new(),
             seen_files: HashSet::new(),
@@ -590,7 +596,8 @@ impl Claude {
         format!("{}:{index}", self.blocks.message)
     }
 
-    /// Blocchi interi. Del subagente arrivano solo gli strumenti che usa.
+    /// Blocchi interi. Del subagente arrivano gli strumenti che usa e ciò che scrive, che va
+    /// nell'uscita del passo che l'ha avviato.
     fn assistant(&mut self, msg: &Value, io: &mut Io) {
         let parent = msg["parent_tool_use_id"].as_str();
         let error = text(msg, "error");
@@ -605,7 +612,11 @@ impl Claude {
             if kind == "tool_use" {
                 self.tool_use(block, parent, io);
             }
-            if parent.is_some() {
+            if let Some(parent) = parent {
+                let said = text(block, "text").trim();
+                if kind == "text" && !said.is_empty() {
+                    io.events.push(ChatEvent::StepOutput { id: parent.to_string(), text: format!("{said}\n\n"), replace: false });
+                }
                 continue;
             }
             let item = self.blocks.whole(id);
@@ -627,6 +638,10 @@ impl Claude {
 
     fn tool_use(&mut self, block: &Value, parent: Option<&str>, io: &mut Io) {
         let (id, name, input) = (text(block, "id"), text(block, "name"), &block["input"]);
+        self.alarms |= matches!(name, "Monitor" | "ScheduleWakeup" | "CronCreate");
+        if input["run_in_background"] == true {
+            self.background.insert(id.to_string());
+        }
         if name == "TodoWrite" && parent.is_none() {
             io.events.push(ChatEvent::Todos { items: todos(&input["todos"]) });
         }
@@ -676,6 +691,13 @@ impl Claude {
             let result = &msg["tool_use_result"];
             self.shell_moved |= changes_folder(text(&tool.input, "command"));
             let failed = block["is_error"] == true;
+            // Continua in secondo piano: finisce con `task_notification`.
+            let launched = !failed && result["status"] == "async_launched";
+            if launched || result["backgroundTaskId"].is_string() {
+                self.background.insert(id.to_string());
+            } else {
+                self.background.remove(id);
+            }
             if !failed {
                 self.task_done(&tool, result, io);
             }
@@ -686,6 +708,9 @@ impl Claude {
                 let change = self.changed(id, &tool, result);
                 self.seen_files.insert(file_key(file_path(&tool.input)));
                 io.events.extend(change.map(|change| ChatEvent::File { change }));
+            }
+            if launched {
+                continue;
             }
             let output = tool_output(&tool.name, &block["content"], result);
             let exit_code = match tool.name.as_str() {
@@ -899,8 +924,21 @@ impl Claude {
             "api_retry" => self.status(Some("Il servizio non risponde: riprovo"), io),
             "task_progress" => {
                 let id = text(msg, "tool_use_id");
-                if self.uses.contains_key(id) {
+                // Di un subagente si vedono già i passi, e la sua uscita è ciò che scrive.
+                if self.uses.get(id).is_some_and(|t| !matches!(t.name.as_str(), "Agent" | "Task")) {
                     io.events.push(ChatEvent::StepOutput { id: id.to_string(), text: text(msg, "description").to_string(), replace: true });
+                }
+            }
+            // Fine di un lavoro in secondo piano; per gli altri lo dice il risultato dello strumento.
+            "task_notification" => {
+                let id = text(msg, "tool_use_id");
+                if self.background.remove(id) && !self.uses.contains_key(id) {
+                    let status = match text(msg, "status") {
+                        "failed" => StepStatus::Failed,
+                        "stopped" | "killed" => StepStatus::Interrupted,
+                        _ => StepStatus::Done,
+                    };
+                    io.events.push(ChatEvent::StepDone { id: id.to_string(), status, summary: None, output: None, exit_code: None });
                 }
             }
             _ => {}
@@ -965,6 +1003,10 @@ impl Claude {
 }
 
 impl Adapter for Claude {
+    fn holds(&self) -> bool {
+        self.alarms || !self.background.is_empty()
+    }
+
     fn start(&mut self, io: &mut Io) {
         self.ask(Asked::Initialize, json!({ "subtype": "initialize", "hooks": null }), io);
     }

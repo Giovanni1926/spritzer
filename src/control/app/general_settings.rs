@@ -72,11 +72,13 @@ pub(super) enum Setting {
     AntigravityCommand,
     Hints,
     HintsReset,
+    ChatTheme,
+    ChatText,
 }
 
 use Setting as S;
 
-const ALL: [Setting; 36] = [
+const ALL: [Setting; 38] = [
     S::Theme,
     S::TerminalTheme,
     S::EditorTheme,
@@ -113,6 +115,8 @@ const ALL: [Setting; 36] = [
     S::AntigravityCommand,
     S::Hints,
     S::HintsReset,
+    S::ChatTheme,
+    S::ChatText,
 ];
 
 /// Scelte proposte per lo scrollback (righe di storico del terminale).
@@ -137,6 +141,8 @@ impl Setting {
             S::Font => "Font",
             S::TerminalText => "Testo dei terminali",
             S::EditorText => "Testo dell'editor",
+            S::ChatTheme => "Tema delle conversazioni",
+            S::ChatText => "Testo delle conversazioni",
             S::IconScale => "Icone dell'interfaccia",
             S::ExplorerText => "Testo degli explorer",
             S::SoundDone => "Agente ha finito",
@@ -178,9 +184,9 @@ impl Setting {
         )
     }
 
-    /// Riga che sceglie un tema (app, terminale o editor): menu con anteprima e ripristino.
+    /// Riga che sceglie un tema (app, terminale, editor o conversazioni): menu con anteprima e ripristino.
     fn is_theme(self) -> bool {
-        matches!(self, S::Theme | S::TerminalTheme | S::EditorTheme)
+        matches!(self, S::Theme | S::TerminalTheme | S::EditorTheme | S::ChatTheme)
     }
 }
 
@@ -216,15 +222,15 @@ const GENERAL: [Category; 9] = [
     Category {
         name: "Aspetto",
         icon: "\u{E790}",
-        about: "Temi di app, terminale ed editor, font e lingua",
-        settings: &[S::Theme, S::TerminalTheme, S::EditorTheme, S::Font, S::Language],
+        about: "Temi di app, terminale, editor e conversazioni, font e lingua",
+        settings: &[S::Theme, S::TerminalTheme, S::EditorTheme, S::ChatTheme, S::Font, S::Language],
         advanced: &[],
     },
     Category {
         name: "Dimensioni del testo",
         icon: "\u{E8D2}",
         about: "Grandezza di testo e icone (Ctrl+= / Ctrl+- cambiano quella dove sei)",
-        settings: &[S::TerminalText, S::EditorText, S::IconScale, S::ExplorerText],
+        settings: &[S::TerminalText, S::EditorText, S::ChatText, S::IconScale, S::ExplorerText],
         advanced: &[],
     },
     Category { name: "Editor", icon: "\u{E70F}", about: "Apertura dei file nell'editor", settings: &[S::EditorEncoding], advanced: &[] },
@@ -428,7 +434,7 @@ impl App {
     fn general_help(&self, s: Setting) -> String {
         match s {
             S::Theme => tr(if self.theme.is_dark() { "tema scuro · l'elenco mostra l'anteprima mentre ti sposti" } else { "tema chiaro · l'elenco mostra l'anteprima mentre ti sposti" }).to_string(),
-            S::TerminalTheme | S::EditorTheme => tr("«Segui il tema dell'app» lo eredita dall'app · anteprima mentre ti sposti").to_string(),
+            S::TerminalTheme | S::EditorTheme | S::ChatTheme => tr("«Segui il tema dell'app» lo eredita dall'app · anteprima mentre ti sposti").to_string(),
             S::Font => tr("font monospazio dei terminali e dell'editor").to_string(),
             S::EditorEncoding => tr("Per i file senza BOM che non sono UTF-8 valido").to_string(),
             S::Hints => tr("No = nessun riquadro con consigli alla prima occasione").to_string(),
@@ -502,6 +508,7 @@ impl App {
             S::Theme => Some(self.theme.accent),
             S::TerminalTheme => Some(self.terminal_theme.accent),
             S::EditorTheme => Some(self.editor_theme.accent),
+            S::ChatTheme => Some(self.chat_theme.accent),
             _ => None,
         };
         if let Some(accent) = accent { f.swatch(Some(accent)) } else { f }
@@ -514,6 +521,8 @@ impl App {
             S::Theme => self.theme.name.to_string(),
             S::TerminalTheme => theme::find(&c.terminal_theme).map(|t| t.name).unwrap_or("").to_string(),
             S::EditorTheme => theme::find(&c.editor_theme).map(|t| t.name).unwrap_or("").to_string(),
+            S::ChatTheme => theme::find(&c.chat_theme).map(|t| t.name).unwrap_or("").to_string(),
+            S::ChatText => format!("{:.0}", c.chat_font_size),
             S::Font => self.renderer.font_family().to_string(),
             S::TerminalText => format!("{:.0}", self.renderer.font_size()),
             S::EditorText => format!("{:.0}", self.explorer.zoom() * 100.0),
@@ -550,6 +559,9 @@ impl App {
             S::Theme => self.theme.name.to_string(),
             S::TerminalTheme => theme_display_value(&c.terminal_theme),
             S::EditorTheme => theme_display_value(&c.editor_theme),
+            S::ChatTheme => theme_display_value(&c.chat_theme),
+            S::ChatText if c.chat_font_size <= 0.0 => tr("Come i terminali").to_string(),
+            S::ChatText => format!("{:.0} pt", c.chat_font_size),
             S::Font => self.renderer.font_family().to_string(),
             S::TerminalText => format!("{:.0} pt", self.renderer.font_size()),
             S::EditorText | S::IconScale | S::ExplorerText => format!("{}%", self.general_code(s)),
@@ -591,10 +603,11 @@ impl App {
         let Some(s) = Setting::of(id) else { return Vec::new() };
         let pct = |min: f32, max: f32, step: f32| -> Vec<(String, String)> { percents(min, max, step).into_iter().map(|p| (format!("{p}%"), p.to_string())).collect() };
         match s {
-            S::Theme | S::TerminalTheme | S::EditorTheme => theme_choices_for(s).unwrap_or_default(),
+            S::Theme | S::TerminalTheme | S::EditorTheme | S::ChatTheme => theme_choices_for(s).unwrap_or_default(),
             S::Font => self.fonts.iter().map(|f| (f.clone(), f.clone())).collect(),
             S::TerminalText => (6..=36).map(|p| (format!("{p} pt"), p.to_string())).collect(),
             S::EditorText => pct(0.5, 3.0, 0.1),
+            S::ChatText => std::iter::once((tr("Come i terminali").to_string(), "0".to_string())).chain((6..=36).map(|p| (format!("{p} pt"), p.to_string()))).collect(),
             S::IconScale => pct(ICON_SCALE_MIN, ICON_SCALE_MAX, ICON_SCALE_STEP),
             S::ExplorerText => pct(EXPLORER_SCALE_MIN, EXPLORER_SCALE_MAX, EXPLORER_SCALE_STEP),
             S::SoundDone | S::SoundBlocked => sound::CHOICES.iter().map(|(v, l)| (tr(l).to_string(), v.to_string())).collect(),
@@ -628,7 +641,7 @@ impl App {
         let on = v == "1";
         let num = v.trim().parse::<f32>().ok();
         match s {
-            S::Theme | S::TerminalTheme | S::EditorTheme => {
+            S::Theme | S::TerminalTheme | S::EditorTheme | S::ChatTheme => {
                 if !write_theme_key(&mut self.config, s, v) {
                     return;
                 }
@@ -644,6 +657,10 @@ impl App {
                 let _ = self.renderer.set_font_size(pt);
                 self.config.font_size = self.renderer.font_size();
                 self.relayout();
+            }
+            S::ChatText => {
+                let Some(pt) = num else { return };
+                self.set_chat_text(pt);
             }
             S::EditorText => {
                 let Some(p) = num else { return };
@@ -717,16 +734,17 @@ impl App {
                 self.config.theme = t.name.to_string();
                 self.set_theme(t);
             }
-            S::TerminalTheme | S::EditorTheme => {
-                let current = if s == S::TerminalTheme { &self.config.terminal_theme } else { &self.config.editor_theme };
+            S::TerminalTheme | S::EditorTheme | S::ChatTheme => {
+                let key = match s {
+                    S::TerminalTheme => &mut self.config.terminal_theme,
+                    S::ChatTheme => &mut self.config.chat_theme,
+                    _ => &mut self.config.editor_theme,
+                };
+                let current = key.as_str();
                 let i = theme::find(current).map(|t| theme::index_of(t.name) + 1).unwrap_or(0);
                 let next = cycle(i, theme::THEMES.len() + 1);
                 let value = if next == 0 { String::new() } else { theme::THEMES[next - 1].name.to_string() };
-                if s == S::TerminalTheme {
-                    self.config.terminal_theme = value;
-                } else {
-                    self.config.editor_theme = value;
-                }
+                *key = value;
                 self.apply_theme_setting(s);
             }
             S::Font => {
@@ -744,6 +762,7 @@ impl App {
                 self.config.font_size = self.renderer.font_size();
                 self.relayout();
             }
+            S::ChatText => self.set_chat_text(self.chat_text() + delta as f32),
             S::EditorText => {
                 // A passi del 10%, partendo dal valore arrotondato (Ctrl+= / Ctrl+- vanno per 1,1×).
                 let z = ((self.explorer.zoom() * 10.0).round() + delta as f32) / 10.0;
@@ -846,18 +865,35 @@ impl App {
         self.invalidate();
     }
 
-    /// Applica i tre temi risolti (senza cambiarne le chiavi): l'app con la barra del titolo e
+    /// Grandezza del testo delle conversazioni, in punti.
+    pub(super) fn chat_text(&self) -> f32 {
+        if self.config.chat_font_size > 0.0 { self.config.chat_font_size } else { self.renderer.font_size() }
+    }
+
+    /// Cambia la grandezza del testo delle conversazioni (senza salvarla); 0 = come i terminali.
+    pub(super) fn set_chat_text(&mut self, pt: f32) {
+        self.config.chat_font_size = if pt <= 0.0 { 0.0 } else { pt.clamp(6.0, 36.0) };
+        self.relayout();
+    }
+
+    /// Applica i temi risolti (senza cambiarne le chiavi): l'app con la barra del titolo e
     /// il browser, i terminali aperti se cambia il loro tema, l'editor; poi ridisegna tutto.
     fn set_resolved_themes(&mut self, themes: theme::ResolvedThemes) {
         let app_changed = !std::ptr::eq(self.theme, themes.app);
         let terminal_changed = !std::ptr::eq(self.terminal_theme, themes.terminal);
         let editor_changed = !std::ptr::eq(self.editor_theme, themes.editor);
-        if !app_changed && !terminal_changed && !editor_changed {
+        let chat_changed = !std::ptr::eq(self.chat_theme, themes.chat);
+        if !app_changed && !terminal_changed && !editor_changed && !chat_changed {
             return;
         }
         self.theme = themes.app;
         self.terminal_theme = themes.terminal;
         self.editor_theme = themes.editor;
+        self.chat_theme = themes.chat;
+        if chat_changed {
+            // I diagrammi hanno i colori del tema.
+            self.relayout();
+        }
         if terminal_changed {
             for p in self.panes.values_mut().filter_map(|p| p.term_mut()) {
                 apply_theme_to(&mut p.vt, themes.terminal);
@@ -879,19 +915,25 @@ impl App {
             app: t,
             terminal: theme::resolve_terminal(&self.config, t),
             editor: theme::resolve_editor(&self.config, t),
+            chat: theme::resolve_chat(&self.config, t),
         };
         self.set_resolved_themes(themes);
     }
 
+    /// Temi in uso.
+    fn themes(&self) -> theme::ResolvedThemes {
+        theme::ResolvedThemes { app: self.theme, terminal: self.terminal_theme, editor: self.editor_theme, chat: self.chat_theme }
+    }
+
     /// Applica solo il tema dei terminali aperti (senza salvarlo).
     fn apply_terminal_theme(&mut self, t: &'static Theme) {
-        let themes = theme::ResolvedThemes { app: self.theme, terminal: t, editor: self.editor_theme };
+        let themes = theme::ResolvedThemes { terminal: t, ..self.themes() };
         self.set_resolved_themes(themes);
     }
 
     /// Applica solo il tema dell'editor (senza salvarlo).
     fn apply_editor_theme(&mut self, t: &'static Theme) {
-        let themes = theme::ResolvedThemes { app: self.theme, terminal: self.terminal_theme, editor: t };
+        let themes = theme::ResolvedThemes { editor: t, ..self.themes() };
         self.set_resolved_themes(themes);
     }
 
@@ -910,6 +952,10 @@ impl App {
             S::EditorTheme => {
                 let t = theme::resolve_editor(&self.config, app);
                 self.apply_editor_theme(t);
+            }
+            S::ChatTheme => {
+                let chat = theme::resolve_chat(&self.config, app);
+                self.set_resolved_themes(theme::ResolvedThemes { chat, ..self.themes() });
             }
             _ => {}
         }
@@ -936,7 +982,7 @@ impl App {
         if let Some(field) = Setting::of(id).filter(|s| s.is_theme()) {
             self.general_ui.theme_preview = Some(ThemePreview {
                 field,
-                themes: theme::ResolvedThemes { app: self.theme, terminal: self.terminal_theme, editor: self.editor_theme },
+                themes: self.themes(),
             });
         }
     }
@@ -992,7 +1038,7 @@ fn theme_menu_choices(follow: bool) -> Vec<(String, String)> {
 fn theme_choices_for(field: Setting) -> Option<Vec<(String, String)>> {
     match field {
         S::Theme => Some(theme_menu_choices(false)),
-        S::TerminalTheme | S::EditorTheme => Some(theme_menu_choices(true)),
+        S::TerminalTheme | S::EditorTheme | S::ChatTheme => Some(theme_menu_choices(true)),
         _ => None,
     }
 }
@@ -1025,6 +1071,7 @@ fn write_theme_key(config: &mut Config, field: Setting, value: &str) -> bool {
     match field {
         S::Theme => config.theme = name,
         S::TerminalTheme => config.terminal_theme = name,
+        S::ChatTheme => config.chat_theme = name,
         _ => config.editor_theme = name,
     }
     true
@@ -1042,6 +1089,7 @@ fn preview_themes(config: &Config, before: theme::ResolvedThemes, field: Setting
                 app,
                 terminal: theme::resolve_terminal(config, app),
                 editor: theme::resolve_editor(config, app),
+                chat: theme::resolve_chat(config, app),
             })
         }
         S::TerminalTheme => {
@@ -1051,6 +1099,10 @@ fn preview_themes(config: &Config, before: theme::ResolvedThemes, field: Setting
         S::EditorTheme => {
             let editor = if value.is_empty() { before.app } else { theme::find(value)? };
             Some(theme::ResolvedThemes { editor, ..before })
+        }
+        S::ChatTheme => {
+            let chat = if value.is_empty() { before.app } else { theme::find(value)? };
+            Some(theme::ResolvedThemes { chat, ..before })
         }
         _ => None,
     }
@@ -1423,11 +1475,11 @@ mod tests {
     }
 
     #[test]
-    fn appearance_category_has_the_three_theme_rows() {
+    fn appearance_category_has_the_theme_rows() {
         let appearance = GENERAL.iter().find(|c| c.name == "Aspetto").unwrap();
         assert_eq!(
-            &appearance.settings[..5],
-            &[S::Theme, S::TerminalTheme, S::EditorTheme, S::Font, S::Language]
+            &appearance.settings[..6],
+            &[S::Theme, S::TerminalTheme, S::EditorTheme, S::ChatTheme, S::Font, S::Language]
         );
         assert_eq!(S::Theme.label(), "Tema dell'app");
         assert_eq!(S::TerminalTheme.label(), "Tema del terminale");
@@ -1438,7 +1490,7 @@ mod tests {
 
     #[test]
     fn theme_choices_have_dark_and_light_sections_with_the_whole_catalog() {
-        for (field, follow) in [(S::Theme, false), (S::TerminalTheme, true), (S::EditorTheme, true)] {
+        for (field, follow) in [(S::Theme, false), (S::TerminalTheme, true), (S::EditorTheme, true), (S::ChatTheme, true)] {
             let choices = theme_choices_for(field).unwrap();
             let mut i = 0;
             if follow {
@@ -1578,6 +1630,9 @@ mod tests {
         assert_eq!(before, theme::resolve_themes(&c));
         // Valori sconosciuti, titoli o campi di altro tipo non producono anteprime.
         assert!(preview_themes(&c, before, S::TerminalTheme, "Sconosciuto").is_none());
+        // Le conversazioni cambiano da sole.
+        let p = preview_themes(&c, before, S::ChatTheme, "Nord").unwrap();
+        assert_eq!((p.chat.name, p.app.name, p.terminal.name, p.editor.name), ("Nord", before.app.name, before.terminal.name, before.editor.name));
         assert!(preview_themes(&c, before, S::EditorTheme, "klingon").is_none());
         assert!(preview_themes(&c, before, S::Theme, HEADER).is_none());
         assert!(preview_themes(&c, before, S::Font, "Nord").is_none());

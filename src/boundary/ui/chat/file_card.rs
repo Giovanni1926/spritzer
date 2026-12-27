@@ -1,6 +1,6 @@
 //! Scheda di un file modificato dall'agente: nome, righe aggiunte e tolte, differenze.
 
-use super::block::{Action, Builder, Look, cols, cut_cols};
+use super::block::{Action, Builder, Fold, Look, cols, cut_cols};
 use crate::boundary::ui::rich::{Body, Deco, HBAR, Paint, Piece, Region};
 use crate::entity::chat::{ChangeKind, FileChange, LineKind};
 use crate::entity::geom::Rect;
@@ -71,7 +71,7 @@ fn draw(b: &mut Builder, first: Option<usize>, f: &FileChange) {
     let border = b.block.doc.decos.len();
     b.deco(Deco::Outline { x: 0.5, y: 0.5, w: w - 1.0, h: 0.0, c: Paint::Border, r: RADIUS_CONTROL });
     if can_open && let Some(first) = first {
-        b.hot(Rect::new(1.0, 1.0, w - 2.0, h - 1.0), Action::Toggle(first), Look::Fill);
+        b.hot(Rect::new(1.0, 1.0, w - 2.0, h - 1.0), Action::Toggle(Fold::Row(first), !open), Look::Fill);
         b.deco(Deco::Glyph { code: glyph::tree_arrow(open), x: b.z(10.0), y: 0.0, w: b.z(10.0), h, size: b.z(8.0), c: Paint::Muted });
     }
 

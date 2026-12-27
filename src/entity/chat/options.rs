@@ -2,6 +2,7 @@
 //! ricavati da ciò che l'agente dichiara. Nessun nome di modello è scritto qui.
 
 use super::{AgentOptions, Conversation, EffortOption, Engine, ModelOption, PermissionMode};
+use crate::entity::i18n::{tr, tr_str};
 use std::collections::HashMap;
 
 /// Ultimo elenco dichiarato da ogni agente, per aprire subito le tendine di una conversazione che
@@ -23,6 +24,17 @@ pub fn mode_label(mode: PermissionMode) -> &'static str {
         PermissionMode::AcceptEdits => "Accetta le modifiche",
         PermissionMode::Plan => "Pianifica",
         PermissionMode::Auto => "Automatica",
+    }
+}
+
+/// Permessi in uso, come li dice la tendina.
+pub fn permission_label(conv: &Conversation) -> String {
+    let mode = tr_str(mode_label(conv.mode()));
+    match (conv.allow_all(), conv.mode()) {
+        (false, _) => mode.to_string(),
+        // Acceso dalla scheda di una richiesta mentre pianifica.
+        (true, PermissionMode::Plan) => format!("{mode} · {}", tr("Consenti tutto")),
+        (true, _) => tr("Consenti tutto").to_string(),
     }
 }
 

@@ -1,7 +1,7 @@
 //! Allegati del messaggio che si sta scrivendo (#248): le miniature con la «x» in cima al campo e
 //! la graffetta nella riga degli strumenti.
 
-use super::composer::{TOOLS_H, button_rect};
+use super::composer::{BUTTON_H, BUTTON_PAD, button_rect};
 use crate::boundary::platform::gfx::{Draw, decode_image, hex};
 use crate::entity::chat::Attachment;
 use crate::entity::geom::{Raster, Rect};
@@ -117,8 +117,8 @@ impl Attached {
 
 /// Graffetta, a sinistra nella riga degli strumenti; vuota se la riga non c'è.
 pub(super) fn attach_rect(tools: Rect) -> Rect {
-    let h = (TOOLS_H - 6.0).min(tools.h);
-    let x = tools.x + 6.0;
+    let h = BUTTON_H.min(tools.h);
+    let x = tools.x + BUTTON_PAD;
     Rect::new(x, tools.y, ATTACH_W.min((button_rect(tools).x - x).max(0.0)), h)
 }
 
@@ -127,7 +127,7 @@ pub(super) fn draw_attach(d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
         return;
     }
     if hover {
-        d.fill_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(tones(t).hover_pane));
+        d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(tones(t).hover_raised));
     }
     d.glyph(glyph::ATTACH, r.x, r.y, r.w, r.h, ICON_M, hex(if hover { t.fg } else { t.muted }));
 }

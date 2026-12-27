@@ -652,6 +652,12 @@ fn list_with(cwd: &str, cache: &mut Cache, alive: &dyn Fn(u32) -> bool) -> Vec<S
     v
 }
 
+/// Sessioni della cartella `cwd`, lette adesso.
+pub fn in_folder(cwd: &str) -> Vec<SessionInfo> {
+    let running = crate::boundary::platform::os::running_pids();
+    list_with(cwd, &mut Cache::default(), &|pid| running.contains(&pid))
+}
+
 /// Ultime `max` sessioni di Claude Code della cartella `cwd`, dalla più recente. Legge soltanto
 /// i transcript, non avvia nulla (schermata «Nuova conversazione», #253).
 pub fn recent_claude(cwd: &str, max: usize) -> Vec<SessionInfo> {

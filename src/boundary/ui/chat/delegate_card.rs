@@ -2,7 +2,7 @@
 //! stato, durata, consumo, passi dal vivo e pulsanti «Apri» e «Ferma». A lavoro finito si richiude e
 //! mostra il resoconto (in breve richiusa, per intero aperta).
 
-use super::block::{Action, Builder, Look};
+use super::block::{Action, Builder, Fold, Look};
 use super::steps;
 use crate::boundary::system::usage::fmt_tokens;
 use crate::boundary::ui::rich::{Deco, Paint};
@@ -81,7 +81,7 @@ pub fn card(b: &mut Builder, first: usize, card: &DelegateCard) {
     b.block.open = open;
     let border = b.block.doc.decos.len();
     b.deco(Deco::Outline { x: 0.5, y: 0.5, w: w - 1.0, h: 0.0, c: Paint::Border, r: RADIUS_CONTROL });
-    b.hot(Rect::new(1.0, 1.0, (w - 2.0).max(1.0), head - 1.0), Action::Toggle(first), Look::Fill);
+    b.hot(Rect::new(1.0, 1.0, (w - 2.0).max(1.0), head - 1.0), Action::Toggle(Fold::Row(first), !open), Look::Fill);
     b.deco(Deco::Glyph {
         code: glyph::tree_arrow(open),
         x: b.z(10.0),
@@ -264,7 +264,7 @@ fn step_row(b: &mut Builder, x: f32, w: f32, step: &DelegateStep) {
     b.y += h;
 }
 
-fn actions(b: &mut Builder, list: &[(String, Action, Paint)]) {
+pub(super) fn actions(b: &mut Builder, list: &[(String, Action, Paint)]) {
     let h = b.z(BUTTON_H);
     let pad = b.z(10.0);
     let gap = b.z(8.0);
@@ -286,10 +286,9 @@ fn actions(b: &mut Builder, list: &[(String, Action, Paint)]) {
 mod tests {
     use super::*;
     use crate::boundary::platform::gfx::Renderer;
-    use crate::boundary::ui::chat::block::{self, Block, Ctx};
+    use crate::boundary::ui::chat::block::{self, Block, Ctx, Open};
     use crate::entity::chat::items::Items;
     use crate::entity::chat::{ChatEvent, Conversation};
-    use std::collections::HashMap;
 
     fn renderer() -> Renderer {
         Renderer::new(96.0, "Consolas", 11.0).unwrap()
@@ -302,8 +301,8 @@ mod tests {
         let mut items = Items::default();
         items.update(c.entries());
         let row = items.list()[0];
-        let open = HashMap::new();
-        let cx = Ctx { r: &r, entries: c.entries(), width: 620.0, zoom: 1.0, open: &open };
+        let open = Open::default();
+        let cx = Ctx { r: &r, entries: c.entries(), width: 620.0, zoom: 1.0, open: &open, media: None };
         block::build(&cx, &row, None)
     }
 
@@ -356,9 +355,9 @@ mod tests {
         let mut items = Items::default();
         items.update(c.entries());
         let row = items.list()[0];
-        let mut open = HashMap::new();
-        open.insert(0, true);
-        let cx = Ctx { r: &r, entries: c.entries(), width: 620.0, zoom: 1.0, open: &open };
+        let mut open = Open::default();
+        open.set(Fold::Row(0), true);
+        let cx = Ctx { r: &r, entries: c.entries(), width: 620.0, zoom: 1.0, open: &open, media: None };
         let (b2, _) = block::build(&cx, &row, None);
         let t2 = texts(&b2);
         assert!(t2.contains("Ho commentato createOrder e orderTotal."), "{t2}");

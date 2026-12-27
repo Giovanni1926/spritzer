@@ -9,7 +9,7 @@
 //! Mouse e tasti li smista `src/control/app/chat_cards_glue.rs`, che manda la [`Decision`] alla
 //! conversazione. Per le richieste di un delegato (#263) `asker` di [`Cards::draw`] è chi chiede.
 
-use super::block::{Block, Builder, Ctx, cols};
+use super::block::{Block, Builder, Ctx, Open, cols};
 use super::{View, file_card, queue};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::rich::{Body as PieceBody, Deco, Paint};
@@ -21,7 +21,6 @@ use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::style::{FONT_BODY, FONT_SMALL, RADIUS_CONTROL, RADIUS_POPUP, center_y, tones};
 use crate::entity::text::markdown::{self, Block as MdBlock, Inline, Node};
 use crate::entity::theme::Theme;
-use std::collections::HashMap;
 use std::time::Instant;
 
 const PAD: f32 = 12.0;
@@ -40,8 +39,6 @@ const MORE_H: f32 = 20.0;
 /// Testo che si deve vedere almeno: sotto, la scheda non compare e non accetta risposte.
 const MIN_BODY: f32 = 60.0;
 const BAR_W: f32 = 8.0;
-/// Dimensione del font dei terminali a cui il testo ha la grandezza normale (come nel registro).
-const BASE_PT: f32 = 11.0;
 /// Regola più lunga scritta sul pulsante, in caratteri: oltre è solo nel testo della scheda.
 const MAX_LABEL: usize = 40;
 
@@ -213,7 +210,7 @@ impl Cards {
 
     /// Prepara la scheda della prima richiesta in attesa per una colonna larga `width`. Restituisce
     /// l'altezza che vorrebbe e quella minima; 0 se non aspetta nessuno.
-    pub(super) fn layout(&mut self, r: &Renderer, width: f32, conv: &Conversation) -> (f32, f32) {
+    pub(super) fn layout(&mut self, r: &Renderer, width: f32, zoom: f32, conv: &Conversation) -> (f32, f32) {
         let Some(first) = conv.pending().first() else {
             if self.shown.is_some() {
                 *self = Self::default();
@@ -232,7 +229,6 @@ impl Cards {
                 self.key = None;
             }
         }
-        let zoom = (r.font_size() / BASE_PT).clamp(0.7, 3.0);
         let key = Key { width, zoom, family: r.font_family().to_string(), lang: lang(), rev: self.rev };
         if self.key.as_ref() != Some(&key) {
             self.key = Some(key);
@@ -300,8 +296,9 @@ impl Cards {
     }
 
     fn build(&self, r: &Renderer, width: f32, zoom: f32) -> Body {
-        let open = HashMap::new();
-        let cx = Ctx { r, entries: &[], width, zoom, open: &open };
+        // Ciò che si approva si legge per intero: niente diagrammi né sezioni chiuse.
+        let open = Open::default();
+        let cx = Ctx { r, entries: &[], width, zoom, open: &open, media: None };
         let mut body = Body::default();
         match &self.shown {
             Some(Pending::Permission(p)) => permission(&cx, &mut body, p, self.rule.as_ref(), self.delegated),

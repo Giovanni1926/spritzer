@@ -211,7 +211,7 @@ impl App {
 
     /// Tasti che toccano solo testo e cursore.
     fn chat_edit_text(&mut self, id: PaneId, k: Key) {
-        let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) else { return };
+        let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut).filter(|c| !c.view.read_only) else { return };
         let c = &mut chat.view.composer;
         match k {
             Key::NewLine => c.newline(),
@@ -251,6 +251,11 @@ impl App {
             return;
         }
         let Some(chat) = self.chat_mut(id) else { return };
+        if chat.view.read_only {
+            self.status_msg = tr("Il pane di un subagente si legge soltanto").to_string();
+            self.invalidate();
+            return;
+        }
         chat.view.composer.insert(text);
         self.chat_menu_sync(id);
         blink::input();
@@ -265,7 +270,9 @@ impl App {
     /// rimasta da un'interruzione, che non parte da sola.
     fn chat_submit(&mut self, id: PaneId, now: bool) {
         if self.is_delegate_pane(id) {
-            self.delegate_submit_pane(id);
+            if self.delegate_pane_link(id).is_some() {
+                self.delegate_submit_pane(id);
+            }
             return;
         }
         if let Some(edited) = self.chat_save_edit(id) {
@@ -275,6 +282,10 @@ impl App {
                 }
                 self.chat_act(id, |c, at| c.send_queued_now(&edited, at));
             }
+            return;
+        }
+        // I comandi di Spritzer non hanno bisogno dell'agente, quindi nemmeno della fiducia.
+        if self.chat_run_local(id) {
             return;
         }
         // Senza fiducia nella cartella il testo resta nel campo (#253). Con niente da mandare
@@ -621,10 +632,7 @@ impl App {
         let busy = |id: &PaneId| {
             self.panes.get(id).and_then(PaneState::chat).is_some_and(|c| {
                 c.conversation.turn_started().is_some()
-                    || c.conversation
-                        .entries()
-                        .iter()
-                        .any(|e| matches!(&e.kind, crate::entity::chat::EntryKind::Delegate(card) if card.is_active()))
+                    || c.conversation.has_timers()
             })
         };
         let want = self.shown().rects(self.pane_area(), GAP).iter().any(|(id, _)| busy(id));
