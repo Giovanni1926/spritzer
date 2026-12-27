@@ -347,6 +347,9 @@ pub enum TurnEnd {
 pub enum Reply {
     /// Permesso: consenti questa volta.
     Allow,
+    /// Permesso: consenti questa volta e, in questa conversazione, anche tutte le richieste di
+    /// permesso successive. Lo stato vive nella conversazione: all'agente si risponde `Allow`.
+    AllowAll,
     /// Domanda: una risposta per ogni domanda, nello stesso ordine.
     Answers { answers: Vec<Answer> },
     /// Piano: approvato, si prosegue con questa modalità.
@@ -549,6 +552,7 @@ mod tests {
                 },
             },
             ChatEvent::Answered { id: "p".into(), reply: Some(Reply::Deny { message: None }), rule: None, auto: false },
+            ChatEvent::Answered { id: "a".into(), reply: Some(Reply::AllowAll), rule: None, auto: false },
             ChatEvent::Selected { model: None, effort: None, mode: Some(PermissionMode::AcceptEdits) },
         ];
         for event in events {

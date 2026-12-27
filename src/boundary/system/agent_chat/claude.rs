@@ -848,7 +848,7 @@ impl Claude {
         let Some(i) = self.requests.iter().position(|r| r.id == id) else { return };
         let Request { mut input, event, .. } = self.requests.remove(i);
         let response = match reply {
-            Reply::Allow => json!({ "behavior": "allow", "updatedInput": input }),
+            Reply::Allow | Reply::AllowAll => json!({ "behavior": "allow", "updatedInput": input }),
             Reply::Answers { answers } => {
                 let mut given = serde_json::Map::new();
                 if let ChatEvent::Question { request } = &event {

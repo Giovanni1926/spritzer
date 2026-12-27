@@ -10,8 +10,9 @@
 //! JSON su stdout, nel formato delle registrazioni (rediretta su file, è già una registrazione); su
 //! stderr i comandi mandati all'agente e lo stato finale.
 //!
-//! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, altrimenti
-//! si rifiuta; alle domande si risponde con la prima opzione. `--trust` dichiara fidata la cartella
+//! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, `--allow-all`
+//! consente tutto in quella conversazione, altrimenti si rifiuta; alle domande si risponde con la
+//! prima opzione. `--trust` dichiara fidata la cartella
 //! (senza, Claude Code, Codex e opencode non partono). `--list` non manda niente: aspetta che l'agente dica
 //! modelli e comandi ed esce, senza consumare (codice 0, 1 se dà un errore). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
 //! `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto), `--interrupt-after MS`,
@@ -62,7 +63,7 @@ fn main() {
     }
     let Some(agent) = args.next() else { usage("manca l'agente") };
     let mut options = StartOptions { cwd: std::env::current_dir().unwrap_or_default(), ..Default::default() };
-    let (mut messages, mut allow, mut always, mut speed) = (Vec::new(), false, false, 1.0);
+    let (mut messages, mut allow, mut always, mut allow_all, mut speed) = (Vec::new(), false, false, false, 1.0);
     let (mut list, mut delegate) = (false, false);
     let probe_engine = Engine::from_id(&agent);
     let (mut interrupt_after, mut timeout) = (None, 120);
@@ -71,9 +72,10 @@ fn main() {
             messages.push(a);
             continue;
         }
-        if a == "--allow" || a == "--always" {
+        if a == "--allow" || a == "--always" || a == "--allow-all" {
             allow = true;
             always |= a == "--always";
+            allow_all |= a == "--allow-all";
             continue;
         }
         if a == "--list" {
@@ -245,6 +247,7 @@ fn main() {
                     cwd: cwd.clone(),
                     off: off.clone(),
                     mode: chat.mode(),
+                    allow_all: chat.allow_all(),
                     touched: spritzer::entity::chat::delegation::delegator_touches(chat.entries()),
                     trust_file: Some(trust_file.clone()),
                     book_file: Some(book_file.clone()),
@@ -267,6 +270,7 @@ fn main() {
                     (Reply::Answers { answers: q.questions.iter().map(first).collect() }, None)
                 }
                 _ if !allow => (Reply::Deny { message: None }, None),
+                Pending::Permission(_) if allow_all => (Reply::AllowAll, None),
                 Pending::Permission(r) => (Reply::Allow, Rule::for_request(r).filter(|_| always)),
                 Pending::Plan(_) => (Reply::Approve { mode: PermissionMode::Ask }, None),
             };

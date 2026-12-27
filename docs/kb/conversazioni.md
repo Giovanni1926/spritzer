@@ -163,7 +163,7 @@ Quando l'agente aspetta l'utente, sopra il campo compare una scheda al posto del
 le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»).
 
 - **Permesso**: il comando, le differenze dei file o l'indirizzo per intero, il motivo e la cartella.
-  `1` consente, `2` consente sempre, `Esc` rifiuta.
+  `1` consente, `2` consente sempre, `3` consente tutto, `Esc` rifiuta.
 - **Domanda**: si sceglie con un click o con `1`-`9`. Se si possono scegliere più risposte, `Invio` o
   «Rispondi» conferma. Con più domande si va avanti una alla volta e si può tornare indietro. `Esc` non
   risponde.
@@ -200,6 +200,13 @@ le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»)
   né dopo che l'agente ha cambiato cartella con `cd`, né per un comando fuori dalla sandbox;
 - per i file copre quei file, per le pagine il sito, per gli altri strumenti lo strumento con
   qualsiasi parametro.
+
+«Consenti tutto» (`3` o il pulsante) consente la richiesta corrente e salta tutte le richieste di
+permesso successive dell'agente in quella conversazione, anche se sono comandi concatenati o fuori
+dai casi di «Consenti sempre»: non chiede più e non crea regole. Domande e piani restano schede da
+rispondere normalmente. Vale solo per la conversazione aperta e non sopravvive alla riapertura:
+come «Consenti sempre», si torna a chiedere. Nella chat delegante vale anche per le richieste di
+permesso riportate del delegato; nel pane del delegato vale solo per quella delega.
 
 ## Modello, ragionamento e permessi
 
@@ -365,9 +372,11 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   «Pianifica» si chiede sempre (in «Pianifica» non si delega).
 - «Consenti sempre» sulla scheda del delegato vale solo per quel delegato e fino alla fine della
   delega: non si applica alla chat principale e non passa a una delega successiva. Le regole
-  «Consenti sempre» della chat principale non valgono per il delegato. Domande e approvazioni di
-  piani del delegato non si fermano ad aspettare l'utente: vengono rifiutate e il delegato prosegue
-  con quello che ha.
+  «Consenti sempre» della chat principale non valgono per il delegato. «Consenti tutto» nella chat
+  principale consente anche le richieste di permesso del delegato, comprese quelle già in attesa;
+  nel pane del delegato vale solo per quel delegato e fino alla fine della delega. Domande e
+  approvazioni di piani del delegato non si fermano ad aspettare l'utente: vengono rifiutate e il
+  delegato prosegue con quello che ha.
 - Se delegante e delegato modificano lo stesso file durante la delega, nella chat della delega
   compare un avviso con il nome del file e **Apri diff** (apre la vista diff come gli altri file
   della chat), e lo stesso avviso arriva al delegante nel resoconto. Nessuno dei due viene fermato:
@@ -522,9 +531,9 @@ Per ciò che la conversazione non fa (`/login`, configurazione, menu interattivi
 - L'agente gira in un solo posto: prima si chiude quello che si lascia. Se sta lavorando, o nella
   conversazione aspetta una risposta, viene chiesta conferma.
 - Al ritorno compaiono i messaggi scambiati nel terminale (solo con Claude Code). Il testo e gli
-  allegati non inviati restano nel campo, i messaggi in coda restano fermi, i «consenti sempre» vanno
-  dati di nuovo e le modalità che accettano le modifiche o decidono da sole tornano a «Chiede
-  sempre».
+  allegati non inviati restano nel campo, i messaggi in coda restano fermi, i «consenti sempre» e
+  «consenti tutto» vanno dati di nuovo e le modalità che accettano le modifiche o decidono da sole
+  tornano a «Chiede sempre».
 - Si può chiudere Spritzer con il terminale aperto: alla riapertura il pane è ancora un terminale con
   il suo «Torna alla conversazione». Il testo non inviato si conserva, gli allegati no. Se il
   terminale era un agente nuovo, alla riapertura ne parte un altro.
@@ -558,8 +567,8 @@ Copy mode e variabili `$env` riguardano solo i terminali.
 - Un turno in corso alla chiusura è segnato «Interrotto».
 - Degli allegati si salva il percorso, non l'immagine: se il file non c'è più il messaggio lo dice
   accanto al nome.
-- Permessi in attesa e «consenti sempre» non tornano. Nemmeno le modalità che accettano le modifiche o
-  decidono da sole: si riparte da quella che chiede. «Pianifica» resta.
+- Permessi in attesa, «consenti sempre» e «consenti tutto» non tornano. Nemmeno le modalità che
+  accettano le modifiche o decidono da sole: si riparte da quella che chiede. «Pianifica» resta.
 - Se la sessione dell'agente non esiste più, al primo messaggio appare l'errore con «Continua in una
   chat nuova»: apre un'altra conversazione con lo stesso agente e modello e il messaggio già nel
   campo. Quella vecchia resta leggibile.
