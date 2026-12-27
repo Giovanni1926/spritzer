@@ -54,6 +54,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             renderer,
             inbox: Arc::new(Inbox::new(waker.clone())),
             chat_inbox: Arc::new(ChatInbox::new(waker.clone())),
+            delegate: super::chat_delegate_glue::DelegateHub::new(waker.clone()),
             chat_usage_shown: false,
             chat_input: chat_input_glue::ChatInput::load(),
             chat_catalog: Default::default(),

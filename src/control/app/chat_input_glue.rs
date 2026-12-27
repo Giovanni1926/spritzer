@@ -266,6 +266,9 @@ impl App {
     fn chat_submit(&mut self, id: PaneId, now: bool) {
         if let Some(edited) = self.chat_save_edit(id) {
             if now && self.chat_may_send(id) {
+                if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
+                    self.delegate_interrupt_pane(id);
+                }
                 self.chat_act(id, |c, at| c.send_queued_now(&edited, at));
             }
             return;
@@ -288,6 +291,7 @@ impl App {
             self.chat_send(id, message(text.unwrap_or_default(), attachments));
             self.chat_remember(id);
             if busy && now {
+                self.delegate_interrupt_pane(id);
                 self.chat_act(id, |c, at| {
                     let last = c.queue().last().map(|q| q.message.id.clone()).unwrap_or_default();
                     c.send_queued_now(&last, at)
@@ -360,6 +364,9 @@ impl App {
         }
         if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) {
             self.chat_save_edit(id);
+        }
+        if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
+            self.delegate_interrupt_pane(id);
         }
         self.chat_act(id, |c, at| c.send_queued_now(msg, at));
         if let Some(chat) = self.chat_mut(id) {

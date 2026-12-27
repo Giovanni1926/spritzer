@@ -151,6 +151,7 @@ impl App {
         }
         // Se il terminale non parte la conversazione resta dov'è.
         let attached = std::mem::take(&mut chat.view.composer.attached);
+        self.delegate_close_pane(id);
         if let Err(e) = self.spawn_pane(id, &cwd, program) {
             if let Some(chat) = self.chat_mut(id) {
                 chat.view.composer.attached = attached;

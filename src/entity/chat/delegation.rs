@@ -79,7 +79,7 @@ pub fn wait_limit(caller: Engine) -> Duration {
         Engine::Codex => Duration::from_secs(180),
         Engine::Opencode => Duration::from_secs(50),
         Engine::Antigravity => Duration::from_secs(55),
-        Engine::Copilot => Duration::from_secs(50),
+        Engine::Copilot => Duration::from_secs(52),
     }
 }
 
@@ -724,12 +724,24 @@ mod tests {
         let claude = wait_limit(Engine::Claude);
         let codex = wait_limit(Engine::Codex);
         let opencode = wait_limit(Engine::Opencode);
+        let antigravity = wait_limit(Engine::Antigravity);
+        let copilot = wait_limit(Engine::Copilot);
         assert!(claude < Duration::from_secs(120), "Claude va in background dopo 2 minuti");
         assert!(claude >= Duration::from_secs(60));
         assert!(codex > claude && codex < Duration::from_secs(CODEX_TOOL_TIMEOUT_SEC));
         assert!(opencode < Duration::from_secs(60), "sotto il timeout standard di 60 s dell'SDK MCP");
-        assert_ne!(claude, codex);
-        assert_ne!(claude, opencode);
+        assert!(antigravity < Duration::from_secs(60) && copilot < Duration::from_secs(60));
+        for (a, b) in [
+            (claude, codex),
+            (claude, opencode),
+            (codex, opencode),
+            (opencode, antigravity),
+            (opencode, copilot),
+            (antigravity, copilot),
+        ] {
+            assert_ne!(a, b, "limiti distinti per motore");
+        }
+        assert!(server_instructions(&[]).contains("nessuno in questo momento"));
     }
 
     #[test]

@@ -145,7 +145,16 @@ mod tests {
         for request in ["shell:npm test", "edit:src/a.rs", "external_directory:C:/x/*", "webfetch:https://a.it", "db_query:*", "novita:x"] {
             assert!(asks(&c, request), "{request}");
         }
-        for request in ["read:src/a.rs", "grep:x", "subagent:explore", "todowrite:*"] {
+        for request in [
+            "read:src/a.rs",
+            "grep:x",
+            "subagent:explore",
+            "todowrite:*",
+            "spritzer_delegate_delegate:*",
+            "spritzer_delegate_delegate_message:*",
+            "spritzer_delegate_delegate_result:*",
+            "spritzer_delegate_delegate_stop:*",
+        ] {
             assert!(!asks(&c, request), "{request}");
         }
     }

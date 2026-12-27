@@ -265,6 +265,7 @@ impl App {
             .map(|(id, _)| *id)
             .collect();
         for id in same {
+            self.delegate_close_pane(id);
             if let Some(chat) = self.chat_mut(id) {
                 chat.shut(now_ms());
                 chat.start.trust = Trust::No;

@@ -203,11 +203,17 @@ fn tail(path: &Path, max: u64) -> io::Result<(String, bool)> {
 pub struct ChatInbox {
     queue: Mutex<VecDeque<(u32, ChatEvent)>>,
     waker: Waker,
+    wake: Wake,
 }
 
 impl ChatInbox {
     pub fn new(waker: Waker) -> Self {
-        Self { queue: Mutex::new(VecDeque::new()), waker }
+        Self::with_wake(waker, Wake::Chat)
+    }
+
+    /// Coda che sveglia la UI con un altro segnale (per esempio `Wake::Delegate` per i delegati).
+    pub fn with_wake(waker: Waker, wake: Wake) -> Self {
+        Self { queue: Mutex::new(VecDeque::new()), waker, wake }
     }
 
     pub fn push(&self, key: u32, events: Vec<ChatEvent>) {
@@ -226,7 +232,7 @@ impl ChatInbox {
         }
         drop(q);
         if wake {
-            self.waker.wake(Wake::Chat);
+            self.waker.wake(self.wake);
         }
     }
 
@@ -694,6 +700,16 @@ mod tests {
         assert_eq!(inbox.drain(), [(1, text("a", "xy")), (1, text("b", "zw")), (2, text("b", "!"))]);
         inbox.push(1, vec![ChatEvent::TurnStarted]);
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+        // Coda dei delegati: sveglia con Wake::Delegate.
+        let got = wakes.clone();
+        let waker = Waker::new(move |k| {
+            assert_eq!(k, Wake::Delegate);
+            got.fetch_add(1, Ordering::Relaxed);
+        });
+        let delegates = ChatInbox::with_wake(waker, Wake::Delegate);
+        delegates.push(1, vec![ChatEvent::TurnStarted]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
     }
 
     #[test]

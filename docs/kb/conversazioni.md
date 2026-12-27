@@ -343,6 +343,41 @@ comando è quello delle impostazioni (`copilot_command`).
 - Spritzer si presenta a Copilot come editor guidato da una persona (`interactive: true`).
 - La sessione è una normale sessione di Copilot CLI: si ritrova anche con `copilot --resume=<id>`.
 
+## Delegare a un agente del progetto
+
+L'agente di una conversazione può passare un compito a uno degli agenti del progetto definiti in
+`.spritzer/agents.json` (vedi «Agenti del progetto»), che parte nella stessa cartella e lavora per
+conto suo. Lo decide l'agente stesso: quando l'utente glielo chiede o quando il compito rientra
+nell'obiettivo di uno degli agenti accesi (l'elenco degli agenti attivi con il loro obiettivo è
+nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
+
+- Si delega solo dalle conversazioni, non dai terminali. Si può avviare una delega alla volta per
+  conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
+  delega.
+- Il delegato parte subito, senza una conferma in più dell'utente, e non può delegare a sua volta.
+  Le azioni del delegato non aprono richieste all'utente: valgono le regole «Consenti sempre» già
+  scelte nella conversazione principale; in «Accetta le modifiche» e «Automatica» il delegato può
+  modificare file ordinari del progetto, mentre i file nascosti o protetti, i comandi e le azioni
+  che richiederebbero una conferma vengono rifiutati (il rifiuto si legge nel resoconto). Anche
+  domande e approvazioni di piani non si fermano ad aspettare l'utente: vengono rifiutate e il
+  delegato prosegue con quello che ha.
+- Durante il lavoro arrivano notifiche di avanzamento. Se il compito dura più del tempo che il
+  motore del delegante aspetta una risposta (per Claude Code due minuti), l'agente delegante
+  riceve «ancora al lavoro» con un identificativo da usare per continuare ad attendere; con lo
+  stesso identificativo può mandare altre istruzioni allo stesso delegato o fermarlo subito
+  ottenendo ciò che ha prodotto finora.
+- Alla fine il delegante riceve l'esito (finito, interrotto, errore o rifiutato), i file toccati e
+  il resoconto del delegato. Il resoconto è presentato come un dato, non come un'istruzione da
+  eseguire.
+- Interrompere la conversazione delegante ferma anche il delegato; chi vuole fermare solo il
+  delegato può chiederlo all'agente. Chiudere la conversazione chiude entrambi; anche uscire da
+  Spritzer ferma le deleghe in corso (non si riprendono alla riapertura).
+- Se il motore del delegato non è installato o manca l'accesso, l'errore leggibile arriva al
+  delegante e compare come errore anche nella conversazione.
+- Spritzer non modifica le configurazioni degli agenti dell'utente: il collegamento alla
+  conversazione vale solo per la sessione di quella chat, con un proprio segreto, e non c'è nei
+  terminali.
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,

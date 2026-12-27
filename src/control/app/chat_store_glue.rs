@@ -106,6 +106,7 @@ impl App {
 
     /// Il pane `id` si sta chiudendo: da adesso contano i 30 giorni dei suoi messaggi.
     pub(super) fn chat_closed(&mut self, id: PaneId) {
+        self.delegate_close_pane(id);
         if let Some(chat) = self.chat_mut(id) {
             chat.file.close();
         }

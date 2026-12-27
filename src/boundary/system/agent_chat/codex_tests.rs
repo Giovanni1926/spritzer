@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::entity::chat::{Activity, Attachment, Conversation, EntryKind, Outcome, Pending, Rule, StepState};
+use std::path::PathBuf;
 
 const AVVIO: &str = include_str!("../../../../tests/fixtures/chat/codex-avvio.jsonl");
 const TURNI: &str = include_str!("../../../../tests/fixtures/chat/codex-turni.jsonl");
@@ -585,6 +586,39 @@ fn mcp_tools_ask_in_two_ways() {
     c.request(3, "mcpServer/elicitation/request", json!({ "serverName": "db", "mode": "url", "url": "https://x", "message": "Apri" }));
     assert_eq!(c.reply_to(3)["result"]["action"], "decline");
     assert!(c.chat.pending().is_empty());
+}
+
+#[test]
+fn il_server_mcp_di_delega_va_nella_sessione_e_non_chiede_permessi() {
+    let mcp = SessionMcp {
+        name: "spritzer_delegate".into(),
+        command: PathBuf::from("C:\\Program Files\\spritzer.exe"),
+        args: vec!["mcp".into(), "--delegate".into()],
+        env: vec![("SPRITZER_DELEGATE_TOKEN".into(), "tok".into())],
+        tool_timeout_sec: 300,
+    };
+    let args = mcp_config_args(&mcp);
+    assert_eq!(
+        args,
+        [
+            "-c",
+            "mcp_servers.spritzer_delegate.command='C:\\Program Files\\spritzer.exe'",
+            "-c",
+            "mcp_servers.spritzer_delegate.args=['mcp','--delegate']",
+            "-c",
+            "mcp_servers.spritzer_delegate.env={SPRITZER_DELEGATE_TOKEN='tok'}",
+            "-c",
+            "mcp_servers.spritzer_delegate.tool_timeout_sec=300",
+        ]
+    );
+    let o = StartOptions { mcp: Some(mcp), ..options() };
+    let mut c = Chat::ready_with(&o);
+    c.user("via");
+    c.sent.clear();
+    let meta = json!({ "codex_approval_kind": "mcp_tool_call", "tool_name": "delegate", "tool_params": { "agent": "a", "task": "b" } });
+    c.request(1, "mcpServer/elicitation/request", json!({ "serverName": "spritzer_delegate", "mode": "form", "message": "Allow?", "_meta": meta }));
+    assert!(c.chat.pending().is_empty(), "nessuna richiesta di permesso in più");
+    assert_eq!(c.reply_to(1)["result"]["action"], "accept");
 }
 
 #[test]

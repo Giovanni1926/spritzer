@@ -169,6 +169,7 @@ impl App {
         flipped(off, &name);
         let off = off.clone();
         self.project_remember(id, off);
+        self.delegate_refresh_slot(id);
     }
 
     fn project_remember(&mut self, id: PaneId, off: BTreeSet<String>) {
@@ -213,6 +214,7 @@ impl App {
                     chat.start.project.off.remove(&name);
                 }
                 self.project_remember(id, off);
+                self.delegate_refresh_slot(id);
             }
             Err(e) => self.status_msg = e,
         }
@@ -275,6 +277,7 @@ impl App {
             self.status_msg = fill("Non riesco a salvare l'accettazione: {}", &[&e.to_string()]);
         }
         self.project_remember(id, off);
+        self.delegate_refresh_slot(id);
         self.project_close_form(id);
         self.project_stale();
     }
