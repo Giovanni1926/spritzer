@@ -68,6 +68,14 @@ impl Pending {
         }
     }
 
+    /// Chi chiede, se la richiesta viene da un delegato (#263).
+    pub fn asker(&self) -> Option<&str> {
+        match self {
+            Pending::Permission(r) => r.asker.as_deref(),
+            _ => None,
+        }
+    }
+
     /// La risposta è del tipo giusto per questa richiesta.
     pub fn accepts(&self, reply: &Reply) -> bool {
         match (self, reply) {
@@ -233,6 +241,34 @@ impl Conversation {
 
     pub fn rules(&self) -> &[Rule] {
         &self.rules
+    }
+
+    /// Allinea le richieste di un delegato riportate in questa conversazione (#263): toglie le
+    /// precedenti con `prefix` e mette quelle `items`, senza toccare le richieste dell'agente qui.
+    /// Restituisce `true` se qualcosa è cambiato.
+    pub fn set_mirrored(&mut self, prefix: &str, items: Vec<Pending>) -> bool {
+        let before = self.pending.clone();
+        let ids: Vec<String> = items.iter().map(|p| p.id().to_string()).collect();
+        let mut rest: Vec<Option<Pending>> = items.into_iter().map(Some).collect();
+        for p in &mut self.pending {
+            if p.id().starts_with(prefix)
+                && let Some(pos) = rest.iter().position(|q| q.as_ref().is_some_and(|q| q.id() == p.id()))
+                && let Some(q) = rest[pos].take()
+            {
+                *p = q;
+            }
+        }
+        self.pending.retain(|p| !p.id().starts_with(prefix) || ids.iter().any(|id| id == p.id()));
+        for q in rest.into_iter().flatten() {
+            if !self.pending.iter().any(|p| p.id() == q.id()) {
+                self.pending.push(q);
+            }
+        }
+        let changed = self.pending != before;
+        if changed {
+            self.changes += 1;
+        }
+        changed
     }
 
     /// Id con cui l'agente riprende la sessione.
@@ -501,7 +537,11 @@ impl Conversation {
     }
 
     fn allow_covered(&mut self, now: u64, out: &mut Outcome) {
-        let covered = |p: &Pending| matches!(p, Pending::Permission(r) if self.rules.iter().any(|rule| rule.covers(r)));
+        // Le richieste rimandate da un delegato non si rispondono con le regole della chat
+        // delegante: hanno le loro, nella conversazione del delegato (#263).
+        let covered = |p: &Pending| {
+            matches!(p, Pending::Permission(r) if r.delegate.is_none() && self.rules.iter().any(|rule| rule.covers(r)))
+        };
         let ids: Vec<String> = self.pending.iter().filter(|p| covered(p)).map(|p| p.id().to_string()).collect();
         for id in ids {
             self.record(ChatEvent::Answered { id: id.clone(), reply: Some(Reply::Allow), rule: None, auto: true }, now, out);

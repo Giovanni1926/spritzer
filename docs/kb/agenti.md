@@ -108,7 +108,8 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
   riga con il nome del delegato, il motore e lo stato (al lavoro, chiede un permesso, finito,
   interrotto, errore); resta visibile anche finita finché non si piega la riga dell'agente. Un
   click porta alla scheda della delega nella conversazione. Le deleghe non suonano a fine lavoro:
-  avvisano (taskbar e suono di attesa) solo quando chiedono un permesso.
+  avvisano (taskbar e suono di attesa) solo quando chiedono un permesso; la richiesta compare come
+  scheda nella conversazione che ha delegato e, se aperto, nel pane del delegato.
 - Click su un subagent: dettaglio con tipo, stato, durata, strumenti, inizio del prompt, ultima
   attività e «Apri transcript» (Invio apre, Esc o click fuori chiude).
 

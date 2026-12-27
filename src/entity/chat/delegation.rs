@@ -8,7 +8,7 @@
 use super::project_agents::{self, Book, Parsed, ProjectAgent};
 use super::{
     ChangeKind, ChatEvent, Conversation, Engine, Entry, EntryKind, FileChange, FileRef, Pending, PermissionKind, PermissionMode,
-    PermissionRequest, Rule, Step, StepKind, StepStatus, TurnEnd, UserMessage,
+    PermissionRequest, Step, StepKind, StepStatus, TurnEnd, UserMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -83,14 +83,17 @@ pub fn wait_limit(caller: Engine) -> Duration {
     }
 }
 
-/// Modalità iniziale da passare al motore del delegato.
-/// opencode non dichiara `Auto` in ACP (solo `Ask` e `Plan`, con `AcceptEdits` gestita da Spritzer):
-/// mapparla a `AcceptEdits` evita un rifiuto di modalità all'avvio.
+/// Modalità iniziale da passare al motore del delegato (#263).
+///
+/// Il delegato parte sempre in «Chiede sempre» o in «Accetta le modifiche»: anche quando la chat
+/// delegante è in «Automatica», comandi, pagine e file fuori dalla cartella devono chiedere
+/// all'utente; le modifiche sicure al progetto in «Accetta le modifiche»/«Automatica» le consente
+/// `decide_permission` (o il motore in `AcceptEdits`, che chiede sempre per i comandi).
 pub fn delegate_start_mode(parent_mode: PermissionMode, target: Engine) -> PermissionMode {
-    match (parent_mode, target) {
-        (PermissionMode::Plan, _) => PermissionMode::Ask,
-        (PermissionMode::Auto, Engine::Opencode) => PermissionMode::AcceptEdits,
-        (mode, _) => mode,
+    let _ = target;
+    match parent_mode {
+        PermissionMode::Plan | PermissionMode::Ask => PermissionMode::Ask,
+        PermissionMode::AcceptEdits | PermissionMode::Auto => PermissionMode::AcceptEdits,
     }
 }
 
@@ -305,7 +308,11 @@ pub fn check_start(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DelegateDecision {
+    /// Consente da solo, senza disturbare l'utente.
     Allow,
+    /// Lascia la richiesta nella scheda della chat delegante (o del pane del delegato) (#263).
+    Ask,
+    /// Rifiuta subito, per esempio una domanda o un piano che il delegato non può porre.
     Deny {
         /// Frase rimandata al motore del delegato.
         message: String,
@@ -316,26 +323,37 @@ pub enum DelegateDecision {
 
 const PROTECTED_FILES: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
-/// Decide subito su una richiesta emessa dal delegato, senza mai lasciarlo in attesa infinita:
-/// - consente ciò che è già coperto da una regola «Consenti sempre» della conversazione principale;
-/// - in «Accetta le modifiche» o «Automatica» consente le modifiche a file ordinari dentro `cwd`;
-/// - rifiuta in modo pulito tutto ciò che richiederebbe una conferma o risposta interattiva dell'utente.
-pub fn decide_permission(cwd: &Path, parent_mode: PermissionMode, parent_rules: &[Rule], pending: &Pending) -> DelegateDecision {
+/// Prefisso degli id delle richieste di un delegato riportate nella chat delegante (#263).
+pub const MIRROR_PREFIX: &str = "delegate-";
+
+/// Nome leggibile di chi chiede una richiesta del delegato («documentatore (GitHub Copilot)»).
+pub fn delegate_asker(agent: &str, engine: Engine) -> String {
+    format!("{} ({})", project_agents::visible(agent), engine.name())
+}
+
+/// Id della richiesta `id` del delegato `run` riportata nella chat delegante.
+pub fn mirror_id(run: &str, id: &str) -> String {
+    format!("{MIRROR_PREFIX}{run}-{id}")
+}
+
+/// Decide su una richiesta emessa dal delegato (#263):
+/// - i permessi restano all'utente (`Ask`), tranne le modifiche sicure al progetto in «Accetta le
+///   modifiche»/«Automatica» della chat delegante, che il delegato può fare da solo (`Allow`);
+/// - comandi, pagine, strumenti e file fuori dalla cartella si chiedono sempre, anche in
+///   «Automatica»;
+/// - le regole «Consenti sempre» del delegato sono nella sua conversazione e le applica `Conversation`;
+/// - domande e piani si rifiutano subito, perché il delegato non può fermarsi ad aspettarli.
+pub fn decide_permission(cwd: &Path, parent_mode: PermissionMode, pending: &Pending) -> DelegateDecision {
     match pending {
         Pending::Permission(req) => {
-            if parent_rules.iter().any(|r| r.covers(req)) {
-                return DelegateDecision::Allow;
-            }
             if matches!(parent_mode, PermissionMode::AcceptEdits | PermissionMode::Auto) && is_safe_project_edit(cwd, req) {
-                return DelegateDecision::Allow;
-            }
-            DelegateDecision::Deny {
-                message: "Questa azione richiede la conferma dell'utente e non è consentita al delegato.".to_string(),
-                summary: summarize_denied_permission(req),
+                DelegateDecision::Allow
+            } else {
+                DelegateDecision::Ask
             }
         }
         Pending::Question(q) => {
-            let first = q.questions.first().map(| x| x.text.as_str()).unwrap_or("domanda all'utente");
+            let first = q.questions.first().map(|x| x.text.as_str()).unwrap_or("domanda all'utente");
             DelegateDecision::Deny {
                 message: "Il delegato non può porre domande interattive all'utente: procedi con i dati disponibili o segnala il dubbio nel resoconto.".to_string(),
                 summary: format!("domanda non consentita («{}»)", truncate_one_line(first, 80)),
@@ -348,7 +366,8 @@ pub fn decide_permission(cwd: &Path, parent_mode: PermissionMode, parent_rules: 
     }
 }
 
-fn summarize_denied_permission(req: &PermissionRequest) -> String {
+/// Sintesi di un permesso rifiutato dall'utente, per il resoconto finale.
+pub fn summarize_denied_permission(req: &PermissionRequest) -> String {
     match &req.what {
         PermissionKind::Command { command } => format!("comando rifiutato («{}»)", truncate_one_line(command, 80)),
         PermissionKind::Edit { changes, files } => {
@@ -574,6 +593,9 @@ pub struct DelegateCard {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<TouchedFile>,
+    /// File modificati anche dal delegante durante la delega (#263), con il loro percorso.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
 }
 
 impl Default for DelegateCard {
@@ -591,6 +613,7 @@ impl Default for DelegateCard {
             report: None,
             detail: None,
             files: Vec::new(),
+            conflicts: Vec::new(),
         }
     }
 }
@@ -764,6 +787,82 @@ pub fn touched_files(entries: &[Entry]) -> Vec<TouchedFile> {
     out
 }
 
+/// File toccati dal delegante con il momento dell'evento: serve a confrontarli con quelli del
+/// delegato durante la stessa delega (#263).
+pub fn delegator_touches(entries: &[Entry]) -> Vec<(u64, String)> {
+    let mut out = Vec::new();
+    for e in entries {
+        match &e.kind {
+            EntryKind::File(FileChange { path, kind, .. }) => {
+                if !path.trim().is_empty() {
+                    out.push((e.at, path.trim().to_string()));
+                }
+                if let ChangeKind::Rename(to) = kind {
+                    if !to.trim().is_empty() {
+                        out.push((e.at, to.trim().to_string()));
+                    }
+                }
+            }
+            EntryKind::Step(s) if s.status == StepStatus::Done => {
+                if matches!(s.step.kind, StepKind::Edit | StepKind::Delete | StepKind::Move) {
+                    let at = s.ended.unwrap_or(e.at);
+                    for FileRef { path, .. } in &s.step.files {
+                        if !path.trim().is_empty() {
+                            out.push((at, path.trim().to_string()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn normalize_path(cwd: &Path, raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_string();
+    }
+    let root = cwd.to_string_lossy().replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    if !root.is_empty() {
+        let prefix = format!("{}/", root.to_ascii_lowercase());
+        if s.to_ascii_lowercase().starts_with(&prefix) {
+            let cut = root.len() + 1;
+            if s.len() >= cut {
+                s = s[cut..].to_string();
+            }
+        }
+    }
+    s.to_ascii_lowercase()
+}
+
+/// File toccati sia dal delegante (dopo l'inizio della delega) sia dal delegato (#263). Non blocca
+/// nessuno: serve solo per l'avviso nella chat e nel resoconto.
+pub fn common_files(cwd: &Path, delegator: &[(u64, String)], since: u64, delegate: &[TouchedFile]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (_at, path) in delegator.iter().filter(|(at, _)| *at >= since) {
+        let left = normalize_path(cwd, path);
+        if left.is_empty() {
+            continue;
+        }
+        for file in delegate {
+            let right = normalize_path(cwd, &file.path);
+            if !right.is_empty() && left == right && !out.iter().any(|p| normalize_path(cwd, p) == right) {
+                out.push(file.path.clone());
+            }
+        }
+    }
+    out.sort_by_key(|p| normalize_path(cwd, p));
+    out
+}
+
+/// Testo dell'avviso sui file in comune da mettere nel resoconto del delegante (#263).
+pub fn conflicts_warning(files: &[String]) -> Option<String> {
+    (!files.is_empty()).then(|| format!("file modificati anche dal delegante: {}", files.join(", ")))
+}
+
 /// Estrae il testo di risposta del delegato nei blocchi `entries` del turno, impedendo la chiusura
 /// anticipata del recinto `FINE RESOCONTO>>>`.
 pub fn extract_report(entries: &[Entry]) -> String {
@@ -917,7 +1016,9 @@ fn truncate_one_line(s: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
     use crate::entity::chat::project_agents::Listed;
-    use crate::entity::chat::{Conversation, FileDiff, PlanRequest, Question, QuestionRequest, Step, UserMessage};
+    use crate::entity::chat::{
+        ChatCommand, Conversation, FileDiff, PlanRequest, Question, QuestionRequest, Reply, Rule, Step, UserMessage,
+    };
 
     fn sample_agent(name: &str, engine: Engine, goal: &str) -> ProjectAgent {
         ProjectAgent { name: name.into(), engine, model: Some("m1".into()), effort: Some("high".into()), goal: goal.into() }
@@ -1033,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn permessi_del_delegato_regole_modifiche_sicure_e_rifiuti() {
+    fn permessi_del_delegato_modifiche_sicure_e_domande() {
         let dir = std::env::temp_dir().join(format!("spritzer-deleg-perm-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let cwd = dir.as_path();
@@ -1047,43 +1148,156 @@ mod tests {
             cwd: Some(cwd.display().to_string()),
             ..Default::default()
         });
-        assert!(matches!(decide_permission(cwd, PermissionMode::Ask, &[], &edit_ok), DelegateDecision::Deny { .. }));
-        assert_eq!(decide_permission(cwd, PermissionMode::AcceptEdits, &[], &edit_ok), DelegateDecision::Allow);
-        assert_eq!(decide_permission(cwd, PermissionMode::Auto, &[], &edit_ok), DelegateDecision::Allow);
+        // In «Chiede sempre» si chiede sempre, anche per una modifica al progetto.
+        assert_eq!(decide_permission(cwd, PermissionMode::Ask, &edit_ok), DelegateDecision::Ask);
+        assert_eq!(decide_permission(cwd, PermissionMode::Plan, &edit_ok), DelegateDecision::Ask);
+        assert_eq!(decide_permission(cwd, PermissionMode::AcceptEdits, &edit_ok), DelegateDecision::Allow);
+        assert_eq!(decide_permission(cwd, PermissionMode::Auto, &edit_ok), DelegateDecision::Allow);
 
-        // Percorsi nascosti, protetti o fuori cartella vengono sempre rifiutati anche in AcceptEdits/Auto.
+        // Percorsi nascosti, protetti o fuori cartella si chiedono sempre, anche in Accetta/Auto.
         for bad in [".git/config", ".spritzer/agents.json", ".env", "../escape.rs", "C:\\Windows\\win.ini", "opencode.json"] {
             let req = Pending::Permission(PermissionRequest {
                 id: "p".into(),
-                what: PermissionKind::Edit {
-                    changes: Vec::new(),
-                    files: vec![FileRef { path: bad.into(), line: None }],
-                },
+                what: PermissionKind::Edit { changes: Vec::new(), files: vec![FileRef { path: bad.into(), line: None }] },
                 cwd: Some(cwd.display().to_string()),
                 ..Default::default()
             });
-            assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &[], &req), DelegateDecision::Deny { .. }), "{bad}");
+            assert_eq!(decide_permission(cwd, PermissionMode::Auto, &req), DelegateDecision::Ask, "{bad}");
         }
 
-        // Regola «Consenti sempre» della conversazione principale: vale anche per il delegato.
-        let cmd_req = PermissionRequest {
-            id: "p2".into(),
-            what: PermissionKind::Command { command: "cargo test".into() },
-            cwd: Some(cwd.display().to_string()),
-            ..Default::default()
-        };
-        let rule = Rule::for_request(&cmd_req).unwrap();
-        assert_eq!(decide_permission(cwd, PermissionMode::Ask, &[rule], &Pending::Permission(cmd_req)), DelegateDecision::Allow);
+        // Comandi, pagine e strumenti si chiedono sempre, anche in Automatica.
+        for what in [
+            PermissionKind::Command { command: "cargo test".into() },
+            PermissionKind::Fetch { url: "https://example.com".into() },
+            PermissionKind::Tool { name: "x".into(), input: String::new() },
+        ] {
+            let req = Pending::Permission(PermissionRequest {
+                id: "p2".into(),
+                what,
+                cwd: Some(cwd.display().to_string()),
+                ..Default::default()
+            });
+            assert_eq!(decide_permission(cwd, PermissionMode::Auto, &req), DelegateDecision::Ask);
+        }
 
         // Domande e piani non restano mai bloccati: rifiutati subito.
         let q = Pending::Question(QuestionRequest {
             id: "q1".into(),
             questions: vec![Question { text: "Quale porta?".into(), ..Default::default() }],
         });
-        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &[], &q), DelegateDecision::Deny { .. }));
+        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &q), DelegateDecision::Deny { .. }));
         let plan = Pending::Plan(PlanRequest { id: "pl1".into(), text: "1. Fai".into() });
-        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &[], &plan), DelegateDecision::Deny { .. }));
+        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &plan), DelegateDecision::Deny { .. }));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regole_del_delegato_valgono_per_lui_e_non_per_la_chat_delegante() {
+        let cmd_req = |id: &str, command: &str| PermissionRequest {
+            id: id.into(),
+            what: PermissionKind::Command { command: command.into() },
+            cwd: Some("C:\\p".into()),
+            ..Default::default()
+        };
+        // Il delegato ha le sue regole «Consenti sempre» nella propria conversazione.
+        let mut delegate = Conversation::new(PermissionMode::Ask);
+        delegate.send(UserMessage::text("lavora"), 1);
+        let first = Pending::Permission(cmd_req("p1", "cargo test"));
+        delegate.apply(ChatEvent::Permission { request: match &first {
+            Pending::Permission(r) => r.clone(),
+            _ => unreachable!(),
+        } }, 2);
+        let rule = Rule::for_request(&cmd_req("p1", "cargo test")).unwrap();
+        let out = delegate.answer("p1", Reply::Allow, Some(rule.clone()), 3);
+        assert!(out.commands.iter().any(|c| matches!(c, ChatCommand::Answer { id, .. } if id == "p1")));
+        let out = delegate.apply(ChatEvent::Permission { request: cmd_req("p2", "cargo test -- --nocapture") }, 4);
+        assert!(out.commands.iter().any(|c| matches!(c, ChatCommand::Answer { id, .. } if id == "p2")));
+        assert!(delegate.pending().is_empty());
+        // Una nuova delega riparte senza le regole di quella vecchia.
+        let mut next = Conversation::new(PermissionMode::Ask);
+        next.send(UserMessage::text("altro"), 5);
+        let out = next.apply(ChatEvent::Permission { request: cmd_req("p3", "cargo test") }, 6);
+        assert!(out.commands.is_empty() && next.pending().len() == 1);
+
+        // Nella chat delegante la richiesta riportata non si risponde con le regole della chat.
+        let mut parent = Conversation::new(PermissionMode::Ask);
+        parent.send(UserMessage::text("delega"), 1);
+        parent.apply(ChatEvent::Permission { request: cmd_req("own", "cargo test") }, 2);
+        parent.answer("own", Reply::Allow, Some(rule.clone()), 3);
+        let mirrored = Pending::Permission(PermissionRequest {
+            asker: Some(delegate_asker("documentatore", Engine::Copilot)),
+            delegate: Some("d1".into()),
+            ..cmd_req("delegate-d1-pm", "cargo test")
+        });
+        parent.set_mirrored(MIRROR_PREFIX, vec![mirrored]);
+        let out = parent.apply(ChatEvent::Permission { request: cmd_req("own2", "cargo test") }, 4);
+        assert!(!out.commands.iter().any(|c| matches!(c, ChatCommand::Answer { id, .. } if id == "delegate-d1-pm")));
+        assert!(parent.pending().iter().any(|p| p.id() == "delegate-d1-pm"));
+        assert_eq!(parent.pending()[0].asker(), Some("documentatore (GitHub Copilot)"));
+        // Aggiornare con la stessa richiesta non cambia nulla; toglierla la chiude.
+        assert!(!parent.set_mirrored(MIRROR_PREFIX, parent.pending().iter().filter(|p| p.id().starts_with(MIRROR_PREFIX)).cloned().collect()));
+        assert!(parent.set_mirrored(MIRROR_PREFIX, Vec::new()));
+        assert!(!parent.pending().iter().any(|p| p.id() == "delegate-d1-pm"));
+    }
+
+    #[test]
+    fn file_in_comune_tra_delegante_e_delegato_con_avviso_nel_resoconto() {
+        let dir = std::env::temp_dir().join(format!("spritzer-deleg-conf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.as_path();
+        let mut parent = Conversation::default();
+        parent.send(UserMessage::text("delega"), 1);
+        parent.apply(
+            ChatEvent::File {
+                change: FileChange { id: "f0".into(), path: "src/old.rs".into(), kind: ChangeKind::Modify, ..Default::default() },
+            },
+            2,
+        );
+        parent.apply(
+            ChatEvent::File {
+                change: FileChange { id: "f1".into(), path: "src\\cart.ts".into(), kind: ChangeKind::Modify, ..Default::default() },
+            },
+            10,
+        );
+        parent.apply(
+            ChatEvent::Step {
+                step: Step {
+                    id: "s1".into(),
+                    kind: StepKind::Edit,
+                    title: "src/other.ts".into(),
+                    files: vec![FileRef { path: "src/other.ts".into(), line: None }],
+                    ..Default::default()
+                },
+            },
+            11,
+        );
+        parent.apply(ChatEvent::StepDone { id: "s1".into(), status: StepStatus::Done, summary: None, output: None, exit_code: None }, 12);
+        let mut delegate = Conversation::default();
+        let files = vec![
+            TouchedFile { path: "src/cart.ts".into(), kind: TouchedKind::Modified },
+            TouchedFile { path: "src/other.ts".into(), kind: TouchedKind::Modified },
+            TouchedFile { path: "src/old.rs".into(), kind: TouchedKind::Modified },
+        ];
+        let touches = delegator_touches(parent.entries());
+        let common = common_files(cwd, &touches, 5, &files);
+        assert_eq!(common, vec!["src/cart.ts".to_string(), "src/other.ts".to_string()], "solo i file toccati durante la delega");
+        assert!(common_files(cwd, &touches, 1, &files).contains(&"src/old.rs".to_string()), "prima della delega non conta");
+        // Il percorso assoluto del delegato è lo stesso file relativo della cartella.
+        let abs = format!("{}\\src\\cart.ts", cwd.display());
+        let absolute = vec![TouchedFile { path: abs, kind: TouchedKind::Modified }];
+        assert_eq!(common_files(cwd, &touches, 5, &absolute), vec![absolute[0].path.clone()]);
+        let warning = conflicts_warning(&common).unwrap();
+        assert!(warning.contains("file modificati anche dal delegante"));
+        assert!(warning.contains("src/cart.ts") && warning.contains("src/other.ts"));
+        assert_eq!(conflicts_warning(&[]), None);
+        // Il resoconto finale porta lo stesso avviso.
+        delegate.send(UserMessage::text("compito"), 10);
+        delegate.apply(ChatEvent::TextDone { item: "t".into(), text: Some("Fatto.".into()) }, 12);
+        let report = extract_report(delegate.entries());
+        let detail = format!("{} · {}", "x", conflicts_warning(&common).unwrap());
+        let out = format_finished("d1", "documentatore", Engine::Copilot, DelegateOutcome::Finished, &files, Some(&detail), &report, false);
+        assert!(out.contains("file modificati anche dal delegante") && out.contains("src/cart.ts"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1155,11 +1369,13 @@ mod tests {
     }
 
     #[test]
-    fn modalita_iniziale_del_delegato_per_opencode() {
-        assert_eq!(delegate_start_mode(PermissionMode::Auto, Engine::Opencode), PermissionMode::AcceptEdits);
-        assert_eq!(delegate_start_mode(PermissionMode::Auto, Engine::Claude), PermissionMode::Auto);
-        assert_eq!(delegate_start_mode(PermissionMode::Auto, Engine::Codex), PermissionMode::Auto);
-        assert_eq!(delegate_start_mode(PermissionMode::Plan, Engine::Claude), PermissionMode::Ask);
+    fn modalita_iniziale_del_delegato_sempre_senza_auto() {
+        for target in Engine::ALL {
+            assert_eq!(delegate_start_mode(PermissionMode::Auto, target), PermissionMode::AcceptEdits);
+            assert_eq!(delegate_start_mode(PermissionMode::AcceptEdits, target), PermissionMode::AcceptEdits);
+            assert_eq!(delegate_start_mode(PermissionMode::Ask, target), PermissionMode::Ask);
+            assert_eq!(delegate_start_mode(PermissionMode::Plan, target), PermissionMode::Ask);
+        }
     }
 
     #[test]

@@ -924,6 +924,8 @@ impl Codex {
                 what,
                 cwd: Some(p["cwd"].as_str().unwrap_or(&self.cwd).to_string()),
                 reason: Some(reason.to_string()).filter(|r| !r.is_empty()),
+                asker: None,
+                delegate: None,
             },
         };
         let (form, event) = match method {

@@ -156,6 +156,7 @@ fn body(b: &mut Builder, card: &DelegateCard) {
         if !card.steps.is_empty() {
             b.y += b.z(4.0);
         }
+        conflicts(b, x, inner, &card.conflicts);
         actions(
             b,
             &[
@@ -164,6 +165,7 @@ fn body(b: &mut Builder, card: &DelegateCard) {
             ],
         );
     } else {
+        conflicts(b, x, inner, &card.conflicts);
         if let Some(detail) = card.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
             let ink = if matches!(card.status, DelegateStatus::Error | DelegateStatus::Rejected) { Paint::Err } else { Paint::Muted };
             b.y += b.para(&visible(detail), x, inner, body, false, ink);
@@ -186,6 +188,25 @@ fn body(b: &mut Builder, card: &DelegateCard) {
         actions(b, &[(tr("Apri").to_string(), Action::DelegateOpen(card.id.clone()), Paint::Accent)]);
     }
     b.y += b.z(8.0);
+}
+
+/// Avviso dei file modificati anche dal delegante (#263): nome e link al diff, non blocca nessuno.
+fn conflicts(b: &mut Builder, x: f32, w: f32, files: &[String]) {
+    if files.is_empty() {
+        return;
+    }
+    b.y += b.para(tr("File modificato sia da te sia dal delegato:"), x, w, b.z(FONT_SMALL), false, Paint::Warn);
+    for path in files {
+        let y = b.y;
+        let h = b.z(ROW_H);
+        let text = format!("{} · {}", visible(path), tr("Apri diff"));
+        let width = b.label(&text, x, y, h, w, false, Paint::Warn, " ");
+        if width > 0.0 {
+            b.hot(Rect::new(x, y + b.z(2.0), width, h - b.z(4.0)), Action::Diff(path.clone()), Look::Underline);
+        }
+        b.y += h;
+    }
+    b.y += b.z(4.0);
 }
 
 fn preview(b: &mut Builder, card: &DelegateCard) {

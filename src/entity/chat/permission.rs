@@ -21,6 +21,12 @@ pub struct PermissionRequest {
     /// Spiegazione data dall'agente.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Chi chiede, se non è l'agente della conversazione (per esempio un delegato, #263).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    /// Delega che chiede, solo sulla richiesta riportata nella chat delegante (#263).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate: Option<String>,
 }
 
 /// Cosa vuole fare l'agente, per intero.

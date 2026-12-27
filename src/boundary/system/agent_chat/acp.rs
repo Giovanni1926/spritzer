@@ -977,7 +977,17 @@ impl Acp {
         let accepted = self.mode == PermissionMode::AcceptEdits && self.mode_id(self.mode) == self.mode_id(PermissionMode::Ask) && self.covers(&what, &t);
         let id = self.next_request();
         let event =
-            ChatEvent::Permission { request: PermissionRequest { id: id.clone(), step, what, cwd: Some(self.cwd.clone()), reason } };
+            ChatEvent::Permission {
+                request: PermissionRequest {
+                    id: id.clone(),
+                    step,
+                    what,
+                    cwd: Some(self.cwd.clone()),
+                    reason,
+                    asker: None,
+                    delegate: None,
+                },
+            };
         io.events.push(event.clone());
         self.cleared.insert(tool.clone());
         let kind = RequestKind::Permission { allow: allow.clone(), reject, tool };

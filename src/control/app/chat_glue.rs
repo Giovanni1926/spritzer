@@ -236,7 +236,7 @@ impl ChatPane {
 }
 
 /// Stato di un pane dall'attività della conversazione.
-fn state_of(a: Activity) -> Option<&'static str> {
+pub(super) fn state_of(a: Activity) -> Option<&'static str> {
     match a {
         Activity::New => None,
         Activity::Working => Some("working"),
@@ -348,6 +348,8 @@ impl App {
             }
             self.chat_changed(id);
         }
+        // Un file toccato dal delegante può essere in comune con il delegato (#263).
+        self.delegate_sync();
     }
 
     /// Manda al motore i comandi di `outcome`, avviandolo se serve.

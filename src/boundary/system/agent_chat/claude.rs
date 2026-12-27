@@ -810,6 +810,8 @@ impl Claude {
                         reason: Some(reason.join("\n")).filter(|r| !r.is_empty()),
                         what,
                         cwd: Some(self.cwd.clone()).filter(|_| !(in_shell && self.shell_moved)),
+                        asker: None,
+                        delegate: None,
                     },
                 }
             }

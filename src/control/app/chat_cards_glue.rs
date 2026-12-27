@@ -119,7 +119,15 @@ impl App {
         match taken {
             Taken::No => return false,
             Taken::Kept => self.invalidate(),
-            Taken::Decided(d) => self.chat_act(id, |c, now| c.answer(&d.id, d.reply, d.always, now)),
+            Taken::Decided(d) => {
+                // La stessa richiesta del delegato vive nella chat delegante e nel suo pane: la
+                // risposta si smista alla delega, che chiude entrambe le schede (#263).
+                if let Some((parent, run)) = self.delegate_pane_link(id) {
+                    self.delegate_card_answer(parent, Some(&run), &d.id, d.reply, d.always);
+                } else if !self.delegate_card_answer(id, None, &d.id, d.reply.clone(), d.always.clone()) {
+                    self.chat_act(id, |c, now| c.answer(&d.id, d.reply, d.always, now));
+                }
+            }
         }
         true
     }
