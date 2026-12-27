@@ -130,6 +130,8 @@ pub struct Cards {
     guard: Guard,
     answering: Option<Answering>,
     rule: Option<Rule>,
+    /// La richiesta mostrata viene da un delegato (#263): «Consenti sempre» vale solo per lui.
+    delegated: bool,
     /// L'agente ha una modalità che accetta le modifiche.
     can_accept_edits: bool,
     key: Option<Key>,
@@ -170,21 +172,23 @@ fn title(p: &Pending, asker: &str) -> String {
     fill(text, &[asker])
 }
 
-/// Cosa si ricorda con «Consenti sempre», per esteso.
-fn scope(rule: &Rule) -> String {
+/// Cosa si ricorda con «Consenti sempre», per esteso; per la scheda di un delegato la regola vale
+/// solo fino a fine delega (#263).
+fn scope_for(rule: &Rule, delegated: bool) -> String {
     let label = visible(&rule.label());
+    let where_ = if delegated { "per questo delegato fino alla fine della delega" } else { "in questa conversazione" };
     match rule {
         Rule::Command { prefix, cwd, .. } => {
             let text = if *prefix {
-                "«Consenti sempre» vale in questa conversazione per «{}», anche con altri argomenti, nella cartella {}"
+                "«Consenti sempre» vale {} per «{}», anche con altri argomenti, nella cartella {}"
             } else {
-                "«Consenti sempre» vale in questa conversazione per «{}», scritto esattamente così, nella cartella {}"
+                "«Consenti sempre» vale {} per «{}», scritto esattamente così, nella cartella {}"
             };
-            fill(text, &[&label, &visible(cwd.as_deref().unwrap_or("?"))])
+            fill(text, &[where_, &label, &visible(cwd.as_deref().unwrap_or("?"))])
         }
-        Rule::Edit { .. } => fill("«Consenti sempre» vale in questa conversazione per le modifiche a {}", &[&label]),
-        Rule::Host { .. } => fill("«Consenti sempre» vale in questa conversazione per tutte le pagine di {}", &[&label]),
-        Rule::Tool { .. } => fill("«Consenti sempre» vale in questa conversazione per lo strumento {}, con qualsiasi parametro", &[&label]),
+        Rule::Edit { .. } => fill("«Consenti sempre» vale {} per le modifiche a {}", &[where_, &label]),
+        Rule::Host { .. } => fill("«Consenti sempre» vale {} per tutte le pagine di {}", &[where_, &label]),
+        Rule::Tool { .. } => fill("«Consenti sempre» vale {} per lo strumento {}, con qualsiasi parametro", &[where_, &label]),
     }
 }
 
@@ -248,6 +252,7 @@ impl Cards {
             Pending::Permission(r) => Rule::for_request(r),
             _ => None,
         };
+        self.delegated = p.asker().is_some();
         self.shown = Some(p.clone());
         self.renew();
     }
@@ -296,7 +301,7 @@ impl Cards {
         let cx = Ctx { r, entries: &[], width, zoom, open: &open };
         let mut body = Body::default();
         match &self.shown {
-            Some(Pending::Permission(p)) => permission(&cx, &mut body, p, self.rule.as_ref()),
+            Some(Pending::Permission(p)) => permission(&cx, &mut body, p, self.rule.as_ref(), self.delegated),
             Some(Pending::Plan(p)) => body.add(&cx, |b| plan(b, &p.text)),
             Some(Pending::Question(_)) => {
                 if let Some(a) = &self.answering {
@@ -478,7 +483,7 @@ impl Cards {
 
     /// Spiegazione di un pulsante.
     pub fn tip(&self, act: Act) -> Option<String> {
-        (act == Act::Always).then(|| self.rule.as_ref().map(scope)).flatten()
+        (act == Act::Always).then(|| self.rule.as_ref().map(|r| scope_for(r, self.delegated))).flatten()
     }
 
     fn max_scroll(&self) -> f32 {
@@ -538,7 +543,8 @@ impl Cards {
         d.push_clip(v.x, a.y, v.w, a.h);
         d.text_as(&counts, v.x + v.w - cw, a.y + PAD + 2.0, cw + 2.0, 16.0, hex(t.muted), FONT_SMALL, false);
         let room = (v.w - cw - BUTTON_GAP).max(0.0);
-        let name = queue::shorten(&title(p, asker), room, |s| d.r.ui_text_width_as(s, TITLE_FONT, true));
+        let who = p.asker().unwrap_or(asker);
+        let name = queue::shorten(&title(p, who), room, |s| d.r.ui_text_width_as(s, TITLE_FONT, true));
         d.text_as(&name, v.x, a.y + PAD, room + 2.0, 18.0, hex(t.fg), TITLE_FONT, true);
         d.pop_clip();
 
@@ -663,7 +669,7 @@ fn code(b: &mut Builder, text: &str) {
     b.y += h + 2.0 * py;
 }
 
-fn permission(cx: &Ctx, body: &mut Body, p: &PermissionRequest, rule: Option<&Rule>) {
+fn permission(cx: &Ctx, body: &mut Body, p: &PermissionRequest, rule: Option<&Rule>, delegated: bool) {
     match &p.what {
         PermissionKind::Command { command } => body.add(cx, |b| code(b, command)),
         PermissionKind::Edit { changes, files } => {
@@ -688,7 +694,7 @@ fn permission(cx: &Ctx, body: &mut Body, p: &PermissionRequest, rule: Option<&Ru
         None => body.note(cx, tr("Cartella non indicata dall'agente"), Paint::Muted),
     }
     if let Some(rule) = rule {
-        body.note(cx, &scope(rule), Paint::Muted);
+        body.note(cx, &scope_for(rule, delegated), Paint::Muted);
     }
 }
 

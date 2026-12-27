@@ -355,12 +355,24 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
   delega.
 - Il delegato parte subito, senza una conferma in più dell'utente, e non può delegare a sua volta.
-  Le azioni del delegato non aprono richieste all'utente: valgono le regole «Consenti sempre» già
-  scelte nella conversazione principale; in «Accetta le modifiche» e «Automatica» il delegato può
-  modificare file ordinari del progetto, mentre i file nascosti o protetti, i comandi e le azioni
-  che richiederebbero una conferma vengono rifiutati (il rifiuto si legge nel resoconto). Anche
-  domande e approvazioni di piani non si fermano ad aspettare l'utente: vengono rifiutate e il
-  delegato prosegue con quello che ha.
+- Le richieste di permesso del delegato compaiono come schede nella chat che ha delegato, con
+  scritto chi chiede: per esempio «documentatore (GitHub Copilot) vuole eseguire un comando», oppure
+  vuole modificare un file, scaricare una pagina o usare uno strumento. Se il pane del delegato è
+  aperto la stessa richiesta si vede anche lì: rispondere in uno dei due posti chiude l'altra
+  scheda e non si risponde due volte.
+- Con «Accetta le modifiche» o «Automatica» nella chat principale le modifiche ai file ordinari
+  dentro la cartella del progetto passano anche al delegato; i comandi, le pagine, gli strumenti e i
+  file fuori dalla cartella (o nascosti e protetti) si chiedono sempre. In «Chiede sempre» e
+  «Pianifica» si chiede sempre (in «Pianifica» non si delega).
+- «Consenti sempre» sulla scheda del delegato vale solo per quel delegato e fino alla fine della
+  delega: non si applica alla chat principale e non passa a una delega successiva. Le regole
+  «Consenti sempre» della chat principale non valgono per il delegato. Domande e approvazioni di
+  piani del delegato non si fermano ad aspettare l'utente: vengono rifiutate e il delegato prosegue
+  con quello che ha.
+- Se delegante e delegato modificano lo stesso file durante la delega, nella chat della delega
+  compare un avviso con il nome del file e **Apri diff** (apre la vista diff come gli altri file
+  della chat), e lo stesso avviso arriva al delegante nel resoconto. Nessuno dei due viene fermato:
+  l'avviso resta aggiornato man mano che i file in comune compaiono.
 - Durante il lavoro arrivano notifiche di avanzamento. Se il compito dura più del tempo che il
   motore del delegante aspetta una risposta (per Claude Code due minuti), l'agente delegante
   riceve «ancora al lavoro» con un identificativo da usare per continuare ad attendere; con lo

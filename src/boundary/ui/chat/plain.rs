@@ -116,6 +116,12 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: bool) -> Vec<Par
                 for step in &card.steps {
                     push(&mut out, format!("{} {}", tr(verb(step.kind, false)), step.title), "\n");
                 }
+                if !card.conflicts.is_empty() {
+                    push(&mut out, tr("File modificato sia da te sia dal delegato:").to_string(), "\n");
+                    for path in &card.conflicts {
+                        push(&mut out, format!("{} · {}", path, tr("Apri diff")), "\n");
+                    }
+                }
             }
             if let Some(report) = card.report.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
                 if open || !card.is_active() {

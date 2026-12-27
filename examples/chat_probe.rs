@@ -245,7 +245,7 @@ fn main() {
                     cwd: cwd.clone(),
                     off: off.clone(),
                     mode: chat.mode(),
-                    rules: chat.rules().to_vec(),
+                    touched: spritzer::entity::chat::delegation::delegator_touches(chat.entries()),
                     trust_file: Some(trust_file.clone()),
                     book_file: Some(book_file.clone()),
                     existing_delegates: existing_delegates.clone(),
@@ -254,6 +254,8 @@ fn main() {
             for notice in notices {
                 done(chat.apply(ChatEvent::Error { error: notice.error }, now()));
             }
+            let mirrored = hub.mirrored_pending(0);
+            chat.set_mirrored(spritzer::entity::chat::delegation::MIRROR_PREFIX, mirrored);
         }
         while let Some(p) = chat.pending().first().cloned() {
             let (reply, rule) = match &p {
@@ -268,6 +270,18 @@ fn main() {
                 Pending::Permission(r) => (Reply::Allow, Rule::for_request(r).filter(|_| always)),
                 Pending::Plan(_) => (Reply::Approve { mode: PermissionMode::Ask }, None),
             };
+            if p.id().starts_with(spritzer::entity::chat::delegation::MIRROR_PREFIX) {
+                let answered = delegate_hub
+                    .as_mut()
+                    .is_some_and(|h| h.answer_mirrored(0, p.id(), reply, rule));
+                if let Some(h) = delegate_hub.as_mut() {
+                    chat.set_mirrored(spritzer::entity::chat::delegation::MIRROR_PREFIX, h.mirrored_pending(0));
+                }
+                if !answered {
+                    break;
+                }
+                continue;
+            }
             let out = chat.answer(p.id(), reply, rule, now());
             if out.commands.is_empty() {
                 eprintln!("risposta non accettata a {}", p.id());

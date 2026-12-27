@@ -167,8 +167,8 @@ fn always_says_what_it_covers() {
     let rule = d.always.unwrap();
     assert_eq!(rule.label(), "npm test");
     let text = t.text();
-    assert!(text.contains("npm test -- cart") && text.contains(&scope(&rule)) && text.contains("C:\\prova"), "{text}");
-    assert_eq!(t.cards.tip(Act::Always), Some(scope(&rule)));
+    assert!(text.contains("npm test -- cart") && text.contains(&scope_for(&rule, false)) && text.contains("C:\\prova"), "{text}");
+    assert_eq!(t.cards.tip(Act::Always), Some(scope_for(&rule, false)));
     assert_eq!(t.cards.tip(Act::Allow), None);
 }
 
@@ -336,6 +336,32 @@ fn titles_and_counts() {
     assert_eq!(titles[2], fill("{} propone un piano", &["Claude"]));
     assert_eq!(t.counts(), fill("Richiesta 1 di {}", &["3"]));
     assert_eq!(Test::new(vec![command("a", "ls")]).counts(), "");
+}
+
+#[test]
+fn a_delegate_request_says_who_asks_and_keeps_always_for_its_delegation() {
+    let event = ChatEvent::Permission {
+        request: PermissionRequest {
+            id: "delegate-d1-p1".into(),
+            what: PermissionKind::Command { command: "npm test".into() },
+            cwd: Some("C:\\prova".into()),
+            asker: Some("documentatore (GitHub Copilot)".into()),
+            delegate: Some("d1".into()),
+            ..Default::default()
+        },
+    };
+    let mut t = Test::new(vec![event]);
+    t.see(0, false);
+    assert!(t.cards.delegated);
+    let shown = t.cards.shown.clone().unwrap();
+    assert_eq!(title(&shown, "Claude"), fill("{} vuole eseguire un comando", &["documentatore (GitHub Copilot)"]));
+    let scope_text = scope_for(&Rule::for_request(match &shown {
+        Pending::Permission(r) => r,
+        _ => panic!(),
+    }).unwrap(), true);
+    assert!(scope_text.contains("per questo delegato fino alla fine della delega"), "{scope_text}");
+    assert!(t.text().contains(&scope_text), "{}", t.text());
+    let _ = t.key('2', 600);
 }
 
 #[test]
