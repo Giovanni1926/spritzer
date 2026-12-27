@@ -3022,6 +3022,18 @@ static EN: &[(&str, &str)] = &[
         "Accesso di opencode mancante o scaduto: aprilo nel terminale e usa «opencode auth login»",
         "opencode sign-in missing or expired: open it in the terminal and use \"opencode auth login\"",
     ),
+    (
+        "Conferma di fidarti di questa cartella prima di avviare Antigravity: esegue gli hook e i server MCP del progetto",
+        "Confirm that you trust this folder before starting Antigravity: it runs the project's hooks and MCP servers",
+    ),
+    (
+        "Antigravity è troppo vecchio per le conversazioni: aggiornalo con «agy update»",
+        "Antigravity is too old for conversations: update it with \"agy update\"",
+    ),
+    (
+        "Accesso di Antigravity mancante o scaduto: aprilo nel terminale e usa «agy login»",
+        "Antigravity sign-in missing or expired: open it in the terminal and use \"agy login\"",
+    ),
     ("Impossibile preparare le regole sui permessi di opencode", "Cannot prepare opencode's permission rules"),
     (
         "La variabile OPENCODE_CONFIG_CONTENT non è un oggetto JSON: correggila o toglila",

@@ -488,7 +488,15 @@ mod tests {
         let det = detected(true, true);
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
         let list: Vec<_> = d.agents.iter().map(|a| (a.engine, a.selected, a.installed)).collect();
-        assert_eq!(list, [(Engine::Claude, true, Installed::Yes), (Engine::Codex, false, Installed::Yes), (Engine::Opencode, false, Installed::No)]);
+        assert_eq!(
+            list,
+            [
+                (Engine::Claude, true, Installed::Yes),
+                (Engine::Codex, false, Installed::Yes),
+                (Engine::Opencode, false, Installed::No),
+                (Engine::Antigravity, false, Installed::No),
+            ]
+        );
         assert_eq!((d.folder.as_str(), d.trust, d.model.as_str(), d.effort), ("acme", Trust::Unasked, "Predefinito", None));
         let chat = ChatPane::new(Engine::Codex);
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
@@ -497,6 +505,9 @@ mod tests {
         let chat = ChatPane::new(Engine::Opencode);
         let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
         assert!(d.agents.iter().any(|a| a.engine == Engine::Opencode && a.selected));
+        let chat = ChatPane::new(Engine::Antigravity);
+        let d = data(&chat, r"W:\lavoro\acme", None, Some(&det));
+        assert!(d.agents.iter().any(|a| a.engine == Engine::Antigravity && a.selected));
     }
 
     #[test]
@@ -510,6 +521,10 @@ mod tests {
         let opencode_only = programs::Detected { opencode: programs::Found::InPath, ..detected(false, false) };
         assert_eq!(installed(Engine::Opencode, Some(&opencode_only)), Installed::Yes);
         assert_eq!(installed(Engine::Claude, Some(&opencode_only)), Installed::No);
+        let agy_only = programs::Detected { antigravity: programs::Found::At(r"C:\agy\bin\agy.exe".into()), ..detected(false, false) };
+        assert_eq!(installed(Engine::Antigravity, Some(&agy_only)), Installed::Yes);
+        assert_eq!(installed(Engine::Opencode, Some(&agy_only)), Installed::No);
+        assert_eq!(installed(Engine::Antigravity, Some(&opencode_only)), Installed::No);
         assert_eq!(installed(Engine::Claude, None), Installed::Checking);
     }
 
@@ -519,6 +534,8 @@ mod tests {
         assert_eq!(start_engine(Some(&codex)), Engine::Codex);
         let opencode = LastChat { engine: Engine::Opencode, ..last(None) };
         assert_eq!(start_engine(Some(&opencode)), Engine::Opencode);
+        let antigravity = LastChat { engine: Engine::Antigravity, ..last(None) };
+        assert_eq!(start_engine(Some(&antigravity)), Engine::Antigravity);
         let copilot = LastChat { engine: Engine::Copilot, ..last(None) };
         assert_eq!(start_engine(Some(&copilot)), Engine::Claude, "senza motore si torna a Claude Code");
         assert_eq!(start_engine(None), Engine::Claude);

@@ -19,8 +19,8 @@ alto, il campo per scrivere in basso.
 
 Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può scrivere subito.
 
-- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code, Codex e opencode), con
-  «installato» o «non installato» e, se non è installato, il comando per installarlo.
+- **Agente**: quelli che hanno un motore per le conversazioni (Claude Code, Codex, opencode e
+  Antigravity), con «installato» o «non installato» e, se si conosce, il comando per installarlo.
 - **Modello iniziale** e **ragionamento** (nelle cartelle fidate): aprono gli stessi elenchi delle
   tendine sotto il campo.
 - **Agenti del progetto** (nelle cartelle fidate): quelli definiti in `.spritzer/agents.json`, con
@@ -275,6 +275,36 @@ impostazioni (`opencode_command`).
 - Un comando dell'agente con `--auto`, che salta i permessi, non parte.
 - La sessione è una normale sessione di opencode: si ritrova anche con `opencode --session <id>`.
 
+## Con Antigravity
+
+Nella schermata «Nuova conversazione» Antigravity compare fra gli agenti, con «installato» o
+«non installato» (senza comando di installazione, come GitHub Copilot: si scarica dal sito di
+Antigravity) e con i suoi modelli, livelli di ragionamento e modalità. Serve Antigravity CLI 1.6.3
+o successivo (`agy`), già
+installato e con l'accesso fatto in `agy` (`agy login`): con una versione più vecchia la
+conversazione lo dice e non parte; se l'accesso manca o è scaduto dice cosa usare. Il comando è
+quello delle impostazioni (`antigravity_command`).
+
+| Permessi | Cosa fa Antigravity |
+|---|---|
+| Chiede sempre | modalità «Default» di `agy`: chiede per comandi e modifiche secondo le sue regole di permesso |
+| Accetta le modifiche | modalità «Accept edits»: approva da sé le modifiche ai file nella cartella; per i comandi chiede |
+| Pianifica | modalità «Plan»: studia e propone un piano prima di eseguire |
+| Automatica | modalità «Auto», se `agy` la offre: approva modifiche e comandi sicuri, chiede per le azioni irreversibili |
+
+- Spritzer avvia `agy acp` così com'è: usa la configurazione e le credenziali gestite da `agy`, non
+  le legge e non modifica `settings.json`. Valgono quindi le regole `allow`, `deny` e `ask` già
+  impostate in Antigravity CLI (`/permissions`, `/config`): ciò che l'utente ha già consentito o
+  vietato lì non chiede di nuovo.
+- Un comando con `--dangerously-skip-permissions` non parte.
+- I comandi del menu `/` sono quelli dichiarati da `agy` (`/goal`, `/compact`, `/plan`…), e quelli
+  solo da terminale non compaiono. Il piano e le domande usano le schede della conversazione.
+- Il consumo del contesto arriva da `agy` (`usage_update`), senza costo in dollari.
+- La sessione è una normale sessione di Antigravity CLI: si ritrova nel terminale con
+  `agy --conversation <id>`. Se la sessione manca, la conversazione lo dice e propone di
+  continuare in una chat nuova. Il fork (`/fork` di `agy` e `session/fork` di ACP) non è ancora
+  offerto dalla conversazione.
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,
@@ -372,7 +402,8 @@ Per ciò che la conversazione non fa (`/login`, configurazione, menu interattivi
 
 - L'icona del terminale nell'intestazione chiude l'agente della conversazione e apre nello stesso
   pane, con la stessa posizione, tab e nome, il terminale che riprende la stessa sessione
-  (`claude --resume <id>` e i comandi corrispondenti di Codex, opencode e Copilot). Se la
+  (`claude --resume <id>`, `agy --conversation <id>` e i comandi corrispondenti di Codex, opencode
+  e Copilot). Se la
   conversazione non ha ancora messaggi si apre l'agente nuovo nella stessa cartella.
 - Nell'intestazione di quel terminale «Torna alla conversazione» (l'icona del fumetto, con la
   scritta se il pane è largo) chiude il terminale e rimette la conversazione. Vale anche se l'agente

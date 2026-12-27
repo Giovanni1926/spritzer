@@ -47,7 +47,7 @@ fn terminal_program(engine: Engine, session: Option<&str>) -> Option<Program> {
         Engine::Codex => Program::Codex,
         Engine::Opencode => Program::OpenCode,
         Engine::Copilot => Program::Copilot,
-        Engine::Antigravity => return None,
+        Engine::Antigravity => Program::Antigravity,
     };
     match session {
         None => Some(new),
@@ -343,13 +343,16 @@ mod tests {
             (Engine::Codex, Program::Codex, "codex"),
             (Engine::Opencode, Program::OpenCode, "opencode"),
             (Engine::Copilot, Program::Copilot, "copilot"),
+            (Engine::Antigravity, Program::Antigravity, "antigravity"),
         ] {
             assert_eq!(terminal_program(engine, None), Some(new.clone()));
             assert_eq!(terminal_program(engine, Some("ab-12")), resume(agent));
             assert_eq!(engine_of(&new), Some(engine));
             assert_eq!(resume(agent).as_ref().and_then(engine_of), Some(engine));
         }
-        assert_eq!(terminal_program(Engine::Antigravity, None), None);
+        let c = crate::entity::config::Config::default();
+        let line = crate::control::workspace::Program::Resume { agent: "antigravity".into(), id: "ab-12".into(), fork: false }.command_line(&c, "");
+        assert!(line.ends_with(r#"/c "agy --conversation ab-12""#), "{line}");
         assert_eq!(engine_of(&Program::Shell), None);
     }
 
