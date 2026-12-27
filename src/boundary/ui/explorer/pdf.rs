@@ -966,12 +966,14 @@ mod tests {
         assert!((v.zoom() - MAX_ZOOM).abs() < 1e-4);
         v.key(0x24, false, false, false);
         assert!((v.zoom() - pdf_view::MIN_ZOOM).abs() < 1e-5);
-        // Perso il fuoco, le frecce tornano a scorrere.
+        // Perso il fuoco, le frecce tornano a scorrere. Lo zoom mantiene il punto che era al
+        // centro (qui una pagina bassa del documento): si riparte dalla cima con Home.
         v.apply_zoom(1.0);
         v.blur();
-        let y = v.scroll().1;
+        v.key(0x24, false, false, false);
+        assert_eq!(v.scroll().1, 0.0);
         v.key(0x28, false, false, false);
-        assert!((v.scroll().1 - (y + 40.0)).abs() < 1e-3);
+        assert!((v.scroll().1 - 40.0).abs() < 1e-3);
     }
 
     #[test]
