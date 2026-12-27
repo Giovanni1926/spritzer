@@ -147,6 +147,7 @@ impl App {
     pub(super) fn drain_chats(&mut self) {
         let now = now_ms();
         let mut touched: Vec<PaneId> = Vec::new();
+        let mut touched_commands: Vec<PaneId> = Vec::new();
         for (key, event) in self.chat_inbox.drain() {
             let id = PaneId(key);
             // Pane chiuso nel frattempo: non interessa più a nessuno.
@@ -155,7 +156,12 @@ impl App {
                 // Al prossimo messaggio il processo riparte e riprende la sessione.
                 chat.session = None;
             }
+            let declared = matches!(event, ChatEvent::Commands { .. });
             let outcome = chat.conversation.apply(event, now);
+            // I comandi appena arrivati aprono anche un menu che non c'era.
+            if declared && !touched_commands.contains(&id) {
+                touched_commands.push(id);
+            }
             self.chat_settle(id, outcome);
             if !touched.contains(&id) {
                 touched.push(id);
@@ -163,7 +169,7 @@ impl App {
         }
         for id in touched {
             // Comandi e capacità arrivati mentre il menu è aperto.
-            if self.chat_mut(id).is_some_and(|c| c.view.menu.popup.is_some()) {
+            if touched_commands.contains(&id) || self.chat_mut(id).is_some_and(|c| c.view.menu.popup.is_some()) {
                 self.chat_menu_sync(id);
             }
             self.chat_changed(id);
@@ -198,14 +204,17 @@ impl App {
     }
 
     /// Avvia l'agente senza mandare niente, per conoscere comandi e capacità (#248). Un errore
-    /// si vedrà al primo messaggio.
-    pub(super) fn chat_wake_agent(&mut self, id: PaneId) {
+    /// si vedrà al primo messaggio. `false` se l'agente non è partito.
+    pub(super) fn chat_wake_agent(&mut self, id: PaneId) -> bool {
         let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
-        let Some(p) = self.panes.get_mut(&id) else { return };
+        let Some(p) = self.panes.get_mut(&id) else { return false };
         let cwd = p.cwd.clone();
-        let Some(chat) = p.chat_mut().filter(|c| c.session.is_none()) else { return };
-        let options = start_options(chat.engine, &chat.conversation, config, &cwd);
-        chat.session = agent_chat::open(id.0, chat.engine, &options, job, inbox.clone()).ok();
+        let Some(chat) = p.chat_mut() else { return false };
+        if chat.session.is_none() {
+            let options = start_options(chat.engine, &chat.conversation, config, &cwd);
+            chat.session = agent_chat::open(id.0, chat.engine, &options, job, inbox.clone()).ok();
+        }
+        chat.session.is_some()
     }
 
     /// Ferma il turno in corso. `false` se l'agente non sta lavorando.

@@ -120,6 +120,8 @@ pub struct Conversation {
     version: Option<String>,
     options: AgentOptions,
     commands: Vec<SlashCommand>,
+    /// I comandi non sono più attesi (#248): sono arrivati, o non arriveranno prima.
+    commands_settled: bool,
     model: Option<String>,
     effort: Option<String>,
     mode: PermissionMode,
@@ -243,6 +245,12 @@ impl Conversation {
 
     pub fn slash_commands(&self) -> &[SlashCommand] {
         &self.commands
+    }
+
+    /// L'agente deve ancora dire che comandi ha, che è diverso dal non averne. Smette di essere
+    /// atteso anche se esce, dà un errore o comincia un turno senza averli detti.
+    pub fn awaiting_commands(&self) -> bool {
+        !self.commands_settled
     }
 
     pub fn model(&self) -> Option<&str> {
@@ -489,6 +497,10 @@ impl Conversation {
     /// Unico punto che cambia lo stato: la usano gli eventi dal vivo e quelli riletti.
     fn fold(&mut self, event: ChatEvent, at: u64) {
         self.changes += 1;
+        self.commands_settled |= matches!(
+            event,
+            ChatEvent::Commands { .. } | ChatEvent::Exited { .. } | ChatEvent::Error { .. } | ChatEvent::TurnStarted | ChatEvent::User { .. }
+        );
         match event {
             ChatEvent::Session { id, title, version } => {
                 self.session = id.or(self.session.take());
