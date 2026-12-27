@@ -12,7 +12,8 @@
 //!
 //! Opzioni: `--allow` consente i permessi e approva i piani, `--always` consente sempre, altrimenti
 //! si rifiuta; alle domande si risponde con la prima opzione. `--trust` dichiara fidata la cartella
-//! (senza, Claude Code non parte). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
+//! (senza, Claude Code e Codex non partono). `--list` non manda niente: aspetta che l'agente dica
+//! modelli e comandi ed esce, senza consumare (codice 0, 1 se dà un errore). `--mode ask|accept_edits|plan|auto`, `--model M`, `--effort L`,
 //! `--resume ID`, `--cwd DIR`, `--command CMD`, `--speed N` (finto), `--interrupt-after MS`,
 //! `--timeout S` (predefinito 120).
 //!
@@ -22,7 +23,7 @@
 use spritzer::boundary::platform::pty::Job;
 use spritzer::boundary::system::agent_chat::{ChatInbox, ChatSession, StartOptions, fake, open};
 use spritzer::control::input::Waker;
-use spritzer::entity::chat::{Activity, Answer, ChatError, Conversation, Engine, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
+use spritzer::entity::chat::{Activity, Answer, ChatError, Conversation, Engine, EntryKind, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -45,6 +46,7 @@ fn main() {
     let Some(agent) = args.next() else { usage("manca l'agente") };
     let mut options = StartOptions { cwd: std::env::current_dir().unwrap_or_default(), ..Default::default() };
     let (mut messages, mut allow, mut always, mut speed) = (Vec::new(), false, false, 1.0);
+    let mut list = false;
     let (mut interrupt_after, mut timeout) = (None, 120);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
@@ -54,6 +56,10 @@ fn main() {
         if a == "--allow" || a == "--always" {
             allow = true;
             always |= a == "--always";
+            continue;
+        }
+        if a == "--list" {
+            list = true;
             continue;
         }
         if a == "--trust" {
@@ -117,6 +123,21 @@ fn main() {
             session.command(c);
         }
     };
+    if list {
+        let start = Instant::now();
+        let ready = |c: &Conversation| !c.options().models.is_empty() && !c.slash_commands().is_empty();
+        while !ready(&chat) && start.elapsed() < Duration::from_secs(timeout) {
+            let _ = wake.recv_timeout(Duration::from_millis(100));
+            for (_, ev) in inbox.drain() {
+                done(chat.apply(ev, now()));
+            }
+            if chat.entries().iter().any(|e| matches!(e.kind, EntryKind::Error(_))) {
+                break;
+            }
+        }
+        session.stop();
+        std::process::exit(if ready(&chat) { 0 } else { 1 });
+    }
     for m in messages {
         done(chat.send(UserMessage::text(m), now()));
     }

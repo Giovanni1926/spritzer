@@ -857,15 +857,8 @@ impl Claude {
         }
     }
 
-    /// Percorso relativo alla cartella della conversazione, con le barre dritte; fuori resta com'è.
     fn relative(&self, path: &str) -> String {
-        let (key, cwd) = (file_key(path), file_key(&self.cwd));
-        let inside = key.strip_prefix(cwd.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'));
-        match inside {
-            // Le due chiavi sono lunghe quanto i percorsi: cambiano solo lettere ASCII e barre.
-            Some(rest) if !rest.is_empty() && !rest.split('/').any(|p| p == "..") => path[path.len() - rest.len()..].replace('\\', "/"),
-            _ => path.to_string(),
-        }
+        relative_path(&self.cwd, path)
     }
 }
 
@@ -953,20 +946,20 @@ impl Adapter for Claude {
 
 // ---------- traduzioni senza stato ----------
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
 /// Id che può essere un numero o una stringa.
-fn scalar(v: &Value) -> String {
+pub(super) fn scalar(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), Into::into)
 }
 
-fn pretty(v: &Value) -> String {
+pub(super) fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-fn selected(model: Option<String>, effort: Option<String>, mode: Option<PermissionMode>) -> ChatEvent {
+pub(super) fn selected(model: Option<String>, effort: Option<String>, mode: Option<PermissionMode>) -> ChatEvent {
     ChatEvent::Selected { model, effort, mode }
 }
 
@@ -991,7 +984,7 @@ fn auth_error(detail: &str) -> ChatError {
     ChatError::new(ErrorKind::Auth, "Accesso a Claude Code mancante o scaduto: aprilo nel terminale e usa /login").detail(detail)
 }
 
-fn session_lost(detail: &str) -> ChatError {
+pub(super) fn session_lost(detail: &str) -> ChatError {
     ChatError::new(ErrorKind::SessionLost, "La sessione da riprendere non esiste più").detail(detail)
 }
 
@@ -1038,7 +1031,7 @@ fn slash_command(c: &Value) -> Option<SlashCommand> {
 const TERMINAL_ONLY: [&str; 10] = ["login", "logout", "config", "permissions", "mcp", "doctor", "terminal-setup", "resume", "vim", "theme"];
 
 /// Aggiunge come solo da terminale i nomi che l'agente non ha dichiarato.
-fn add_terminal<'a>(commands: &mut Vec<SlashCommand>, names: impl Iterator<Item = &'a str>) {
+pub(super) fn add_terminal<'a>(commands: &mut Vec<SlashCommand>, names: impl Iterator<Item = &'a str>) {
     for name in names {
         if !commands.iter().any(|c| c.name == name) {
             commands.push(SlashCommand { name: name.to_string(), terminal: true, ..SlashCommand::default() });
@@ -1099,6 +1092,17 @@ fn tool_name(name: &str) -> String {
 
 fn file_path(input: &Value) -> &str {
     input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or_default()
+}
+
+/// Percorso relativo alla cartella della conversazione, con le barre dritte; fuori resta com'è.
+pub(super) fn relative_path(cwd: &str, path: &str) -> String {
+    let (key, cwd) = (file_key(path), file_key(cwd));
+    let inside = key.strip_prefix(cwd.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'));
+    match inside {
+        // Le due chiavi sono lunghe quanto i percorsi: cambiano solo lettere ASCII e barre.
+        Some(rest) if !rest.is_empty() && !rest.split('/').any(|p| p == "..") => path[path.len() - rest.len()..].replace('\\', "/"),
+        _ => path.to_string(),
+    }
 }
 
 /// Forma con cui confrontare due percorsi, lunga quanto l'originale.
