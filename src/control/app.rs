@@ -87,6 +87,7 @@ mod prompt_vars_glue;
 mod prompt_terms_glue;
 mod selection;
 mod search;
+mod chat_find_glue;
 mod sessions_glue;
 mod sql_settings;
 mod ssh_settings;
@@ -588,6 +589,7 @@ impl App {
             }
             ssh_upload::TICK_TIMER => self.upload_tick(),
             selection::SEL_TIMER => self.selection_tick(),
+            chat_find_glue::CHAT_SEL_TIMER => self.chat_select_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
             tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),

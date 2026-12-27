@@ -194,7 +194,10 @@ impl App {
             Key::Delete { word } => c.delete(word),
             Key::Undo => c.undo(),
             Key::Redo => c.redo(),
-            Key::SelectAll => c.select_all(),
+            Key::SelectAll => {
+                chat.view.log.clear_selection();
+                c.select_all();
+            }
             Key::Go(m, select) => {
                 // Su, giù, inizio e fine riga vanno a righe di schermo: serve il testo di adesso.
                 c.sync(&self.renderer);
@@ -265,6 +268,7 @@ impl App {
             && let Some(chat) = self.chat_mut(id)
         {
             chat.view.composer.deselect();
+            chat.view.log.clear_selection();
         }
     }
 
@@ -335,6 +339,7 @@ impl App {
             let extend = self.mods.shift;
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
             chat.view.composer.sync(&self.renderer);
+            chat.view.log.clear_selection();
             chat.view.press_text(x, y, count, extend);
             return Some(Some(id));
         }
@@ -435,9 +440,10 @@ impl App {
 
     // ---------- appunti ----------
 
-    /// Copia la selezione del campo; `None` se il pane con il focus è un terminale.
+    /// Copia la selezione del campo o del registro; `None` se il pane con il focus è un terminale.
     pub(super) fn chat_copy(&mut self) -> Option<bool> {
-        let Some(text) = self.focused_chat()?.view.composer.selected() else { return Some(false) };
+        self.focused_chat()?;
+        let Some(text) = self.chat_selected_text() else { return Some(false) };
         if !clipboard::set_text(&text) {
             self.status_msg = tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
             self.invalidate();
@@ -445,11 +451,13 @@ impl App {
         Some(true)
     }
 
-    /// Seleziona tutto il testo del campo; `false` se il pane con il focus è un terminale.
+    /// `Ctrl+Shift+A`: seleziona tutta la conversazione (`Ctrl+A` nel campo seleziona il suo testo);
+    /// `false` se il pane con il focus è un terminale.
     pub(super) fn chat_select_all(&mut self) -> bool {
         let id = self.tabs[self.active].layout.focus;
-        let Some(chat) = self.chat_mut(id) else { return false };
-        chat.view.composer.select_all();
+        let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) else { return false };
+        chat.view.composer.deselect();
+        chat.view.log.select_all(&self.renderer, &chat.conversation);
         true
     }
 

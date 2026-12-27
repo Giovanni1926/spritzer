@@ -79,7 +79,7 @@ fn target(link: &str) -> Target {
 
 impl App {
     /// Conversazione sotto il punto, se è sul suo registro e niente lo copre.
-    fn chat_log_at(&self, x: f32, y: f32) -> Option<PaneId> {
+    pub(super) fn chat_log_at(&self, x: f32, y: f32) -> Option<PaneId> {
         if self.pointer_taken(x, y) || self.rename.is_some() {
             return None;
         }
@@ -98,8 +98,11 @@ impl App {
             }
             return;
         };
+        let shift = self.mods.shift;
         let Some(chat) = self.chat_mut(id) else { return };
-        if chat.view.log.mouse_down(x, y) {
+        // La selezione è una sola: cominciandone una qui, quella del campo sparisce.
+        chat.view.composer.deselect();
+        if (shift && chat.view.log.extend_selection(x, y)) || chat.view.log.mouse_down(x, y) {
             self.chat_log_pressed = Some(id);
             self.win.capture_mouse();
         }
@@ -110,6 +113,7 @@ impl App {
     pub(super) fn chat_log_release(&mut self, x: f32, y: f32) -> bool {
         let Some(id) = self.chat_log_pressed.take() else { return false };
         self.win.release_mouse();
+        self.win.kill_timer(super::chat_find_glue::CHAT_SEL_TIMER);
         let action = self.chat_mut(id).and_then(|c| c.view.log.mouse_up(x, y));
         self.chat_log_do(id, action);
         self.invalidate();
@@ -119,6 +123,7 @@ impl App {
     /// Mouse catturato perso; `true` se la pressione era del registro.
     pub(super) fn chat_log_press_cancel(&mut self) -> bool {
         let Some(id) = self.chat_log_pressed.take() else { return false };
+        self.win.kill_timer(super::chat_find_glue::CHAT_SEL_TIMER);
         if let Some(c) = self.chat_mut(id) {
             c.view.log.mouse_cancel();
         }
@@ -132,6 +137,7 @@ impl App {
         if self.chat_mut(id).is_some_and(|c| c.view.log.mouse_move(x, y)) {
             self.invalidate();
         }
+        self.chat_select_autoscroll(id);
         true
     }
 
@@ -154,8 +160,14 @@ impl App {
 
     pub(super) fn chat_log_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
         let id = self.chat_log_at(x, y)?;
-        let hand = self.panes.get(&id)?.chat()?.view.log.hand_at(x, y);
-        Some(if hand { CursorKind::Hand } else { CursorKind::Arrow })
+        let log = &self.panes.get(&id)?.chat()?.view.log;
+        Some(if log.hand_at(x, y) {
+            CursorKind::Hand
+        } else if log.text_at(x, y) {
+            CursorKind::IBeam
+        } else {
+            CursorKind::Arrow
+        })
     }
 
     /// Rotella orizzontale, o `Shift` con quella verticale: scorre di lato ciò che è più largo
@@ -232,6 +244,7 @@ impl App {
                     }
                 }
             },
+            Some(Action::Copy(text)) => self.chat_copy_text(&text),
             // Li ha già eseguiti il registro.
             Some(Action::Toggle(_) | Action::End) | None => {}
         }

@@ -13,9 +13,11 @@
 
 pub mod block;
 pub mod composer;
+mod copy;
 mod file_card;
 pub mod input;
 pub mod log;
+mod plain;
 pub mod queue;
 mod status;
 mod steps;

@@ -227,6 +227,7 @@ impl App {
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
             }
         }
+        self.chat_search_sync();
     }
 
     /// Finestra dei candidati dell'IME sotto il cursore del campo.

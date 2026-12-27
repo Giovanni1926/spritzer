@@ -60,6 +60,19 @@ alto, il campo per scrivere in basso.
 - Le richieste dell'agente (permessi, domande, piani) si leggono ma non si può ancora rispondere: si
   può solo interrompere con `Esc`.
 
+### Cercare, selezionare, copiare
+
+- `Ctrl+Shift+F` apre la barra di ricerca dei terminali: evidenzia le occorrenze in messaggi,
+  passi e diff di tutta la conversazione, `Invio` e le frecce passano da una all'altra. Le righe
+  richiuse che ne nascondono una si aprono, e tornano com'erano chiudendo la barra (`Esc`).
+- Si seleziona trascinando, anche attraverso più messaggi (oltre il bordo il registro scorre);
+  doppio click per una parola, `Shift`+click per allungare, `Ctrl+Shift+A` per tutta la
+  conversazione. La selezione resta mentre arriva altro testo.
+- `Ctrl+C`, `Ctrl+Shift+C` o il tasto destro copiano il testo selezionato come si legge. Con la
+  selezione nel registro quella del campo sparisce, e viceversa.
+- Passando il mouse su una risposta o su un blocco di codice compare «Copia»: la risposta si copia
+  come Markdown, il codice senza recinti. Non c'è un'esportazione su file.
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,
@@ -103,7 +116,7 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 
 ## Cosa non vale per una conversazione
 
-Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali. Una conversazione
+Copy mode e variabili `$env` riguardano solo i terminali. Una conversazione
 non è fra le destinazioni di Prompt Cleaner.
 
 ## Cosa si salva
