@@ -8,6 +8,7 @@ use crate::boundary::platform::sandbox::{self, Sandbox};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::usage;
 use super::chat_glue::ChatPane;
+use super::chat_terminal_glue::Back;
 use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
@@ -489,6 +490,7 @@ impl App {
         self.prompt_verify_forget_pane(id);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         self.chat_closed(id);
+        self.chat_back_closed(id);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -621,6 +623,7 @@ impl App {
         let mut prompt_due = false;
         let mut command_finished = false;
         let mut start_error = None;
+        let mut back_to_chat = Vec::new();
         for (key, ev) in self.inbox.drain() {
             let id = PaneId(key);
             match ev {
@@ -701,7 +704,12 @@ impl App {
                         let rows = p.term().map(|t| t.vt.screen_rows()).unwrap_or_default();
                         start_error = start_failure(code, &rows, &command, key).or(start_error);
                     }
-                    self.remove_pane(id);
+                    // Nato da una conversazione: uscito l'agente, si torna lì.
+                    if p.back.is_some() {
+                        back_to_chat.push(id);
+                    } else {
+                        self.remove_pane(id);
+                    }
                 }
             }
         }
@@ -722,6 +730,9 @@ impl App {
         }
         if command_finished && self.explorer.prompt_snapshot().is_some() {
             self.prompt_analyze_data();
+        }
+        for id in back_to_chat {
+            self.terminal_to_chat(id, false);
         }
         self.upload_tick();
         self.update_ime_pos();
@@ -977,11 +988,13 @@ pub(super) struct PaneState {
     /// Agente e impronta delle variabili «$env» con cui è partito (None per shell e sandbox):
     /// se l'impronta attuale è diversa il pane va riavviato (src/control/app/env_glue.rs).
     pub(super) env_fp: Option<(crate::entity::agent_env::Target, u64)>,
+    /// Terminale aperto da una conversazione: ci si torna (src/control/app/chat_terminal_glue.rs).
+    pub(super) back: Option<Box<Back>>,
 }
 
 impl PaneState {
     pub(super) fn new(body: PaneBody, program: Program, cwd: String, env_fp: Option<(crate::entity::agent_env::Target, u64)>) -> Self {
-        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp }
+        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp, back: None }
     }
 
     pub(super) fn term(&self) -> Option<&TermPane> {

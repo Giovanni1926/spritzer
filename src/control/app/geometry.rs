@@ -226,8 +226,12 @@ impl App {
             .into_iter()
             .filter(|(id, _)| self.panes.contains_key(id))
             .find_map(|(id, r)| {
-                if header::restart_at(r, x, y) && self.env_pane_outdated(id) {
+                let outdated = self.env_pane_outdated(id);
+                if header::restart_at(r, x, y) && outdated {
                     return Some((id, HeaderBtn::Restart));
+                }
+                if self.header_switch(id).is_some_and(|s| header::switch_at(r, outdated, s, x, y)) {
+                    return Some((id, HeaderBtn::Switch));
                 }
                 header::button_at(r, x, y).map(|b| (id, b))
             })

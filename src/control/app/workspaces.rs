@@ -224,7 +224,9 @@ impl App {
                         self.chat_open_pane(id, cwd, engine, Some(&file));
                         Ok(())
                     }
-                    (program, _) => self.spawn_pane(id, &cwd, program),
+                    (program, None) => self.spawn_pane(id, &cwd, program),
+                    // Terminale aperto da una conversazione (#255).
+                    (program, Some(file)) => self.spawn_pane(id, &cwd, program.clone()).map(|()| self.chat_keep_back(id, &program, file)),
                 };
                 match started {
                     Ok(()) => crate::boundary::cli::mcp::terminal_bind_pane(id.0, &ws_key),
@@ -276,7 +278,7 @@ impl App {
             panes: self
                 .panes
                 .iter()
-                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.persisted(), chat: p.chat().and_then(|c| c.file.id()).map(str::to_string) }))
+                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.persisted(), chat: p.chat().and_then(|c| c.file.id()).or_else(|| p.back.as_ref().and_then(|b| b.file.as_deref())).map(str::to_string) }))
                 .collect(),
             names: self.names.iter().map(|(id, n)| (id.0.to_string(), n.clone())).collect(),
         };
@@ -336,6 +338,7 @@ impl App {
             self.prompt_controls_forget(id);
             crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
             self.chat_closed(id);
+            self.chat_back_closed(id);
             self.names.remove(&id);
             if self.rename.as_ref().is_some_and(|r| r.id == id) {
                 self.rename = None;

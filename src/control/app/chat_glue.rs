@@ -83,6 +83,11 @@ impl ChatPane {
         self.session.is_some()
     }
 
+    /// Chiude l'agente e aspetta che sia finito (#255). `false` se è ancora vivo.
+    pub(super) fn stop_agent(&mut self) -> bool {
+        self.session.take().is_none_or(ChatSession::finish)
+    }
+
     /// Avvia l'agente senza mandare niente, perché dichiari i suoi elenchi. Se non parte l'errore
     /// non si mostra: lo dirà il primo messaggio. `false` se la conversazione è di un'altra
     /// finestra.
