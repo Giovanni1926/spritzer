@@ -392,14 +392,29 @@ mod tests {
         assert!(Cell::Empty.paint().is_none());
     }
 
+    /// SplitMix64: numeri sparsi come quelli del sistema, ma sempre gli stessi. Una successione
+    /// regolare (i multipli di una costante) va a tempo con gli ultimi usciti e salta dei verbi.
+    fn scattered(seed: u64) -> u64 {
+        let mut z = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
     #[test]
     fn a_verb_does_not_come_back_among_the_next_eight() {
         let mut verbs = Verbs::default();
-        let out: Vec<_> = (0..500u64).map(|i| verbs.pick(i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 7)).collect();
+        let out: Vec<_> = (1..=500).map(|i| verbs.pick(scattered(i))).collect();
         for w in out.windows(RECENT + 1) {
             assert!(!w[..RECENT].contains(&w[RECENT]), "{w:?}");
         }
         assert!(VERBS.iter().all(|v| out.contains(v)), "prima o poi escono tutti");
+        // Dopo otto uscite ognuno degli altri 27 ha il suo numero, nessuno escluso.
+        let free: std::collections::HashSet<_> = (0..(VERBS.len() - RECENT) as u64)
+            .map(|n| Verbs { recent: out[..RECENT].to_vec() }.pick(n))
+            .collect();
+        assert_eq!(free.len(), VERBS.len() - RECENT);
+        assert!(out[..RECENT].iter().all(|v| !free.contains(v)));
         assert_eq!(Verbs::default().pick(0), VERBS[0]);
         assert_eq!(Verbs::default().pick(34), VERBS[34]);
     }
