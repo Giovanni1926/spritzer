@@ -66,7 +66,7 @@ Guides: [agents and the Agents column](https://giovanni1926.github.io/spritzer/e
 - A file tree that refreshes when agents or other programs change files, with multiple selection, drag and drop, copy, cut and paste.
 - Git status and worktrees in the explorer.
 - File tabs, split view and detached windows, find and replace, formatting, and a choice of encoding.
-- Markdown preview, image viewers and diffs.
+- Markdown preview, PDF viewer, image viewers and diffs.
 
 <p align="center"><img src="site/assets/shots/en/markdown-preview.webp" alt="A Markdown file in preview" width="800"></p>
 

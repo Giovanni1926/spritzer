@@ -55,6 +55,7 @@ $AllScenes = @(
     'usage',            # pannello consumo
     'explorer-editor',  # albero dei file ed editor
     'markdown-preview', # anteprima Markdown del README
+    'pdf',              # PDF dimostrativo in sola lettura con barra di stato e zoom
     'find-file',        # Cerca file (doppio Shift) con risultati
     'sql',              # foglio SQL con la griglia dei risultati
     'api',              # richiesta .http con la risposta
@@ -185,6 +186,338 @@ function New-DemoProject {
     Invoke-Git $Docs init -q -b main
     Invoke-Git $Docs add -A
     Invoke-Git $Docs commit -q -m 'Docs skeleton'
+}
+
+# ---------- PDF dimostrativo (scena pdf) ----------
+
+function Get-PdfEscaped([string]$s) {
+    $s.Replace('\', '\\').Replace('(', '\(').Replace(')', '\)')
+}
+function Pdf-TextOp([int]$x, [int]$y, [int]$size, [bool]$bold, [string]$color, [string]$text) {
+    $font = if ($bold) { '/F2' } else { '/F1' }
+    "$color rg BT $font $size Tf $x $y Td ($(Get-PdfEscaped $text)) Tj ET"
+}
+function Pdf-BoxOp([int]$x, [int]$y, [int]$w, [int]$h, [string]$color) { "$color rg $x $y $w $h re f" }
+function Pdf-RuleOp([int]$x1, [int]$y1, [int]$x2, [int]$y2, [string]$color) {
+    "$color RG 1 w $x1 $y1 m $x2 $y2 l S"
+}
+function New-PdfPage([string]$title, [string]$subtitle, $ops, [int]$number, [int]$total) {
+    $c = New-Object System.Collections.Generic.List[string]
+    $c.Add((Pdf-BoxOp 0 772 595 70 '0.07 0.42 0.40'))
+    $c.Add((Pdf-TextOp 40 806 20 $true '1 1 1' $title))
+    $c.Add((Pdf-TextOp 40 784 10 $false '0.85 0.94 0.93' $subtitle))
+    foreach ($o in $ops) { $c.Add($o) }
+    $c.Add((Pdf-RuleOp 40 60 555 60 '0.82 0.85 0.88'))
+    $c.Add((Pdf-TextOp 40 42 8 $false '0.42 0.46 0.52' 'Acme Shop - documento dimostrativo'))
+    $c.Add((Pdf-TextOp 500 42 8 $false '0.42 0.46 0.52' "$number / $total"))
+    ($c -join "`n")
+}
+
+# PDF A4 di 4 pagine con contenuti finti, scritto a mano (solo Helvetica standard).
+function New-DemoPdf([string]$path, [string]$lang) {
+    $ink = '0.12 0.15 0.2'; $muted = '0.42 0.46 0.52'; $accent = '0.07 0.42 0.40'
+    $white = '1 1 1'; $soft = '0.94 0.97 0.97'; $line = '0.82 0.85 0.88'; $alt = '0.97 0.98 0.98'
+    $it = $lang -eq 'it'
+    $pages = @()
+
+    # Pagina 1: panoramica e tabella.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Ordini e spedizioni'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Questa guida descrive il ciclo di un ordine in Acme Shop,"
+        $o += Pdf-TextOp 40 680 11 $false $muted "dalla conferma del carrello alla consegna al cliente."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'In sintesi'
+        $rows = @(
+            @('Area', 'Responsabile', 'Tempo'),
+            @('Carrello', 'Shop', 'Immediato'),
+            @('Pagamento', 'Cassa', '5 minuti'),
+            @('Spedizione', 'Magazzino', '2 giorni'),
+            @('Resi', 'Assistenza', '14 giorni')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Area'
+        $o += Pdf-TextOp 200 611 10 $true $white 'Responsabile'
+        $o += Pdf-TextOp 380 611 10 $true $white 'Tempo'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 200 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 380 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-BoxOp 40 360 515 110 $soft
+        $o += Pdf-BoxOp 40 360 4 110 $accent
+        $o += Pdf-TextOp 60 442 12 $true $accent 'Nota'
+        $o += Pdf-TextOp 60 418 11 $false $ink 'Gli ordini superiori a 50 euro hanno la spedizione gratuita.'
+        $o += Pdf-TextOp 60 400 11 $false $ink 'I codici sconto si applicano al totale del carrello.'
+        $o += Pdf-TextOp 60 382 11 $false $ink 'Lo storico degli ordini resta disponibile per 24 mesi.'
+        $o += Pdf-TextOp 40 310 13 $true $ink 'Primi passi'
+        $o += Pdf-TextOp 40 282 11 $false $ink '1. Apri la sezione Ordini della colonna di sinistra.'
+        $o += Pdf-TextOp 40 256 11 $false $ink '2. Scegli un ordine per vedere righe e pagamenti.'
+        $o += Pdf-TextOp 40 230 11 $false $ink '3. Usa il filtro per stato e data di creazione.'
+        $pages += New-PdfPage 'Manuale operativo' 'Acme Shop - guida per il team' $o 1 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Orders and shipping'
+        $o += Pdf-TextOp 40 694 11 $false $muted "This guide covers the life of an order in Acme Shop,"
+        $o += Pdf-TextOp 40 680 11 $false $muted "from cart confirmation to delivery at the customer."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'At a glance'
+        $rows = @(
+            @('Area', 'Owner', 'Time'),
+            @('Cart', 'Shop', 'Instant'),
+            @('Payment', 'Checkout', '5 minutes'),
+            @('Shipping', 'Warehouse', '2 days'),
+            @('Returns', 'Support', '14 days')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Area'
+        $o += Pdf-TextOp 200 611 10 $true $white 'Owner'
+        $o += Pdf-TextOp 380 611 10 $true $white 'Time'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 200 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 380 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-BoxOp 40 360 515 110 $soft
+        $o += Pdf-BoxOp 40 360 4 110 $accent
+        $o += Pdf-TextOp 60 442 12 $true $accent 'Note'
+        $o += Pdf-TextOp 60 418 11 $false $ink 'Orders over 50 euros ship for free.'
+        $o += Pdf-TextOp 60 400 11 $false $ink 'Discount codes apply to the cart total.'
+        $o += Pdf-TextOp 60 382 11 $false $ink 'Order history is kept for 24 months.'
+        $o += Pdf-TextOp 40 310 13 $true $ink 'Getting started'
+        $o += Pdf-TextOp 40 282 11 $false $ink '1. Open the Orders section in the left column.'
+        $o += Pdf-TextOp 40 256 11 $false $ink '2. Pick an order to see its lines and payments.'
+        $o += Pdf-TextOp 40 230 11 $false $ink '3. Use the filter by status and creation date.'
+        $pages += New-PdfPage 'Operations handbook' 'Acme Shop - team guide' $o 1 4
+    }
+
+    # Pagina 2: spedizioni e tracciamento.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Spedizioni e tracciamento'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Ogni pacco riceve un codice di tracciamento quando lascia il magazzino."
+        $o += Pdf-TextOp 40 680 11 $false $muted "Lo stato cambia da preparazione a spedito e infine a consegnato."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Stati del pacco'
+        $states = @(
+            @('In preparazione', 'Il magazzino sta scegliendo gli articoli.'),
+            @('Spedito', 'Il corriere ha ritirato il pacco.'),
+            @('In transito', 'Il pacco si trova al centro di smistamento.'),
+            @('Consegnato', 'La consegna e stata firmata dal cliente.')
+        )
+        $y = 606
+        foreach ($s in $states) {
+            $o += Pdf-BoxOp 40 ($y - 2) 8 8 $accent
+            $o += Pdf-TextOp 60 $y 11 $true $ink $s[0]
+            $o += Pdf-TextOp 200 $y 11 $false $muted $s[1]
+            $o += Pdf-RuleOp 40 ($y - 18) 555 ($y - 18) $line
+            $y -= 38
+        }
+        $o += Pdf-TextOp 40 430 13 $true $ink 'Modificare la consegna'
+        $o += Pdf-TextOp 40 404 11 $false $ink 'Prima della partenza si possono cambiare indirizzo e giorno.'
+        $o += Pdf-TextOp 40 388 11 $false $ink 'Dopo la partenza il corriere propone una nuova data di consegna.'
+        $o += Pdf-TextOp 40 372 11 $false $ink 'Le consegne in punti di ritiro sono gratuite.'
+        $o += Pdf-BoxOp 40 230 515 100 $soft
+        $o += Pdf-BoxOp 40 230 4 100 $accent
+        $o += Pdf-TextOp 60 302 12 $true $accent 'Suggerimento'
+        $o += Pdf-TextOp 60 278 11 $false $ink 'Controlla sempre il codice postale prima di stampare l etichetta.'
+        $o += Pdf-TextOp 60 260 11 $false $ink 'Un indirizzo incompleto ferma il pacco in magazzino.'
+        $pages += New-PdfPage 'Spedizioni e tracciamento' 'Acme Shop - guida per il team' $o 2 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Shipping and tracking'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Every parcel gets a tracking code when it leaves the warehouse."
+        $o += Pdf-TextOp 40 680 11 $false $muted "The state moves from preparing to shipped and finally to delivered."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Parcel states'
+        $states = @(
+            @('Preparing', 'The warehouse is picking the items.'),
+            @('Shipped', 'The carrier has collected the parcel.'),
+            @('In transit', 'The parcel is at the sorting centre.'),
+            @('Delivered', 'The delivery was signed for by the customer.')
+        )
+        $y = 606
+        foreach ($s in $states) {
+            $o += Pdf-BoxOp 40 ($y - 2) 8 8 $accent
+            $o += Pdf-TextOp 60 $y 11 $true $ink $s[0]
+            $o += Pdf-TextOp 200 $y 11 $false $muted $s[1]
+            $o += Pdf-RuleOp 40 ($y - 18) 555 ($y - 18) $line
+            $y -= 38
+        }
+        $o += Pdf-TextOp 40 430 13 $true $ink 'Changing the delivery'
+        $o += Pdf-TextOp 40 404 11 $false $ink 'Before dispatch you can change the address and the day.'
+        $o += Pdf-TextOp 40 388 11 $false $ink 'After dispatch the carrier offers a new delivery date.'
+        $o += Pdf-TextOp 40 372 11 $false $ink 'Pickup point deliveries are free of charge.'
+        $o += Pdf-BoxOp 40 230 515 100 $soft
+        $o += Pdf-BoxOp 40 230 4 100 $accent
+        $o += Pdf-TextOp 60 302 12 $true $accent 'Tip'
+        $o += Pdf-TextOp 60 278 11 $false $ink 'Always check the postcode before printing the label.'
+        $o += Pdf-TextOp 60 260 11 $false $ink 'An incomplete address holds the parcel in the warehouse.'
+        $pages += New-PdfPage 'Shipping and tracking' 'Acme Shop - team guide' $o 2 4
+    }
+
+    # Pagina 3: resi e rimborsi.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Resi e rimborsi'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Il cliente puo chiedere un reso entro 14 giorni dalla consegna."
+        $o += Pdf-TextOp 40 680 11 $false $muted "Il rimborso parte dopo il controllo del pacco in magazzino."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Procedura di reso'
+        $steps = @(
+            @('1', 'Richiesta', 'Il cliente compila il modulo dalla pagina dell ordine.'),
+            @('2', 'Etichetta', 'Spritzer prepara il codice di reso per il corriere.'),
+            @('3', 'Controllo', 'Il magazzino verifica integrita e contenuto.'),
+            @('4', 'Rimborso', 'Il pagamento torna sul metodo usato per l acquisto.')
+        )
+        $y = 604
+        foreach ($s in $steps) {
+            $o += Pdf-BoxOp 40 ($y - 4) 24 24 $accent
+            $o += Pdf-TextOp 48 ($y + 2) 12 $true $white $s[0]
+            $o += Pdf-TextOp 80 $y 11 $true $ink $s[1]
+            $o += Pdf-TextOp 180 ($y - 16) 10 $false $muted $s[2]
+            $y -= 48
+        }
+        $o += Pdf-BoxOp 40 300 515 110 $soft
+        $o += Pdf-BoxOp 40 300 4 110 $accent
+        $o += Pdf-TextOp 60 382 12 $true $accent 'Tempi di rimborso'
+        $o += Pdf-TextOp 60 358 11 $false $ink 'Carta di credito: 3 giorni lavorativi dal controllo.'
+        $o += Pdf-TextOp 60 340 11 $false $ink 'Bonifico: 5 giorni lavorativi dal controllo.'
+        $o += Pdf-TextOp 60 322 11 $false $ink 'Contanti alla consegna: accredito sul conto del cliente.'
+        $o += Pdf-TextOp 40 250 11 $false $muted 'I resi fuori termine vengono rifiutati e rispediti al mittente.'
+        $pages += New-PdfPage 'Resi e rimborsi' 'Acme Shop - guida per il team' $o 3 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Returns and refunds'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Customers can request a return within 14 days of delivery."
+        $o += Pdf-TextOp 40 680 11 $false $muted "The refund starts after the warehouse checks the parcel."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Return procedure'
+        $steps = @(
+            @('1', 'Request', 'The customer fills in the form from the order page.'),
+            @('2', 'Label', 'Spritzer prepares the return code for the carrier.'),
+            @('3', 'Check', 'The warehouse checks condition and contents.'),
+            @('4', 'Refund', 'The payment goes back to the original method.')
+        )
+        $y = 604
+        foreach ($s in $steps) {
+            $o += Pdf-BoxOp 40 ($y - 4) 24 24 $accent
+            $o += Pdf-TextOp 48 ($y + 2) 12 $true $white $s[0]
+            $o += Pdf-TextOp 80 $y 11 $true $ink $s[1]
+            $o += Pdf-TextOp 180 ($y - 16) 10 $false $muted $s[2]
+            $y -= 48
+        }
+        $o += Pdf-BoxOp 40 300 515 110 $soft
+        $o += Pdf-BoxOp 40 300 4 110 $accent
+        $o += Pdf-TextOp 60 382 12 $true $accent 'Refund times'
+        $o += Pdf-TextOp 60 358 11 $false $ink 'Credit card: 3 working days after the check.'
+        $o += Pdf-TextOp 60 340 11 $false $ink 'Bank transfer: 5 working days after the check.'
+        $o += Pdf-TextOp 60 322 11 $false $ink 'Cash on delivery: credited to the customer account.'
+        $o += Pdf-TextOp 40 250 11 $false $muted 'Late returns are refused and sent back to the sender.'
+        $pages += New-PdfPage 'Returns and refunds' 'Acme Shop - team guide' $o 3 4
+    }
+
+    # Pagina 4: contatti e assistenza.
+    $o = @()
+    if ($it) {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Contatti e assistenza'
+        $o += Pdf-TextOp 40 694 11 $false $muted "Il team di Acme Shop risponde dal lunedi al venerdi, dalle 9 alle 18."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Chi contattare'
+        $rows = @(
+            @('Argomento', 'Canale', 'Risposta'),
+            @('Ordini e pagamenti', 'ordini@acme.example', '1 giorno'),
+            @('Spedizioni', 'spedizioni@acme.example', '4 ore'),
+            @('Resi e rimborsi', 'resi@acme.example', '2 giorni'),
+            @('Accesso al gestionale', 'supporto@acme.example', '1 giorno')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Argomento'
+        $o += Pdf-TextOp 210 611 10 $true $white 'Canale'
+        $o += Pdf-TextOp 410 611 10 $true $white 'Risposta'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 210 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 410 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-TextOp 40 420 13 $true $ink 'Prima di scrivere'
+        $o += Pdf-TextOp 40 394 11 $false $ink 'Tieni a portata di mano il numero dell ordine e il codice di tracciamento.'
+        $o += Pdf-TextOp 40 378 11 $false $ink 'Allega lo screenshot dell errore se il problema riguarda il pagamento.'
+        $o += Pdf-BoxOp 40 200 515 100 $soft
+        $o += Pdf-BoxOp 40 200 4 100 $accent
+        $o += Pdf-TextOp 60 272 12 $true $accent 'Fine del documento'
+        $o += Pdf-TextOp 60 248 11 $false $ink 'Questa guida e un esempio: nomi, indirizzi e tempi sono inventati.'
+        $o += Pdf-TextOp 60 230 11 $false $ink 'Per approfondire apri la guida dell editor sul sito di Spritzer.'
+        $pages += New-PdfPage 'Contatti e assistenza' 'Acme Shop - guida per il team' $o 4 4
+    } else {
+        $o += Pdf-TextOp 40 720 17 $true $ink 'Contacts and support'
+        $o += Pdf-TextOp 40 694 11 $false $muted "The Acme Shop team answers Monday to Friday, from 9 to 18."
+        $o += Pdf-TextOp 40 640 13 $true $ink 'Who to contact'
+        $rows = @(
+            @('Topic', 'Channel', 'Reply'),
+            @('Orders and payments', 'orders@acme.example', '1 day'),
+            @('Shipping', 'shipping@acme.example', '4 hours'),
+            @('Returns and refunds', 'returns@acme.example', '2 days'),
+            @('Back-office access', 'support@acme.example', '1 day')
+        )
+        $o += Pdf-BoxOp 40 600 515 30 $accent
+        $o += Pdf-TextOp 50 611 10 $true $white 'Topic'
+        $o += Pdf-TextOp 210 611 10 $true $white 'Channel'
+        $o += Pdf-TextOp 410 611 10 $true $white 'Reply'
+        $y = 582
+        for ($i = 1; $i -lt $rows.Count; $i++) {
+            if ($i % 2 -eq 0) { $o += Pdf-BoxOp 40 ($y - 6) 515 26 $alt }
+            $o += Pdf-TextOp 50 $y 10 $false $ink $rows[$i][0]
+            $o += Pdf-TextOp 210 $y 10 $false $ink $rows[$i][1]
+            $o += Pdf-TextOp 410 $y 10 $false $ink $rows[$i][2]
+            $o += Pdf-RuleOp 40 ($y - 8) 555 ($y - 8) $line
+            $y -= 26
+        }
+        $o += Pdf-TextOp 40 420 13 $true $ink 'Before writing'
+        $o += Pdf-TextOp 40 394 11 $false $ink 'Keep the order number and the tracking code at hand.'
+        $o += Pdf-TextOp 40 378 11 $false $ink 'Attach a screenshot of the error if the issue is about payment.'
+        $o += Pdf-BoxOp 40 200 515 100 $soft
+        $o += Pdf-BoxOp 40 200 4 100 $accent
+        $o += Pdf-TextOp 60 272 12 $true $accent 'End of document'
+        $o += Pdf-TextOp 60 248 11 $false $ink 'This guide is a sample: names, addresses and times are made up.'
+        $o += Pdf-TextOp 60 230 11 $false $ink 'To learn more, open the Editor guide on the Spritzer website.'
+        $pages += New-PdfPage 'Contacts and support' 'Acme Shop - team guide' $o 4 4
+    }
+
+    # Oggetti PDF: 1 catalogo, 2 pagine, 3.. pagine e contenuti, poi i due font.
+    $objs = New-Object System.Collections.Generic.List[string]
+    $kids = @()
+    for ($i = 0; $i -lt $pages.Count; $i++) { $kids += "$(3 + 2 * $i) 0 R" }
+    $objs.Add('<< /Type /Catalog /Pages 2 0 R >>')
+    $objs.Add("<< /Type /Pages /Kids [$($kids -join ' ')] /Count $($pages.Count) >>")
+    for ($i = 0; $i -lt $pages.Count; $i++) {
+        $pageId = 3 + 2 * $i
+        $contentId = $pageId + 1
+        $objs.Add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 11 0 R /F2 12 0 R >> >> /Contents $contentId 0 R >>")
+        $stream = $pages[$i]
+        $objs.Add("<< /Length $($stream.Length) >>`nstream`n$stream`nendstream")
+    }
+    $objs.Add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
+    $objs.Add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
+
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append("%PDF-1.4`n")
+    $offsets = @()
+    for ($i = 0; $i -lt $objs.Count; $i++) {
+        $offsets += $sb.Length
+        [void]$sb.Append("$($i + 1) 0 obj`n$($objs[$i])`nendobj`n")
+    }
+    $xref = $sb.Length
+    [void]$sb.Append("xref`n0 $($objs.Count + 1)`n")
+    [void]$sb.Append("0000000000 65535 f `n")
+    foreach ($off in $offsets) { [void]$sb.Append(("{0:0000000000} 00000 n `n" -f $off)) }
+    [void]$sb.Append("trailer`n<< /Size $($objs.Count + 1) /Root 1 0 R >>`nstartxref`n$xref`n%%EOF`n")
+
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    $enc = [Text.Encoding]::GetEncoding(28591)
+    [IO.File]::WriteAllBytes($path, $enc.GetBytes($sb.ToString()))
 }
 
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -1169,6 +1502,14 @@ $SceneDefs = [ordered]@{
         Config  = 'editor_width = 0.6'
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         Act     = { Start-Sleep -Seconds 3; Open-File 'README.md'; Start-Sleep -Seconds 3 }
+    }
+    'pdf' = @{
+        Config  = 'editor_width = 0.6'
+        Prepare = {
+            Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } }
+            New-DemoPdf (Join-Path $Project 'manual.pdf') $script:lang
+        }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'manual.pdf'; Start-Sleep -Seconds 4 }
     }
     'find-file' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
