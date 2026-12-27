@@ -146,6 +146,50 @@ pub(crate) fn locate_program(cmd: &str) -> Found {
     locate(cmd, &install_dirs())
 }
 
+/// Percorso completo del programma con cui inizia `cmd` e argomenti che lo seguono, per avviarlo
+/// senza passare da una shell. `None` se non si trova.
+pub fn resolve_program(cmd: &str) -> Option<(PathBuf, Vec<String>)> {
+    let mut words = split_args(cmd).into_iter();
+    let token = words.next().filter(|t| !t.is_empty())?;
+    let dirs = if token.contains(['\\', '/', ':']) {
+        vec![PathBuf::new()]
+    } else {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        std::env::split_paths(&path).chain(install_dirs()).collect()
+    };
+    let program = find_program(&token, &dirs, &path_exts(), &|p| p.is_file())?;
+    Some((program, words.collect()))
+}
+
+/// Logica pura di [`resolve_program`]. Un file senza estensione non si avvia: accanto agli shim
+/// `.cmd` npm mette uno script di shell con lo stesso nome.
+fn find_program(token: &str, dirs: &[PathBuf], exts: &[String], exists: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    let lower = token.to_ascii_lowercase();
+    let whole = exts.iter().any(|e| lower.ends_with(e.as_str()));
+    dirs.iter().find_map(|d| {
+        let exact = whole.then(|| d.join(token)).filter(|p| exists(p));
+        exact.or_else(|| exts.iter().map(|e| d.join(format!("{token}{e}"))).find(|p| exists(p)))
+    })
+}
+
+/// Divide una riga di comando agli spazi fuori dalle virgolette; le barre rovesciate restano
+/// (sono percorsi).
+fn split_args(cmd: &str) -> Vec<String> {
+    let (mut out, mut word, mut quoted) = (Vec::new(), None::<String>, false);
+    for c in cmd.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            c if c.is_whitespace() && !quoted => out.extend(word.take()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    out.extend(word);
+    out
+}
+
 /// Dove si trova il programma con cui inizia `cmd`.
 fn locate(cmd: &str, extra: &[PathBuf]) -> Found {
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
@@ -566,6 +610,27 @@ pub fn template_cwd(tpl: &str, ws_cwd: &str, home: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_lines_are_split_outside_quotes() {
+        assert_eq!(split_args(r#" "C:\Program Files\x\claude.exe"  --model  "a b" "" "#), [r"C:\Program Files\x\claude.exe", "--model", "a b", ""]);
+        assert!(split_args("  ").is_empty());
+    }
+
+    #[test]
+    fn programs_resolve_to_a_file_that_can_start() {
+        let files = [r"C:\npm\claude", r"C:\npm\claude.cmd", r"C:\bin\claude.exe", r"C:\bin\tool.1.exe"].map(PathBuf::from);
+        let exts = [".exe".to_string(), ".cmd".to_string()];
+        let find = |token: &str, dirs: &[&str]| {
+            let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+            find_program(token, &dirs, &exts, &|p| files.iter().any(|f| f == p))
+        };
+        assert_eq!(find("claude", &[r"C:\npm", r"C:\bin"]), Some(files[1].clone()), "lo script senza estensione si salta");
+        assert_eq!(find("claude.exe", &[r"C:\npm", r"C:\bin"]), Some(files[2].clone()));
+        assert_eq!(find("tool.1", &[r"C:\bin"]), Some(files[3].clone()), "il punto nel nome non è un'estensione");
+        assert_eq!(find(r"C:\bin\claude", &[""]), Some(files[2].clone()));
+        assert_eq!(find("codex", &[r"C:\npm"]), None);
+    }
 
     #[test]
     fn first_token_and_app() {

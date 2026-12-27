@@ -38,6 +38,10 @@
 //!   `save_png(path, &Raster) -> Result<usize, String>` scrive il PNG in modo atomico (cartelle
 //!   create se mancano, stessa codifica di entity).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
+//! - [`child`]: processi senza console con stdin, stdout e stderr collegati a pipe
+//!   (`spawn(&Spec, Option<&pty::Job>) -> Child`), per i programmi che parlano a righe. `Child`
+//!   ha le tre pipe e un `Arc<Proc>`: `wait` (con o senza limite di tempo) e `kill_tree`, che
+//!   termina anche tutti i processi discendenti. Muoiono con l'app.
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
 //! - [`sound`]: suoni di notifica.
@@ -64,7 +68,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, capture, clipboard, conn_registry, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, capture, child, clipboard, conn_registry, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

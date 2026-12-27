@@ -504,7 +504,7 @@ impl App {
             Wake::Git => self.on_git(false),
             Wake::GitRemovals => self.on_git(true),
             Wake::Sessions => self.on_sessions(),
-            Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
+            Wake::Update | Wake::Upload | Wake::Integrations | Wake::Chat => self.invalidate(),
             // File caricati in background (editor o diff): si applicano e si ridisegna.
             Wake::Editor => {
                 self.explorer.on_file_loads();

@@ -2703,6 +2703,11 @@ static EN: &[(&str, &str)] = &[
     ("nei pesi manca {}", "the weights lack {}"),
     ("nei pesi {} ha forma {}, serve {}", "in the weights {} has shape {}, expected {}"),
     ("nei pesi {} è {}, serve {}", "in the weights {} is {}, expected {}"),
+    // Conversazioni con gli agenti: errori del motore.
+    ("Agente non trovato su questo computer", "Agent not found on this computer"),
+    ("Impossibile avviare l'agente", "Could not start the agent"),
+    ("L'agente si è chiuso da solo", "The agent closed unexpectedly"),
+    ("Risposta dell'agente non prevista", "Unexpected response from the agent"),
 ];
 
 #[cfg(test)]

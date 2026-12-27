@@ -1,6 +1,7 @@
 //! Sistemi esterni: git, consumo degli agenti, layout salvato su disco, programmi installati,
 //! immagini e diagrammi dell'anteprima Markdown, richieste dell'API explorer.
 
+pub mod agent_chat;
 pub mod api_client;
 pub mod claude_plan;
 pub mod conn_import;
