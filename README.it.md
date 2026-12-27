@@ -36,7 +36,7 @@ Una conversazione è una chat con un agente dentro un pane, al posto del termina
 
 - Agenti Claude Code, Codex, GitHub Copilot CLI, opencode e Antigravity, con modello, ragionamento e permessi che si cambiano anche a metà conversazione.
 - Comandi e skill con `/`, file del workspace con `@`, immagini allegate, messaggi in coda, ricerca nella chat e Prompt Cleaner con la matita sotto il campo.
-- Schede di permesso, domande e piani sopra il campo, con `1`, `2` ed `Esc`; «Consenti sempre» vale solo per quella conversazione.
+- Schede di permesso, domande e piani sopra il campo, con `1`, `2`, `3` ed `Esc`; «Consenti sempre» vale solo per quella conversazione e «Consenti tutto» salta i permessi successivi della conversazione.
 - Agenti del progetto in `.spritzer/agents.json` (nome, motore, modello, ragionamento e obiettivo), con fiducia, interruttori e delega: scheda con i passi, pane del delegato, riga in colonna Agenti, permessi riportati nella chat e avviso se lo stesso file cambia in due posti.
 - "Apri nel terminale" riprende la stessa sessione e "Torna alla conversazione" riporta indietro; la conversazione si riprende anche da Sessioni.
 - I messaggi stanno solo sul computer, in `%LOCALAPPDATA%\spritzer\chats`, e restano 30 giorni dalla chiusura del pane; le bozze non inviate in `chat-drafts.json`.

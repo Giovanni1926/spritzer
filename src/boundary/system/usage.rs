@@ -2019,7 +2019,12 @@ pub(crate) fn level_color(t: &Theme, frac: f32) -> u32 {
     }
 }
 
-const METER_W: f32 = 200.0;
+/// Spazio minimo lasciato al riepilogo quando ci sono i misuratori: i valori restano per esteso.
+const MIN_SUMMARY_W: f32 = 80.0;
+const METER_GAP: f32 = 8.0;
+const LABEL_GAP: f32 = 2.0;
+const BAR_W: f32 = 54.0;
+const TEXT_GAP: f32 = 6.0;
 
 /// Cosa disegnare: preparato da [`Monitor::view`].
 pub struct View {
@@ -2054,28 +2059,43 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
 /// Riassunto a sinistra e misuratori a destra, quanti ce ne stanno. La usano anche le conversazioni
 /// (src/boundary/ui/chat/usage.rs).
 pub fn draw_strip(d: &mut Draw, t: &Theme, r: Rect, summary: &str, ms: &[Meter]) {
-    let fit = ((r.w * 0.55) / METER_W).floor().max(0.0) as usize;
-    let shown = &ms[..ms.len().min(fit)];
-    let meters_w = shown.len() as f32 * METER_W;
+    // Ogni misuratore prende la larghezza che serve a etichetta, barretta e valore per esteso.
+    let measure = |m: &Meter| {
+        let label_w = d.r.ui_text_width(&m.label) + 1.0;
+        let text_w = d.r.ui_text_width(&m.text) + 1.0;
+        let bar_w = if m.bar { BAR_W } else { 0.0 };
+        let total = label_w + LABEL_GAP + if m.bar { bar_w + TEXT_GAP } else { 0.0 } + text_w + METER_GAP;
+        (label_w, bar_w, text_w, total)
+    };
+    let avail = (r.w - 16.0 - MIN_SUMMARY_W).max(0.0);
+    let mut layouts = Vec::new();
+    let mut meters_w = 0.0;
+    for m in ms {
+        let l = measure(m);
+        if meters_w + l.3 > avail {
+            break;
+        }
+        meters_w += l.3;
+        layouts.push((m, l));
+    }
     d.ui_text(summary, r.x + 8.0, r.y + 3.0, (r.w - meters_w - 16.0).max(0.0), r.h, hex(t.fg));
     let mut x = r.x + r.w - meters_w;
-    for m in shown {
-        d.ui_text(&m.label, x, r.y + 3.0, 52.0, r.h, hex(t.muted));
-        let (bx, by, bw, bh) = (x + 54.0, r.y + r.h / 2.0 - 3.0, 54.0, 6.0);
-        let (text_x, text_w) = if m.bar {
+    for (m, (label_w, bar_w, text_w, total)) in layouts {
+        d.ui_text(&m.label, x, r.y + 3.0, label_w + 1.0, r.h, hex(t.muted));
+        let mut text_x = x + label_w + LABEL_GAP;
+        if m.bar {
+            let (bx, by, bw, bh) = (text_x, r.y + r.h / 2.0 - 3.0, bar_w, 6.0);
             d.fill(bx, by, bw, bh, hex(t.surface));
             if m.segs.is_empty() {
                 d.fill(bx, by, bw * m.frac, bh, hex(level_color(t, m.frac)));
             } else {
                 seg_bar(d, t, bx, by, bw, bh, &m.segs);
             }
-            (bx + bw + 6.0, METER_W - 54.0 - bw - 10.0)
-        } else {
-            (bx, METER_W - 54.0 - 6.0)
-        };
+            text_x = bx + bw + TEXT_GAP;
+        }
         let tc = if m.bar && m.segs.is_empty() && m.frac >= 0.8 { level_color(t, m.frac) } else { t.fg };
-        d.ui_text(&m.text, text_x, r.y + 3.0, text_w, r.h, hex(tc));
-        x += METER_W;
+        d.ui_text(&m.text, text_x, r.y + 3.0, text_w + 1.0, r.h, hex(tc));
+        x += total;
     }
 }
 

@@ -36,7 +36,7 @@ A conversation is a chat with an agent inside a pane, in place of the terminal (
 
 - Agents Claude Code, Codex, GitHub Copilot CLI, opencode and Antigravity, with model, reasoning and permissions that can be changed halfway through a conversation too.
 - Commands and skills with `/`, workspace files with `@`, image attachments, queued messages, search in the chat and Prompt Cleaner from the pencil under the field.
-- Permission, question and plan cards above the field, with `1`, `2` and `Esc`; "Always allow" applies only to that conversation.
+- Permission, question and plan cards above the field, with `1`, `2`, `3` and `Esc`; "Always allow" applies only to that conversation and "Allow all" skips later permissions in that conversation.
 - Project agents in `.spritzer/agents.json` (name, engine, model, reasoning and goal), with trust, switches and delegation: a card with live steps, the delegate's pane, a row in the Agents column, permissions reported in the chat and a warning when the same file changes in two places.
 - "Open in terminal" resumes the same session and "Back to the conversation" goes back; a conversation can also be resumed from Sessions.
 - Messages stay on the computer only, in `%LOCALAPPDATA%\spritzer\chats`, and remain 30 days after the pane is closed; unsent drafts in `chat-drafts.json`.

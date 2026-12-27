@@ -1007,7 +1007,7 @@ impl Codex {
         let Some(i) = self.requests.iter().position(|r| r.key == key) else { return };
         let Request { id, form, .. } = self.requests.remove(i);
         // Solo un «consenti» esplicito consente, e solo questa volta.
-        let allow = answer == Reply::Allow;
+        let allow = matches!(answer, Reply::Allow | Reply::AllowAll);
         let result = match form {
             Form::Decision => json!({ "decision": if allow { "accept" } else { "decline" } }),
             Form::Permissions(granted) => json!({ "permissions": if allow { granted } else { json!({}) }, "scope": "turn" }),

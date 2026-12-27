@@ -338,15 +338,16 @@ pub fn mirror_id(run: &str, id: &str) -> String {
 
 /// Decide su una richiesta emessa dal delegato (#263):
 /// - i permessi restano all'utente (`Ask`), tranne le modifiche sicure al progetto in «Accetta le
-///   modifiche»/«Automatica» della chat delegante, che il delegato può fare da solo (`Allow`);
+///   modifiche»/«Automatica» della chat delegante, che il delegato può fare da solo (`Allow`), e
+///   tutti i permessi quando la chat delegante ha «Consenti tutto» (`parent_allow_all`);
 /// - comandi, pagine, strumenti e file fuori dalla cartella si chiedono sempre, anche in
 ///   «Automatica»;
 /// - le regole «Consenti sempre» del delegato sono nella sua conversazione e le applica `Conversation`;
 /// - domande e piani si rifiutano subito, perché il delegato non può fermarsi ad aspettarli.
-pub fn decide_permission(cwd: &Path, parent_mode: PermissionMode, pending: &Pending) -> DelegateDecision {
+pub fn decide_permission(cwd: &Path, parent_mode: PermissionMode, parent_allow_all: bool, pending: &Pending) -> DelegateDecision {
     match pending {
         Pending::Permission(req) => {
-            if matches!(parent_mode, PermissionMode::AcceptEdits | PermissionMode::Auto) && is_safe_project_edit(cwd, req) {
+            if parent_allow_all || (matches!(parent_mode, PermissionMode::AcceptEdits | PermissionMode::Auto) && is_safe_project_edit(cwd, req)) {
                 DelegateDecision::Allow
             } else {
                 DelegateDecision::Ask
@@ -1149,10 +1150,11 @@ mod tests {
             ..Default::default()
         });
         // In «Chiede sempre» si chiede sempre, anche per una modifica al progetto.
-        assert_eq!(decide_permission(cwd, PermissionMode::Ask, &edit_ok), DelegateDecision::Ask);
-        assert_eq!(decide_permission(cwd, PermissionMode::Plan, &edit_ok), DelegateDecision::Ask);
-        assert_eq!(decide_permission(cwd, PermissionMode::AcceptEdits, &edit_ok), DelegateDecision::Allow);
-        assert_eq!(decide_permission(cwd, PermissionMode::Auto, &edit_ok), DelegateDecision::Allow);
+        assert_eq!(decide_permission(cwd, PermissionMode::Ask, false, &edit_ok), DelegateDecision::Ask);
+        assert_eq!(decide_permission(cwd, PermissionMode::Plan, false, &edit_ok), DelegateDecision::Ask);
+        assert_eq!(decide_permission(cwd, PermissionMode::AcceptEdits, false, &edit_ok), DelegateDecision::Allow);
+        assert_eq!(decide_permission(cwd, PermissionMode::Auto, false, &edit_ok), DelegateDecision::Allow);
+        assert_eq!(decide_permission(cwd, PermissionMode::Ask, true, &edit_ok), DelegateDecision::Allow, "consenti tutto");
 
         // Percorsi nascosti, protetti o fuori cartella si chiedono sempre, anche in Accetta/Auto.
         for bad in [".git/config", ".spritzer/agents.json", ".env", "../escape.rs", "C:\\Windows\\win.ini", "opencode.json"] {
@@ -1162,7 +1164,7 @@ mod tests {
                 cwd: Some(cwd.display().to_string()),
                 ..Default::default()
             });
-            assert_eq!(decide_permission(cwd, PermissionMode::Auto, &req), DelegateDecision::Ask, "{bad}");
+            assert_eq!(decide_permission(cwd, PermissionMode::Auto, false, &req), DelegateDecision::Ask, "{bad}");
         }
 
         // Comandi, pagine e strumenti si chiedono sempre, anche in Automatica.
@@ -1177,7 +1179,7 @@ mod tests {
                 cwd: Some(cwd.display().to_string()),
                 ..Default::default()
             });
-            assert_eq!(decide_permission(cwd, PermissionMode::Auto, &req), DelegateDecision::Ask);
+            assert_eq!(decide_permission(cwd, PermissionMode::Auto, false, &req), DelegateDecision::Ask);
         }
 
         // Domande e piani non restano mai bloccati: rifiutati subito.
@@ -1185,11 +1187,28 @@ mod tests {
             id: "q1".into(),
             questions: vec![Question { text: "Quale porta?".into(), ..Default::default() }],
         });
-        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &q), DelegateDecision::Deny { .. }));
+        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, false, &q), DelegateDecision::Deny { .. }));
         let plan = Pending::Plan(PlanRequest { id: "pl1".into(), text: "1. Fai".into() });
-        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, &plan), DelegateDecision::Deny { .. }));
+        assert!(matches!(decide_permission(cwd, PermissionMode::Auto, false, &plan), DelegateDecision::Deny { .. }));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn consenti_tutto_della_chat_delegante_consente_solo_i_permessi_del_delegato() {
+        let cwd = Path::new("C:\\p");
+        let perm = Pending::Permission(PermissionRequest {
+            id: "p1".into(),
+            what: PermissionKind::Command { command: "cargo test".into() },
+            cwd: Some("C:\\p".into()),
+            ..Default::default()
+        });
+        assert_eq!(decide_permission(cwd, PermissionMode::Ask, true, &perm), DelegateDecision::Allow);
+        // Domande e piani restano rifiutati: «Consenti tutto» non li tocca.
+        let q = Pending::Question(QuestionRequest { id: "q".into(), questions: vec![Question { text: "Quale?".into(), ..Default::default() }] });
+        assert!(matches!(decide_permission(cwd, PermissionMode::Ask, true, &q), DelegateDecision::Deny { .. }));
+        let plan = Pending::Plan(PlanRequest { id: "pl".into(), text: "1. Fai".into() });
+        assert!(matches!(decide_permission(cwd, PermissionMode::Ask, true, &plan), DelegateDecision::Deny { .. }));
     }
 
     #[test]
