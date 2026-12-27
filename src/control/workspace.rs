@@ -1434,7 +1434,7 @@ mod tests {
         let items = items_for(&programs_from(Some(&two)));
         assert_eq!(items.len(), 11);
         assert_eq!(items[4].label, "WSL");
-        assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 7, ID_PROGRAM + 8]);
+        assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 8, ID_PROGRAM + 9]);
     }
 
     #[test]
