@@ -64,7 +64,10 @@ $AllScenes = @(
     'env',              # popover $env
     'settings',         # impostazioni
     'shortcuts',        # foglio delle scorciatoie (F1)
-    'first-run'         # schermata di primo avvio
+    'first-run',        # schermata di primo avvio
+    'chat-new',         # conversazione: schermata Nuova conversazione con agenti del progetto
+    'chat-permission',  # conversazione: scheda di permesso sopra il campo
+    'chat-delegate'     # conversazione: scheda della delega in corso e riga in colonna Agenti
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +156,7 @@ $Temp = "$Local\Temp"
 $pngDir = Join-Path $tempRoot 'png'
 $script:app = $null
 $script:server = $null
+$script:chatFake = $null
 $report = New-Object System.Collections.Generic.List[string]
 
 function Invoke-Git([string]$dir) {
@@ -261,7 +265,7 @@ function New-UsageHistory {
 
 # Toglie sessioni, transcript e statusLine dei finti agenti della scena prima (lo storico resta).
 function Reset-LiveData {
-    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts'), (Join-Path $Local 'spritzer\prompt-snippets'), (Join-Path $Local 'spritzer\captures') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts'), (Join-Path $Local 'spritzer\prompt-snippets'), (Join-Path $Local 'spritzer\captures'), (Join-Path $Local 'spritzer\chats'), (Join-Path $Local 'spritzer\chat-drafts.json'), (Join-Path $Roaming 'spritzer\trusted-folders.json'), (Join-Path $Roaming 'spritzer\accepted-agents.json'), (Join-Path $Project '.spritzer') -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $script:historyFiles -notcontains $_.FullName } | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Directory -Recurse -ErrorAction SilentlyContinue |
@@ -411,7 +415,14 @@ function Write-Layout($workspaces, [int]$active = 0) {
         $tabs += , ([ordered]@{ name = $ws.name; layout = [ordered]@{ root = $ws.tree; focus = $ws.focus; zoomed = $false }; cwd = $ws.cwd })
         foreach ($k in $ws.panes.Keys) {
             $p = $ws.panes[$k]
-            $panes["$k"] = [ordered]@{ cwd = $ws.cwd; program = $p.program }
+            if ($p.Contains('chat')) {
+                # Conversazione: program_ext { chat = <motore> } e, se c'e', il file dei messaggi.
+                $saved = [ordered]@{ cwd = $ws.cwd; program = 'shell'; program_ext = [ordered]@{ chat = $p.chat } }
+                if ($p.Contains('file')) { $saved['chat'] = $p.file }
+                $panes["$k"] = $saved
+            } else {
+                $panes["$k"] = [ordered]@{ cwd = $ws.cwd; program = $p.program }
+            }
             if ($p.Contains('name')) { $names["$k"] = $p.name }
             if ($p.Contains('scenario')) { $agents["$k"] = $p.scenario }
         }
@@ -490,6 +501,119 @@ function Write-SnippetsLibrary($items) {
     Write-Json (Join-Path $Local "spritzer\prompt-snippets\$name") ([ordered]@{ v = 1; snippets = @($items | ForEach-Object { [ordered]@{ name = $_[0]; text = $_[1] } }) })
 }
 
+# ---------- conversazioni (scene chat-*) ----------
+
+# Cartelle possibili nel registro di fiducia: il percorso sostituito e quello reale del disco.
+function Get-ChatFolderKeys {
+    $keys = New-Object System.Collections.Generic.List[string]
+    foreach ($k in @($Project, (Join-Path $tempRoot 'acme-shop'))) {
+        $full = [IO.Path]::GetFullPath($k)
+        if (-not $keys.Contains($full)) { $keys.Add($full) }
+    }
+    $keys
+}
+
+# Fiducia nella cartella del progetto demo (senza la domanda della schermata).
+function Write-ChatTrust {
+    $folders = [ordered]@{}
+    foreach ($k in Get-ChatFolderKeys) { $folders[$k] = $true }
+    Write-Json (Join-Path $Roaming 'spritzer\trusted-folders.json') ([ordered]@{ v = 1; folders = $folders })
+}
+
+# Impronta di un agente del progetto, come project_agents::fingerprint (sha256 dei campi).
+function Get-AgentFingerprint([string]$folder, $a) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $buf = New-Object System.Collections.Generic.List[byte]
+    foreach ($f in @('agent-v1', $folder, $a.name, $a.engine, $a.model, $a.effort, $a.goal)) {
+        if ($null -eq $f) {
+            $buf.AddRange([byte[]](0, 0, 0, 0, 0, 0, 0, 0))
+        } else {
+            $bytes = [Text.Encoding]::UTF8.GetBytes([string]$f)
+            $buf.AddRange([BitConverter]::GetBytes([uint64]($bytes.Length + 1)))
+            $buf.AddRange($bytes)
+        }
+    }
+    ($sha.ComputeHash($buf.ToArray()) | ForEach-Object { $_.ToString('x2') }) -join ''
+}
+
+# Agenti del progetto e le loro accettazioni, per la schermata Nuova conversazione.
+function Write-ChatProjectAgents([string]$lang) {
+    if ($lang -eq 'it') {
+        $agents = @(
+            [ordered]@{ name = 'documentatore'; engine = 'copilot'; model = 'auto'; goal = "Aggiorna la documentazione in docs/ quando cambiano API, comandi o comportamento visibile." },
+            [ordered]@{ name = 'revisore'; engine = 'codex'; model = 'gpt-5.5'; effort = 'high'; goal = "Rivede il diff del branch prima del commit: bug, casi limite e test mancanti." },
+            [ordered]@{ name = 'tester'; engine = 'claude'; goal = "Scrive ed esegue i test dei file toccati e riporta quelli che falliscono." }
+        )
+    } else {
+        $agents = @(
+            [ordered]@{ name = 'documentatore'; engine = 'copilot'; model = 'auto'; goal = "Updates the docs in docs/ when APIs, commands or visible behaviour change." },
+            [ordered]@{ name = 'revisore'; engine = 'codex'; model = 'gpt-5.5'; effort = 'high'; goal = "Reviews the branch diff before committing: bugs, edge cases and missing tests." },
+            [ordered]@{ name = 'tester'; engine = 'claude'; goal = "Writes and runs tests for the touched files and reports the ones that fail." }
+        )
+    }
+    $dir = Join-Path $Project '.spritzer'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Write-Json (Join-Path $dir 'agents.json') ([ordered]@{ agents = $agents })
+    $folders = [ordered]@{}
+    foreach ($k in Get-ChatFolderKeys) {
+        $map = [ordered]@{}
+        foreach ($a in $agents) {
+            $model = if ($a.Contains('model')) { $a.model } else { $null }
+            $effort = if ($a.Contains('effort')) { $a.effort } else { $null }
+            $rec = [ordered]@{ name = $a.name; engine = $a.engine; model = $model; effort = $effort; goal = $a.goal }
+            $map[$a.name] = Get-AgentFingerprint $k $rec
+        }
+        $folders[$k] = $map
+    }
+    Write-Json (Join-Path $Roaming 'spritzer\accepted-agents.json') ([ordered]@{ v = 1; folders = $folders })
+}
+
+function Ev([long]$at, $event) { [ordered]@{ at = $at; event = $event } }
+
+function New-ChatBaseEvents([string]$lang, [long]$start) {
+    $efforts = if ($lang -eq 'it') {
+        @(@{ id = 'low'; name = 'Basso' }, @{ id = 'medium'; name = 'Medio' }, @{ id = 'high'; name = 'Alto' })
+    } else {
+        @(@{ id = 'low'; name = 'Low' }, @{ id = 'medium'; name = 'Medium' }, @{ id = 'high'; name = 'High' })
+    }
+    $models = @(
+        [ordered]@{ id = 'opus'; name = 'Opus 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium' },
+        [ordered]@{ id = 'sonnet'; name = 'Sonnet 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium' }
+    )
+    $commands = if ($lang -eq 'it') {
+        @(
+            [ordered]@{ name = 'review'; description = 'Rilegge le modifiche del branch'; hint = '[branch]' },
+            [ordered]@{ name = 'compact'; description = 'Riassume la conversazione' },
+            [ordered]@{ name = 'release-note'; description = 'Scrive le note di rilascio'; skill = $true }
+        )
+    } else {
+        @(
+            [ordered]@{ name = 'review'; description = 'Reviews the changes on the branch'; hint = '[branch]' },
+            [ordered]@{ name = 'compact'; description = 'Summarizes the conversation' },
+            [ordered]@{ name = 'release-note'; description = 'Writes the release notes'; skill = $true }
+        )
+    }
+    @(
+        (Ev $start @{ type = 'session'; id = 'finta-demo'; version = '1.0.0' }),
+        (Ev ($start + 5) @{ type = 'options'; options = [ordered]@{ models = $models; modes = @('ask', 'accept_edits', 'plan', 'auto'); images = $true; interrupt = $true; resume = $true } }),
+        (Ev ($start + 10) @{ type = 'commands'; commands = $commands }),
+        (Ev ($start + 15) @{ type = 'selected'; model = 'opus'; effort = 'medium'; mode = 'ask' })
+    )
+}
+
+function Write-ChatFile([string]$id, $events) {
+    $file = Join-Path $Local "spritzer\chats\$id.jsonl"
+    Remove-Item $file -Force -ErrorAction SilentlyContinue
+    foreach ($e in $events) { Add-JsonLine $file $e }
+}
+
+function Write-ChatTurnRecording([string]$name, [long]$start, $turn) {
+    $file = Join-Path $tempRoot "chat-$name-$($script:lang).jsonl"
+    Remove-Item $file -Force -ErrorAction SilentlyContinue
+    foreach ($e in $turn) { Add-JsonLine $file $e }
+    $file
+}
+
 # Lascia la colonna Agenti ridotta a striscia (lascia spazio alla finestra del prompt).
 function Set-AgentsCollapsed {
     $path = Join-Path $Roaming 'spritzer\layout.json'
@@ -526,6 +650,10 @@ function Start-Demo([string]$lang) {
     $envs['SHOTS_LANG'] = $lang
     $envs['SHOTS_ROOT'] = $tempRoot
     $envs['SHOTS_EXE'] = $Exe
+    if ($script:chatFake) {
+        $envs['SPRITZER_CHAT_FAKE'] = $script:chatFake
+        $envs['SPRITZER_CHAT_FAKE_SPEED'] = '20'
+    }
     $script:app = [Diagnostics.Process]::Start($psi)
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $h = [IntPtr]::Zero
@@ -1096,6 +1224,105 @@ $SceneDefs = [ordered]@{
     'shortcuts' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         Act     = { Start-Sleep -Seconds 3; Until-Changed { Key 'F1' }; Start-Sleep -Seconds 1 }
+    }
+    'chat-new' = @{
+        Prepare = {
+            $script:chatFake = $null
+            $id = 'c0ffee01-00000001'
+            Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+            Write-ChatTrust
+            Write-ChatProjectAgents $script:lang
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-ChatFile $id (New-ChatBaseEvents $script:lang ($now - 5000))
+        }
+        Act     = { Start-Sleep -Seconds 3 }
+    }
+    'chat-permission' = @{
+        Prepare = {
+            $script:chatFake = $null
+            $id = 'c0ffee01-00000002'
+            Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+            Write-ChatTrust
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $start = $now - 10000
+            $base = New-ChatBaseEvents $script:lang $start
+            Write-ChatFile $id $base
+            if ($script:lang -eq 'it') {
+                $ask = 'Collega i codici sconto al carrello e lancia i test.'
+                $intro = "Parto da come il carrello calcola il totale e da cosa c'è già in ``discounts.ts``."
+                $read1 = '52 righe'; $read2 = '38 righe'
+                $reason = 'Esegue la suite dei test unitari'
+            } else {
+                $ask = 'Wire discount codes into the cart and run the tests.'
+                $intro = "I'll start from how the cart computes the total and from what is already in ``discounts.ts``."
+                $read1 = '52 lines'; $read2 = '38 lines'
+                $reason = 'Runs the unit test suite'
+            }
+            $t = $now
+            $turn = @(
+                (Ev $t @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }),
+                (Ev ($t + 150) @{ type = 'text_done'; item = 'm1'; text = $intro }),
+                (Ev ($t + 200) @{ type = 'step'; step = [ordered]@{ id = 's1'; kind = 'read'; title = 'src/cart.ts'; files = @(@{ path = 'src/cart.ts' }) } }),
+                (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $read1 }),
+                (Ev ($t + 300) @{ type = 'step'; step = [ordered]@{ id = 's2'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
+                (Ev ($t + 360) @{ type = 'step_done'; id = 's2'; status = 'done'; summary = $read2 }),
+                (Ev ($t + 420) @{ type = 'step'; step = [ordered]@{ id = 's3'; kind = 'execute'; title = 'npm test -- --reporter=dot'; detail = $reason } }),
+                (Ev ($t + 480) @{ type = 'permission'; request = [ordered]@{ id = 'p1'; step = 's3'; what = @{ kind = 'command'; command = 'npm test -- --reporter=dot' }; cwd = $Project; reason = $reason } })
+            )
+            $all = @(); $all += $base; $all += $turn
+            $script:chatFake = Write-ChatTurnRecording 'permission' $now $all
+            $script:askText = $ask
+        }
+        Act     = { Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4 }
+    }
+    'chat-delegate' = @{
+        Prepare = {
+            $script:chatFake = $null
+            $id = 'c0ffee01-00000003'
+            Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+            Write-ChatTrust
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $start = $now - 10000
+            $base = New-ChatBaseEvents $script:lang $start
+            Write-ChatFile $id $base
+            if ($script:lang -eq 'it') {
+                $ask = 'Collega i codici sconto al carrello, poi fai aggiornare la documentazione.'
+                $intro = 'Collego gli sconti e passo la documentazione a documentatore: in `docs/kb/` va scritto che il totale usa i codici sconto.'
+                $task = 'Aggiorna docs/kb/conversazioni.md con i codici sconto nel totale del carrello.'
+                $steps = @(
+                    [ordered]@{ kind = 'read'; title = 'README.md'; status = 'done'; summary = '41 righe' },
+                    [ordered]@{ kind = 'read'; title = 'docs/kb/conversazioni.md'; status = 'done'; summary = '38 righe' },
+                    [ordered]@{ kind = 'edit'; title = 'docs/kb/conversazioni.md'; status = 'done'; summary = '+12 -3' },
+                    [ordered]@{ kind = 'execute'; title = 'npm test -- --reporter=dot'; status = 'running' }
+                )
+            } else {
+                $ask = 'Wire discount codes into the cart, then have the docs updated.'
+                $intro = 'I wire the discount codes and hand the docs to documentatore: `docs/kb/` must say the total uses discount codes.'
+                $task = 'Update docs/kb/conversations.md with discount codes in the cart total.'
+                $steps = @(
+                    [ordered]@{ kind = 'read'; title = 'README.md'; status = 'done'; summary = '41 lines' },
+                    [ordered]@{ kind = 'read'; title = 'docs/kb/conversations.md'; status = 'done'; summary = '38 lines' },
+                    [ordered]@{ kind = 'edit'; title = 'docs/kb/conversations.md'; status = 'done'; summary = '+12 -3' },
+                    [ordered]@{ kind = 'execute'; title = 'npm test -- --reporter=dot'; status = 'running' }
+                )
+            }
+            $t = $now
+            $card = [ordered]@{
+                id = 'd1'; agent = 'documentatore'; engine = 'copilot'; task = $task
+                status = 'running'; started_at = $t + 350; tokens = 1840; steps = $steps
+            }
+            $turn = @(
+                (Ev $t @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }),
+                (Ev ($t + 150) @{ type = 'text_done'; item = 'm1'; text = $intro }),
+                (Ev ($t + 200) @{ type = 'step'; step = [ordered]@{ id = 's1'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
+                (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $(if ($script:lang -eq 'it') { '38 righe' } else { '38 lines' }) }),
+                (Ev ($t + 350) @{ type = 'delegate'; card = $card })
+            )
+            $all = @(); $all += $base; $all += $turn
+            $script:chatFake = Write-ChatTurnRecording 'delegate' $now $all
+            $script:askText = $ask
+        }
+        Act     = { Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4 }
     }
 }
 

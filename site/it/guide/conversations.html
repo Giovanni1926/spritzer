@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Conversazioni con gli agenti</title>
+  <meta name="description" content="Conversazioni con gli agenti in un pane: nuova conversazione, scelta di agente, modello e permessi, comandi con / e file con @, schede di permesso, agenti del progetto, delega, ritorno al terminale e ripresa.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <meta name="color-scheme" content="light dark">
+  <meta name="text-scale" content="scale">
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      try {
+        var t = localStorage.getItem("color-scheme");
+        if (t === "light" || t === "dark") document.querySelector('meta[name="color-scheme"]').content = t;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="../../style.css">
+  <script src="../../site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenuto">Vai al contenuto</a>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="34" height="34">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <ul>
+          <li><a href="../index.html">Home</a></li>
+          <li><a href="index.html" aria-current="page">Guide</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+        </ul>
+      </nav>
+      <div class="header-tools">
+        <nav class="lang-switch" aria-label="Lingua"><span class="lang-current" aria-current="true">IT</span><a href="../../en/guide/conversations.html" lang="en" hreflang="en">EN</a></nav>
+        <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="visually-hidden">Passa al tema scuro</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="visually-hidden">Passa al tema chiaro</span></span></button>
+      </div>
+      <button type="button" class="menu-button" aria-controls="site-drawer" aria-expanded="false" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span>Menu</span>
+      </button>
+    </div>
+  </header>
+
+  <dialog class="drawer" id="site-drawer" aria-label="Menu">
+    <div class="drawer-scroller">
+      <div class="drawer-sheet">
+        <div class="drawer-head">
+          <span class="drawer-title">Spritzer</span>
+          <button type="button" class="drawer-close" autofocus aria-label="Chiudi il menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <nav aria-label="Menu principale">
+          <ul>
+            <li><a href="../index.html">Home</a></li>
+            <li><a href="index.html" aria-current="page">Guide</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+          </ul>
+        </nav>
+        <div class="drawer-tools">
+          <nav class="lang-switch" aria-label="Lingua"><span class="lang-current" aria-current="true">IT</span><a href="../../en/guide/conversations.html" lang="en" hreflang="en">EN</a></nav>
+          <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="label">Passa al tema scuro</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="label">Passa al tema chiaro</span></span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <main id="contenuto">
+    <div class="wrap">
+      <div class="hero">
+        <h1>Conversazioni con gli agenti</h1>
+        <p class="lead">Una chat con un agente dentro un pane, al posto del terminale: messaggi leggibili, allegati, permessi a schede, agenti del progetto da delegare e il ritorno al terminale quando serve.</p>
+      </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#aprire">Aprire una conversazione</a></li>
+            <li><a href="#nuova-conversazione">La schermata «Nuova conversazione»</a></li>
+            <li><a href="#scrivere">Scrivere, allegare e seguire il lavoro</a></li>
+            <li><a href="#comandi-e-file">Comandi con / e file con @</a></li>
+            <li><a href="#permessi">Permessi, domande e piani</a></li>
+            <li><a href="#motori">I cinque motori: accesso e limiti</a></li>
+            <li><a href="#agenti-del-progetto">Agenti del progetto</a></li>
+            <li><a href="#delegare">Delegare a un agente del progetto</a></li>
+            <li><a href="#terminale">Apri nel terminale e ritorno</a></li>
+            <li><a href="#cosa-si-salva">Cosa resta sul computer</a></li>
+            <li><a href="#riprendere">Riaprire e riprendere</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="prose">
+<h2 id="aprire">Aprire una conversazione</h2>
+<p>Una conversazione è una chat con un agente dentro un pane, al posto del terminale: i messaggi in alto, il campo per scrivere in basso. Si apre con <kbd>Ctrl+B</kbd> <kbd>g</kbd>, con <strong>Nuova conversazione</strong> nel menu <code>▾</code> accanto al <code>+</code>, oppure dal launcher (<kbd>Ctrl+B</kbd> <kbd>Spazio</kbd>). Il tasto si cambia in <code>config.toml</code> con l'azione <code>new-chat</code>.</p>
+<p>La conversazione nasce nella cartella del workspace. Il pane si comporta come un terminale: tab, split, zoom, scambio, trascinamento, background, rinomina e chiusura con gli stessi tasti e menu; nelle tab ha l'icona di un fumetto. L'intestazione mostra il pallino dello stato, l'agente, il titolo (quello dato dall'agente, oppure la prima riga del primo messaggio, o il nome che hai scelto), lo stato, riduci a icona e chiudi. Gli stati sono al lavoro, in attesa, finito ed errore, con gli stessi suoni e lampeggi della colonna Agenti. Chiudere una conversazione con l'agente al lavoro o in attesa chiede conferma.</p>
+<p>L'agente parte con il primo messaggio. In una cartella fidata, se Spritzer non ne conosce ancora i modelli, parte appena si apre una conversazione nuova, senza mandare niente; riaprire Spritzer con molte conversazioni non avvia nulla. Se l'agente si chiude, riparte con il messaggio dopo e riprende la sessione. Se non parte, l'errore compare fra i messaggi e il testo si può riscrivere. Una sessione già esistente si apre in conversazione dalla sezione Sessioni (vedi <a href="#riprendere">Riaprire e riprendere</a>).</p>
+
+<h2 id="nuova-conversazione">La schermata «Nuova conversazione»</h2>
+<p>Finché non c'è nessun messaggio, sopra il campo si vede la schermata di scelta; si può comunque scrivere subito.</p>
+<ul>
+  <li><strong>Agente</strong>: Claude Code, Codex, GitHub Copilot, opencode e Antigravity, quelli che hanno un motore per le conversazioni, con «installato» o «non installato» e, se si conosce, il comando per installarlo.</li>
+  <li><strong>Modello iniziale</strong> e <strong>ragionamento</strong> (nelle cartelle fidate): aprono gli stessi elenchi delle tendine sotto il campo.</li>
+  <li><strong>Agenti del progetto</strong> (nelle cartelle fidate): quelli definiti in <code>.spritzer/agents.json</code>, con interruttore, motore, modello e obiettivo; da qui si aggiungono, modificano ed eliminano (vedi <a href="#agenti-del-progetto">Agenti del progetto</a>).</li>
+  <li><strong>Ultime conversazioni</strong>: le ultime cinque sessioni di Claude Code della cartella. Un click la riprende in questo pane, con i messaggi salvati o quelli della cronologia di Claude Code; se è già aperta in un altro pane si va lì. Ciò che è scritto nel campo resta.</li>
+</ul>
+<p>Agente, modello, livello e modalità dei permessi sono quelli dell'ultima conversazione usata nel workspace (l'ultima in cui hai mandato un messaggio o scelto da una tendina). Se quel modello non c'è più, un avviso lo dice e si usa quello predefinito dell'agente. La rotella scorre. Con il campo vuoto <kbd>Tab</kbd> e <kbd>Shift+Tab</kbd> passano da un punto all'altro, <kbd>Invio</kbd> lo preme ed <kbd>Esc</kbd> lo lascia.</p>
+<figure class="shot"><img src="../../assets/shots/it/chat-new.webp" alt="La schermata Nuova conversazione di Spritzer: in alto gli agenti Claude Code, Codex, GitHub Copilot, opencode e Antigravity con lo stato installato o non installato, sotto la fiducia nella cartella, il modello iniziale e il ragionamento, gli agenti del progetto con i loro interruttori e in fondo le ultime conversazioni." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La schermata «Nuova conversazione»: agente, modello iniziale, agenti del progetto da usare in delega e ultime conversazioni.</figcaption></figure>
+<h3 id="fiducia-nella-cartella">Fiducia nella cartella</h3>
+<p>Gli agenti avviati da Spritzer non mostrano la propria domanda di fiducia, e un progetto può far eseguire comandi sul computer con gli hook e i server MCP. Per questo, alla prima conversazione in una cartella, la schermata chiede «Ti fidi di questa cartella?». Prima di «Sì, mi fido» non parte nessun processo dell'agente, né per un messaggio né per leggere l'elenco dei modelli; un messaggio scritto resta nel campo. In una conversazione riaperta o ripresa la domanda compare sotto i messaggi, che restano leggibili, al primo gesto che ha bisogno dell'agente: un messaggio, <code>/</code>, un'immagine allegata o una tendina. Vale anche per un prompt mandato da Prompt Cleaner, che resta nella sua finestra.</p>
+<p>Dopo «No» non parte nulla e «Sì, mi fido» resta lì per cambiare idea. La risposta vale solo per quella cartella, non per le sottocartelle né per quelle che la contengono; collegamenti e giunzioni valgono per la cartella a cui portano. Si salva in <code>%APPDATA%\spritzer\trusted-folders.json</code>, mai nel progetto, e la configurazione di Claude Code non si tocca: se il file non si legge, nessuna cartella è fidata. Per ritirare un «sì»: tasto destro sull'intestazione di una conversazione, <strong>Non fidarti più di questa cartella</strong>. Gli agenti delle conversazioni aperte in quella cartella si fermano subito, il turno in corso risulta interrotto e la coda resta ferma; i terminali non sono toccati. Una cartella che non si può verificare (cancellata o non raggiungibile) non si può rendere fidata.</p>
+
+<h2 id="scrivere">Scrivere, allegare e seguire il lavoro</h2>
+<p>Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app, <kbd>Ctrl+B</kbd> compreso, valgono anche con il cursore nel campo.</p>
+<table>
+<thead><tr><th scope="col">Tasti</th><th scope="col">Azione</th></tr></thead>
+<tbody>
+<tr><td><kbd>Invio</kbd></td><td>manda; se l'agente lavora mette in coda</td></tr>
+<tr><td><kbd>Ctrl+Invio</kbd></td><td>interrompe l'agente e manda subito; con il campo vuoto manda il primo in coda</td></tr>
+<tr><td><kbd>Shift+Invio</kbd></td><td>va a capo</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>annulla la modifica di un messaggio in coda, altrimenti risponde no alla scheda aperta (a campo vuoto), altrimenti interrompe l'agente</td></tr>
+<tr><td><kbd>Su</kbd> con il campo vuoto</td><td>richiama i messaggi già mandati; <kbd>Su</kbd> e <kbd>Giù</kbd> li scorrono</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd> o <kbd>Ctrl+Shift+Z</kbd></td><td>annulla e ripete; dopo l'invio <kbd>Ctrl+Z</kbd> riporta il testo</td></tr>
+</tbody>
+</table>
+<p>I messaggi dell'utente stanno in un riquadro, con gli allegati per nome. Le risposte sono in Markdown: titoli, elenchi, tabelle, link, codice colorato; le immagini non si scaricano, resta il loro link. Il testo appare mentre arriva, con un cursore in fondo. Ogni cosa che fa l'agente è una riga con l'esito a destra («Letti cart.ts, discounts.ts · 90 righe», «Eseguito npm test · 27 test passati · 3,1 s»): un click mostra percorsi, comando intero, parametri e uscita (le ultime 200 righe, al massimo 16 KB). Mentre l'agente ragiona compare l'animazione dello spritz con un verbo napoletano e da quanto ragiona; con «Effetti di animazione» di Windows spento il disegno resta fermo. Poi resta la riga «Ragionamento 12 s», che si apre se l'agente ne ha dato il testo.</p>
+<p>Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze; un click sul nome lo apre nell'editor (alla prima riga cambiata) e «Apri diff» apre la vista diff rispetto a git. I link del testo aprono le pagine web nel browser interno o di sistema e i file del progetto nell'editor, anche con la riga (<code>src/cart.ts:12</code>). La rotella, la barra a destra e <kbd>Shift+PgSu</kbd>/<kbd>Shift+PgGiù</kbd> scorrono: se risali, il pane resta fermo e compare «Vai in fondo». <kbd>Ctrl+Shift+F</kbd> cerca in messaggi, passi e diff; si seleziona trascinando e si copia con <kbd>Ctrl+C</kbd> o <kbd>Ctrl+Shift+C</kbd>; passando il mouse su una risposta compare «Copia». Con la tastiera <kbd>Alt+Su</kbd> e <kbd>Alt+Giù</kbd> passano da un punto all'altro (righe da aprire, file, link), <kbd>Alt+Invio</kbd> lo attiva e <kbd>Alt+Fine</kbd> va in fondo.</p>
+<p>Sopra il campo compaiono anche la riga di stato («Al lavoro 18 s · 1,2k token»), l'elenco «Cose da fare» se l'agente tiene un elenco di attività, i messaggi in coda (fino a quattro visibili, con «Invia ora», modifica e ×) e la matita che apre <a href="prompt.html">Prompt Cleaner</a> con questa conversazione come destinazione, il testo del campo e le immagini allegate. Chiudendo Prompt Cleaner senza inviare non tocca niente; dopo l'invio il campo perde testo e allegati, a meno che nel frattempo non sia stato cambiato.</p>
+<p>Le immagini (PNG, JPEG, GIF, WebP) si incollano, si trascinano sul pane o si scelgono con la graffetta e diventano allegati con miniatura in cima al campo; la «×» le toglie. Un'immagine incollata dagli appunti si salva in <code>%LOCALAPPDATA%\spritzer\captures\</code>. Se il modello non accetta immagini lo dice accanto alle miniature e il messaggio non parte finché ci sono. Gli allegati non ancora inviati non si salvano: chiudendo Spritzer si perdono.</p>
+
+<h2 id="comandi-e-file">Comandi con / e file con @</h2>
+<p><code>/</code> a inizio messaggio apre sopra il campo i comandi e le skill dichiarati dall'agente, con la descrizione; l'elenco si filtra mentre scrivi. <kbd>Su</kbd> e <kbd>Giù</kbd> scelgono, <kbd>Invio</kbd> o <kbd>Tab</kbd> (o un click) mettono il nome nel campo, <kbd>Esc</kbd> chiude; con il nome già scritto per intero <kbd>Invio</kbd> manda. Se l'agente non è ancora partito, si avvia quando scrivi <code>/</code> per dire che comandi ha. I comandi che funzionano solo nel terminale (per esempio <code>/login</code>) non compaiono: scritti a mano non partono e sopra il campo compare <strong>Apri nel terminale</strong>, che apre il terminale nello stesso pane (il comando va scritto lì, non parte da solo). Un nome che l'agente non conosce parte come testo.</p>
+<p><code>@</code> cerca fra i file del workspace (lo stesso indice di «Cerca file») e scrive il percorso, relativo alla cartella dell'agente; valgono gli stessi tasti del menu <code>/</code>. Trascinare sul pane un file o una cartella, o incollarli da Esplora file, scrive la stessa menzione. La graffetta con un file di altro tipo scrive la menzione <code>@</code>.</p>
+
+<h2 id="permessi">Permessi, domande e piani</h2>
+<p>Quando l'agente aspetta l'utente, sopra il campo compare una scheda al posto della riga di stato; se le richieste sono più d'una si risponde a una alla volta («Richiesta 1 di 3»).</p>
+<ul>
+  <li><strong>Permesso</strong>: mostra il comando, le differenze dei file o l'indirizzo per intero, il motivo e la cartella. <kbd>1</kbd> consente, <kbd>2</kbd> consente sempre, <kbd>Esc</kbd> rifiuta.</li>
+  <li><strong>Domanda</strong>: si sceglie con un click o con <kbd>1</kbd>-<kbd>9</kbd>; se si possono scegliere più risposte, <kbd>Invio</kbd> o «Rispondi» conferma. Con più domande si va avanti una alla volta e si può tornare indietro; <kbd>Esc</kbd> non risponde.</li>
+  <li><strong>Piano</strong>: <kbd>1</kbd> approva e accetta le modifiche ai file, <kbd>2</kbd> approva e chiede ogni volta, <kbd>Esc</kbd> continua a pianificare. Accanto ai link è scritto dove portano; un piano con parti che non si vedrebbero impaginate si legge com'è scritto.</li>
+</ul>
+<p>Scrivere nel campo e premere <kbd>Invio</kbd> risponde con parole proprie: per una domanda è la risposta, per un permesso o un piano è un rifiuto con l'indicazione di che cosa fare; il testo del permesso rifiutato resta fra i messaggi. Una risposta non porta immagini: se nel campo ce ne sono, restano lì per il prossimo messaggio. Un messaggio di sole immagini, un comando dell'agente (<code>/review</code>) e un prompt inviato da Prompt Cleaner non sono risposte: vanno in coda. I tasti valgono solo a campo vuoto, allegati compresi; nel primo mezzo secondo la scheda non accetta né tasti né click, anche quando prende il posto di un'altra o si torna alla finestra; tenere premuto un tasto risponde una volta sola. Con il menu <code>/</code> o <code>@</code>, una tendina o la ricerca aperti i tasti sono loro. Cambiare la modalità dei permessi non risponde alla richiesta aperta; con Claude Code «Accetta le modifiche» e «Automatica» partono dopo la risposta. In un pane basso la scheda prende il posto di cose da fare, coda e messaggi; se non ci sta, la riga di stato chiede di ingrandirlo.</p>
+<figure class="shot"><img src="../../assets/shots/it/chat-permission.webp" alt="Una conversazione con Claude Code: i messaggi e i passi letti, il comando npm test in attesa e la scheda di permesso sopra il campo con il comando, il motivo, la cartella e i pulsanti per consentire, consentire sempre o rifiutare." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La scheda di permesso: <kbd>1</kbd> consente, <kbd>2</kbd> consente sempre in questa conversazione, <kbd>Esc</kbd> rifiuta.</figcaption></figure>
+<p><strong>«Consenti sempre»</strong> vale solo per quella conversazione, e la scheda dice che cosa copre: per i comandi di compilazione e di prova più comuni (<code>npm test</code>, <code>npm run …</code>, <code>cargo build</code>, <code>cargo test</code>, <code>go test</code>, <code>dotnet test</code>…) il comando con altri argomenti; per gli altri solo il comando identico, sempre nella stessa cartella. Fra gli argomenti in più non passano opzioni che possono avviare altri programmi, percorsi fuori dalla cartella e caratteri jolly: in quei casi la scheda ricompare. Non c'è per i comandi concatenati, con redirezioni, variabili, sostituzioni o caratteri invisibili, né dopo che l'agente ha cambiato cartella con <code>cd</code>, né per un comando fuori dalla sandbox. Per i file copre quei file, per le pagine il sito, per gli altri strumenti lo strumento con qualsiasi parametro.</p>
+<h3 id="modello-ragionamento-e-permessi">Modello, ragionamento e permessi</h3>
+<p>Sotto il campo, a sinistra del pulsante, ci sono le tendine; si cambiano anche a metà conversazione e la scelta vale dal messaggio dopo (con Claude Code la modalità dei permessi vale subito, anche sul turno in corso). <strong>Permessi</strong> offre «Chiede sempre», «Accetta le modifiche», «Pianifica» e, se l'agente la prevede, «Automatica»: modalità senza controlli non ce ne sono. <strong>Modello</strong> mostra l'elenco dichiarato dall'agente con il fornitore a destra; con più di 10 voci c'è il campo di ricerca (<kbd>Su</kbd>/<kbd>Giù</kbd>, <kbd>Invio</kbd>, <kbd>Esc</kbd>). <strong>Ragionamento</strong> mostra i livelli del modello scelto e sparisce se il modello non ne ha.</p>
+<p>Se l'agente non è ancora partito, aprire una tendina lo avvia per farsi dare gli elenchi (se non può partire, o la cartella non è fidata, non compare nessun errore). Intanto si vede l'ultimo elenco ricevuto da quell'agente da quando Spritzer è aperto; se non ce n'è, «Elenco non ancora disponibile», che si riempie da sé.</p>
+
+<h2 id="motori">I cinque motori: accesso e limiti</h2>
+<p>Ogni conversazione usa il programma dell'agente installato sul computer con il <strong>suo</strong> accesso e i <strong>suoi</strong> limiti: Spritzer non fa l'accesso al posto tuo e non unifica gli abbonamenti. La barra del consumo sotto la conversazione mostra contesto e limiti comunicati dall'agente. I comandi si cambiano in <code>%APPDATA%\spritzer\config.toml</code> con <code>claude_command</code>, <code>codex_command</code>, <code>opencode_command</code>, <code>copilot_command</code> e <code>antigravity_command</code>.</p>
+<table>
+<thead><tr><th scope="col">Agente</th><th scope="col">Installazione e accesso</th><th scope="col">Permessi e note</th></tr></thead>
+<tbody>
+<tr><td>Claude Code</td><td>Si installa con lo script di Claude Code; l'accesso è quello di Claude Code.</td><td>Tutte e quattro le modalità; «Accetta le modifiche» e «Automatica» partono dopo la risposta a una scheda aperta.</td></tr>
+<tr><td>Codex</td><td>Serve Codex 0.179.0 o successivo: <code>npm install -g @openai/codex</code>, accesso con <code>codex login</code>.</td><td>Chiede sempre, Pianifica, Automatica; «Accetta le modifiche» diventa «Chiede sempre». Le regole già consentite in Codex valgono ancora; i comandi solo da terminale (<code>/compact</code>, <code>/review</code>…) si aprono nel terminale.</td></tr>
+<tr><td>opencode</td><td>Serve opencode 2.6.4 o successivo: <code>npm install -g @opencode/cli</code>, accesso con <code>opencode auth login</code>.</td><td>Chiede sempre, Accetta le modifiche, Pianifica. Spritzer passa le sue regole solo al processo della conversazione; l'opencode dei terminali resta com'è.</td></tr>
+<tr><td>Antigravity</td><td>Si scarica dal sito di Antigravity; serve Antigravity CLI 1.6.3 o successivo (<code>agy</code>), accesso con <code>agy login</code>.</td><td>Chiede sempre (modalità «Default»), Accetta le modifiche («Accept edits»), Pianifica («Plan») e Automatica («Auto», se <code>agy</code> la offre). Valgono le regole <code>allow</code>, <code>deny</code> e <code>ask</code> già impostate in <code>agy</code>; <code>--dangerously-skip-permissions</code> non parte.</td></tr>
+<tr><td>GitHub Copilot</td><td>Serve Copilot CLI 1.0.129 o successivo: <code>npm install -g @github/copilot</code> oppure <code>winget install GitHub.Copilot</code>, accesso con <code>copilot login</code>.</td><td>Chiede sempre, Accetta le modifiche, Pianifica; «Automatica» non c'è. Modelli e livelli compaiono solo se Copilot li dichiara; i comandi solo da terminale rimandano ad «Apri nel terminale».</td></tr>
+</tbody>
+</table>
+<p>Se una versione è troppo vecchia la conversazione lo dice e non parte; se l'accesso manca o è scaduto dice il comando da usare. Le sessioni sono normali sessioni dell'agente: si ritrovano anche da terminale (<code>claude --resume</code>, <code>codex resume</code>, <code>opencode --session</code>, <code>copilot --resume</code>, <code>agy --conversation</code>). Delle sessioni di Antigravity il fork non è ancora offerto dalla conversazione.</p>
+
+<h2 id="agenti-del-progetto">Agenti del progetto</h2>
+<p>Nelle cartelle fidate, sotto «Modello iniziale», c'è l'elenco «Può delegare agli agenti del progetto (.spritzer/agents.json)». Un progetto senza questo file non delega, e non esistono agenti personali: gli unici agenti a cui una conversazione può delegare sono quelli scritti nel progetto.</p>
+<p>Il file sta in <code>.spritzer/agents.json</code> nella cartella del progetto. Ogni agente ha un <code>name</code>, un <code>engine</code> (<code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>opencode</code> o <code>antigravity</code>), un <code>goal</code> (che cosa fa e quando passargli il lavoro) e, facoltativi, <code>model</code> ed <code>effort</code>.</p>
+<pre><code>{
+  "agents": [
+    {
+      "name": "documentatore",
+      "engine": "copilot",
+      "model": "auto",
+      "goal": "Aggiorna la documentazione in docs/ quando cambiano API, comandi o comportamento visibile."
+    },
+    {
+      "name": "revisore",
+      "engine": "codex",
+      "effort": "high",
+      "goal": "Rivede il diff del branch prima del commit: bug, casi limite e test mancanti."
+    }
+  ]
+}</code></pre>
+<p>Permessi, comandi, argomenti e variabili non sono ammessi: i campi sconosciuti si segnalano e si ignorano, il resto dell'agente resta valido. Nomi uguali (senza badare alle maiuscole) non si possono ripetere; si accettano al massimo 50 agenti, con nome fino a 64 caratteri e obiettivo fino a 2000. Un agente con un errore viene ignorato e segnalato con la riga e il motivo, ma gli altri restano validi. Se il file intero non si legge (JSON non valido, troppo grande, non UTF-8, oppure <code>.spritzer/agents.json</code> è un collegamento che porta fuori dal progetto o non è un file) non si vedono agenti e Spritzer non lo riscrive dal modulo; va corretto a mano. Se il file è cambiato fuori da Spritzer mentre il modulo era aperto, il salvataggio si rifiuta invece di sovrascriverlo.</p>
+<p>Ogni agente dell'elenco ha un interruttore (spento vuol dire che non viene usato in questa conversazione), il nome, il motore con modello e ragionamento e l'obiettivo sotto. Gli interruttori accesi sono quelli dell'ultima conversazione del workspace (si salvano in <code>layout.json</code>); un agente nuovo parte acceso. <strong>Aggiungi agente</strong> apre un modulo con Nome, Motore, Modello, Ragionamento e Obiettivo; <strong>Modifica</strong> e <strong>Elimina</strong> sono sotto ogni agente accettato. Modello e Ragionamento si scelgono da un elenco (Predefinito, oppure quello che l'agente ha dichiarato; si può anche scrivere un valore a mano); cambiando motore, modello e ragionamento scelti per l'altro si azzerano. <strong>Salva</strong> scrive solo i campi cambiati e lascia come stavano formattazione, campi sconosciuti e gli altri agenti; <strong>Annulla</strong> o <kbd>Esc</kbd> chiude senza scrivere. Eliminare chiede conferma e toglie l'agente dal file.</p>
+<p><strong>Fiducia negli agenti</strong>: un agente non scritto da Spritzer su questo computer, o cambiato da allora (per esempio con un <code>git pull</code>), non viene usato e compare come «Agente da accettare», con tutti i suoi campi e i pulsanti <strong>Accetta</strong> ed <strong>Elimina</strong>. L'accettazione vale solo per quella cartella e ricorda l'impronta del contenuto dell'agente in <code>%APPDATA%\spritzer\accepted-agents.json</code>; se l'agente cambia ancora va accettato di nuovo, gli agenti salvati dal modulo qui sono già accettati e, eliminato un agente, la sua accettazione si dimentica. Per delegare servono anche la fiducia nella cartella e l'interruttore acceso.</p>
+
+<h2 id="delegare">Delegare a un agente del progetto</h2>
+<p>L'agente di una conversazione può passare un compito a uno degli agenti del progetto definiti in <code>.spritzer/agents.json</code>, che parte nella stessa cartella e lavora per conto suo. Lo decide l'agente stesso: quando l'utente glielo chiede o quando il compito rientra nell'obiettivo di uno degli agenti accesi (l'elenco degli agenti attivi con il loro obiettivo è nella descrizione dello strumento). Tutti i motori possono delegare a tutti.</p>
+<p>Si delega solo dalle conversazioni, non dai terminali, e si può avviare una delega alla volta per conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si delega. Il delegato parte subito, senza una conferma in più dell'utente, e non può delegare a sua volta. Spritzer non modifica le configurazioni degli agenti dell'utente: il collegamento alla conversazione vale solo per la sessione di quella chat, con un proprio segreto, e non c'è nei terminali (anche il server MCP di delega è separato da <code>spritzer mcp install</code>). Se il motore del delegato non è installato o manca l'accesso, l'errore leggibile arriva al delegante e compare come errore anche nella conversazione.</p>
+<figure class="shot"><img src="../../assets/shots/it/chat-delegate.webp" alt="Una conversazione che ha delegato a documentatore: la scheda della delega aperta con il compito, lo stato al lavoro, i passi letti e modificati, i pulsanti Apri e Ferma, e nella colonna Agenti la riga del delegato con il suo stato." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Una delega in corso: la scheda nella chat delegante con i passi dal vivo, <strong>Apri</strong> e <strong>Ferma</strong>; in colonna Agenti compare il delegato con il suo stato.</figcaption></figure>
+<p><strong>La scheda della delega.</strong> Nella chat che ha delegato compare una scheda con il nome dell'agente, il motore e il compito, lo stato, la durata e i token consumati. Mentre lavora è aperta e mostra i passi del delegato che arrivano dal vivo, con i pulsanti <strong>Ferma</strong> (ferma subito la delega) e <strong>Apri</strong>; un click sul titolo la apre o la chiude. A lavoro finito la scheda si richiude da sola e mostra in breve il resoconto; un click la riapre con il resoconto intero, i file toccati e l'eventuale errore. Gli esiti sono: al lavoro, chiede un permesso, finito, interrotto, errore, rifiutato.</p>
+<p><strong>Apri</strong> mette la conversazione del delegato in un pane accanto, senza interrompere chi ha delegato: in alto c'è il compito come «Compito da …» (il nome dell'agente delegante), poi i passi e le risposte del delegato, e si può scrivere nel suo campo. Il messaggio scritto lì va al delegato: se sta lavorando aspetta il turno successivo, altrimenti riprende la sua sessione; ciò che risponde resta nella sua chat ed entra nel resoconto consegnato al delegante. Chiudere quel pane non ferma il lavoro: la delega continua e si può riaprire con <strong>Apri</strong> (se è già in un pane, <strong>Apri</strong> porta lì). Nella colonna <strong>Agenti</strong> il delegato compare come riga sotto chi ha delegato, con il suo stato e il motore; un click porta alla sua scheda nella chat, non apre il pane. Le deleghe non suonano né fanno lampeggiare la taskbar a fine lavoro o per un errore: avvisano solo quando il delegato chiede un permesso.</p>
+<p><strong>Permessi del delegato.</strong> Le richieste di permesso del delegato compaiono come schede nella chat che ha delegato, con scritto chi chiede (per esempio «documentatore (GitHub Copilot) vuole eseguire un comando», oppure vuole modificare un file, scaricare una pagina o usare uno strumento). Se il pane del delegato è aperto la stessa richiesta si vede anche lì: rispondere in uno dei due posti chiude l'altra scheda e non si risponde due volte. Con «Accetta le modifiche» o «Automatica» nella chat principale le modifiche ai file ordinari dentro la cartella del progetto passano anche al delegato; i comandi, le pagine, gli strumenti e i file fuori dalla cartella (o nascosti e protetti) si chiedono sempre. In «Chiede sempre» e «Pianifica» si chiede sempre. «Consenti sempre» sulla scheda del delegato vale solo per quel delegato e fino alla fine della delega: non si applica alla chat principale e non passa a una delega successiva; le regole «Consenti sempre» della chat principale non valgono per il delegato. Domande e approvazioni di piani del delegato non aspettano l'utente: vengono rifiutate e il delegato prosegue con quello che ha.</p>
+<p><strong>File in comune e avanzamento.</strong> Se delegante e delegato modificano lo stesso file durante la delega, nella chat della delega compare un avviso con il nome del file e <strong>Apri diff</strong>, e lo stesso avviso arriva al delegante nel resoconto; nessuno dei due viene fermato e l'avviso resta aggiornato man mano che i file in comune compaiono. Durante il lavoro arrivano notifiche di avanzamento. Se il compito dura più del tempo che il motore del delegante aspetta una risposta (per Claude Code due minuti), l'agente delegante riceve «ancora al lavoro» con un identificativo per continuare ad attendere, mandare altre istruzioni allo stesso delegato o fermarlo ottenendo ciò che ha prodotto finora. Alla fine il delegante riceve l'esito (finito, interrotto, errore o rifiutato), i file toccati e il resoconto del delegato, presentato come un dato e non come un'istruzione da eseguire.</p>
+<p><strong>Fermare o chiudere.</strong> Interrompere la conversazione delegante ferma anche il delegato; chi vuole fermare solo il delegato può chiederlo all'agente o premere <strong>Ferma</strong> sulla scheda. Chiudere la conversazione chiude entrambi; anche uscire da Spritzer ferma le deleghe in corso, che non si riprendono alla riapertura. Le schede tornano alla riapertura con i messaggi della conversazione: una delega ancora in corso alla chiusura risulta <strong>Interrotta</strong> e il suo processo non riparte da solo; si possono rileggere il resoconto e i passi dalla scheda, e con <strong>Apri</strong> si vede la conversazione salvata senza avviare un agente.</p>
+
+<h2 id="terminale">Apri nel terminale e ritorno</h2>
+<p>Per ciò che la conversazione non fa (<code>/login</code>, configurazione, menu interattivi dell'agente). L'icona del terminale nell'intestazione chiude l'agente della conversazione e apre nello stesso pane, con la stessa posizione, tab e nome, il terminale che riprende la stessa sessione (<code>claude --resume &lt;id&gt;</code>, <code>codex resume &lt;id&gt;</code>, <code>opencode --session &lt;id&gt;</code>, <code>copilot --resume=&lt;id&gt;</code>, <code>agy --conversation &lt;id&gt;</code>). Se la conversazione non ha ancora messaggi si apre l'agente nuovo nella stessa cartella.</p>
+<p>Nell'intestazione di quel terminale <strong>Torna alla conversazione</strong> (l'icona del fumetto, con la scritta se il pane è largo) chiude il terminale e rimette la conversazione; vale anche se l'agente è già uscito e il terminale è rimasto aperto, e se il programma del terminale finisce (per esempio con <code>/exit</code>) si torna da soli. L'agente gira in un solo posto: prima si chiude quello che si lascia, e se sta lavorando o nella conversazione aspetta una risposta viene chiesta conferma.</p>
+<p>Al ritorno compaiono i messaggi scambiati nel terminale (solo con Claude Code). Il testo e gli allegati non inviati restano nel campo, i messaggi in coda restano fermi, i «consenti sempre» vanno dati di nuovo e le modalità che accettano le modifiche o decidono da sole tornano a «Chiede sempre». Si può chiudere Spritzer con il terminale aperto: alla riapertura il pane è ancora un terminale con il suo «Torna alla conversazione». Il testo non inviato si conserva, gli allegati no; se il terminale era un agente nuovo, alla riapertura ne parte un altro. Copy mode e variabili <code>$env</code> riguardano solo i terminali (vedi <a href="env-variables.html">Variabili per gli agenti</a>).</p>
+
+<h2 id="cosa-si-salva">Cosa resta sul computer</h2>
+<ul>
+  <li><code>layout.json</code> ricorda, per ogni workspace, le scelte dell'ultima conversazione (agente, modello, livello, permessi) e il pane con il suo agente e il file dei messaggi.</li>
+  <li>I messaggi di ogni conversazione stanno in <code>%LOCALAPPDATA%\spritzer\chats</code>, un file <code>.jsonl</code> per conversazione con accanto un piccolo <code>.json</code>, solo su questo computer. Si scrivono man mano: un arresto improvviso perde al massimo l'ultimo mezzo secondo.</li>
+  <li>Chiudere il pane non cancella i messaggi: restano 30 giorni, contati dalla chiusura, e si eliminano da soli all'avvio successivo. Eliminare la sessione dalla sezione Sessioni li cancella subito.</li>
+  <li>Il testo non inviato e quello del messaggio in coda che si sta modificando restano in <code>%LOCALAPPDATA%\spritzer\chat-drafts.json</code>, scritto circa mezzo secondo dopo ogni modifica; chiudere il pane li cancella.</li>
+  <li>La fiducia nelle cartelle sta in <code>%APPDATA%\spritzer\trusted-folders.json</code> e le accettazioni degli agenti del progetto in <code>%APPDATA%\spritzer\accepted-agents.json</code>, mai nel progetto.</li>
+</ul>
+<p>Spritzer non raccoglie telemetria e non contatta server propri per le conversazioni: le richieste le fa l'agente con il proprio accesso. Ogni agente usa i propri file di configurazione e credenziali e mostra i propri limiti; per opencode Spritzer passa le regole della conversazione solo al processo della chat (<code>%LOCALAPPDATA%\spritzer\agents\opencode.json</code> e <code>OPENCODE_CONFIG_CONTENT</code>). Per la cronologia completa dei file di dati vedi <a href="installation.html">Installazione e aggiornamenti</a>.</p>
+
+<h2 id="riprendere">Riaprire e riprendere</h2>
+<p><strong>Riaprire Spritzer.</strong> Le conversazioni aperte tornano con i messaggi, lo stato, il modello scelto e la coda, che è ferma. L'agente parte e riprende la sua sessione solo con il primo messaggio; lo avvia prima, come in una conversazione nuova, solo <code>/</code>, un'immagine allegata o una tendina, se gli elenchi dell'agente non si conoscono ancora. Un turno in corso alla chiusura è segnato «Interrotto». Degli allegati si salva il percorso, non l'immagine: se il file non c'è più il messaggio lo dice accanto al nome. Permessi in attesa e «consenti sempre» non tornano, e nemmeno le modalità che accettano le modifiche o decidono da sole: si riparte da quella che chiede, mentre «Pianifica» resta. Se la sessione dell'agente non esiste più, al primo messaggio appare l'errore con «Continua in una chat nuova»: apre un'altra conversazione con lo stesso agente e modello e il messaggio già nel campo; quella vecchia resta leggibile.</p>
+<p><strong>Riprendere una sessione.</strong> Nella sezione Sessioni (vedi <a href="agents.html#sessioni">Agenti e colonna Agenti</a>) il tasto destro offre «Riprendi in conversazione» e «Riprendi nel terminale»; in conversazione, per ora, solo le sessioni di Claude Code. Per una sessione nata nel terminale i messaggi si leggono dalla cronologia di Claude Code: testo, passi, modifiche, domande e piani; di una sessione molto lunga (oltre 16 MB) si vedono solo gli ultimi. Ciò che era stato annullato tornando indietro nel terminale si vede lo stesso, e se una conversazione è andata avanti nel terminale, riprendendola compaiono anche i messaggi scambiati lì. Una sessione sta in un posto solo: se è già in un pane, conversazione o terminale, riprenderla porta lì; se la usa un terminale fuori da Spritzer i messaggi si leggono, ma l'invio dà un errore finché non la si chiude lì (lo stesso vale con due finestre di Spritzer sulla stessa conversazione: scrive solo la prima).</p>
+
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="agents.html">Agenti e colonna Agenti</a></li>
+<li><a href="prompt.html">Prompt Cleaner (SmallMonk)</a></li>
+<li><a href="shortcuts.html">Scorciatoie</a></li>
+<li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
+<li><a href="usage.html">Pannello consumo</a></li>
+</ul>
+</div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>
