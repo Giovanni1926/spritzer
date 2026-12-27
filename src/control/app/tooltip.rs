@@ -178,6 +178,10 @@ impl App {
             };
             return Some((r, tr(text).to_string()));
         }
+        // Campo e coda di una conversazione.
+        if let Some(hit) = self.chat_tooltip(x, y) {
+            return Some(hit);
+        }
         // Pulsanti «–» e «×» nell'intestazione dei terminali.
         if let Some((id, btn)) = self.header_button_at(x, y) {
             let (_, pane) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(i, _)| *i == id)?;

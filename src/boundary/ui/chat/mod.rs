@@ -1,9 +1,11 @@
 //! Conversazione con un agente dentro un pane (#243): disposizione delle sue parti e disegno.
 //!
-//! Il pane si divide in tre fasce, calcolate solo da [`parts`]: il registro dei messaggi
-//! ([`log`], con i blocchi in [`block`]), la riga di stato e il campo per scrivere (tutti e due in
-//! [`composer`]). Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano attraverso il modello
-//! ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`).
+//! Il pane si divide in fasce, calcolate solo da [`parts`]: il registro dei messaggi ([`log`], con
+//! i blocchi in [`block`]), la riga di stato ([`status`]), i messaggi in coda ([`queue`]) e il campo
+//! per scrivere ([`composer`]). Le schede (#250) e le cose da fare (#251) sono altre fasce fra
+//! registro e campo. Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano
+//! attraverso il modello ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`). Il
+//! mouse nella parte bassa è in [`input`].
 //!
 //! A ogni frame prima si dispone ([`View::layout`], che misura il testo con il `Renderer`), poi si
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
@@ -12,7 +14,10 @@
 pub mod block;
 pub mod composer;
 mod file_card;
+pub mod input;
 pub mod log;
+pub mod queue;
+mod status;
 mod steps;
 mod track;
 pub mod usage;
@@ -32,6 +37,8 @@ pub const STATUS_H: f32 = 28.0;
 pub const BOTTOM_PAD: f32 = 12.0;
 /// Il campo occupa al massimo questa parte del pane.
 const COMPOSER_MAX: f32 = 1.0 / 3.0;
+/// Sotto questa altezza del pane il campo resta senza la riga degli strumenti.
+const TOOLS_FROM: f32 = 200.0;
 /// Sotto questa altezza del registro la riga di stato sparisce: prima si legge, poi si decora.
 const LOG_MIN_H: f32 = 60.0;
 /// Font dell'interfaccia (nome della famiglia per `Renderer::text_layout`).
@@ -44,8 +51,20 @@ pub struct Parts {
     pub log: Rect,
     /// Riga di stato (altezza 0 se il pane è troppo basso).
     pub status: Rect,
-    /// Campo per scrivere.
+    /// Messaggi in coda (altezza 0 se non ce ne sono o non ci stanno).
+    pub queue: Rect,
+    /// Campo per scrivere, riga degli strumenti compresa.
     pub composer: Rect,
+    /// Riga degli strumenti in fondo al campo (altezza 0 se il pane è troppo basso).
+    pub tools: Rect,
+}
+
+/// Altezze che le fasce vorrebbero.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wanted {
+    /// Campo, senza la riga degli strumenti.
+    pub composer: f32,
+    pub queue: f32,
 }
 
 /// Colonna di testo dentro `area`: centrata, larga al più [`COLUMN_W`].
@@ -55,22 +74,34 @@ pub fn column(area: Rect) -> Rect {
     Rect::new(area.x + (area.w - w) / 2.0, area.y, w, area.h)
 }
 
-/// Divide il corpo del pane; `wanted` è l'altezza che il campo vorrebbe per il suo testo. Tutte le
-/// misure restano dentro `body`, anche in un pane minuscolo.
-pub fn parts(body: Rect, wanted: f32) -> Parts {
+/// Divide il corpo del pane secondo le altezze volute. Tutte le misure restano dentro `body`, anche
+/// in un pane minuscolo.
+pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     let col = column(body);
     let bottom = BOTTOM_PAD.min(body.h * 0.1);
     let room = (body.h - bottom).max(0.0);
-    let limit = (body.h * COMPOSER_MAX).max(composer::MIN_H).min(room);
-    let field = wanted.max(composer::MIN_H).min(limit);
+    let tools = if body.h >= TOOLS_FROM { composer::TOOLS_H } else { 0.0 };
+    let min = composer::MIN_H + tools;
+    let limit = (body.h * COMPOSER_MAX).max(min).min(room);
+    let field = (wanted.composer + tools).max(min).min(limit);
     let above = room - field;
     let status = if above >= STATUS_H + LOG_MIN_H { STATUS_H } else { 0.0 };
-    let log_h = above - status;
+    // La coda prende solo righe intere e lascia al registro il suo minimo.
+    let spare = (above - status - LOG_MIN_H).max(0.0);
+    let queue = (wanted.queue.min(spare) / queue::STEP).floor() * queue::STEP;
+    let log_h = above - status - queue;
     Parts {
         log: Rect::new(body.x, body.y, body.w, log_h),
         status: Rect::new(col.x, body.y + log_h, col.w, status),
+        queue: Rect::new(col.x, body.y + log_h + status, col.w, queue),
         composer: Rect::new(col.x, body.y + above, col.w, field),
+        tools: Rect::new(col.x, body.y + above + field - tools, col.w, tools),
     }
+}
+
+/// Millisecondi Unix, il tempo degli eventi.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Stato di vista di una conversazione aperta in un pane.
@@ -78,15 +109,20 @@ pub fn parts(body: Rect, wanted: f32) -> Parts {
 pub struct View {
     pub log: log::Log,
     pub composer: composer::Composer,
+    queue: queue::QueueView,
     parts: Parts,
+    /// Parte sotto il mouse, da evidenziare.
+    hover: Option<input::Part>,
 }
 
 impl View {
     /// Dispone la conversazione nel corpo `body` del pane. `composing` è il testo in composizione
     /// dall'IME, se la tastiera è qui.
-    pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<&str>) {
-        let wanted = self.composer.layout(r, column(body).w, composing);
+    pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<composer::Composing>) {
+        let wanted = Wanted { composer: self.composer.layout(r, column(body).w, composing), queue: queue::wanted(conv.queue().len()) };
         self.parts = parts(body, wanted);
+        self.composer.place(self.parts.composer, self.parts.tools.h);
+        self.queue.layout(r, self.parts.queue, conv);
         self.log.layout(r, self.parts.log, conv);
     }
 
@@ -95,11 +131,25 @@ impl View {
         self.parts
     }
 
+    /// `Invio`, `Esc` e `Tab` sono del registro: c'è un punto scelto lì e il campo è vuoto.
+    pub fn log_has_keys(&self) -> bool {
+        self.log.has_focus() && !self.composer.has_text() && self.composer.editing().is_none()
+    }
+
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
         self.log.draw(d, t, p.log, engine, focused);
-        composer::draw_status(d, t, p.status, conv);
-        self.composer.draw(d, t, p.composer, engine, conv, focused);
+        status::draw(d, t, p.status, conv, self.composer.has_text(), now_ms());
+        let hover = match self.hover {
+            Some(input::Part::Queue(i, part)) => Some((i, part)),
+            _ => None,
+        };
+        self.queue.draw(d, t, conv, hover);
+        self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
+        if p.tools.h > 0.0 {
+            let over = matches!(self.hover, Some(input::Part::Button(_)));
+            self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);
+        }
     }
 }
 
@@ -112,13 +162,17 @@ mod tests {
         r.w >= 0.0 && r.h >= 0.0 && r.x >= body.x - e && r.y >= body.y - e && r.x + r.w <= body.x + body.w + e && r.y + r.h <= body.y + body.h + e
     }
 
+    fn wanted(composer: f32, queued: usize) -> Wanted {
+        Wanted { composer, queue: queue::wanted(queued) }
+    }
+
     #[test]
     fn colonna_centrata_e_fasce_in_ordine() {
         let body = Rect::new(100.0, 50.0, 1100.0, 800.0);
-        let p = parts(body, 0.0);
+        let p = parts(body, Wanted::default());
         assert_eq!((p.composer.x, p.composer.w), (300.0, COLUMN_W));
         assert_eq!((p.log.x, p.log.w), (100.0, 1100.0), "la rotella vale su tutto il pane");
-        assert_eq!((p.composer.h, p.status.h), (composer::MIN_H, STATUS_H));
+        assert_eq!((p.composer.h, p.status.h, p.queue.h), (composer::MIN_H + composer::TOOLS_H, STATUS_H, 0.0));
         assert_eq!(p.log.y + p.log.h, p.status.y);
         assert_eq!(p.status.y + p.status.h, p.composer.y);
         assert_eq!(p.composer.y + p.composer.h, 850.0 - BOTTOM_PAD);
@@ -127,17 +181,31 @@ mod tests {
     #[test]
     fn il_campo_cresce_fino_a_un_terzo() {
         let body = Rect::new(0.0, 0.0, 600.0, 600.0);
-        assert_eq!(parts(body, 120.0).composer.h, 120.0);
-        assert_eq!(parts(body, 5000.0).composer.h, 200.0);
+        assert_eq!(parts(body, wanted(120.0, 0)).composer.h, 120.0 + composer::TOOLS_H);
+        assert_eq!(parts(body, wanted(5000.0, 0)).composer.h, 200.0);
+    }
+
+    #[test]
+    fn la_coda_sta_fra_stato_e_campo() {
+        let body = Rect::new(0.0, 0.0, 600.0, 600.0);
+        let p = parts(body, wanted(0.0, 2));
+        assert_eq!(p.queue.h, 2.0 * queue::STEP);
+        assert_eq!((p.queue.y, p.composer.y), (p.status.y + p.status.h, p.queue.y + p.queue.h));
+        assert_eq!(p.log.y + p.log.h, p.status.y);
+        // In un pane basso ci stanno meno righe, sempre intere, e il registro resta leggibile.
+        let p = parts(Rect::new(0.0, 0.0, 600.0, 210.0), wanted(0.0, 4));
+        assert_eq!(p.queue.h, queue::STEP);
+        assert!(p.log.h >= LOG_MIN_H);
+        assert_eq!(parts(Rect::new(0.0, 0.0, 600.0, 160.0), wanted(0.0, 4)).tools.h, 0.0);
     }
 
     #[test]
     fn un_pane_minuscolo_non_esce_dai_bordi() {
         for (w, h) in [(0.0, 0.0), (10.0, 8.0), (40.0, 30.0), (120.0, 90.0), (300.0, 140.0)] {
             let body = Rect::new(7.0, 9.0, w, h);
-            let p = parts(body, 400.0);
-            assert!(inside(body, p.log) && inside(body, p.status) && inside(body, p.composer), "{w}x{h}: {p:?}");
+            let p = parts(body, wanted(400.0, 3));
+            assert!(inside(body, p.log) && inside(body, p.status) && inside(body, p.queue) && inside(body, p.composer) && inside(body, p.tools), "{w}x{h}: {p:?}");
         }
-        assert_eq!(parts(Rect::new(0.0, 0.0, 300.0, 90.0), 0.0).status.h, 0.0);
+        assert_eq!(parts(Rect::new(0.0, 0.0, 300.0, 90.0), Wanted::default()).status.h, 0.0);
     }
 }

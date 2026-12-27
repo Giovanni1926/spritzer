@@ -1,7 +1,7 @@
 //! Avvio di spritzer: `run` (finestra, configurazione, thread, ciclo dei messaggi), primo avvio dei
 //! pane, thread dell'host e cartelle della sandbox.
 
-use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, general_settings, git_glue, index_glue, prompt_queue_glue, session_facts_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
+use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, chat_input_glue, general_settings, git_glue, index_glue, prompt_queue_glue, session_facts_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
@@ -55,6 +55,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             inbox: Arc::new(Inbox::new(waker.clone())),
             chat_inbox: Arc::new(ChatInbox::new(waker.clone())),
             chat_usage_shown: false,
+            chat_input: chat_input_glue::ChatInput::load(),
             job: Job::new().ok(),
             tabs: vec![Tab::new("1".into(), Layout::new(PaneId(0)), String::new())],
             active: 0,
@@ -83,7 +84,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             prompt: Default::default(),
             prose: Default::default(),
             divider_drag: None,
-            chat_pressed: None,
+            chat_log_pressed: None,
             pane_drag: None,
             browser_shown: false,
             browser_drag: false,

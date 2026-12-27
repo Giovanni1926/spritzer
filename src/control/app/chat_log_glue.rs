@@ -5,7 +5,6 @@
 //! ([`Action`]).
 
 use super::links::resolve_pane_path;
-use super::panes::PaneState;
 use super::{App, GAP};
 use crate::control::input::CursorKind;
 use crate::boundary::ui::chat::block::Action;
@@ -29,12 +28,14 @@ enum Key {
     End,
 }
 
-/// `inside`: la tastiera è già su un punto del registro.
+/// `inside`: la tastiera è su un punto del registro e il campo non ha niente da fare con i suoi
+/// tasti ([`View::log_has_keys`](crate::boundary::ui::chat::View::log_has_keys)).
 fn key(c: Chord, inside: bool) -> Option<Key> {
     match (c.vk, c.ctrl, c.alt, c.shift) {
         (VK_UP, false, true, false) => Some(Key::Step(true)),
         (VK_DOWN, false, true, false) => Some(Key::Step(false)),
         (VK_END, false, true, false) => Some(Key::End),
+        (VK_RETURN, false, true, false) => Some(Key::Press),
         (VK_TAB, false, false, back) if inside => Some(Key::Step(back)),
         (VK_RETURN, false, false, false) if inside => Some(Key::Press),
         (VK_ESCAPE, false, false, false) if inside => Some(Key::Leave),
@@ -87,30 +88,37 @@ impl App {
         chat.view.parts().log.contains(x, y).then_some(id)
     }
 
-    /// Tasto sinistro premuto su un pane (dopo il cambio di focus).
-    pub(super) fn chat_press(&mut self, x: f32, y: f32) {
-        let Some(id) = self.chat_log_at(x, y) else { return };
+    /// Tasto sinistro premuto su un pane (dopo il cambio di focus). Campo e coda sono di
+    /// [`App::chat_press`]: qui la tastiera lascia solo il punto scelto nel registro.
+    pub(super) fn chat_log_press(&mut self, x: f32, y: f32) {
+        let Some(id) = self.chat_log_at(x, y) else {
+            let focus = self.tabs[self.active].layout.focus;
+            if self.chat_mut(focus).is_some_and(|c| c.view.log.blur()) {
+                self.invalidate();
+            }
+            return;
+        };
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.log.mouse_down(x, y) {
-            self.chat_pressed = Some(id);
+            self.chat_log_pressed = Some(id);
             self.win.capture_mouse();
         }
         self.invalidate();
     }
 
     /// Tasto rilasciato; `true` se la pressione era del registro.
-    pub(super) fn chat_release(&mut self, x: f32, y: f32) -> bool {
-        let Some(id) = self.chat_pressed.take() else { return false };
+    pub(super) fn chat_log_release(&mut self, x: f32, y: f32) -> bool {
+        let Some(id) = self.chat_log_pressed.take() else { return false };
         self.win.release_mouse();
         let action = self.chat_mut(id).and_then(|c| c.view.log.mouse_up(x, y));
-        self.chat_do(id, action);
+        self.chat_log_do(id, action);
         self.invalidate();
         true
     }
 
     /// Mouse catturato perso; `true` se la pressione era del registro.
-    pub(super) fn chat_press_cancel(&mut self) -> bool {
-        let Some(id) = self.chat_pressed.take() else { return false };
+    pub(super) fn chat_log_press_cancel(&mut self) -> bool {
+        let Some(id) = self.chat_log_pressed.take() else { return false };
         if let Some(c) = self.chat_mut(id) {
             c.view.log.mouse_cancel();
         }
@@ -119,36 +127,32 @@ impl App {
     }
 
     /// Movimento con il tasto premuto nel registro; `true` se è suo.
-    pub(super) fn chat_drag(&mut self, x: f32, y: f32) -> bool {
-        let Some(id) = self.chat_pressed else { return false };
+    pub(super) fn chat_log_drag(&mut self, x: f32, y: f32) -> bool {
+        let Some(id) = self.chat_log_pressed else { return false };
         if self.chat_mut(id).is_some_and(|c| c.view.log.mouse_move(x, y)) {
             self.invalidate();
         }
         true
     }
 
-    /// Movimento del mouse senza tasti: solo il registro sotto il puntatore è evidenziato.
-    pub(super) fn chat_hover(&mut self, x: f32, y: f32) {
-        let over = self.chat_log_at(x, y);
+    /// Mouse in (`x`, `y`) senza tasti premuti: si evidenzia solo il registro che ha sotto. `None` =
+    /// fuori dalla finestra, o preso da un menu, un pannello o un trascinamento.
+    pub(super) fn chat_log_hover(&mut self, at: Option<(f32, f32)>) {
+        let over = at.and_then(|(x, y)| Some((self.chat_log_at(x, y)?, x, y)));
         let mut changed = false;
         for (id, p) in &mut self.panes {
             let Some(log) = p.chat_mut().map(|c| &mut c.view.log) else { continue };
-            changed |= if Some(*id) == over { log.mouse_move(x, y) } else { log.mouse_leave() };
+            changed |= match over {
+                Some((o, x, y)) if o == *id => log.mouse_move(x, y),
+                _ => log.mouse_leave(),
+            };
         }
         if changed {
             self.invalidate();
         }
     }
 
-    /// Il mouse è uscito dalla finestra.
-    pub(super) fn chat_hover_leave(&mut self) {
-        let left = self.panes.values_mut().filter_map(PaneState::chat_mut).fold(false, |l, c| c.view.log.mouse_leave() | l);
-        if left {
-            self.invalidate();
-        }
-    }
-
-    pub(super) fn chat_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
+    pub(super) fn chat_log_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
         let id = self.chat_log_at(x, y)?;
         let hand = self.panes.get(&id)?.chat()?.view.log.hand_at(x, y);
         Some(if hand { CursorKind::Hand } else { CursorKind::Arrow })
@@ -156,15 +160,17 @@ impl App {
 
     /// Rotella orizzontale, o `Shift` con quella verticale: scorre di lato ciò che è più largo
     /// della colonna. `delta` è positivo verso sinistra.
-    pub(super) fn chat_side_wheel(&mut self, delta: i32, x: f32, y: f32) {
+    pub(super) fn chat_log_side_wheel(&mut self, delta: i32, x: f32, y: f32) {
         let Some(id) = self.chat_log_at(x, y) else { return };
         if self.chat_mut(id).is_some_and(|c| c.view.log.scroll_side(x, y, -(delta as f32) / 120.0 * SIDE_STEP)) {
             self.invalidate();
         }
     }
 
-    /// Tasti del registro, prima delle scorciatoie dirette. `Some(true)` = consumato. Ogni altro
-    /// tasto torna al campo.
+    /// Tasti del registro, prima delle scorciatoie dirette e di [`App::chat_key`]. `Some(true)` =
+    /// consumato. Quelli con `Alt` valgono sempre; `Invio`, `Esc` e `Tab` solo con un punto scelto e
+    /// il campo vuoto, ed `Esc` non se l'agente lavora: lì interrompe. Ogni altro tasto toglie il
+    /// punto scelto e va al campo.
     pub(super) fn chat_log_key(&mut self, vk: u16) -> Option<bool> {
         let id = self.tabs[self.active].layout.focus;
         if self.explorer.focus_editor() {
@@ -174,8 +180,10 @@ impl App {
         // Una scorciatoia scelta dall'utente vale più di queste.
         let taken = self.keymap.direct(chord).is_some();
         let chat = self.panes.get_mut(&id)?.chat_mut()?;
+        let working = chat.conversation.turn_started().is_some();
+        let inside = chat.view.log_has_keys() && !(vk == VK_ESCAPE && working);
         let log = &mut chat.view.log;
-        let Some(k) = key(chord, log.has_focus()).filter(|_| !taken) else {
+        let Some(k) = key(chord, inside).filter(|k| !taken && (*k != Key::Press || log.has_focus())) else {
             // I soli modificatori non sono ancora un tasto.
             if !(0x10..=0x12).contains(&vk) && log.blur() {
                 self.invalidate();
@@ -198,16 +206,16 @@ impl App {
                 None
             }
         };
-        self.chat_do(id, action);
+        self.chat_log_do(id, action);
         self.eat_char();
         self.invalidate();
         Some(true)
     }
 
-    fn chat_do(&mut self, id: PaneId, action: Option<Action>) {
+    fn chat_log_do(&mut self, id: PaneId, action: Option<Action>) {
         let cwd = self.panes.get(&id).map(|p| p.cwd.clone()).unwrap_or_default();
         match action {
-            Some(Action::File { path, line }) => self.chat_open_file(resolve_pane_path(&cwd, &path), line),
+            Some(Action::File { path, line }) => self.chat_log_open_file(resolve_pane_path(&cwd, &path), line),
             Some(Action::Diff(path)) => {
                 // Il file può non esserci più: la vista diff mostra ciò che è stato tolto.
                 let path = resolve_pane_path(&cwd, &path).unwrap_or_else(|| Path::new(&cwd).join(path));
@@ -220,7 +228,7 @@ impl App {
                 Target::Local(path, line) => {
                     // Un'ancora a una sezione non è un file.
                     if !path.starts_with('#') {
-                        self.chat_open_file(md_link::resolve(Path::new(&cwd), &path).map(|t| t.path), line);
+                        self.chat_log_open_file(md_link::resolve(Path::new(&cwd), &path).map(|t| t.path), line);
                     }
                 }
             },
@@ -235,7 +243,7 @@ impl App {
         }
     }
 
-    fn chat_open_file(&mut self, path: Option<std::path::PathBuf>, line: Option<u32>) {
+    fn chat_log_open_file(&mut self, path: Option<std::path::PathBuf>, line: Option<u32>) {
         let Some(path) = path else {
             self.status_msg = tr("File non trovato").to_string();
             return;
@@ -264,6 +272,7 @@ mod tests {
             assert_eq!(key(chord(VK_UP, true, false), inside), Some(Key::Step(true)));
             assert_eq!(key(chord(VK_DOWN, true, false), inside), Some(Key::Step(false)));
             assert_eq!(key(chord(VK_END, true, false), inside), Some(Key::End));
+            assert_eq!(key(chord(VK_RETURN, true, false), inside), Some(Key::Press), "anche con del testo nel campo");
             assert_eq!(key(chord(VK_UP, false, false), inside), None, "le frecce sono del campo");
         }
         // Senza un punto scelto Invio manda il messaggio, Esc interrompe, Tab resta al campo.

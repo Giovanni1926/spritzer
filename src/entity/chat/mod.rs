@@ -11,6 +11,7 @@
 
 mod conversation;
 mod diff;
+mod draft;
 mod event;
 pub mod items;
 mod permission;
@@ -19,6 +20,7 @@ mod queue;
 
 pub use conversation::{Activity, Conversation, Entry, EntryKind, Outcome, Pending, StepState};
 pub use diff::{DiffLine, FileDiff, Hunk, LineKind};
+pub use draft::{Draft, Drafts};
 pub use event::*;
 pub use permission::{PermissionKind, PermissionRequest, Rule};
 pub use question::{Answer, Choice, PlanRequest, Question, QuestionRequest};

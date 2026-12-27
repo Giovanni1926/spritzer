@@ -52,12 +52,16 @@ impl App {
     }
 
     /// Se fra i terminali `ids` qualche agente sta ancora lavorando chiede conferma con il popup
-    /// nel tema dell'app: `text` compone la domanda dall'elenco degli agenti al lavoro.
+    /// nel tema dell'app: `text` compone la domanda dall'elenco degli agenti al lavoro. Una
+    /// conversazione conta finché il turno è aperto, anche se l'agente aspetta una risposta.
     /// true = si può procedere (nessun agente al lavoro o confermato).
     pub(super) fn confirm_busy(&self, ids: &[PaneId], title: &str, ok: &str, text: impl Fn(&str) -> String) -> bool {
+        let waiting = |id: &PaneId| self.panes.get(id).is_some_and(|p| p.chat().is_some() && p.state.as_deref() == Some("blocked"));
+        let working = |id: &PaneId| self.panes.get(id).is_some_and(|p| p.state.as_deref() == Some("working"));
+        let only_waiting = ids.iter().any(waiting) && !ids.iter().any(working);
         let mut names: Vec<String> = ids
             .iter()
-            .filter(|id| self.panes.get(id).is_some_and(|p| p.state.as_deref() == Some("working")))
+            .filter(|id| self.panes.get(id).is_some_and(|p| p.chat().map_or(p.state.as_deref() == Some("working"), ChatPane::turn_open)))
             .map(|id| self.pane_name(*id))
             .collect();
         if names.is_empty() {
@@ -65,7 +69,9 @@ impl App {
         }
         names.sort();
         names.dedup();
-        let what = if names.len() == 1 {
+        let what = if names.len() == 1 && only_waiting {
+            crate::entity::i18n::fill("«{}» aspetta una tua risposta.", &[&names[0]])
+        } else if names.len() == 1 {
             crate::entity::i18n::fill("«{}» sta ancora lavorando.", &[&names[0]])
         } else {
             crate::entity::i18n::fill("{} agenti stanno ancora lavorando:\n\n{}", &[&names.len().to_string(), &names.join("\n")])
@@ -116,7 +122,7 @@ impl App {
         let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
         // Conversazione: nessun processo finché non si manda il primo messaggio.
         if let Program::Chat(engine) = program {
-            let body = PaneBody::Chat(Box::new(ChatPane::new(engine)));
+            let body = PaneBody::Chat(Box::new(self.chat_pane(id, engine)));
             self.panes.insert(id, PaneState::new(body, program, cwd, None));
             return Ok(());
         }

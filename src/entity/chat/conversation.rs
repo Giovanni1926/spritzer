@@ -134,6 +134,9 @@ pub struct Conversation {
     interrupting: bool,
     /// Messaggio da mandare appena il turno interrotto si chiude («Invia ora»).
     send_next: Option<String>,
+    /// Messaggio in coda che l'utente sta riscrivendo: finché non ha finito non parte. Come
+    /// `interrupting` è solo di questa sessione dell'app, non un evento.
+    editing: Option<String>,
 }
 
 impl Conversation {
@@ -182,6 +185,26 @@ impl Conversation {
 
     pub fn queue(&self) -> &[Queued] {
         self.queue.items()
+    }
+
+    /// Messaggio in coda che l'utente sta riscrivendo.
+    pub fn editing(&self) -> Option<&str> {
+        self.editing.as_deref()
+    }
+
+    /// Testi già mandati dall'utente, dal più vecchio, senza ripetizioni di fila e senza i
+    /// compiti arrivati da altri.
+    pub fn sent_texts(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::User(m) if m.from.is_none() && !m.text.trim().is_empty() => Some(m.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        out.dedup();
+        out
     }
 
     pub fn rules(&self) -> &[Rule] {
@@ -292,6 +315,24 @@ impl Conversation {
         out
     }
 
+    /// L'utente comincia a riscrivere un messaggio in coda, che resta fermo finché non finisce con
+    /// [`Self::edit_queued`] o [`Self::cancel_edit`]. `false` se intanto è già partito.
+    pub fn start_edit(&mut self, id: &str) -> bool {
+        let found = self.queue.get(id).is_some();
+        if found {
+            self.editing = Some(id.to_string());
+        }
+        found
+    }
+
+    /// Lascia il messaggio com'era. Se intanto toccava a lui, parte.
+    pub fn cancel_edit(&mut self, now: u64) -> Outcome {
+        let mut out = Outcome::default();
+        self.editing = None;
+        self.resume(now, &mut out);
+        out
+    }
+
     /// Riscrive un messaggio in coda. Vuoto lo toglie.
     pub fn edit_queued(&mut self, id: &str, text: &str, now: u64) -> Outcome {
         let mut out = Outcome::default();
@@ -300,6 +341,7 @@ impl Conversation {
         let empty = text.trim().is_empty() && message.attachments.is_empty();
         let event = if empty { ChatEvent::Unqueued { id: id.to_string() } } else { ChatEvent::Queued { message } };
         self.record(event, now, &mut out);
+        self.done_editing(id, now, &mut out);
         out
     }
 
@@ -307,8 +349,25 @@ impl Conversation {
         let mut out = Outcome::default();
         if self.queue.get(id).is_some() {
             self.record(ChatEvent::Unqueued { id: id.to_string() }, now, &mut out);
+            self.done_editing(id, now, &mut out);
         }
         out
+    }
+
+    fn done_editing(&mut self, id: &str, now: u64, out: &mut Outcome) {
+        if self.editing.as_deref() == Some(id) {
+            self.editing = None;
+            self.resume(now, out);
+        }
+    }
+
+    /// Ad agente fermo manda il messaggio che aspettava solo la fine della modifica.
+    fn resume(&mut self, now: u64, out: &mut Outcome) {
+        if self.turn.is_none()
+            && let Some(message) = self.queue.next(self.editing.as_deref()).cloned()
+        {
+            self.start_turn(message, now, out);
+        }
     }
 
     /// «Invia ora»: interrompe il turno, se c'è, e manda questo messaggio appena si chiude.
@@ -396,7 +455,7 @@ impl Conversation {
         }
         if was_working && self.turn.is_none() {
             let wanted = self.send_next.take().and_then(|id| self.queue.get(&id).cloned());
-            if let Some(message) = wanted.or_else(|| self.queue.next().cloned()) {
+            if let Some(message) = wanted.or_else(|| self.queue.next(self.editing.as_deref()).cloned()) {
                 self.start_turn(message, now, &mut out);
             }
         }
@@ -404,6 +463,9 @@ impl Conversation {
     }
 
     fn start_turn(&mut self, message: UserMessage, now: u64, out: &mut Outcome) {
+        if self.editing.as_deref() == Some(message.id.as_str()) {
+            self.editing = None;
+        }
         self.record(ChatEvent::User { message: message.clone() }, now, out);
         out.commands.push(ChatCommand::Send { message });
     }
@@ -441,8 +503,11 @@ impl Conversation {
                 self.mode = mode.unwrap_or(self.mode);
             }
             ChatEvent::User { message } => {
-                // Un turno ancora aperto resta così solo nei file di un'app chiusa di colpo.
-                self.end_turn(TurnEnd::Interrupted, at);
+                // Un turno ancora aperto resta così solo nei file di un'app chiusa di colpo. A turno
+                // chiuso non c'è niente da interrompere: la coda non si deve fermare.
+                if self.turn.is_some() {
+                    self.end_turn(TurnEnd::Interrupted, at);
+                }
                 self.count_message(&message.id);
                 self.queue.remove(&message.id);
                 self.push(EntryKind::User(message), at);
@@ -820,6 +885,67 @@ mod tests {
         assert_eq!(sent(&c.apply(end(TurnEnd::Interrupted), 4)), ["tre"]);
         assert_eq!(c.queue().len(), 1);
         assert!(c.queue()[0].held);
+    }
+
+    #[test]
+    fn the_queue_empties_one_message_per_turn() {
+        let mut c = chat();
+        for (i, t) in ["uno", "due", "tre", "quattro"].iter().enumerate() {
+            c.send(UserMessage::text(*t), i as u64);
+        }
+        for (i, t) in ["due", "tre", "quattro"].iter().enumerate() {
+            assert_eq!(sent(&c.apply(end(TurnEnd::Completed), 10 + i as u64)), [*t]);
+            assert!(c.queue().iter().all(|q| !q.held), "quelli dopo partono ai turni seguenti");
+        }
+        assert!(c.queue().is_empty());
+        assert!(c.apply(end(TurnEnd::Completed), 20).commands.is_empty());
+    }
+
+    #[test]
+    fn a_message_being_edited_waits_for_the_user() {
+        let mut c = chat();
+        for (i, t) in ["uno", "due", "tre"].iter().enumerate() {
+            c.send(UserMessage::text(*t), i as u64);
+        }
+        let id = c.queue()[0].message.id.clone();
+        assert!(c.start_edit(&id) && !c.start_edit("u99"));
+        assert_eq!(c.editing(), Some(id.as_str()));
+        assert!(c.apply(end(TurnEnd::Completed), 4).commands.is_empty(), "nemmeno quelli dopo: l'ordine resta");
+        assert_eq!(sent(&c.edit_queued(&id, "due bis", 5)), ["due bis"], "finita la modifica parte");
+        assert_eq!(c.editing(), None);
+
+        // Annullare la modifica lo fa partire com'era; toglierlo fa partire quello dopo.
+        let id = c.queue()[0].message.id.clone();
+        c.send(UserMessage::text("quattro"), 6);
+        assert!(c.start_edit(&id));
+        c.apply(end(TurnEnd::Completed), 7);
+        assert_eq!(sent(&c.cancel_edit(8)), ["tre"]);
+        c.send(UserMessage::text("cinque"), 9);
+        let id = c.queue()[0].message.id.clone();
+        assert!(c.start_edit(&id));
+        c.apply(end(TurnEnd::Completed), 10);
+        assert_eq!(sent(&c.remove_queued(&id, 11)), ["cinque"]);
+
+        // Dopo un'interruzione i messaggi sono fermi: modificarli non li manda.
+        c.send(UserMessage::text("sei"), 12);
+        c.interrupt();
+        c.apply(end(TurnEnd::Interrupted), 13);
+        let id = c.queue()[0].message.id.clone();
+        assert!(c.start_edit(&id));
+        assert!(c.edit_queued(&id, "sei bis", 14).commands.is_empty());
+        assert_eq!(c.queue()[0].message.text, "sei bis");
+    }
+
+    #[test]
+    fn sent_texts_are_only_those_of_the_user() {
+        let mut c = chat();
+        for t in ["uno", "uno", "due"] {
+            c.send(UserMessage::text(t), 0);
+            c.apply(end(TurnEnd::Completed), 1);
+        }
+        c.send(UserMessage { from: Some("Claude".into()), ..UserMessage::text("compito") }, 2);
+        c.send(UserMessage::text("in coda"), 3);
+        assert_eq!(c.sent_texts(), ["uno", "due"]);
     }
 
     #[test]
