@@ -232,6 +232,7 @@ impl App {
                     }
                 }
             },
+            Some(Action::NewChat) => self.chat_continue_new(id),
             // Li ha già eseguiti il registro.
             Some(Action::Toggle(_) | Action::End) | None => {}
         }

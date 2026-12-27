@@ -7,7 +7,7 @@
 //! domanda) si ha solo con Claude Code.
 
 use super::App;
-use crate::boundary::system::{session_facts, usage};
+use crate::boundary::system::usage;
 use crate::entity::i18n::{Lang, fill, lang};
 use crate::entity::prompt::lint::{self, RuleId};
 use crate::entity::prompt::session::SessionFacts;
@@ -90,7 +90,7 @@ impl App {
     pub(super) fn prompt_session_context(&self) -> SessionContext {
         let dest = self.prompt.destination;
         let pane = dest.and_then(|id| self.panes.get(&id));
-        let detected = pane.and_then(|p| usage::detect(p.app(), p.title()));
+        let detected = dest.and_then(|id| self.prompt_agent(id));
         let agent = match detected {
             Some(usage::Agent::Claude) => Some("claude"),
             Some(usage::Agent::Codex) => Some("codex"),
@@ -98,7 +98,7 @@ impl App {
             Some(usage::Agent::Copilot) => Some("copilot"),
             None => pane.and_then(|p| p.app()),
         };
-        let facts = dest.and_then(|id| session_facts::snapshot(u64::from(id.0)));
+        let facts = dest.and_then(|id| self.prompt_facts(id));
         SessionContext::from_facts(facts.as_ref(), agent, detected.is_some())
     }
 

@@ -67,6 +67,8 @@ pub struct Recent {
 /// Ciò che la schermata mostra.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
+    /// Solo la domanda di fiducia, sotto i messaggi di una conversazione già cominciata.
+    pub banner: bool,
     /// Nome della cartella, per il titolo.
     pub folder: String,
     pub path: String,
@@ -190,11 +192,11 @@ impl Column<'_> {
         (Target::Setting(setting), Kind::Dropdown { label }, w)
     }
 
-    fn trust(&mut self, trust: Trust, path: &str) {
+    fn trust(&mut self, trust: Trust, path: &str, gap: f32) {
         if trust == Trust::Yes {
             return;
         }
-        self.y += SECTION_GAP;
+        self.y += gap;
         let (top, at) = (self.y, self.items.len());
         self.y += PAD;
         let title = match trust {
@@ -228,6 +230,12 @@ impl Column<'_> {
 /// Dispone il contenuto in una colonna larga `w` che comincia a `x`; restituisce l'altezza.
 fn build(r: &Renderer, x: f32, w: f32, data: &Data) -> (Vec<Item>, f32) {
     let mut c = Column { r, x, w, y: TOP, items: Vec::new() };
+    if data.banner {
+        c.y = 0.0;
+        c.trust(data.trust, &data.path, GAP);
+        let height = c.y + GAP;
+        return (c.items, height);
+    }
     c.text(&fill("Con chi vuoi parlare in {}?", &[&data.folder]), TITLE, true, Color::Fg, 0.0);
     c.y += PAD;
     for a in &data.agents {
@@ -239,7 +247,7 @@ fn build(r: &Renderer, x: f32, w: f32, data: &Data) -> (Vec<Item>, f32) {
         c.y += 4.0;
         c.text(tr("Per installare Claude Code, in PowerShell: irm https://claude.ai/install.ps1 | iex — poi riavvia Spritzer."), SMALL, false, Color::Warn, 0.0);
     }
-    c.trust(data.trust, &data.path);
+    c.trust(data.trust, &data.path, SECTION_GAP);
     if let Some(notice) = &data.notice {
         c.y += PAD;
         c.text(notice, SMALL, false, Color::Warn, 0.0);
@@ -276,18 +284,33 @@ impl NewChat {
         self.data = data;
     }
 
-    /// Dispone la schermata in `area` (la fascia del registro).
-    pub fn layout(&mut self, r: &Renderer, area: Rect) {
-        self.area = area;
-        let Some(data) = &self.data else { return };
-        let col = column(area);
-        let (items, height) = build(r, col.x - area.x, col.w, data);
+    /// La schermata intera è a vista: il registro non si disegna.
+    pub fn full(&self) -> bool {
+        self.data.as_ref().is_some_and(|d| !d.banner)
+    }
+
+    /// Dispone la schermata in `log` (la fascia del registro) e restituisce ciò che resta al
+    /// registro: la domanda sotto i messaggi ne prende il fondo.
+    pub fn layout(&mut self, r: &Renderer, log: Rect) -> Rect {
+        self.area = log;
+        let Some(data) = &self.data else { return log };
+        let banner = data.banner;
+        let col = column(log);
+        let (items, height) = build(r, col.x - log.x, col.w, data);
         self.items = items;
+        let mut rest = log;
+        if banner {
+            let h = height.min(log.h);
+            self.area = Rect::new(log.x, log.y + log.h - h, log.w, h);
+            rest.h = log.h - h;
+        }
+        let area = self.area;
         self.max_scroll = (height - area.h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll);
         if self.focus.is_some_and(|f| !self.items.iter().any(|i| i.target == Some(f))) {
             self.focus = None;
         }
+        rest
     }
 
     fn screen(&self, r: Rect) -> Rect {
@@ -448,6 +471,7 @@ mod tests {
 
     fn data(trust: Trust) -> Data {
         Data {
+            banner: false,
             folder: "acme".into(),
             path: r"W:\acme".into(),
             agents: vec![Agent { engine: Engine::Claude, selected: true, installed: Installed::Yes }],
@@ -482,6 +506,20 @@ mod tests {
             [agent, Target::Setting(Setting::Model), Target::Setting(Setting::Effort), Target::Recent(0)]
         );
         assert_eq!(targets(&view(Trust::Unverifiable, area)), [agent, Target::Recent(0)]);
+    }
+
+    #[test]
+    fn la_domanda_sotto_i_messaggi_lascia_il_resto_al_registro() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let log = Rect::new(0.0, 0.0, 740.0, 900.0);
+        let mut v = NewChat::default();
+        v.set(Some(Data { banner: true, ..data(Trust::Unasked) }));
+        let rest = v.layout(&r, log);
+        assert!(!v.full() && v.shown());
+        assert!(rest.h > 0.0 && rest.h < log.h && v.area.y == rest.y + rest.h && v.area.h == log.h - rest.h);
+        assert_eq!(targets(&v), [Target::Trust(true), Target::Trust(false)]);
+        v.set(None);
+        assert_eq!(v.layout(&r, log), log);
     }
 
     #[test]

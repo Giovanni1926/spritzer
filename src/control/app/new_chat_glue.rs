@@ -33,6 +33,9 @@ pub(super) struct Start {
     /// Predefiniti, fiducia ed elenco già letti.
     prepared: bool,
     trust: Trust,
+    /// L'utente ha provato a usare l'agente in una conversazione cominciata, senza fiducia: la
+    /// domanda compare sotto i messaggi.
+    ask: bool,
     /// Modello e livello dell'ultima chat, finché l'elenco dell'agente non dice se ci sono ancora.
     pending: Option<(String, Option<String>)>,
     notice: Option<String>,
@@ -49,6 +52,31 @@ fn trust_of(file: Option<&Path>, cwd: &str) -> Trust {
         Some(false) => Trust::No,
         None => Trust::Unasked,
     }
+}
+
+/// Che cosa mostrare sopra il campo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    /// Schermata intera, finché non ci sono messaggi.
+    Full,
+    /// Domanda di fiducia sotto i messaggi.
+    Banner,
+    None,
+}
+
+fn screen(chat: &ChatPane) -> Screen {
+    if chat.conversation.entries().is_empty() {
+        Screen::Full
+    } else if chat.start.ask && chat.start.trust != Trust::Yes && !chat.running() {
+        Screen::Banner
+    } else {
+        Screen::None
+    }
+}
+
+/// L'agente si può usare: è già acceso, o la cartella è fidata.
+fn may_start(running: bool, file: Option<&Path>, cwd: &str) -> bool {
+    running || trust::is_trusted(file, Path::new(cwd))
 }
 
 /// Predefiniti dell'ultima chat in una conversazione senza messaggi. Modalità e livello senza
@@ -104,6 +132,7 @@ fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, installed: In
     let effort = found.and_then(|m| options::effort(conv, m).map(|e| e.name.clone()).or_else(|| (!m.efforts.is_empty()).then(|| tr("Ragionamento").to_string())));
     let now = sessions::now_secs();
     Data {
+        banner: screen(chat) == Screen::Banner,
         folder: Path::new(cwd).file_name().map_or_else(|| cwd.to_string(), |n| n.to_string_lossy().into_owned()),
         path: cwd.to_string(),
         agents: ENGINES
@@ -153,7 +182,7 @@ impl App {
         let Some(p) = self.panes.get_mut(&id) else { return };
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
-        let shown = chat.conversation.entries().is_empty();
+        let shown = screen(chat) != Screen::None;
         let data = shown.then(|| data(chat, &cwd, self.chat_catalog.get(&chat.engine), installed));
         chat.view.start.set(data);
     }
@@ -163,21 +192,65 @@ impl App {
     pub(super) fn chat_opened(&mut self, id: PaneId) {
         self.chat_prepare_start(id);
         let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
-        if chat.start.trust == Trust::Yes && !self.chat_catalog.contains_key(&chat.engine) {
+        // Una conversazione cominciata riparte solo con un gesto che ha bisogno dell'agente.
+        if screen(chat) == Screen::Full && chat.start.trust == Trust::Yes && !self.chat_catalog.contains_key(&chat.engine) {
             self.chat_warm(id);
         }
     }
 
-    /// Si può mandare: la conversazione ha già il suo processo, o la cartella è fidata. Altrimenti
-    /// lo si dice e ciò che è scritto resta nel campo.
+    /// Si può usare l'agente del pane `id` ([`may_start`]). Altrimenti compare la domanda e ciò che
+    /// è scritto resta nel campo.
     pub(super) fn chat_may_send(&mut self, id: PaneId) -> bool {
         let Some(p) = self.panes.get(&id) else { return false };
-        if p.chat().is_some_and(ChatPane::running) || trust::is_trusted(trust::path().as_deref(), Path::new(&p.cwd)) {
+        let Some(chat) = p.chat() else { return false };
+        let file = trust::path();
+        if may_start(chat.running(), file.as_deref(), &p.cwd) {
             return true;
+        }
+        let trust = trust_of(file.as_deref(), &p.cwd);
+        if let Some(chat) = self.chat_mut(id) {
+            chat.start.trust = trust;
+            chat.start.ask = true;
         }
         self.status_msg = tr("Prima rispondi a «Ti fidi di questa cartella?»").to_string();
         self.invalidate();
         false
+    }
+
+    /// La cartella del pane `id` è fidata (per la voce del menu dell'intestazione).
+    pub(super) fn chat_folder_trusted(&self, id: PaneId) -> bool {
+        self.panes.get(&id).filter(|p| p.chat().is_some()).is_some_and(|p| trust::is_trusted(trust::path().as_deref(), Path::new(&p.cwd)))
+    }
+
+    /// «Non fidarti più di questa cartella»: ricorda il «no» e ferma gli agenti delle
+    /// conversazioni aperte lì.
+    pub(super) fn chat_untrust(&mut self, id: PaneId) {
+        let file = trust::path();
+        let Some(cwd) = self.panes.get(&id).map(|p| p.cwd.clone()) else { return };
+        let Some(key) = trust::folder_key(Path::new(&cwd)) else { return };
+        let saved = trust::set(file.as_deref(), Path::new(&cwd), false);
+        // Gli agenti si fermano anche se la risposta non si è potuta salvare.
+        let same: Vec<PaneId> = self
+            .panes
+            .iter()
+            .filter(|(_, p)| p.chat().is_some() && trust::folder_key(Path::new(&p.cwd)).as_ref() == Some(&key))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in same {
+            if let Some(chat) = self.chat_mut(id) {
+                chat.shut(now_ms());
+                chat.start.trust = Trust::No;
+                chat.view.menu.popup = None;
+                let state = chat.state().map(str::to_string);
+                self.set_state(id, state);
+            }
+        }
+        if let Err(e) = saved {
+            self.status_msg = fill("Non riesco a salvare la risposta: {}", &[&e.to_string()]);
+        }
+        self.update_title();
+        self.relayout();
+        self.invalidate();
     }
 
     /// Il modello in attesa passa nella conversazione prima del messaggio: se non esiste più lo
@@ -258,6 +331,7 @@ impl App {
             let trust = trust_of(file.as_deref(), &p.cwd);
             if let Some(chat) = p.chat_mut() {
                 chat.start.trust = trust;
+                chat.start.ask &= trust != Trust::Yes;
             }
         }
         if yes {
@@ -277,11 +351,14 @@ impl App {
         }
     }
 
-    /// Innesto per la ripresa di una conversazione nota (#254): la sessione è
-    /// `start.recent[index]`.
+    /// Riprende una delle «Ultime conversazioni» in questo pane: la chat salvata, se c'è, o il
+    /// transcript. Se la sessione è già in un pane si va lì. Non avvia nulla.
     fn chat_resume_known(&mut self, id: PaneId, index: usize) {
-        if self.chat_mut(id).is_some_and(|c| c.start.recent.get(index).is_some()) {
-            self.status_msg = tr("La ripresa delle conversazioni non è ancora disponibile").to_string();
+        let Some(mut s) = self.chat_mut(id).and_then(|c| c.start.recent.get(index).cloned()) else { return };
+        s.active_pid = sessions::claude_holder(&s.id);
+        match self.session_pane(&s) {
+            Some(other) => self.reveal(other),
+            None => self.resume_session_here(id, &s),
         }
     }
 
@@ -289,8 +366,10 @@ impl App {
     /// è suo.
     pub(super) fn chat_start_key(&mut self, id: PaneId, chord: Chord) -> bool {
         let Some(chat) = self.chat_mut(id) else { return false };
+        // Sotto i messaggi la domanda si raggiunge anche con il testo rimasto nel campo.
+        let busy = chat.view.start.full() && chat.view.composer.has_content();
         let start = &mut chat.view.start;
-        if !start.shown() || chord.ctrl || chord.alt || chord.win || chat.view.composer.has_text() {
+        if !start.shown() || chord.ctrl || chord.alt || chord.win || busy {
             start.blur();
             return false;
         }
@@ -365,6 +444,32 @@ mod tests {
         let d = data(&chat, r"W:\lavoro\acme", None, Installed::Yes);
         assert_eq!((d.folder.as_str(), d.agents.len(), d.agents[0].engine, d.agents[0].selected), ("acme", 1, Engine::Claude, true));
         assert_eq!((d.trust, d.model.as_str(), d.effort), (Trust::Unasked, "Predefinito", None));
+    }
+
+    #[test]
+    fn la_domanda_in_una_conversazione_cominciata() {
+        let mut chat = ChatPane::new(Engine::Claude);
+        assert_eq!(screen(&chat), Screen::Full);
+        chat.conversation.send(UserMessage::text("ciao"), 1);
+        assert_eq!(screen(&chat), Screen::None, "riaperta: finché non si prova a mandare niente domande");
+        chat.start.ask = true;
+        assert_eq!(screen(&chat), Screen::Banner);
+        let d = data(&chat, r"W:\lavoro\acme", None, Installed::Yes);
+        assert!(d.banner);
+        chat.start.trust = Trust::Yes;
+        assert_eq!(screen(&chat), Screen::None);
+    }
+
+    #[test]
+    fn senza_fiducia_non_si_usa_l_agente() {
+        let dir = std::env::temp_dir().join(format!("spritzer-may-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, cwd) = (dir.join("trust.json"), dir.display().to_string());
+        assert!(!may_start(false, Some(&file), &cwd) && !may_start(false, None, &cwd));
+        assert!(may_start(true, None, &cwd), "già acceso");
+        trust::set(Some(&file), &dir, true).unwrap();
+        assert!(may_start(false, Some(&file), &cwd));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

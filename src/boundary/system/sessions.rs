@@ -665,6 +665,12 @@ pub fn claude_session_of(pids: &[u32]) -> Option<String> {
     claude_active(&home, &|_| true).into_iter().find(|(_, pid)| pids.contains(pid)).map(|(id, _)| id)
 }
 
+/// Processo vivo che sta usando la sessione `id` di Claude Code, dentro o fuori da Spritzer.
+pub fn claude_holder(id: &str) -> Option<u32> {
+    let running = crate::boundary::platform::os::running_pids();
+    claude_active(&usage::claude_home()?, &|pid| running.contains(&pid)).remove(id)
+}
+
 /// Sessione più recente di `agent` (`"claude"`, `"codex"`, …) nella cartella `cwd` modificata da
 /// `since` (secondi Unix) in poi: quella di un pane avviato a quell'ora. Scansione sul posto.
 pub fn latest_session(agent: &str, cwd: &str, since: i64) -> Option<String> {

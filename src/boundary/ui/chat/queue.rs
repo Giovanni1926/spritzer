@@ -1,11 +1,12 @@
 //! Messaggi che aspettano la fine del turno, fra la riga di stato e il campo: una riga ciascuno, da
 //! modificare, togliere o mandare subito. Modello in `src/entity/chat/queue.rs`.
 
+use super::block::file_name;
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::scrollbar::{self, Bar};
-use crate::entity::chat::{Conversation, Queued};
+use crate::entity::chat::{Conversation, Queued, UserMessage};
 use crate::entity::geom::Rect;
-use crate::entity::i18n::tr;
+use crate::entity::i18n::{fill, tr};
 use crate::entity::style::{FONT_BODY, ICON_M, RADIUS_CONTROL, glyph, text_top, tones};
 use crate::entity::theme::Theme;
 
@@ -53,8 +54,18 @@ fn preview(text: &str) -> String {
     s
 }
 
+/// Testo della riga; un messaggio di sole immagini mostra i nomi. Se un file non c'è più lo dice il
+/// registro quando parte: qui si passa a ogni disegno.
+fn label(m: &UserMessage) -> String {
+    if !m.text.trim().is_empty() || m.attachments.is_empty() {
+        return preview(&m.text);
+    }
+    let names: Vec<&str> = m.attachments.iter().map(|a| file_name(&a.path)).collect();
+    fill("Allegati: {}", &[&names.join(", ")])
+}
+
 /// `text` accorciato con «…» perché stia in `room`.
-fn shorten(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
+pub(super) fn shorten(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(text) <= room {
         return text.to_string();
     }
@@ -146,7 +157,7 @@ impl QueueView {
                 }
             }
             let room = (buttons[0].1.x - r.x - PAD_X - 4.0).max(0.0);
-            let text = if editing { tr("In modifica nel campo").to_string() } else { preview(&q.message.text) };
+            let text = if editing { tr("In modifica nel campo").to_string() } else { label(&q.message) };
             let text = shorten(&text, room, |s| d.r.ui_text_width_as(s, FONT_BODY, false));
             let color = if editing || q.held { t.muted } else { t.fg };
             d.text_as(&text, r.x + PAD_X, text_top(r.y, r.h), room + 2.0, r.h, hex(color), FONT_BODY, false);
@@ -162,12 +173,20 @@ impl QueueView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::UserMessage;
+    use crate::entity::chat::Attachment;
 
     fn conv(n: usize) -> Conversation {
         let mut c = Conversation::default();
         (0..=n).for_each(|i| drop(c.send(UserMessage::text(format!("messaggio {i}")), 1)));
         c
+    }
+
+    #[test]
+    fn un_messaggio_di_sole_immagini_si_riconosce() {
+        let image = |path: &str| Attachment { path: path.into(), mime: "image/png".into() };
+        let m = UserMessage { attachments: vec![image("C:\\manca-davvero\\a.png"), image("image.png")], ..UserMessage::text("") };
+        assert!(label(&m).ends_with("a.png, image.png"), "{}", label(&m));
+        assert_eq!(label(&UserMessage { text: "guarda".into(), ..m }), "guarda");
     }
 
     #[test]

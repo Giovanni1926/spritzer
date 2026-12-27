@@ -2,7 +2,7 @@
 //!
 //! Il pane si divide in fasce, calcolate solo da [`parts`]: il registro dei messaggi ([`log`], con
 //! i blocchi in [`block`]), la riga di stato ([`status`]), i messaggi in coda ([`queue`]) e il campo
-//! per scrivere ([`composer`]). Le schede (#250) e le cose da fare (#251) sono altre fasce fra
+//! per scrivere ([`composer`]). Le schede (#250) e le cose da fare (`todos`, #251) sono altre fasce fra
 //! registro e campo. Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano
 //! attraverso il modello ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`). Il
 //! mouse nella parte bassa è in [`input`].
@@ -11,6 +11,7 @@
 //! disegna ([`View::draw`], che non cambia nulla). Rotella, tasti e finestra dell'IME usano le
 //! misure dell'ultima disposizione.
 
+pub mod attach;
 pub mod block;
 pub mod composer;
 mod file_card;
@@ -19,9 +20,11 @@ pub mod log;
 pub mod new_chat;
 pub mod options_bar;
 pub mod picker;
+pub mod popup;
 pub mod queue;
 mod status;
 mod steps;
+mod todos;
 mod track;
 pub mod usage;
 
@@ -53,6 +56,8 @@ const UI_FONT: &str = "Segoe UI";
 pub struct Parts {
     /// Registro dei messaggi: largo quanto il pane, così la rotella e la barra valgono ovunque.
     pub log: Rect,
+    /// Cose da fare dell'agente (altezza 0 se non ce ne sono o non ci stanno).
+    pub todos: Rect,
     /// Riga di stato (altezza 0 se il pane è troppo basso).
     pub status: Rect,
     /// Messaggi in coda (altezza 0 se non ce ne sono o non ci stanno).
@@ -69,6 +74,7 @@ pub struct Wanted {
     /// Campo, senza la riga degli strumenti.
     pub composer: f32,
     pub queue: f32,
+    pub todos: f32,
 }
 
 /// Colonna di testo dentro `area`: centrata, larga al più [`COLUMN_W`].
@@ -93,11 +99,14 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     // La coda prende solo righe intere e lascia al registro il suo minimo.
     let spare = (above - status - LOG_MIN_H).max(0.0);
     let queue = (wanted.queue.min(spare) / queue::STEP).floor() * queue::STEP;
-    let log_h = above - status - queue;
+    // Poi le cose da fare, anche loro a righe intere.
+    let todos = (wanted.todos.min(spare - queue) / steps::ROW_H).floor().max(0.0) * steps::ROW_H;
+    let log_h = above - status - queue - todos;
     Parts {
         log: Rect::new(body.x, body.y, body.w, log_h),
-        status: Rect::new(col.x, body.y + log_h, col.w, status),
-        queue: Rect::new(col.x, body.y + log_h + status, col.w, queue),
+        todos: Rect::new(col.x, body.y + log_h, col.w, todos),
+        status: Rect::new(col.x, body.y + log_h + todos, col.w, status),
+        queue: Rect::new(col.x, body.y + log_h + todos + status, col.w, queue),
         composer: Rect::new(col.x, body.y + above, col.w, field),
         tools: Rect::new(col.x, body.y + above + field - tools, col.w, tools),
     }
@@ -113,10 +122,13 @@ fn now_ms() -> u64 {
 pub struct View {
     pub log: log::Log,
     pub composer: composer::Composer,
+    /// Menu `/` e `@` (#248).
+    pub menu: popup::Menu,
     queue: queue::QueueView,
     pub options: options_bar::OptionsBar,
     /// Schermata «Nuova conversazione», al posto del registro finché non ci sono messaggi.
     pub start: new_chat::NewChat,
+    todos: todos::TodoView,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -126,19 +138,31 @@ impl View {
     /// Dispone la conversazione nel corpo `body` del pane. `composing` è il testo in composizione
     /// dall'IME, se la tastiera è qui.
     pub fn layout(&mut self, r: &Renderer, body: Rect, conv: &Conversation, composing: Option<composer::Composing>) {
-        let wanted = Wanted { composer: self.composer.layout(r, column(body).w, composing), queue: queue::wanted(conv.queue().len()) };
+        let wanted = Wanted {
+            composer: self.composer.layout(r, column(body).w, composing),
+            queue: queue::wanted(conv.queue().len()),
+            todos: self.todos.wanted(conv),
+        };
         self.parts = parts(body, wanted);
+        self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
         self.composer.place(self.parts.composer, self.parts.tools.h);
+        let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
+        self.menu.layout(body, self.parts.composer, x);
         self.queue.layout(r, self.parts.queue, conv);
+        self.todos.layout(self.parts.todos, conv);
+        // La domanda di fiducia sotto i messaggi toglie spazio al registro.
+        self.parts.log = self.start.layout(r, self.parts.log);
         self.log.layout(r, self.parts.log, conv);
-        self.start.layout(r, self.parts.log);
     }
 
-    /// Tendine sotto il campo, dopo [`Self::layout`]: a sinistra del pulsante.
+    /// Tendine sotto il campo, dopo [`Self::layout`]: fra la matita e il pulsante. Sono le prime a
+    /// cedere quando lo spazio manca.
     pub fn layout_options(&mut self, r: &Renderer, conv: &Conversation, engine: Engine, catalog: &Catalog) {
         let tools = self.parts.tools;
         let right = composer::button_rect(tools).x - composer::BUTTON_PAD;
-        self.options.layout(r, tools.x + composer::BUTTON_PAD, right, tools, conv, engine, catalog);
+        let pencil = composer::cleaner_rect(tools);
+        let left = pencil.x + pencil.w + composer::BUTTON_PAD;
+        self.options.layout(r, left, right, tools, conv, engine, catalog);
     }
 
     /// Fasce dell'ultima disposizione.
@@ -148,17 +172,27 @@ impl View {
 
     /// `Invio`, `Esc` e `Tab` sono del registro: c'è un punto scelto lì e il campo è vuoto.
     pub fn log_has_keys(&self) -> bool {
-        self.log.has_focus() && !self.composer.has_text() && self.composer.editing().is_none()
+        self.log.has_focus() && !self.composer.has_content() && self.composer.editing().is_none()
+    }
+
+    /// Apre o chiude l'elenco delle cose da fare; `false` se la riga non c'è.
+    pub fn toggle_todos(&mut self, conv: &Conversation) -> bool {
+        self.todos.toggle(conv)
+    }
+
+    /// Chiude l'elenco delle cose da fare; `false` se era già chiuso.
+    pub fn close_todos(&mut self) -> bool {
+        self.todos.close()
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
-        if self.start.shown() {
-            self.start.draw(d, t, focused);
-        } else {
+        if !self.start.full() {
             self.log.draw(d, t, p.log, engine, focused);
         }
-        status::draw(d, t, p.status, conv, self.composer.has_text(), now_ms());
+        self.start.draw(d, t, focused);
+        self.todos.draw(d, t, conv, self.hover == Some(input::Part::Todos));
+        status::draw(d, t, p.status, conv, self.composer.has_content(), now_ms());
         let hover = match self.hover {
             Some(input::Part::Queue(i, part)) => Some((i, part)),
             _ => None,
@@ -170,9 +204,27 @@ impl View {
         };
         self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
         self.options.draw(d, t, option);
+        if self.composer.strip_h() > 0.0 {
+            let over = match self.hover {
+                Some(input::Part::Unattach(i)) => Some(i),
+                _ => None,
+            };
+            self.composer.attached.draw(d, t, p.composer, over);
+        }
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);
+            attach::draw_attach(d, t, attach::attach_rect(p.tools), self.hover == Some(input::Part::Attach));
+            let over = self.hover == Some(input::Part::Cleaner);
+            self.composer.draw_cleaner(d, t, composer::cleaner_rect(p.tools), over);
+        }
+        // Il menu sta sopra tutto il resto: si disegna per ultimo.
+        if focused {
+            let over = match self.hover {
+                Some(input::Part::Menu(hit)) => Some(hit),
+                _ => None,
+            };
+            self.menu.draw(d, t, over);
         }
     }
 }
@@ -187,7 +239,30 @@ mod tests {
     }
 
     fn wanted(composer: f32, queued: usize) -> Wanted {
-        Wanted { composer, queue: queue::wanted(queued) }
+        Wanted { composer, queue: queue::wanted(queued), ..Wanted::default() }
+    }
+
+    /// Graffetta, matita, tendine e pulsante, nell'ordine e senza sovrapporsi a ogni larghezza.
+    #[test]
+    fn la_riga_degli_strumenti_non_si_sovrappone() {
+        use crate::entity::chat::options::Setting;
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let conv = Conversation::default();
+        for w in [900.0, 420.0, 300.0, 220.0, 160.0, 90.0, 50.0, 20.0] {
+            let mut v = View::default();
+            v.layout(&r, Rect::new(0.0, 0.0, w, 600.0), &conv, None);
+            v.layout_options(&r, &conv, Engine::Claude, &Catalog::default());
+            let tools = v.parts().tools;
+            let mut row = vec![attach::attach_rect(tools), composer::cleaner_rect(tools)];
+            row.extend([Setting::Mode, Setting::Model, Setting::Effort].into_iter().filter_map(|s| v.options.rect(s)));
+            row.push(composer::button_rect(tools));
+            for pair in row.windows(2) {
+                assert!(pair[0].x + pair[0].w <= pair[1].x + 0.01, "{w}: {row:?}");
+            }
+            if w >= 900.0 {
+                assert!(row.len() >= 5 && row[0].w > 0.0 && row[1].w > 0.0, "{row:?}");
+            }
+        }
     }
 
     #[test]
@@ -224,11 +299,24 @@ mod tests {
     }
 
     #[test]
+    fn le_cose_da_fare_stanno_sopra_lo_stato() {
+        let body = Rect::new(0.0, 0.0, 600.0, 600.0);
+        let p = parts(body, Wanted { todos: 3.0 * steps::ROW_H, ..Wanted::default() });
+        assert_eq!(p.todos.h, 3.0 * steps::ROW_H);
+        assert_eq!((p.log.y + p.log.h, p.todos.y + p.todos.h), (p.todos.y, p.status.y));
+        // In un pane basso solo righe intere, e il registro resta leggibile.
+        let body = Rect::new(0.0, 0.0, 600.0, 210.0);
+        let p = parts(body, Wanted { todos: 9.0 * steps::ROW_H, ..Wanted::default() });
+        assert_eq!(p.todos.h % steps::ROW_H, 0.0);
+        assert!(p.log.h >= LOG_MIN_H && inside(body, p.todos));
+    }
+
+    #[test]
     fn un_pane_minuscolo_non_esce_dai_bordi() {
         for (w, h) in [(0.0, 0.0), (10.0, 8.0), (40.0, 30.0), (120.0, 90.0), (300.0, 140.0)] {
             let body = Rect::new(7.0, 9.0, w, h);
-            let p = parts(body, wanted(400.0, 3));
-            assert!(inside(body, p.log) && inside(body, p.status) && inside(body, p.queue) && inside(body, p.composer) && inside(body, p.tools), "{w}x{h}: {p:?}");
+            let p = parts(body, Wanted { todos: 90.0, ..wanted(400.0, 3) });
+            assert!(inside(body, p.todos) && inside(body, p.log) && inside(body, p.status) && inside(body, p.queue) && inside(body, p.composer) && inside(body, p.tools), "{w}x{h}: {p:?}");
         }
         assert_eq!(parts(Rect::new(0.0, 0.0, 300.0, 90.0), Wanted::default()).status.h, 0.0);
     }

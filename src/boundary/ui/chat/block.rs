@@ -10,7 +10,7 @@ use super::{file_card, steps};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::ui::rich::{Body, Deco, Doc, Paint, Piece, Place, Style, UI_FONT};
 use crate::entity::chat::items::Item;
-use crate::entity::chat::{Answer, ChatError, Entry, EntryKind, Reply, TurnEnd, UserMessage};
+use crate::entity::chat::{Answer, Attachment, ChatError, Entry, EntryKind, ErrorKind, Reply, TurnEnd, UserMessage};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{fill, tr, tr_str};
 use crate::entity::style::{RADIUS_CONTROL, RADIUS_POPUP};
@@ -36,6 +36,8 @@ pub enum Action {
     /// Vista diff di un file.
     Diff(String),
     Link(String),
+    /// Conversazione nuova al posto di una che l'agente non può più riprendere.
+    NewChat,
     /// «Vai in fondo».
     End,
 }
@@ -294,8 +296,7 @@ fn user(b: &mut Builder, m: &UserMessage) {
         b.y += b.para(text, x, inner, body, false, Paint::Fg);
     }
     if !m.attachments.is_empty() {
-        let names: Vec<&str> = m.attachments.iter().map(|a| file_name(&a.path)).collect();
-        b.y += b.para(&fill("Allegati: {}", &[&names.join(", ")]), x, inner, small, false, Paint::Muted);
+        b.y += b.para(&attachments(&m.attachments), x, inner, small, false, Paint::Muted);
     }
     b.y += b.z(BOX_Y);
     if let Some((Deco::Fill { h, .. }, _)) = b.block.doc.decos.get_mut(at) {
@@ -351,9 +352,27 @@ fn error(b: &mut Builder, e: &ChatError) {
         b.y += b.z(6.0);
         steps::terminal(b, d, 0.0, w, Paint::Muted);
     }
+    if e.kind == ErrorKind::SessionLost {
+        b.y += b.z(6.0);
+        let h = b.z(20.0);
+        let lw = b.label(tr("Continua in una chat nuova"), 0.0, b.y, h, w, false, Paint::Accent, "\n");
+        b.hot(Rect::new(0.0, b.y, lw, h), Action::NewChat, Look::Underline);
+        b.y += h;
+    }
 }
 
 // ---------- testo su una riga ----------
+
+/// Allegati di un messaggio per nome. Di una conversazione riaperta il file può non esserci più;
+/// quelli letti dalla cronologia dell'agente hanno solo un nome.
+fn attachments(list: &[Attachment]) -> String {
+    let name = |a: &Attachment| {
+        let path = Path::new(&a.path);
+        let name = file_name(&a.path);
+        if path.is_absolute() && !path.exists() { fill("{} (non c'è più)", &[name]) } else { name.to_string() }
+    };
+    fill("Allegati: {}", &[&list.iter().map(name).collect::<Vec<_>>().join(", ")])
+}
 
 pub fn file_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path)

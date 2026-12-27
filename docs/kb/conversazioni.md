@@ -12,6 +12,7 @@ alto, il campo per scrivere in basso.
   i modelli, parte appena si apre una conversazione nuova, senza mandare niente. Riaprire l'app con
   molte conversazioni non avvia nulla. Se l'agente si chiude, riparte con il messaggio dopo e
   riprende la sessione.
+- Una sessione già esistente si apre in conversazione dalla sezione Sessioni (vedi sotto).
 - Se l'agente non parte, l'errore appare fra i messaggi e si può riscrivere.
 
 ## La schermata «Nuova conversazione»
@@ -25,8 +26,9 @@ Finché non c'è nessun messaggio, sopra il campo si vede la schermata; si può 
 - Agente, modello, livello e modalità dei permessi sono quelli dell'ultima conversazione usata nel
   workspace (l'ultima in cui si è mandato un messaggio o scelto da una tendina). Se quel modello non
   c'è più, un avviso lo dice e si usa quello predefinito dell'agente.
-- **Ultime conversazioni**: le ultime cinque sessioni di Claude Code della cartella. In questa
-  versione si vedono soltanto: riprenderle non è ancora possibile.
+- **Ultime conversazioni**: le ultime cinque sessioni di Claude Code della cartella. Un click la
+  riprende in questo pane, con i messaggi salvati o quelli della cronologia di Claude Code; se è
+  già aperta in un altro pane si va lì. Ciò che è scritto nel campo resta.
 - La rotella scorre. Con il campo vuoto `Tab` e `Shift+Tab` passano da un punto all'altro, `Invio`
   lo preme ed `Esc` lo lascia.
 
@@ -38,12 +40,17 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
 
 - Prima di «Sì, mi fido» non parte nessun processo dell'agente, né per un messaggio né per leggere
   l'elenco dei modelli. Un messaggio scritto resta nel campo.
+- In una conversazione riaperta o ripresa la domanda compare sotto i messaggi, che restano
+  leggibili, al primo gesto che ha bisogno dell'agente: un messaggio, `/`, un'immagine allegata o
+  una tendina. Vale anche per un prompt mandato da Prompt Cleaner, che resta nella sua finestra.
 - Dopo «No» non parte nulla; «Sì, mi fido» resta lì per cambiare idea.
 - La risposta vale solo per quella cartella: non per le sottocartelle né per quelle che la
   contengono. Collegamenti e giunzioni valgono per la cartella a cui portano.
 - Si salva in `%APPDATA%\spritzer\trusted-folders.json`, mai nel progetto; la configurazione di
-  Claude Code non si tocca. Se il file non si legge, nessuna cartella è fidata. Per ritirare un «sì»
-  si toglie la riga della cartella da quel file (vale dal prossimo avvio dell'agente).
+  Claude Code non si tocca. Se il file non si legge, nessuna cartella è fidata.
+- Per ritirare un «sì»: tasto destro sull'intestazione di una conversazione, «Non fidarti più di
+  questa cartella». Gli agenti delle conversazioni aperte in quella cartella si fermano subito, il
+  turno in corso risulta interrotto e la coda resta ferma. I terminali non sono toccati.
 - Una cartella che non si può verificare (cancellata o non raggiungibile) non si può rendere fidata.
 
 ## Il pane
@@ -132,6 +139,55 @@ Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoi
   quadrato che lo interrompe; mentre si modifica un messaggio in coda è una spunta che lo salva.
 - Il testo incollato va nel campo e non parte da solo.
 
+### Comandi e skill con `/`
+
+- `/` a inizio messaggio apre sopra il campo i comandi e le skill dichiarati dall'agente, con la
+  descrizione; l'elenco si filtra mentre si scrive. `↑` e `↓` scelgono, `Invio` o `Tab` (o un
+  click) mettono il nome nel campo, `Esc` chiude. Con il nome già scritto per intero `Invio` manda.
+- L'agente non ancora partito si avvia quando si scrive `/`, per dire che comandi ha.
+- I comandi che funzionano solo nel terminale (per esempio `/login`) non compaiono. Scritti a mano
+  non partono: sopra il campo compare «Apri nel terminale», che per ora dice di aprire l'agente in
+  un terminale. Un nome che l'agente non conosce parte come testo.
+
+### File con `@`
+
+`@` cerca fra i file del workspace (lo stesso indice di «Cerca file») e scrive il percorso,
+relativo alla cartella dell'agente. Valgono gli stessi tasti del menu `/`. Trascinare sul pane un
+file o una cartella, o incollarli da Esplora file, scrive la stessa menzione.
+
+### Immagini allegate
+
+- Un'immagine (PNG, JPEG, GIF, WebP) incollata, trascinata sul pane o scelta con la graffetta, in
+  basso a sinistra nel campo, diventa un allegato con miniatura in cima al campo; la «x» la toglie.
+  La graffetta con un file di altro tipo scrive la menzione `@`.
+- Un'immagine incollata dagli appunti si salva in `%LOCALAPPDATA%\spritzer\captures\`.
+- Si può mandare un messaggio di sole immagini. Se il modello non accetta immagini lo dice il campo
+  accanto alle miniature, e il messaggio non parte finché ci sono.
+- Gli allegati non ancora inviati non si salvano: chiudendo Spritzer si perdono.
+
+### Prompt Cleaner
+
+La matita nella riga sotto il testo apre [Prompt Cleaner](finestra-prompt.md) con questa
+conversazione come destinazione, con ciò che è scritto nel campo e con le immagini allegate (nella
+finestra hanno la miniatura e si possono togliere). Il campo resta com'è finché non si invia: poi
+perde testo (`Ctrl+Z` lo riporta) e allegati, a meno che nel frattempo non sia stato cambiato.
+Chiudere Prompt Cleaner senza inviare non tocca niente. Se la finestra aveva già un altro testo,
+quello del campo lo sostituisce (`Ctrl+Z` nella finestra lo riporta); con un file `.prompt.md`
+collegato si aggiunge in fondo. La matita è spenta mentre si modifica un messaggio in coda.
+
+### Cose da fare
+
+Se l'agente tiene un elenco di attività, sopra la riga di stato compare «2 di 5 · Aggiungo i test»:
+la voce in corso (o la prima da fare) e il suo posto nell'elenco.
+
+- Un click sulla riga, o `Invio` con il campo vuoto e niente in coda da mandare, apre l'elenco sopra
+  la riga: fatte con la spunta, in corso con il pallino pieno, da fare con il cerchio vuoto. Un altro
+  click o `Invio` lo richiude, come `Esc` quando l'agente non lavora.
+- Se ne vedono al massimo otto, meno in un pane basso: le altre con la rotella.
+- A turno finito la riga resta solo se qualcosa è rimasto da fare. Un elenco tutto fatto non
+  ricompare con il messaggio successivo.
+- In un pane molto basso la riga non c'è.
+
 ### Riga di stato
 
 Sopra il campo: che cosa fa l'agente, da quanto e con quanti token («Al lavoro 18 s · 1,2k token»)
@@ -153,16 +209,50 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 
 ## Cosa non vale per una conversazione
 
-Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali. Una conversazione
-non è fra le destinazioni di Prompt Cleaner.
+Copy mode, ricerca nel terminale e variabili `$env` riguardano solo i terminali.
 
 ## Cosa si salva
 
 - `layout.json` ricorda, per ogni workspace, le scelte dell'ultima conversazione (agente, modello,
   livello, permessi).
-- `layout.json` ricorda il pane e il suo agente, non i messaggi: alla riapertura la conversazione è
-  vuota. Una versione di Spritzer senza conversazioni (fino alla 0.2.3) apre al suo posto una shell;
-  quando risalva il layout, il pane resta una shell anche per le versioni nuove.
-- Il testo non inviato e i messaggi in coda restano, anche dopo un arresto improvviso, in
-  `%LOCALAPPDATA%\spritzer\chat-drafts.json`, scritto circa mezzo secondo dopo ogni modifica. Alla
-  riapertura la coda è ferma. Chiudere il pane li cancella.
+- I messaggi di ogni conversazione stanno in `%LOCALAPPDATA%\spritzer\chats`, un file `.jsonl` per
+  conversazione con accanto un piccolo `.json`, solo su questo computer. Si scrivono man mano: un
+  arresto improvviso perde al massimo l'ultimo mezzo secondo.
+- `layout.json` ricorda il pane, il suo agente e il file dei messaggi. Una versione di Spritzer senza
+  conversazioni (fino alla 0.2.3) apre al suo posto una shell; quando risalva il layout, il pane
+  resta una shell anche per le versioni nuove, ma la conversazione si ritrova dalla sezione Sessioni.
+- Chiudere il pane non cancella i messaggi: restano 30 giorni, contati dalla chiusura, e si eliminano
+  da soli all'avvio successivo. Eliminare la sessione dalla sezione Sessioni li cancella subito.
+- Il testo non inviato e quello del messaggio in coda che si sta modificando restano in
+  `%LOCALAPPDATA%\spritzer\chat-drafts.json`, scritto circa mezzo secondo dopo ogni modifica.
+  Chiudere il pane li cancella.
+
+## Riaprire Spritzer
+
+- Le conversazioni aperte tornano con i messaggi, lo stato, il modello scelto e la coda, che è ferma.
+  L'agente parte e riprende la sua sessione solo con il primo messaggio.
+  Lo avviano prima, come in una conversazione nuova, solo `/`, un'immagine allegata o una tendina,
+  se gli elenchi dell'agente non si conoscono ancora.
+- Un turno in corso alla chiusura è segnato «Interrotto».
+- Degli allegati si salva il percorso, non l'immagine: se il file non c'è più il messaggio lo dice
+  accanto al nome.
+- Permessi in attesa e «consenti sempre» non tornano. Nemmeno le modalità che accettano le modifiche o
+  decidono da sole: si riparte da quella che chiede. «Pianifica» resta.
+- Se la sessione dell'agente non esiste più, al primo messaggio appare l'errore con «Continua in una
+  chat nuova»: apre un'altra conversazione con lo stesso agente e modello e il messaggio già nel
+  campo. Quella vecchia resta leggibile.
+
+## Riprendere una sessione
+
+- Nella sezione Sessioni (vedi [agenti.md](agenti.md#sessioni)) il tasto destro offre «Riprendi in
+  conversazione» e «Riprendi nel terminale». In conversazione, per ora, solo le sessioni di Claude
+  Code.
+- Per una sessione nata nel terminale i messaggi si leggono dalla cronologia di Claude Code: testo,
+  passi, modifiche, domande e piani. Di una sessione molto lunga (oltre 16 MB) si vedono solo gli
+  ultimi. Ciò che era stato annullato tornando indietro nel terminale si vede lo stesso.
+- Se una conversazione è andata avanti nel terminale, riprendendola da Sessioni compaiono anche i
+  messaggi scambiati lì.
+- Una sessione sta in un posto solo: se è già in un pane, conversazione o terminale, riprenderla porta
+  lì. Se la usa un terminale fuori da Spritzer i messaggi si leggono, ma l'invio dà un errore finché
+  non la si chiude lì. Lo stesso vale con due finestre di Spritzer sulla stessa conversazione: scrive
+  solo la prima.

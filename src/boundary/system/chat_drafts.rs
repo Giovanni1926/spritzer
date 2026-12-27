@@ -55,8 +55,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let p = dir.join("spritzer").join("chat-drafts.json");
         assert!(load_from(&p).is_empty());
-        let queue = vec![UserMessage { id: "u2".into(), ..UserMessage::text("in coda") }];
-        let drafts = Drafts::from([(1, Draft { text: "ciao\n«è» 😀".into(), queue: Vec::new() }), (12, Draft { text: String::new(), queue })]);
+        let edit = Some(UserMessage { id: "u2".into(), ..UserMessage::text("in coda") });
+        let drafts = Drafts::from([(1, Draft { text: "ciao\n«è» 😀".into(), edit: None }), (12, Draft { text: String::new(), edit })]);
         save_to(&p, &drafts).unwrap();
         assert_eq!(load_from(&p), drafts);
         assert!(!p.with_extension("json.tmp").exists());
