@@ -14,6 +14,7 @@ mod diff;
 mod draft;
 mod event;
 pub mod items;
+pub mod options;
 mod permission;
 mod question;
 mod queue;

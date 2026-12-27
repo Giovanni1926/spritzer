@@ -60,6 +60,24 @@ alto, il campo per scrivere in basso.
 - Le richieste dell'agente (permessi, domande, piani) si leggono ma non si può ancora rispondere: si
   può solo interrompere con `Esc`.
 
+## Modello, ragionamento e permessi
+
+Sotto il campo, a sinistra del pulsante, ci sono le tendine. Si cambiano anche a metà
+conversazione e la scelta vale dal messaggio dopo; con Claude Code la modalità dei permessi vale
+subito, anche sul turno in corso.
+
+- **Permessi**: «Chiede sempre», «Accetta le modifiche», «Pianifica» e, se l'agente la prevede,
+  «Automatica». Modalità senza controlli non ce ne sono.
+- **Modello**: l'elenco è quello che dichiara l'agente, con il fornitore a destra. Con più di 10
+  voci c'è il campo di ricerca: si scrive per filtrare, `↑` e `↓` scorrono, `Invio` sceglie, `Esc`
+  chiude.
+- **Ragionamento**: i livelli del modello scelto. Se il modello non ne ha, la tendina non c'è.
+
+Se l'agente non è ancora partito, aprire una tendina lo avvia per farsi dare gli elenchi (se non
+può partire non compare nessun errore). Intanto si vede l'ultimo elenco ricevuto da quell'agente
+da quando Spritzer è aperto; se non ce n'è, «Elenco non ancora disponibile», che si riempie da sé.
+In un pane stretto i nomi si accorciano.
+
 ## Scrivere
 
 Il campo cresce con il testo fino a un terzo del pane, poi scorre. Le scorciatoie dell'app,

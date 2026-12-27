@@ -16,6 +16,8 @@ pub mod composer;
 mod file_card;
 pub mod input;
 pub mod log;
+pub mod options_bar;
+pub mod picker;
 pub mod queue;
 mod status;
 mod steps;
@@ -23,6 +25,7 @@ mod track;
 pub mod usage;
 
 use crate::boundary::platform::gfx::{Draw, Renderer};
+use crate::entity::chat::options::Catalog;
 use crate::entity::chat::{Conversation, Engine};
 use crate::entity::geom::Rect;
 use crate::entity::theme::Theme;
@@ -110,6 +113,7 @@ pub struct View {
     pub log: log::Log,
     pub composer: composer::Composer,
     queue: queue::QueueView,
+    pub options: options_bar::OptionsBar,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -124,6 +128,13 @@ impl View {
         self.composer.place(self.parts.composer, self.parts.tools.h);
         self.queue.layout(r, self.parts.queue, conv);
         self.log.layout(r, self.parts.log, conv);
+    }
+
+    /// Tendine sotto il campo, dopo [`Self::layout`]: a sinistra del pulsante.
+    pub fn layout_options(&mut self, r: &Renderer, conv: &Conversation, engine: Engine, catalog: &Catalog) {
+        let tools = self.parts.tools;
+        let right = composer::button_rect(tools).x - composer::BUTTON_PAD;
+        self.options.layout(r, tools.x + composer::BUTTON_PAD, right, tools, conv, engine, catalog);
     }
 
     /// Fasce dell'ultima disposizione.
@@ -145,7 +156,12 @@ impl View {
             _ => None,
         };
         self.queue.draw(d, t, conv, hover);
+        let option = match self.hover {
+            Some(input::Part::Option(s)) => Some(s),
+            _ => None,
+        };
         self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys());
+        self.options.draw(d, t, option);
         if p.tools.h > 0.0 {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);

@@ -8,6 +8,7 @@ use super::View;
 use super::composer::{Button, button_rect};
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
+use crate::entity::chat::options::Setting;
 use crate::entity::geom::Rect;
 
 /// Scorrimento del testo per uno scatto della rotella.
@@ -19,6 +20,8 @@ pub enum Part {
     Text,
     /// Pulsante del campo.
     Button(Button),
+    /// Tendina sotto il campo (#249).
+    Option(Setting),
     /// Messaggio in coda, per posizione.
     Queue(usize, RowPart),
 }
@@ -31,6 +34,9 @@ impl View {
         if button.contains(x, y) {
             let (b, enabled) = self.composer.button(conv);
             return enabled.then_some((Part::Button(b), button));
+        }
+        if let Some((setting, r)) = self.options.at(x, y) {
+            return Some((Part::Option(setting), r));
         }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));

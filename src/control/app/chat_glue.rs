@@ -17,6 +17,7 @@ use crate::boundary::ui::chat::composer::Composing;
 use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
 use crate::boundary::ui::header;
 use crate::control::workspace::Program;
+use crate::entity::chat::options;
 use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversation, Engine, Outcome, TurnEnd, UserMessage};
 use crate::entity::config::Config;
 use crate::entity::i18n::tr;
@@ -56,6 +57,14 @@ impl ChatPane {
     /// Il turno è aperto: l'agente lavora o aspetta una risposta.
     pub(super) fn turn_open(&self) -> bool {
         self.conversation.turn_started().is_some()
+    }
+
+    /// Avvia l'agente senza mandare niente, perché dichiari i suoi elenchi (#249). Se non parte
+    /// l'errore non si mostra: lo dirà il primo messaggio.
+    pub(super) fn warm(&mut self, open: impl FnOnce(&Conversation) -> Result<ChatSession, ChatError>) {
+        if self.session.is_none() {
+            self.session = open(&self.conversation).ok();
+        }
     }
 
     /// Unico punto da cui passa ciò che succede nella conversazione: `outcome.events` sono le
@@ -112,7 +121,7 @@ fn start_options(engine: Engine, conv: &Conversation, config: &Config, cwd: &str
         cwd: PathBuf::from(cwd),
         resume: conv.session().map(str::to_string),
         model: conv.model().map(str::to_string),
-        effort: conv.effort().map(str::to_string),
+        effort: options::start_effort(conv),
         mode: conv.mode(),
     }
 }
@@ -155,8 +164,12 @@ impl App {
                 // Al prossimo messaggio il processo riparte e riprende la sessione.
                 chat.session = None;
             }
+            let declared = matches!(event, ChatEvent::Options { .. });
             let outcome = chat.conversation.apply(event, now);
             self.chat_settle(id, outcome);
+            if declared {
+                self.chat_options_declared(id);
+            }
             if !touched.contains(&id) {
                 touched.push(id);
             }
@@ -174,6 +187,16 @@ impl App {
         let Some(chat) = p.chat_mut() else { return };
         let engine = chat.engine;
         chat.settle(outcome, now_ms(), |conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
+    }
+
+    /// [`ChatPane::warm`] del pane `id`.
+    pub(super) fn chat_warm(&mut self, id: PaneId) {
+        let (config, job, inbox) = (&self.config, self.job.as_ref(), &self.chat_inbox);
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        let cwd = p.cwd.clone();
+        let Some(chat) = p.chat_mut() else { return };
+        let engine = chat.engine;
+        chat.warm(|conv| agent_chat::open(id.0, engine, &start_options(engine, conv, config, &cwd), job, inbox.clone()));
     }
 
     /// Azione dell'utente sulla conversazione del pane `id` (messaggio, interruzione, risposta a
@@ -225,6 +248,7 @@ impl App {
         for (id, rect) in self.shown().rects(self.pane_area(), GAP) {
             if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
                 chat.view.layout(&self.renderer, body(rect), &chat.conversation, composing.filter(|_| id == focus));
+                chat.view.layout_options(&self.renderer, &chat.conversation, chat.engine, &self.chat_catalog);
             }
         }
     }
