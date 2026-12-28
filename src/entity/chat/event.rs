@@ -128,6 +128,13 @@ pub struct UserMessage {
     /// Chi lo manda, se non è l'utente («Compito da …» nelle deleghe).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Quanti resoconti di deleghe porta, se è Spritzer che risveglia il delegante (#289).
+    #[serde(skip_serializing_if = "no_reports")]
+    pub reports: u32,
+}
+
+fn no_reports(n: &u32) -> bool {
+    *n == 0
 }
 
 impl UserMessage {

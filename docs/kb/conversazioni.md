@@ -482,6 +482,21 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   gli altri continuano. Anche uscire da Spritzer ferma le deleghe in corso (non si riprendono alla
   riapertura).
 - Le deleghe finite restano a disposizione finché la chat è aperta: una nuova non le scarta.
+- **Ripresa del delegante.** Se l'agente ha chiuso il suo turno lasciando deleghe in corso, quando
+  sono finite tutte Spritzer gli manda un solo messaggio con i resoconti che non ha ancora letto, e
+  lui riprende da solo; se intanto si era spento per inattività si riaccende.
+  - Nella chat il messaggio è una riga chiusa, «Resoconti di 3 deleghe» con scritto «Da Spritzer»;
+    un click la apre e mostra il testo ricevuto dall'agente.
+  - Se le deleghe finiscono mentre l'agente lavora, Spritzer guarda alla fine del suo turno: i
+    resoconti che ha già raccolto non si rimandano, e se li ha letti tutti non succede niente. Ogni
+    resoconto si manda una volta sola.
+  - Un messaggio dell'utente in coda parte prima. Ciò che c'è scritto nel campo resta com'è.
+  - Non riprende se l'utente ha interrotto l'agente o chiuso la chat: i resoconti avuti fin lì non si
+    mandano neanche dopo, ma l'agente può ancora chiederli. Dopo un turno finito con un errore
+    aspetta che l'utente scriva, e li riceve alla fine del turno successivo.
+  - Una delega fermata con **Ferma** entra nel messaggio insieme alle altre, ma da sola non fa
+    riprendere l'agente. Lo stesso vale per una delega già conclusa che l'utente fa ripartire
+    scrivendo nel suo pane.
 - Se il motore del delegato non è installato o manca l'accesso, l'errore leggibile arriva al
   delegante e compare come errore anche nella conversazione.
 - Spritzer non modifica le configurazioni degli agenti dell'utente: il collegamento alla

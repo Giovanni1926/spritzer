@@ -22,11 +22,13 @@
 //! la cartella è fidata). Le deleghe si seguono su stderr (stato e numero di passi di ognuna) e la
 //! prova finisce quando hanno finito tutte, anche se l'agente ha chiuso prima il suo turno;
 //! `--interrupt-after` le ferma insieme a lui. `--parallel N` (con `--delegate`) chiede che almeno N
-//! deleghe abbiano lavorato insieme e siano arrivate in fondo.
+//! deleghe abbiano lavorato insieme e siano arrivate in fondo. Come nell'app, se l'agente ha chiuso
+//! il turno lasciando deleghe in corso riceve da Spritzer i resoconti che non ha letto (#289):
+//! `--wakes N` chiede che sia successo esattamente N volte.
 //!
 //! Codice di uscita: 0 se l'ultimo turno è finito, 1 se è fallito o interrotto, 2 per un uso
 //! sbagliato, 3 a tempo scaduto, 4 se le deleghe di `--parallel` non hanno lavorato insieme o non
-//! sono finite.
+//! sono finite, 5 se i risvegli non sono quelli di `--wakes`.
 
 use spritzer::boundary::cli::mcp::delegate::{self as delegate_server, SlotInfo};
 use spritzer::boundary::platform::pty::Job;
@@ -101,6 +103,7 @@ fn main() {
     let (mut list, mut delegate) = (false, false);
     let probe_engine = Engine::from_id(&agent);
     let (mut interrupt_after, mut timeout, mut parallel) = (None, 120, 0usize);
+    let (mut expected_wakes, mut wakes) = (None, 0usize);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
             messages.push(a);
@@ -145,6 +148,7 @@ fn main() {
             "--interrupt-after" => interrupt_after = Some(Duration::from_millis(number() as u64)),
             "--timeout" => timeout = number() as u64,
             "--parallel" => parallel = number() as usize,
+            "--wakes" => expected_wakes = Some(number() as usize),
             _ => usage(&format!("opzione sconosciuta: {a}")),
         }
     }
@@ -302,6 +306,11 @@ fn main() {
             delegates.watch(hub);
             let mirrored = hub.mirrored_pending(0);
             chat.set_mirrored(spritzer::entity::chat::delegation::MIRROR_PREFIX, mirrored);
+            if let Some(message) = hub.wake_message(0, &chat) {
+                wakes += 1;
+                eprintln!("risveglio {wakes}: {} resoconti", message.reports);
+                done(chat.send(message, now()));
+            }
         }
         while let Some(p) = chat.pending().first().cloned() {
             let (reply, rule) = match &p {
@@ -348,6 +357,13 @@ fn main() {
         if code == 0 && (delegates.together < parallel || finished < parallel) {
             eprintln!("attese almeno {parallel} deleghe insieme e finite");
             code = 4;
+        }
+        eprintln!("risvegli: {wakes}");
+        if code == 0
+            && let Some(n) = expected_wakes.filter(|n| *n != wakes)
+        {
+            eprintln!("attesi {n} risvegli");
+            code = 5;
         }
     }
     session.stop();

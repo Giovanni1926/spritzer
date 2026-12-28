@@ -354,6 +354,7 @@ impl App {
             chat.view.monk.close();
         }
         self.chat_act(id, |c, at| c.edit_queued(&msg, &text, at));
+        self.delegate_resume();
         Some(msg)
     }
 
@@ -382,6 +383,7 @@ impl App {
             chat.view.composer.end_edit();
         }
         self.chat_act(id, |c, at| c.remove_queued(msg, at));
+        self.delegate_resume();
     }
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.

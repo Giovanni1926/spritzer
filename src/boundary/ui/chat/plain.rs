@@ -4,7 +4,7 @@
 //! cambia cosa mostra un blocco deve cambiare anche questo file.
 
 use super::block::{self, Fold, Media, Open, cols, cut_cols, file_name};
-use super::{file_card, steps, subagent_card};
+use super::{file_card, reports_row, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
 use crate::boundary::ui::rich::{Style, code_lines, details_open, flatten};
@@ -38,6 +38,7 @@ pub fn folds(entries: &[Entry], item: &Item) -> bool {
         EntryKind::Step(head) => row.len() > 1 || head.step.kind == StepKind::Task || steps::has_detail(head),
         EntryKind::File(f) => file_card::lines(f) > 0,
         EntryKind::Delegate(_) => true,
+        EntryKind::User(u) => u.reports > 0,
         EntryKind::Text { text, .. } => text.contains("<details"),
         EntryKind::Plan { request, .. } => request.text.contains("<details"),
         _ => false,
@@ -50,6 +51,13 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Pa
     let mut out = Vec::new();
     let row = &entries[item.first..item.end];
     match &row[0].kind {
+        EntryKind::User(u) if u.reports > 0 => {
+            push(&mut out, reports_row::title(u), "\n");
+            push(&mut out, reports_row::sender(u), " ");
+            if row_open(false) {
+                push(&mut out, reports_row::body(u), "\n");
+            }
+        }
         EntryKind::User(u) => {
             if let Some(from) = &u.from {
                 push(&mut out, fill("Compito da {}", &[from]), "\n");
@@ -439,6 +447,17 @@ mod tests {
                 same_as_the_blocks(&c, width);
             }
         }
+    }
+
+    /// I resoconti mandati da Spritzer (#289): la ricerca li trova anche a riga chiusa.
+    #[test]
+    fn the_reports_row_matches_its_block() {
+        let mut c = Conversation::default();
+        c.send(crate::entity::chat::wake::message(&["Fatto uno.".into(), "Fatto due.".into()]), 1);
+        same_as_the_blocks(&c, 700.0);
+        let mut items = Items::default();
+        items.update(c.entries());
+        assert!(folds(c.entries(), &items.list()[0]));
     }
 
     #[test]
