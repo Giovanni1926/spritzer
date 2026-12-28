@@ -467,6 +467,12 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   compare un avviso con il nome del file e **Apri diff** (apre la vista diff come gli altri file
   della chat), e lo stesso avviso arriva al delegante nel resoconto. Nessuno dei due viene fermato:
   l'avviso resta aggiornato man mano che i file in comune compaiono.
+- Lo stesso vale fra due delegati che hanno lavorato nello stesso periodo sullo stesso file: nelle
+  schede di entrambi compare «File modificato anche da «documentatore» (d2):» con **Apri diff**, e
+  l'avviso entra nei resoconti che il delegante non ha ancora ricevuto; un resoconto già arrivato
+  non cambia, si aggiorna solo la scheda. Due deleghe una dopo l'altra, senza sovrapporsi, non
+  danno avvisi. Di una delega continuata con un messaggio ogni ripresa conta per sé: contano i
+  file toccati mentre l'altro delegato era al lavoro. Non ferma nessuno e non chiede nulla.
 - Durante il lavoro arrivano notifiche di avanzamento. Se il compito dura più del tempo che il
   motore del delegante aspetta una risposta (per Claude Code due minuti), l'agente delegante
   riceve «ancora al lavoro» con un identificativo da usare per continuare ad attendere; con lo

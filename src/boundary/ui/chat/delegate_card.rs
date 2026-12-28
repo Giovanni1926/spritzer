@@ -6,7 +6,7 @@ use super::block::{Action, Builder, Fold, Look};
 use super::steps;
 use crate::boundary::system::usage::fmt_tokens;
 use crate::boundary::ui::rich::{Deco, Paint};
-use crate::entity::chat::delegation::{DelegateCard, DelegateStatus, DelegateStep};
+use crate::entity::chat::delegation::{DelegateCard, DelegateStatus, DelegateStep, peer_groups};
 use crate::entity::chat::items;
 use crate::entity::chat::{StepStatus, visible};
 use crate::entity::geom::Rect;
@@ -156,7 +156,7 @@ fn body(b: &mut Builder, card: &DelegateCard) {
         if !card.steps.is_empty() {
             b.y += b.z(4.0);
         }
-        conflicts(b, x, inner, &card.conflicts);
+        conflicts(b, x, inner, card);
         actions(
             b,
             &[
@@ -165,7 +165,7 @@ fn body(b: &mut Builder, card: &DelegateCard) {
             ],
         );
     } else {
-        conflicts(b, x, inner, &card.conflicts);
+        conflicts(b, x, inner, card);
         if let Some(detail) = card.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
             let ink = if matches!(card.status, DelegateStatus::Error | DelegateStatus::Rejected) { Paint::Err } else { Paint::Muted };
             b.y += b.para(&visible(detail), x, inner, body, false, ink);
@@ -190,19 +190,28 @@ fn body(b: &mut Builder, card: &DelegateCard) {
     b.y += b.z(8.0);
 }
 
-/// Avviso dei file modificati anche dal delegante (#263): nome e link al diff, non blocca nessuno.
-fn conflicts(b: &mut Builder, x: f32, w: f32, files: &[String]) {
-    if files.is_empty() {
-        return;
+/// Avvisi dei file modificati anche dal delegante (#263) o da un altro delegato (#287): nome e
+/// link al diff, non bloccano nessuno.
+fn conflicts(b: &mut Builder, x: f32, w: f32, card: &DelegateCard) {
+    if !card.conflicts.is_empty() {
+        let paths = card.conflicts.iter().map(String::as_str);
+        conflict_list(b, x, w, tr("File modificato sia da te sia dal delegato:"), paths);
     }
-    b.y += b.para(tr("File modificato sia da te sia dal delegato:"), x, w, b.z(FONT_SMALL), false, Paint::Warn);
-    for path in files {
+    for (id, agent, paths) in peer_groups(&card.peer_conflicts) {
+        let title = fill("File modificato anche da «{}» ({}):", &[&visible(agent), id]);
+        conflict_list(b, x, w, &title, paths.into_iter());
+    }
+}
+
+fn conflict_list<'a>(b: &mut Builder, x: f32, w: f32, title: &str, paths: impl Iterator<Item = &'a str>) {
+    b.y += b.para(title, x, w, b.z(FONT_SMALL), false, Paint::Warn);
+    for path in paths {
         let y = b.y;
         let h = b.z(ROW_H);
         let text = format!("{} · {}", visible(path), tr("Apri diff"));
         let width = b.label(&text, x, y, h, w, false, Paint::Warn, " ");
         if width > 0.0 {
-            b.hot(Rect::new(x, y + b.z(2.0), width, h - b.z(4.0)), Action::Diff(path.clone()), Look::Underline);
+            b.hot(Rect::new(x, y + b.z(2.0), width, h - b.z(4.0)), Action::Diff(path.to_string()), Look::Underline);
         }
         b.y += h;
     }
@@ -286,6 +295,7 @@ pub(super) fn actions(b: &mut Builder, list: &[(String, Action, Paint)]) {
 mod tests {
     use super::*;
     use crate::boundary::platform::gfx::Renderer;
+    use crate::entity::chat::delegation::PeerConflict;
     use crate::boundary::ui::chat::block::{self, Block, Ctx, Open};
     use crate::entity::chat::items::Items;
     use crate::entity::chat::{ChatEvent, Conversation};
@@ -361,6 +371,25 @@ mod tests {
         let (b2, _) = block::build(&cx, &row, None);
         let t2 = texts(&b2);
         assert!(t2.contains("Ho commentato createOrder e orderTotal."), "{t2}");
+    }
+
+    #[test]
+    fn i_file_in_comune_con_un_altro_delegato_dicono_chi_e_aprono_il_diff() {
+        let mut card = DelegateCard::new("d1", "revisore", crate::entity::chat::Engine::Codex, "Rivedi", now_ms());
+        card.peer_conflicts.push(PeerConflict { path: "src/cart.ts".into(), id: "d2".into(), agent: "documentatore".into() });
+        // Aperta dall'utente, qualunque sia lo stato in cui nasce.
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.apply(ChatEvent::Delegate { card }, 1);
+        let mut items = Items::default();
+        items.update(c.entries());
+        let mut open = Open::default();
+        open.set(Fold::Row(0), true);
+        let cx = Ctx { r: &r, entries: c.entries(), width: 620.0, zoom: 1.0, open: &open, media: None };
+        let (b, _) = block::build(&cx, &items.list()[0], None);
+        let t = texts(&b);
+        assert!(t.contains("modificato anche da «documentatore» (d2)") && t.contains("src/cart.ts · Apri diff"), "{t}");
+        assert!(b.hots.iter().any(|h| h.action == Action::Diff("src/cart.ts".into())));
     }
 
     #[test]

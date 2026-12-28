@@ -8,6 +8,7 @@ use super::{file_card, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
 use crate::boundary::ui::rich::{Style, code_lines, details_open, flatten};
+use crate::entity::chat::delegation::peer_groups;
 use crate::entity::chat::items::{Item, clean_output, duration, result, step_result, tail_lines, verb};
 use crate::entity::chat::{ChangeKind, Entry, EntryKind, FileChange, Reply, StepKind, StepState, TurnEnd, visible};
 use crate::entity::chat::task::TaskView;
@@ -121,6 +122,12 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Pa
                 if !card.conflicts.is_empty() {
                     push(&mut out, tr("File modificato sia da te sia dal delegato:").to_string(), "\n");
                     for path in &card.conflicts {
+                        push(&mut out, format!("{} · {}", path, tr("Apri diff")), "\n");
+                    }
+                }
+                for (id, agent, paths) in peer_groups(&card.peer_conflicts) {
+                    push(&mut out, fill("File modificato anche da «{}» ({}):", &[agent, id]), "\n");
+                    for path in paths {
                         push(&mut out, format!("{} · {}", path, tr("Apri diff")), "\n");
                     }
                 }
