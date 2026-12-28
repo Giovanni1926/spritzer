@@ -35,21 +35,14 @@ param(
     [switch]$KeepTemp
 )
 
+# Scene di SmallMonk da aggiungere (#280), con la conversazione demo (New-ChatBaseEvents) e i testi
+# di Get-DemoPromptProse e Get-DemoPromptMaterial: 'chat-monk' (riquadro aperto dal monaco,
+# materiale incollato, «Pulisci»: riepilogo e stima del costo) e 'chat-spell' (testo scritto con
+# Type-Lines, click su una parola con l'onda: scheda con le forme proposte).
+
 # Elenco delle scene, in ordine. I nomi sono fissi: il sito e le guide li usano.
 $AllScenes = @(
     'window',           # finestra intera: explorer, editor, pane divisi con agenti
-    'prompt-review',    # Prompt Cleaner: scheda Revisione con gruppi, nota aperta e segni
-    'prompt-contrast',  # Prompt Cleaner: due frasi in contrasto evidenziate e la loro nota
-    'prompt-after',     # Prompt Cleaner: scheda Dopo con modifiche, Annulla/Rifai e Affianca
-    'prompt-narrow',    # Prompt Cleaner: finestra stretta (sotto 720 DIP), una colonna
-    'prompt-template-list', # Prompt Cleaner: elenco dei template dal nome scritto
-    'prompt-template-open', # Prompt Cleaner: un template aperto con richiesta e sezioni mancanti
-    'prompt-file',      # Prompt Cleaner: file .prompt.md collegato con nome, numeri di riga e Salva
-    'prompt-library',   # Prompt Cleaner: scheda Libreria con i prompt salvati e la ricerca
-    'prompt-attachments', # Prompt Cleaner: allegati e riferimenti sotto il Prima
-    'prompt-queue',     # Prompt Cleaner: pannello della coda con i prompt in attesa
-    'prompt-compare',   # Prompt Cleaner: confronto fra destinazioni affiancate
-    'prompt-stats',     # Prompt Cleaner: scheda Statistiche dei prompt scritti a mano
     'agents',           # pane con agenti in stati diversi (bordi colorati)
     'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
     'usage',            # pannello consumo
@@ -770,70 +763,6 @@ function Remove-Layout {
     Write-Json (Join-Path $tempRoot 'agents.json') @{}
 }
 
-# Transcript con prompt scritti a mano per la scena delle statistiche (nella lingua della scena).
-function Write-StatsHistory([string]$lang) {
-    $proj = Join-Path $UserHome ".claude\projects\$(Get-Encoded $Project)"
-    $prompts = if ($lang -eq 'it') {
-        @(
-            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.',
-            'Sistema il totale con il codice BEANS5 e aggiorna la risposta di /api/orders.',
-            'Migliora la gestione degli errori e restituisci solo il diff.',
-            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.',
-            'Sistemalo per favore, il carrello vuoto deve restare a zero.',
-            'Migliora la gestione degli errori e restituisci solo il diff.',
-            'Aggiungi un test per WELCOME10 e verifica il checkout.',
-            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.',
-            'Rivedi src/server.ts e spiega perché il totale risulta sbagliato.',
-            'Migliora la gestione degli errori e restituisci solo il diff.',
-            'Ripulisci il codice di src/orders.ts senza cambiare il comportamento.',
-            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.'
-        )
-    } else {
-        @(
-            'Check the discount calculation in src/cart.ts and add a test.',
-            'Fix the total with the BEANS5 code and update the response of /api/orders.',
-            'Improve error handling and return only the diff.',
-            'Check the discount calculation in src/cart.ts and add a test.',
-            'Fix it please, the empty cart must stay at zero.',
-            'Improve error handling and return only the diff.',
-            'Add a test for WELCOME10 and check the checkout.',
-            'Check the discount calculation in src/cart.ts and add a test.',
-            'Review src/server.ts and explain why the total looks wrong.',
-            'Improve error handling and return only the diff.',
-            'Clean up the code in src/orders.ts without changing behaviour.',
-            'Check the discount calculation in src/cart.ts and add a test.'
-        )
-    }
-    for ($s = 0; $s -lt 3; $s++) {
-        $sid = [guid]::NewGuid().ToString()
-        $file = Join-Path $proj "$sid.jsonl"
-        for ($i = 0; $i -lt 4; $i++) {
-            $k = $s * 4 + $i
-            $ts = [DateTime]::UtcNow.AddDays(-($k % 12)).AddMinutes(-10 - $k * 7)
-            Add-JsonLine $file ([ordered]@{
-                type = 'user'; sessionId = $sid; cwd = $Project; timestamp = $ts.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-                message = [ordered]@{ role = 'user'; content = $prompts[$k] }
-            })
-            Add-JsonLine $file ([ordered]@{
-                type = 'assistant'; sessionId = $sid; cwd = $Project; timestamp = $ts.AddSeconds(30).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-                message = [ordered]@{
-                    id = "msg_stats_${s}_$i"; model = 'claude-opus-5-5'; role = 'assistant'; content = @(@{ type = 'text'; text = 'Fatto.' })
-                    usage = [ordered]@{ input_tokens = 100; cache_creation_input_tokens = 1200; cache_read_input_tokens = 40000; output_tokens = 420 }
-                }
-            })
-        }
-    }
-}
-
-# Libreria dei prompt del workspace demo (stesso formato e stessa chiave della cartella).
-function Write-SnippetsLibrary($items) {
-    $key = $Project.TrimStart('\\?\').Replace('/', '\').TrimEnd('\').ToLowerInvariant()
-    $sha = [Security.Cryptography.SHA256]::Create()
-    $hash = ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)) | ForEach-Object { $_.ToString('x2') }) -join ''
-    $name = $hash.Substring(0, 16) + '.json'
-    Write-Json (Join-Path $Local "spritzer\prompt-snippets\$name") ([ordered]@{ v = 1; snippets = @($items | ForEach-Object { [ordered]@{ name = $_[0]; text = $_[1] } }) })
-}
-
 # ---------- conversazioni (scene chat-*) ----------
 
 # Cartelle possibili nel registro di fiducia: il percorso sostituito e quello reale del disco.
@@ -1082,7 +1011,7 @@ function Drag-Shot([double]$x1, [double]$y1, [double]$x2, [double]$y2) {
 function Client-Width { $r = [Win32Shots]::Client($script:hwnd); ($r.Right - $r.Left) / $script:scale }
 function Park-Mouse { [Win32Shots]::MoveMouse($script:hwnd, [int](($script:shotW - 4) * $script:scale), [int](($script:shotH - 60) * $script:scale)) }
 
-# Clipboard temporaneo per gli incollati delle scene del Prompt Cleaner: si salva il contenuto
+# Clipboard temporaneo per gli incollati delle scene di SmallMonk: si salva il contenuto
 # originale all'inizio e lo si rimette a fine esecuzione.
 $script:clipSaved = $false
 $script:oldClip = $null
@@ -1127,7 +1056,7 @@ Think step by step and return only the diff.
 }
 
 # Materiale incollato: log ripetitivo e risposta JSON, abbastanza lunghi da superare la soglia
-# delle riduzioni (#218), per le riduzioni della scheda Â«DopoÂ».
+# delle riduzioni (#218), per «Pulisci» di SmallMonk.
 function Get-DemoPromptMaterial {
     $lines = New-Object System.Collections.Generic.List[string]
     $start = [DateTime]::new(2026, 12, 21, 9, 14, 2)
@@ -1155,22 +1084,6 @@ function Type-Lines([string]$text) {
         if ($i -gt 0) { Key 'Enter' }
         if ($lines[$i]) { Type-Editor $lines[$i] }
     }
-}
-
-# Apre Prompt Cleaner con la scorciatoia di scena, scrive il prompt e incolla il materiale.
-function Open-DemoPrompt {
-    Start-Sleep -Seconds 3
-    Until-Changed { Key 'Ctrl+Alt+P' }
-    Start-Sleep -Milliseconds 600
-    Click-Shot 400 250
-    Start-Sleep -Milliseconds 200
-    Type-Lines (Get-DemoPromptProse $script:lang)
-    Key 'Enter'; Key 'Enter'
-    Set-ClipboardText ((Get-DemoPromptMaterial) + "`n")
-    Key 'Ctrl+V'
-    Start-Sleep -Seconds 1
-    Key 'Ctrl+Home'
-    Start-Sleep -Seconds 4
 }
 
 # Chiamata al server MCP del browser dell'istanza demo (porta e token in LOCALAPPDATA\spritzer\mcp.json).
@@ -1237,248 +1150,6 @@ $SceneDefs = [ordered]@{
         }
         Config  = 'editor_width = 0.40'
         Act     = { Start-Sleep -Seconds 4; Open-File 'cart.ts'; Start-Sleep -Seconds 3 }
-    }
-    'prompt-review' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{} }
-        Act        = { Open-DemoPrompt; Key 'Alt+Down'; Start-Sleep -Seconds 1 }
-    }
-    'prompt-contrast' = @{
-        Config     = 'prompt_prose = true'
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            Type-Lines $(if ($script:lang -eq 'it') {
-                "Aggiungi la validazione al form degli ordini.`nNon aggiungere dipendenze.`nRinomina il campo ``total`` in ``amount``.`nInstalla zod per la validazione.`nScrivi i test in ``src/orders``."
-            } else {
-                "Add validation to the orders form.`nDo not add new dependencies.`nRename the ``total`` field to ``amount``.`nInstall zod for the validation.`nWrite the tests in ``src/orders``."
-            })
-            Start-Sleep -Seconds 4
-            Key 'Alt+Down'
-            Start-Sleep -Seconds 1
-        }
-    }
-    'prompt-after' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
-        Act        = { Open-DemoPrompt; Click-Shot 1160 155; Start-Sleep -Seconds 1 }
-    }
-    'prompt-narrow' = @{
-        Width      = 760
-        Height     = 900
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{} }
-        Act        = { Open-DemoPrompt; Click-Shot 260 152; Start-Sleep -Seconds 1 }
-    }
-    'prompt-template-list' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            Type-Editor 'template'
-            Start-Sleep -Seconds 1
-        }
-    }
-    'prompt-template-open' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            Type-Editor 'bug'
-            Start-Sleep -Milliseconds 400
-            Key 'Tab'
-            Start-Sleep -Milliseconds 400
-            if ($script:lang -eq 'it') {
-                Type-Editor 'Si perde il nome del workspace dopo il riavvio.'
-                Key 'Tab'
-                Start-Sleep -Milliseconds 300
-                Type-Editor 'Chiudo e riapro Spritzer e il nome torna vuoto.'
-            } else {
-                Type-Editor 'The workspace name is lost after a restart.'
-                Key 'Tab'
-                Start-Sleep -Milliseconds 300
-                Type-Editor 'I close and reopen Spritzer and the name is empty again.'
-            }
-            Start-Sleep -Seconds 1
-        }
-    }
-    'prompt-file' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = {
-            Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed
-            $dir = Join-Path $Project 'prompts'
-            New-Item -ItemType Directory -Force $dir | Out-Null
-            $text = if ($script:lang -eq 'it') {
-                "Correggi il calcolo degli sconti in src/cart.ts:`n- il totale con BEANS5 non toglie i 5 euro;`n- il carrello vuoto resta a zero.`n`nVerifica: ``npm test`` passa.`n"
-            } else {
-                "Fix the discount calculation in src/cart.ts:`n- the total with BEANS5 does not take off the 5 euros;`n- the empty cart stays at zero.`n`nVerification: ``npm test`` passes.`n"
-            }
-            [IO.File]::WriteAllText((Join-Path $dir 'fix-cart.prompt.md'), $text, $utf8)
-        }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Open-File 'fix-cart.prompt.md'
-            Start-Sleep -Seconds 4
-        }
-    }
-    'prompt-library' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = {
-            Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed
-            if ($script:lang -eq 'it') {
-                Write-SnippetsLibrary @(
-                    @('Revisione bug', 'Individua la causa in {{file}} e proponi una correzione con un test.'),
-                    @('Riepilogo sessione', 'Riassumi i cambiamenti del branch {{branch}} in {{cwd}}.'),
-                    @('Rivedi selezione', 'Rivedi le modifiche in {{selection}} e segnala i rischi.'),
-                    @('Test nuovi', 'Aggiungi test per {{componente}} senza cambiare il comportamento.')
-                )
-            } else {
-                Write-SnippetsLibrary @(
-                    @('Bug review', 'Find the cause in {{file}} and propose a fix with a test.'),
-                    @('Session summary', 'Summarize the changes on branch {{branch}} in {{cwd}}.'),
-                    @('Review selection', 'Review the changes in {{selection}} and point out the risks.'),
-                    @('New tests', 'Add tests for {{component}} without changing behaviour.')
-                )
-            }
-        }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            if ($script:lang -eq 'it') {
-                Type-Editor 'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.'
-            } else {
-                Type-Editor 'Check the discount calculation in src/cart.ts and add a test.'
-            }
-            Start-Sleep -Seconds 2
-            Click-Shot 1218 155
-            Start-Sleep -Seconds 1
-        }
-    }
-    'prompt-attachments' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            if ($script:lang -eq 'it') {
-                Type-Editor 'Guarda i file allegati e aggiorna la risposta di /api/orders.'
-            } else {
-                Type-Editor 'Look at the attached files and update the response of /api/orders.'
-            }
-            Start-Sleep -Seconds 2
-            # Trascina due file dall'albero nel Prima.
-            Drag-Shot 65 322 500 360
-            Start-Sleep -Milliseconds 900
-            Drag-Shot 65 302 500 380
-            Start-Sleep -Seconds 2
-        }
-    }
-    'prompt-queue' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'claude'; scenario = 'claude-working' } }; Set-AgentsCollapsed }
-        Act        = {
-            Start-Sleep -Seconds 5
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            if ($script:lang -eq 'it') {
-                Type-Editor 'Controlla src/cart.ts e aggiungi un test per BEANS5.'
-                Start-Sleep -Milliseconds 500
-                Key 'Ctrl+Enter'
-                Start-Sleep -Milliseconds 800
-                Key 'Ctrl+A'
-                Type-Editor 'Poi aggiorna la risposta di /api/orders.'
-            } else {
-                Type-Editor 'Check src/cart.ts and add a test for BEANS5.'
-                Start-Sleep -Milliseconds 500
-                Key 'Ctrl+Enter'
-                Start-Sleep -Milliseconds 800
-                Key 'Ctrl+A'
-                Type-Editor 'Then update the response of /api/orders.'
-            }
-            Start-Sleep -Milliseconds 500
-            Key 'Ctrl+Enter'
-            Start-Sleep -Seconds 2
-        }
-    }
-    'prompt-compare' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = {
-            Use-Workspace (Split 'Horizontal' 0.5 (Leaf 1) (Leaf 2)) @{
-                1 = @{ program = 'claude'; scenario = 'claude-idle' }
-                2 = @{ program = 'codex'; scenario = 'codex-done' }
-            }
-            Set-AgentsCollapsed
-        }
-        Act        = {
-            Start-Sleep -Seconds 6
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            if ($script:lang -eq 'it') {
-                Type-Editor 'Controlla il calcolo degli sconti in src/cart.ts.'
-            } else {
-                Type-Editor 'Check the discount calculation in src/cart.ts.'
-            }
-            Start-Sleep -Seconds 2
-            Click-Shot 512 908
-            Start-Sleep -Milliseconds 400
-            Click-Shot 570 855
-            Start-Sleep -Seconds 2
-        }
-    }
-    'prompt-stats' = @{
-        Config     = ''
-        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
-        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed; Write-StatsHistory $script:lang }
-        Act        = {
-            Start-Sleep -Seconds 3
-            Until-Changed { Key 'Ctrl+Alt+P' }
-            Start-Sleep -Milliseconds 600
-            Click-Shot 400 250
-            Start-Sleep -Milliseconds 200
-            if ($script:lang -eq 'it') {
-                Type-Editor 'Controlla src/cart.ts e aggiungi un test.'
-            } else {
-                Type-Editor 'Check src/cart.ts and add a test.'
-            }
-            Start-Sleep -Seconds 2
-            Click-Shot 756 928
-            Start-Sleep -Milliseconds 400
-            Click-Shot 790 899
-            Start-Sleep -Seconds 2
-        }
     }
     'agents' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }

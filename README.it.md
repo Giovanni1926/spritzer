@@ -35,7 +35,8 @@ Una conversazione è una chat con un agente dentro un pane, al posto del termina
 <p align="center"><img src="site/assets/shots/it/chat-new.webp" alt="La schermata Nuova conversazione con gli agenti, il modello iniziale e gli agenti del progetto" width="800"></p>
 
 - Agenti Claude Code, Codex, GitHub Copilot CLI, opencode e Antigravity, con modello, ragionamento e permessi che si cambiano anche a metà conversazione.
-- Comandi e skill con `/`, file del workspace con `@`, immagini allegate, messaggi in coda, ricerca nella chat e Prompt Cleaner con la matita sotto il campo.
+- Comandi e skill con `/`, file del workspace con `@`, immagini allegate, messaggi in coda e ricerca nella chat.
+- SmallMonk, il monaco sotto il campo: ripulisce il materiale incollato, segnala nella prosa richieste in contrasto e riferimenti poco chiari, segna gli errori di ortografia e stima il costo, con limiti per messaggio e per sessione. L'analisi della prosa manda il testo al fornitore dell'agente scelto nelle impostazioni.
 - Schede di permesso, domande e piani sopra il campo, con `1`, `2`, `3` ed `Esc`; «Consenti sempre» vale solo per quella conversazione e «Consenti tutto» salta i permessi successivi della conversazione.
 - Agenti del progetto in `.spritzer/agents.json` (nome, motore, modello, ragionamento e obiettivo), con fiducia, interruttori e deleghe anche in parallelo: scheda con i passi, pane del delegato, righe in colonna Agenti, elenco degli agenti richiamati, permessi riportati nella chat e avviso se lo stesso file cambia in due posti.
 - "Apri nel terminale" riprende la stessa sessione e "Torna alla conversazione" riporta indietro; la conversazione si riprende anche da Sessioni.
