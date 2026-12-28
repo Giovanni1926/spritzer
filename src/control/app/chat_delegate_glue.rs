@@ -637,6 +637,7 @@ impl DelegateHub {
             effort: agent.effort.clone().filter(|e| !e.is_empty()),
             mode,
             mcp: None,
+            isolated: false,
         };
         let (session, key) = match self.open_session(agent.engine, &options, job) {
             Ok(opened) => opened,
@@ -747,6 +748,7 @@ impl DelegateHub {
                 effort: agent.effort.clone().filter(|e| !e.is_empty()),
                 mode,
                 mcp: None,
+                isolated: false,
             };
             match self.open_session(agent.engine, &options, job) {
                 Ok((session, key)) => {
@@ -1008,6 +1010,7 @@ impl DelegateHub {
                 effort: agent.effort.clone().filter(|e| !e.is_empty()),
                 mode,
                 mcp: None,
+                isolated: false,
             };
             match self.open_session(agent.engine, &options, job) {
                 Ok((session, key)) => {

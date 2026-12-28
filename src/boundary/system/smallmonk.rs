@@ -423,6 +423,7 @@ impl Worker {
             // Cartella vuota di Spritzer: niente progetto da cui leggere istruzioni o MCP.
             trusted: true,
             mcp: None,
+            isolated: true,
         };
         let session = (self.opener)(0, self.settings.engine, &options, job.as_ref(), inbox.clone()).map_err(|error| error_text(&error))?;
         Ok(Run { session, inbox, _job: job, startup_error: None })

@@ -102,8 +102,17 @@ pub fn launch(profile: &'static Profile, options: &StartOptions) -> Result<(Laun
         let why = "Il comando dell'agente contiene un'opzione che salta i permessi: toglila dalle impostazioni";
         return Err(ChatError::new(ErrorKind::Other, why).detail(arg));
     }
-    let args = profile.args.iter().map(|a| a.to_string()).collect();
-    Ok((Launch { command, args, cwd: options.cwd.clone(), env: (profile.env)()? }, Box::new(Acp::new(profile, options))))
+    let mut args: Vec<String> = profile.args.iter().map(|a| a.to_string()).collect();
+    let mut env = (profile.env)()?;
+    if options.isolated {
+        match profile.engine {
+            Engine::Copilot => super::copilot::isolate(&mut args, &mut env),
+            Engine::Opencode => super::opencode::isolate(&mut env),
+            // Antigravity non ha un modo documentato per escludere le personalizzazioni.
+            _ => {}
+        }
+    }
+    Ok((Launch { command, args, cwd: options.cwd.clone(), env }, Box::new(Acp::new(profile, options))))
 }
 
 // ---------- stato ----------

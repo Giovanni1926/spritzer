@@ -720,3 +720,14 @@ fn background_work_holds_the_agent() {
     c.message(over("b"));
     assert!(!c.adapter.holds());
 }
+
+#[test]
+fn smallmonk_analyst_starts_without_user_mcp_plugins_hooks_and_tools() {
+    let (normal, _) = launch(&options()).unwrap();
+    let (alone, _) = launch(&StartOptions { isolated: true, ..options() }).unwrap();
+    for arg in ["--safe-mode", "--strict-mcp-config", "--tools="] {
+        assert!(alone.args.iter().any(|a| a == arg), "{arg}");
+        assert!(!normal.args.iter().any(|a| a == arg), "le conversazioni non cambiano: {arg}");
+    }
+    assert!(alone.args.starts_with(&normal.args), "il resto è lo stesso, permessi compresi");
+}

@@ -104,6 +104,15 @@ testi da analizzare vanno al fornitore dell'agente scelto.
 - Il processo parte al primo click sul monaco di SmallMonk nella conversazione, uno per tutta
   l'app, in una cartella vuota di Spritzer (`%LOCALAPPDATA%\spritzer\smallmonk`): niente
   progetto, MCP né delega, nessuno strumento (ogni richiesta di permesso si rifiuta da sola).
+- Che cosa la CLI carica comunque dell'utente dipende dal motore, sempre con i permessi rifiutati:
+  - Claude Code: niente CLAUDE.md, skill, plugin, hook, MCP né strumenti; restano le impostazioni
+    imposte dall'amministratore;
+  - Codex: niente hook, plugin, app, shell, ricerca web né i server MCP di `config.toml` (tranne
+    quelli con punti o spazi nel nome); restano le istruzioni e le skill personali;
+  - GitHub Copilot: niente server MCP, plugin e istruzioni personali; restano gli hook personali;
+  - opencode: niente server MCP, skill, strumenti e plugin dell'utente, salvo regole globali
+    dell'utente che dicano il contrario;
+  - Antigravity: carica tutto ciò che carica di solito (server MCP, plugin e hook).
 - Le richieste vanno in coda, una alla volta, con risposta JSON e un tempo massimo. Ognuna parte
   da un contesto pulito, così il costo non cresce con l'uso.
 - Si spegne dopo 5 minuti senza richieste e alla chiusura di Spritzer; cambiare motore o modello
