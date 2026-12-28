@@ -1011,7 +1011,10 @@ mod tests {
         b.press();
         assert_eq!(b.titles(), ["Verbi vaghi"]);
         assert_eq!((b.a.notes[0].shown.fix.as_deref(), b.a.notes[0].shown.quotes.as_slice()), (Some("Applica"), &["Ottimizza la query".to_string()][..]));
-        assert_eq!(under(&b, MarkStyle::Dots), ["Ottimizza"]);
+        // I consigli di stile non segnano il testo (`MarkKind::for_note`): il punto si vede aprendo la nota.
+        assert!(b.a.marks().is_empty());
+        assert_eq!(b.a.go(0, 0), Some(0));
+        assert_eq!(under(&b, MarkStyle::Outline), ["Ottimizza"]);
         b.fix(0);
         assert_eq!(b.field.text(), "Rendi più efficiente la query.");
         assert!(b.a.notes.is_empty());
