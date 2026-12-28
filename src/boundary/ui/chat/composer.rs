@@ -263,6 +263,27 @@ impl Composer {
         self.changed();
     }
 
+    /// Come [`Self::set_text`], con i tratti `pasted` (byte di `text`) che contano ancora come
+    /// incollati. Se `text` ha caratteri che il campo toglie i tratti non valgono.
+    pub fn set_text_pasted(&mut self, text: &str, pasted: &[Range<usize>]) {
+        self.set_text(text);
+        if self.buf.text() == text {
+            pasted.iter().for_each(|r| self.pasted.add(r.clone()));
+            self.remember_pasted();
+        }
+    }
+
+    /// Scrive `text` al byte `at` in un solo passo di annulla, lasciando il cursore dov'era. `false`
+    /// se il punto non è valido.
+    pub fn insert_beside(&mut self, at: usize, text: &str) -> bool {
+        let cursor = self.cursor_byte();
+        if !self.replace_bytes(at..at, text) {
+            return false;
+        }
+        self.go_to_byte(if cursor < at { cursor } else { cursor + clean(text).len() });
+        true
+    }
+
     /// Segni sul testo del campo (SmallMonk, #270): intervalli in unità UTF-16 del testo attuale.
     pub fn marks(&self) -> &[TextMark] {
         &self.marks
@@ -430,7 +451,14 @@ impl Composer {
 
     /// Byte dell'inizio della selezione (o del cursore) nel testo del campo.
     fn sel_start_byte(&self) -> usize {
-        let p = self.buf.sel().0;
+        self.byte_of(self.buf.sel().0)
+    }
+
+    fn cursor_byte(&self) -> usize {
+        self.byte_of(self.buf.cursor)
+    }
+
+    fn byte_of(&self, p: Pos) -> usize {
         self.buf.lines[..p.line].iter().map(|l| l.len() + 1).sum::<usize>() + p.col
     }
 
@@ -1262,6 +1290,32 @@ mod tests {
         c.go_to_byte(1);
         c.go_to_byte(900);
         assert_eq!(c.before_cursor(), "X");
+    }
+
+    #[test]
+    fn scrivere_accanto_a_un_nome_lascia_il_cursore_dov_era() {
+        let mut c = typed("È keys.rs qui");
+        assert!(c.insert_beside("È keys.rs".len(), " (`a`)"));
+        assert_eq!((c.text().as_str(), c.before_cursor()), ("È keys.rs (`a`) qui", "È keys.rs (`a`) qui"));
+        c.undo();
+        assert_eq!(c.text(), "È keys.rs qui", "un passo solo");
+        c.go(Move::Start, false, &[]);
+        assert!(c.insert_beside("È keys.rs".len(), " (`a`)"));
+        assert_eq!(c.before_cursor(), "");
+        assert!(!c.insert_beside(1, "x") && !c.insert_beside(900, "x"));
+    }
+
+    #[test]
+    fn il_testo_sostituito_puo_tenere_i_tratti_incollati() {
+        let mut c = typed("prima");
+        c.set_text_pasted("uno\npagina", &[4..10]);
+        assert_eq!(c.pasted(), &[4..10]);
+        c.undo();
+        assert_eq!((c.text().as_str(), c.pasted().len()), ("prima", 0));
+        c.redo();
+        assert_eq!(c.pasted(), &[4..10]);
+        c.set_text_pasted("a\rb", &[0..3]);
+        assert!(c.pasted().is_empty(), "il campo ha cambiato il testo");
     }
 
     #[test]

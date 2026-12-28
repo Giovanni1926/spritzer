@@ -656,6 +656,7 @@ impl App {
         let shown_ids: Vec<PaneId> = shown.iter().map(|(id, _)| *id).collect();
         self.chat_cards_hidden(&shown_ids);
         self.chat_spell_sync(&shown_ids);
+        self.chat_clean_sync();
         self.chat_prose_sync();
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();

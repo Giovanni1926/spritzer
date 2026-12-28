@@ -1,11 +1,12 @@
 //! SmallMonk nella conversazione (#270): il monaco pixel art nella riga degli strumenti, la riga
 //! dei tasti «Pulisci» e «Analizza la prosa», e l'area che scorre con riepilogo della pulizia,
-//! note dell'analisi e stima del costo. Lo stato puro è in `entity::chat::monk`.
+//! scelte fra più candidati e note dell'analisi. Lo stato puro è in `entity::chat::monk`.
 
 use super::super::scrollbar::{self, Bar};
 use super::super::widgets;
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, hex};
-use crate::entity::chat::monk::{Monk, MonkAction, MonkNote, NoteAct, NoteTone};
+use crate::control::workspace::fit_path;
+use crate::entity::chat::monk::{ChoiceAct, Monk, MonkAction, MonkChoice, MonkNote, NoteAct, NoteTone};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{Lang, lang, tr, tr_str};
 use crate::entity::style::{self, MarkTone, glyph, tones};
@@ -25,6 +26,8 @@ const BODY_PAD_Y: f32 = 8.0;
 const BAR_W: f32 = 8.0;
 /// Spazio fra una nota e l'altra.
 const NOTE_GAP: f32 = 12.0;
+/// Spazio sopra e sotto il percorso di un candidato.
+const PLACE_PAD: f32 = 2.0;
 /// Margine del fondo di una nota sotto il mouse.
 const HOVER_PAD: f32 = 4.0;
 /// Lato del disegno in DIP a scala 100%.
@@ -174,10 +177,16 @@ struct Line {
     text: TextLayout,
 }
 
-/// Zona da premere di una nota: un pulsante se ha una scritta, altrimenti la nota o una sua frase.
+/// Che cosa si preme nell'area: una nota, per posizione, o una scelta di «Pulisci».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Note(usize, NoteAct),
+    Choice(usize, ChoiceAct),
+}
+
+/// Zona da premere: un pulsante se ha una scritta, altrimenti la nota, una sua frase o un candidato.
 struct Spot {
-    note: usize,
-    act: NoteAct,
+    press: Press,
     at: Rect,
     label: Option<String>,
 }
@@ -188,6 +197,7 @@ struct Shown {
     width: f32,
     lang: Lang,
     summary: Vec<String>,
+    choices: Vec<MonkChoice>,
     status: Option<String>,
     notes: Vec<MonkNote>,
 }
@@ -197,23 +207,29 @@ impl Shown {
         self.width == width
             && self.lang == lang()
             && self.summary == m.summary()
+            && self.choices == m.choices()
             && self.status.as_deref() == m.status()
             && self.notes == m.notes()
     }
 }
 
-/// Contenuto dell'area che scorre: riepilogo della pulizia, stato dell'analisi e note.
+/// Contenuto dell'area che scorre: riepilogo della pulizia, scelte, stato dell'analisi e note.
 #[derive(Default)]
 pub(super) struct Results {
     shown: Option<Shown>,
     lines: Vec<Line>,
-    /// Prima i pulsanti, poi le frasi, poi le note intere.
+    /// Prima i candidati e i pulsanti, poi le frasi, poi le note intere.
     spots: Vec<Spot>,
     h: f32,
 }
 
 fn side_pad(width: f32) -> f32 {
     PAD_X.min(width * 0.1)
+}
+
+/// Larghezza di un pulsante, al massimo `max`.
+fn button_w(r: &Renderer, label: &str, max: f32) -> f32 {
+    (r.ui_text_width_as(label, style::FONT_BODY, false).ceil() + 2.0 * BTN_PAD).min(max)
 }
 
 /// Un testo a capo in `width`, aggiunto in fondo a `lines`; restituisce la sua zona.
@@ -224,6 +240,21 @@ fn put(r: &Renderer, lines: &mut Vec<Line>, text: &str, bold: bool, ink: Ink, y:
     let at = Rect::new(0.0, y, width, h.ceil().max(LINE_H));
     lines.push(Line { at, ink, text });
     at
+}
+
+/// I percorsi dei candidati su una riga larga `w`, accorciati all'inizio: il nome del file si legge
+/// sempre. Dove non basta, o se due diventano uguali, restano interi e vanno a capo.
+fn place_labels(r: &Renderer, places: &[String], w: f32) -> Vec<String> {
+    let measure = |s: &str| r.ui_text_width_as(s, FONT, false);
+    let short: Vec<String> = places
+        .iter()
+        .map(|p| {
+            let named = p.rsplit_once('/').map_or(p.clone(), |(_, name)| format!("…/{name}"));
+            if measure(&named) <= w { fit_path(p, w, measure) } else { p.clone() }
+        })
+        .collect();
+    let twice = |s: &String| short.iter().filter(|o| *o == s).count() > 1;
+    short.iter().zip(places).map(|(s, whole)| if twice(s) { whole.clone() } else { s.clone() }).collect()
 }
 
 impl Results {
@@ -240,7 +271,26 @@ impl Results {
         for text in m.summary() {
             y += put(r, &mut self.lines, tr_str(text), false, Ink::Text, y, w).h;
         }
+        for c in m.choices() {
+            y += if y > 0.0 { NOTE_GAP } else { 0.0 };
+            y += put(r, &mut self.lines, &c.title, true, Ink::Tone(NoteTone::Decide), y, w).h;
+            for (i, label) in place_labels(r, &c.places, w).iter().enumerate() {
+                let h = put(r, &mut self.lines, label, false, Ink::Text, y + PLACE_PAD, w).h + 2.0 * PLACE_PAD;
+                self.spots.push(Spot { press: Press::Choice(c.id, ChoiceAct::Pick(i)), at: Rect::new(0.0, y, w, h), label: None });
+                y += h;
+            }
+            if let Some(more) = &c.more {
+                y += put(r, &mut self.lines, more, false, Ink::Soft, y, w).h;
+            }
+            y += BTN_GAP;
+            let label = tr("Lascia com'è");
+            let at = Rect::new(0.0, y, button_w(r, label, w), BTN_H);
+            self.spots.push(Spot { press: Press::Choice(c.id, ChoiceAct::Leave), at, label: Some(label.to_string()) });
+            y += BTN_H;
+        }
+        // Dopo una scelta serve lo stacco: l'ultima cosa è un pulsante.
         if let Some(status) = m.status() {
+            y += if m.choices().is_empty() { 0.0 } else { NOTE_GAP };
             y += put(r, &mut self.lines, status, false, Ink::Soft, y, w).h;
         }
         let (mut quotes, mut whole) = (Vec::new(), Vec::new());
@@ -251,23 +301,23 @@ impl Results {
             for (k, quote) in note.quotes.iter().enumerate() {
                 let at = put(r, &mut self.lines, &format!("«{quote}»"), false, Ink::Soft, y, w);
                 y += at.h;
-                quotes.push(Spot { note: i, act: NoteAct::Go(k), at, label: None });
+                quotes.push(Spot { press: Press::Note(i, NoteAct::Go(k)), at, label: None });
             }
             y += put(r, &mut self.lines, &note.message, false, Ink::Text, y, w).h + BTN_GAP;
             // Da sinistra, a capo quando non ci stanno.
             let mut x = 0.0;
             let buttons = [(NoteAct::Fix, note.fix.as_deref()), (NoteAct::Open, note.link.as_deref()), (NoteAct::Ignore, Some(tr("Ignora")))];
             for (act, label) in buttons.into_iter().filter_map(|(act, label)| Some((act, label?))) {
-                let bw = (r.ui_text_width_as(label, style::FONT_BODY, false).ceil() + 2.0 * BTN_PAD).min(w);
+                let bw = button_w(r, label, w);
                 if x > 0.0 && x + bw > w {
                     (x, y) = (0.0, y + BTN_H + BTN_GAP);
                 }
-                self.spots.push(Spot { note: i, act, at: Rect::new(x, y, bw, BTN_H), label: Some(label.to_string()) });
+                self.spots.push(Spot { press: Press::Note(i, act), at: Rect::new(x, y, bw, BTN_H), label: Some(label.to_string()) });
                 x += bw + BTN_GAP;
             }
             y += BTN_H;
             if let Some(last) = note.quotes.len().checked_sub(1) {
-                whole.push(Spot { note: i, act: NoteAct::Go(last), at: Rect::new(0.0, top, w, y - top), label: None });
+                whole.push(Spot { press: Press::Note(i, NoteAct::Go(last)), at: Rect::new(0.0, top, w, y - top), label: None });
             }
         }
         self.spots.extend(quotes);
@@ -277,6 +327,7 @@ impl Results {
             width,
             lang: lang(),
             summary: m.summary().to_vec(),
+            choices: m.choices().to_vec(),
             status: m.status().map(str::to_string),
             notes: m.notes().to_vec(),
         });
@@ -294,20 +345,20 @@ impl Results {
     }
 
     /// Che cosa si preme nel punto, con la sua zona nella finestra.
-    pub(super) fn hit(&self, area: Rect, scroll: f32, x: f32, y: f32) -> Option<(usize, NoteAct, Rect)> {
+    pub(super) fn hit(&self, area: Rect, scroll: f32, x: f32, y: f32) -> Option<(Press, Rect)> {
         if !area.contains(x, y) {
             return None;
         }
         let (ox, oy) = Self::origin(area, scroll);
         self.spots
             .iter()
-            .map(|s| (s.note, s.act, Rect::new(ox + s.at.x, oy + s.at.y, s.at.w, s.at.h)))
-            .find(|(_, _, at)| at.contains(x, y))
+            .map(|s| (s.press, Rect::new(ox + s.at.x, oy + s.at.y, s.at.w, s.at.h)))
+            .find(|(_, at)| at.contains(x, y))
     }
 }
 
-/// Disegna l'area che scorre sotto il testo con riepilogo e note; `hover` è la zona sotto il mouse.
-pub(super) fn draw_results(d: &mut Draw, t: &Theme, res: &Results, area: Rect, scroll: f32, hover: Option<(usize, NoteAct)>) {
+/// Disegna l'area che scorre sotto il testo con riepilogo, scelte e note; `hover` è la zona sotto il mouse.
+pub(super) fn draw_results(d: &mut Draw, t: &Theme, res: &Results, area: Rect, scroll: f32, hover: Option<Press>) {
     if area.h <= 0.0 {
         return;
     }
@@ -321,7 +372,7 @@ pub(super) fn draw_results(d: &mut Draw, t: &Theme, res: &Results, area: Rect, s
     let (ox, oy) = Results::origin(area, scroll);
     let seen = |at: Rect| oy + at.y + at.h >= area.y && oy + at.y <= area.y + area.h;
     d.push_clip(area.x + pad_x - HOVER_PAD, area.y + 1.0, inner_w + HOVER_PAD, (area.h - 1.0).max(0.0));
-    if let Some(s) = res.spots.iter().find(|s| s.label.is_none() && hover == Some((s.note, s.act))) {
+    if let Some(s) = res.spots.iter().find(|s| s.label.is_none() && hover == Some(s.press)) {
         d.fill_round(ox + s.at.x - HOVER_PAD, oy + s.at.y, s.at.w + 2.0 * HOVER_PAD, s.at.h, style::RADIUS_CONTROL, hex(t.fg).with_alpha(0.06));
     }
     for line in res.lines.iter().filter(|l| seen(l.at)) {
@@ -336,7 +387,7 @@ pub(super) fn draw_results(d: &mut Draw, t: &Theme, res: &Results, area: Rect, s
     for s in res.spots.iter().filter(|s| seen(s.at)) {
         let Some(label) = &s.label else { continue };
         let at = Rect::new(ox + s.at.x, oy + s.at.y, s.at.w, s.at.h);
-        widgets::draw_button(d, t, at, label, widgets::Style::Normal, true, hover == Some((s.note, s.act)), false);
+        widgets::draw_button(d, t, at, label, widgets::Style::Normal, true, hover == Some(s.press), false);
     }
     d.pop_clip();
     let track = Rect::new(area.x + area.w - BAR_W - 4.0, area.y + 4.0, BAR_W, (area.h - 8.0).max(0.0));
@@ -423,23 +474,25 @@ mod tests {
         ]);
         let mut res = Results::default();
         let h = res.layout(&r, &m, 600.0);
-        let acts = |note: usize| res.spots.iter().filter(|s| s.note == note && s.label.is_some()).map(|s| s.act).collect::<Vec<_>>();
+        let acts = |note: usize| {
+            let act = |s: &Spot| if let Press::Note(n, act) = s.press { (n == note && s.label.is_some()).then_some(act) } else { None };
+            res.spots.iter().filter_map(act).collect::<Vec<_>>()
+        };
         assert_eq!(acts(0), [NoteAct::Fix, NoteAct::Ignore], "senza file niente collegamento");
         assert_eq!(acts(1), [NoteAct::Open, NoteAct::Ignore], "senza correzione niente pulsante");
         let area = Rect::new(20.0, 300.0, 600.0, h);
         let (ox, oy) = Results::origin(area, 0.0);
         for s in &res.spots {
             let at = (ox + s.at.x + 1.0, oy + s.at.y + 1.0);
-            let (note, act, zone) = res.hit(area, 0.0, at.0, at.1).expect("zona");
-            assert_eq!(note, s.note);
+            let (press, zone) = res.hit(area, 0.0, at.0, at.1).expect("zona");
             // La nota intera porta alla frase segnata, l'ultima; il resto risponde da sé.
-            assert!(act == s.act && zone.contains(at.0, at.1), "{act:?}");
+            assert!(press == s.press && zone.contains(at.0, at.1), "{press:?}");
         }
         // Scorrendo le zone si spostano con il testo; fuori dall'area non c'è niente.
         let b = &res.spots[0];
         let (x, y) = (ox + b.at.x + 1.0, oy + b.at.y + 1.0);
-        assert_eq!(res.hit(area, 20.0, x, y - 20.0).map(|(n, a, _)| (n, a)), Some((0, NoteAct::Fix)));
-        assert_eq!(res.hit(Rect::new(20.0, 300.0, 600.0, 4.0), 0.0, x, y).map(|(n, a, _)| (n, a)), None);
+        assert_eq!(res.hit(area, 20.0, x, y - 20.0).map(|(p, _)| p), Some(Press::Note(0, NoteAct::Fix)));
+        assert_eq!(res.hit(Rect::new(20.0, 300.0, 600.0, 4.0), 0.0, x, y).map(|(p, _)| p), None);
     }
 
     #[test]
@@ -453,5 +506,76 @@ mod tests {
         let buttons: Vec<Rect> = res.spots.iter().filter(|s| s.label.is_some()).map(|s| s.at).collect();
         assert!(buttons.iter().all(|b| b.x + b.w <= w + 0.01), "{buttons:?}");
         assert!(buttons.windows(2).all(|p| p[0].x + p[0].w <= p[1].x || p[0].y + p[0].h <= p[1].y), "{buttons:?}");
+    }
+
+    /// Una pulizia di «`keys.rs`» e «`paste_text`» con questi candidati.
+    fn asking(places: &[&str]) -> Monk {
+        use crate::entity::prompt::choice::{Choice, Place, Report};
+        use crate::entity::prompt::clean::{Outcome, cites};
+        use crate::entity::prompt::resolve::Candidate;
+        let place = |p: &&str| Place { candidate: Candidate::file(*p), shown: p.to_string(), path: p.into() };
+        let ask = |c| (Clone::clone(&c), Outcome::Ask(Choice::new(c, places.iter().map(place).collect(), None)));
+        let mut m = Monk::default();
+        let outcomes = cites("sistema keys.rs e `paste_text`", &[]).into_iter().map(ask).collect();
+        m.set_cleaned(Report::new(Lang::It, Default::default(), outcomes, |s| s.to_string()), None);
+        m
+    }
+
+    #[test]
+    fn ogni_candidato_ha_la_sua_riga_da_premere() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut m = asking(&["src/control/app/keys.rs", "src/entity/keys.rs"]);
+        m.set_notes(vec![note(None, None, &["Fai push"])]);
+        let mut res = Results::default();
+        let h = res.layout(&r, &m, 600.0);
+        let of = |id: usize| {
+            let act = |s: &Spot| if let Press::Choice(c, act) = s.press { (c == id).then_some(act) } else { None };
+            res.spots.iter().filter_map(act).collect::<Vec<_>>()
+        };
+        for id in [0, 1] {
+            assert_eq!(of(id), [ChoiceAct::Pick(0), ChoiceAct::Pick(1), ChoiceAct::Leave]);
+        }
+        // Tutta la riga risponde, da un bordo all'altro, e solo per il suo candidato.
+        for scroll in [0.0, 30.0] {
+            let area = Rect::new(20.0, 300.0, 600.0, h);
+            let (ox, oy) = Results::origin(area, scroll);
+            for s in &res.spots {
+                for (x, y) in [(1.0, 1.0), (s.at.w - 1.0, s.at.h - 1.0)] {
+                    let at = (ox + s.at.x + x, oy + s.at.y + y);
+                    let want = area.contains(at.0, at.1).then_some(s.press);
+                    let got = res.hit(area, scroll, at.0, at.1).map(|(p, _)| p);
+                    assert!(got == want || matches!(s.press, Press::Note(..)), "{got:?} {want:?}");
+                }
+            }
+        }
+        // Il titolo non è di nessuno.
+        assert_eq!(res.hit(Rect::new(0.0, 0.0, 600.0, h), 0.0, 30.0, BODY_PAD_Y + 4.0), None);
+        // Scelto il primo nome, l'area si rifà e resta il secondo.
+        m.edit_report(|r| r.leave(0));
+        assert!(res.layout(&r, &m, 600.0) < h);
+        assert!(res.spots.iter().all(|s| !matches!(s.press, Press::Choice(0, _))));
+    }
+
+    #[test]
+    fn i_percorsi_lunghi_si_accorciano_senza_perdere_il_nome() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let places = ["src/una/cartella/molto/profonda/keys.rs", "src/un'altra/cartella/molto/annidata/keys.rs:120"].map(String::from);
+        let labels = place_labels(&r, &places, 160.0);
+        assert!(labels[0].starts_with('…') && labels[0].ends_with("/keys.rs"), "{labels:?}");
+        assert!(labels[1].starts_with('…') && labels[1].ends_with("/keys.rs:120"), "{labels:?}");
+        assert_eq!(place_labels(&r, &places, 2000.0), places);
+        // Dove il nome non ci sta, e per due percorsi che diventerebbero uguali, si va a capo.
+        assert_eq!(place_labels(&r, &places, 30.0), places);
+        let twins = ["primo/progetto/in/una/cartella/keys.rs", "secondo/progetto/in/una/cartella/keys.rs"].map(String::from);
+        assert_eq!(place_labels(&r, &twins, 170.0), twins);
+        // Riquadro stretto: niente esce dalla larghezza e le righe non si sovrappongono.
+        let m = asking(&["primo/progetto/in/una/cartella/keys.rs", "secondo/progetto/in/una/cartella/keys.rs"]);
+        let mut res = Results::default();
+        for width in [40.0, 90.0, 160.0, 300.0] {
+            res.layout(&r, &m, width);
+            let spots: Vec<Rect> = res.spots.iter().map(|s| s.at).collect();
+            assert!(spots.iter().all(|s| s.x + s.w <= width && s.h >= LINE_H), "{width}: {spots:?}");
+            assert!(spots.windows(2).all(|p| p[0].y + p[0].h <= p[1].y + 0.01), "{width}: {spots:?}");
+        }
     }
 }

@@ -200,7 +200,7 @@ pub struct View {
     pub covered: bool,
     /// Si legge soltanto: niente campo per scrivere.
     pub read_only: bool,
-    /// Stato del riquadro SmallMonk (#270): aperto/chiuso, riepilogo, note, costo e scorrimento.
+    /// Stato del riquadro SmallMonk (#270): aperto/chiuso, riepilogo, scelte, note, costo e scorrimento.
     pub monk: crate::entity::chat::monk::Monk,
     /// Scheda dell'ortografia aperta con un click su una parola con l'onda (#277).
     pub spell_card: spell_card::SpellCard,
@@ -335,7 +335,8 @@ impl View {
         }
         if p.monk_results.h > 0.0 {
             let over = match self.hover {
-                Some(input::Part::MonkNote(note, act)) => Some((note, act)),
+                Some(input::Part::MonkNote(note, act)) => Some(monk::Press::Note(note, act)),
+                Some(input::Part::MonkChoice(choice, act)) => Some(monk::Press::Choice(choice, act)),
                 _ => None,
             };
             monk::draw_results(d, t, &self.monk_results, p.monk_results, self.monk.scroll(), over);

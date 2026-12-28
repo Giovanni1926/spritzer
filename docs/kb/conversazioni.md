@@ -625,7 +625,7 @@ Nella riga sotto il testo, al posto della matita, c'è il monaco di SmallMonk, i
 Un click allarga il riquadro: il campo passa da un terzo a metà del pane e i messaggi restano
 visibili sopra; in un pane basso il riquadro lascia almeno una riga di messaggi. In cima al
 riquadro ci sono i tasti **Pulisci** e **Analizza la prosa**; sotto il testo c'è un'area che
-scorre con la rotella per il riepilogo della pulizia e le note dell'analisi.
+scorre con la rotella per il riepilogo della pulizia, le sue scelte e le note dell'analisi.
 
 Accanto ai tasti c'è la stima del messaggio scritto nel campo: i token del testo, il contesto
 della conversazione riletto dalla cache e il costo nella moneta dell'agente (percentuale del
@@ -637,8 +637,8 @@ speso della sessione. I limiti si impostano da **Impostazioni del workspace › 
 (vedi [consumo.md](consumo.md#budget-di-costo-del-prompt)): oltre il limite l'invio si ferma con
 l'avviso e «Invia comunque»; il contatore della sessione riparte con `/new`.
 
-Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo e note; il
-testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda.
+Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo, scelte e note;
+il testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda.
 
 ### Pulisci
 
@@ -661,21 +661,47 @@ niente.
 - I segreti che Spritzer conosce diventano il loro nome (`‹DB_PASSWORD›`) in tutto il testo.
 - Accanto a un nome si scrive il **riferimento** solo quando è certo: «`paste_text`
   (`src/control/app/keys.rs:120-180`)». Vale per un file o un simbolo con un solo candidato nel
-  workspace, per la sezione citata di un file Markdown e per «questo file» se nell'editor c'è un file
+  workspace, per un percorso scritto per intero (dalla cartella dell'agente o dalla radice del
+  workspace), per la sezione citata di un file Markdown e per «questo file» se nell'editor c'è un file
   a vista. Si scrive alla prima volta che il nome compare, con il percorso dalla cartella dell'agente.
+- Se un nome ha **più candidati** Spritzer chiede quale: vedi [Scelte](#scelte).
 
 Sotto il testo compare il riepilogo: ogni modifica con i token risparmiati («log compattato −1.200
 token», «2 riferimenti», «1 segreto oscurato») e le menzioni lasciate com'erano con il motivo
-(«`config`: più file possibili»): più candidati, un nome con un refuso, «l'errore» e «ieri». Non ci
-sono scelte da fare. Se l'indice del workspace non è pronto, o l'agente lavora in una cartella fuori
+(«`split_plsq`: nome non trovato, forse `split_plsql`»): un nome con un refuso o che non c'è,
+«l'errore» e «ieri». Se l'indice del workspace non è pronto, o l'agente lavora in una cartella fuori
 dal workspace attivo, i riferimenti restano tutti com'erano. Si cercano al massimo 20 simboli per
 volta.
 
-Annullando la pulizia con `Ctrl+Z` il riepilogo sparisce (ripetendola con `Ctrl+Y` non torna);
-continuare a scrivere non lo toglie.
+Annullando la pulizia con `Ctrl+Z` riepilogo e scelte spariscono (ripetendola con `Ctrl+Y` non
+tornano); continuare a scrivere non li toglie.
 
 Mentre cerca i riferimenti il campo si può usare: se il testo cambia, la pulizia non si applica e il
 riepilogo lo dice. Chiudere il riquadro la annulla.
+
+#### Scelte
+
+Quando un nome può essere più file o più definizioni la pulizia si applica lo stesso per tutto il
+resto, e sotto il riepilogo compare una scelta per ogni nome: «`keys.rs`: quale file?», «`paste_text`:
+quale definizione?», o «quale file o definizione?» se un file ha lo stesso nome del simbolo.
+
+- Sotto il titolo c'è un candidato per riga, con il percorso dalla cartella dell'agente (intero se il
+  file ne è fuori) e, per le definizioni, la riga. Sono in ordine di percorso e nessuno è consigliato.
+- Un click su un candidato scrive il suo riferimento accanto al nome e la scelta sparisce. `Ctrl+Z`
+  toglie il riferimento e la scelta torna; `Ctrl+Y` lo riscrive. `README.md` nella cartella
+  dell'agente si scrive `./README.md`.
+- **Lascia com'è** toglie la scelta senza toccare il testo; il riepilogo dice «`keys.rs`: più file
+  possibili». Un'altra pulizia la ripropone.
+- Una scelta resta finché il suo nome è nel testo: cancellandolo, o scrivendo il percorso, sparisce, e
+  torna se si riscrive il nome. La tolgono anche l'invio, la chiusura del riquadro, l'annullamento
+  della pulizia e un nuovo **Pulisci**.
+- L'invio non aspetta: un nome non scelto parte com'è scritto.
+- Si elencano al massimo 20 candidati e una riga dice quanti ne mancano. Per le definizioni la ricerca
+  si ferma a 20 e la riga dice solo che ce ne sono altre.
+- Un candidato con un segreto noto nel percorso non si mostra; una riga dice che manca.
+- Un percorso lungo si accorcia all'inizio («…/chat/keys.rs»), e con il mouse sopra si legge intero. In
+  un riquadro molto stretto, o se due percorsi accorciati sarebbero uguali, va a capo.
+- I nomi nel materiale incollato non generano scelte.
 
 ### Analizza la prosa
 

@@ -5,6 +5,7 @@
 //! eccezioni) e trovano i contrasti certi. Poi un [`Judge`], cioè l'analista di SmallMonk, guarda
 //! quelle rimaste ([`judge`]). Le esenzioni valgono sempre. Nel dubbio non c'è contrasto.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use super::cards::{self, disagree, inside, is_generic, same_path, Card, Claim, Disagreement, Fact, Limit, Mode, Policy, Stance, Target};
@@ -1308,9 +1309,22 @@ fn steps(pair: &Pair, a: &Prop, b: &Prop) -> bool {
     verb(a) != verb(b) && (linked || a.clause.sentence == b.clause.sentence)
 }
 
+/// «Al parser» in una e «per il parser» nell'altra: la stessa cosa nominata come luogo e no. Non è
+/// un limite di una sola.
+fn without_named_places<'a>(card: &'a Card, other: &Card) -> Cow<'a, Card> {
+    let named = |place: &String| {
+        let same = |name: &String| same_path(name, place) || same_path(name, cards::canon(place));
+        other.targets.iter().any(|t| same(&t.key) || t.quals.iter().any(same))
+    };
+    if card.places.is_empty() || !other.places.is_empty() || !card.places.iter().all(named) {
+        return Cow::Borrowed(card);
+    }
+    Cow::Owned(Card { places: Vec::new(), ..card.clone() })
+}
+
 /// La ripetizione vista dal giudice può valere.
 fn repeats(a: &Card, b: &Card) -> bool {
-    !one_sided(a, b)
+    !one_sided(&without_named_places(a, b), &without_named_places(b, a))
         // Valori diversi sullo stesso asse sono due richieste, non una ripetuta.
         && a.claims.iter().all(|x| b.claims.iter().filter(|y| y.axis == x.axis).all(|y| y.claim == x.claim))
         && matches!((a.stance, b.stance), (Stance::Forbids(_), Stance::Forbids(_)) | (Stance::Wants(_), Stance::Wants(_)) | (Stance::None, _) | (_, Stance::None))

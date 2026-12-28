@@ -11,7 +11,7 @@
 //! Punti di innesto: le azioni degli strumenti del campo (#249, #270) e delle schede (#250, in
 //! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
-use super::chat_clean_glue::Cleaning;
+use super::chat_clean_glue::{Cleaning, Picking};
 use super::chat_glue::{ChatPane, now_ms};
 use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
@@ -25,7 +25,7 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
-use crate::entity::chat::monk::{MonkAction, NoteAct};
+use crate::entity::chat::monk::{ChoiceAct, MonkAction, NoteAct};
 use crate::entity::chat::options::Setting;
 use crate::entity::chat::{Attachment, Draft, Drafts, UserMessage};
 use crate::entity::i18n::{fill, tr};
@@ -65,6 +65,8 @@ pub(super) struct ChatInput {
     pub(super) menu: ChatMenu,
     /// Pulizie di SmallMonk che cercano ancora i riferimenti (#272).
     pub(super) cleaning: HashMap<PaneId, Cleaning>,
+    /// Candidati scelti di cui si legge ancora il file.
+    pub(super) picking: Vec<Picking>,
 }
 
 impl ChatInput {
@@ -514,6 +516,7 @@ impl App {
             Part::MonkAction(action) => self.chat_monk_action(id, action),
             Part::MonkResults => {}
             Part::MonkNote(note, act) => self.chat_prose_press(id, note, act),
+            Part::MonkChoice(choice, act) => self.chat_clean_press(id, choice, act),
             Part::SpellCard(hit) => self.chat_spell_card_hit(id, hit),
             Part::Option(setting) => {
                 if let Some(chat) = self.chat_mut(id) {
@@ -624,7 +627,12 @@ impl App {
             Part::MonkAction(MonkAction::Clean) => "Pulisci",
             Part::MonkAction(MonkAction::Analyze) => "Analizza la prosa",
             Part::MonkNote(_, NoteAct::Go(_)) => "Vai alla frase",
-            Part::MonkResults | Part::MonkNote(..) => return None,
+            // Il percorso per intero: nella riga può essere accorciato.
+            Part::MonkChoice(choice, ChoiceAct::Pick(i)) => {
+                let monk = &self.panes.get(&id)?.chat()?.view.monk;
+                return monk.choices().iter().find(|c| c.id == choice)?.places.get(i).map(|p| (r, p.clone()));
+            }
+            Part::MonkResults | Part::MonkNote(..) | Part::MonkChoice(..) => return None,
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
