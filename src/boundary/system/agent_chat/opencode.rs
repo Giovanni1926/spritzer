@@ -25,7 +25,7 @@ const ASK: &str = "experimental.tool.auto";
 /// Azioni che non cambiano niente (più gli strumenti di delega della sessione di Spritzer, #261):
 /// valgono le regole dell'utente (che di suo chiede per i `.env`). Tutte le altre chiedono,
 /// comprese quelle che nasceranno.
-const FREE: [&str; 12] = [
+const FREE: [&str; 13] = [
     "read",
     "glob",
     "grep",
@@ -38,6 +38,7 @@ const FREE: [&str; 12] = [
     "spritzer_delegate_delegate_message",
     "spritzer_delegate_delegate_result",
     "spritzer_delegate_delegate_stop",
+    "spritzer_delegate_delegate_list",
 ];
 
 pub static PROFILE: Profile = Profile {
@@ -154,6 +155,7 @@ mod tests {
             "spritzer_delegate_delegate_message:*",
             "spritzer_delegate_delegate_result:*",
             "spritzer_delegate_delegate_stop:*",
+            "spritzer_delegate_delegate_list:*",
         ] {
             assert!(!asks(&c, request), "{request}");
         }
