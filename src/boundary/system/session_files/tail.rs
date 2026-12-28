@@ -46,6 +46,9 @@ impl Tail {
             }
             self.pending.drain(..start);
         }
+        // Fra una lettura e l'altra resta solo la riga incompleta: chi tiene un `Tail` per file
+        // (pannello consumo, subagent) altrimenti conserva un buffer vuoto per ognuno.
+        self.pending.shrink_to_fit();
         Some(true)
     }
 }
@@ -73,6 +76,23 @@ mod tests {
         assert_eq!(t.read_new(|_| {}), Some(false));
         std::fs::write(&p, "x\n").unwrap();
         assert_eq!(t.read_new(|_| {}), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tail_keeps_no_buffer_between_reads() {
+        let dir = std::env::temp_dir().join(format!("spritzer-session-facts-tail-buffer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        // Una riga più lunga del blocco di lettura, poi una riga incompleta.
+        std::fs::write(&p, format!("{}\nresto", "x".repeat(600 * 1024))).unwrap();
+        let mut t = Tail::new(p);
+        let mut longest = 0;
+        assert_eq!(t.read_new(|l| longest = l.len()), Some(true));
+        assert_eq!(longest, 600 * 1024);
+        assert_eq!(t.pending, b"resto");
+        assert!(t.pending.capacity() < 1024, "capacità rimasta: {}", t.pending.capacity());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

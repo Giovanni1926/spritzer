@@ -36,6 +36,9 @@ use std::time::Duration;
 
 /// Riga più lunga accettata (un'immagine in base64 ci sta): oltre si scarta.
 const MAX_LINE: usize = 64 << 20;
+/// Buffer di riga che il lettore tiene mentre aspetta la riga dopo: se una riga l'ha fatto
+/// crescere oltre, si libera.
+const KEEP_LINE: usize = 256 * 1024;
 /// Quanto stderr si tiene per spiegare un errore, in byte.
 const MAX_STDERR: usize = 8 * 1024;
 /// Tempo lasciato all'agente per chiudersi da solo dopo la fine di stdin.
@@ -506,6 +509,10 @@ fn read_messages(stdout: impl Read, shared: &Shared, lines: &Lines) {
 /// Legge una riga in `line` (senza conservare quelle oltre `max` byte, che restano vuote). `false`
 /// alla fine dell'input.
 fn next_line(input: &mut impl BufRead, line: &mut Vec<u8>, max: usize) -> bool {
+    // Prima di mettersi in attesa: una riga grande non resta allocata per tutta la conversazione.
+    if line.capacity() > KEEP_LINE {
+        *line = Vec::new();
+    }
     line.clear();
     let (mut any, mut skip) = (false, false);
     loop {
@@ -558,6 +565,20 @@ mod tests {
                 io.send.push(serde_json::json!({ "n": message.text }));
             }
         }
+    }
+
+    /// Dopo una riga grande il lettore non tiene il suo buffer mentre aspetta la successiva.
+    #[test]
+    fn una_riga_grande_non_resta_allocata() {
+        let big = "x".repeat(KEEP_LINE * 4);
+        let mut input = std::io::Cursor::new(format!("{big}\ncorta\n"));
+        let mut line = Vec::new();
+        assert!(next_line(&mut input, &mut line, MAX_LINE));
+        assert_eq!(line.len(), big.len() + 1);
+        assert!(next_line(&mut input, &mut line, MAX_LINE));
+        assert_eq!(line, b"corta\n");
+        assert!(line.capacity() <= KEEP_LINE, "capacità rimasta: {}", line.capacity());
+        assert!(!next_line(&mut input, &mut line, MAX_LINE));
     }
 
     #[test]

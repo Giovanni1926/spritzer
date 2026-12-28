@@ -2,8 +2,8 @@
 //!
 //! L'anteprima chiede un asset con [`get`]: la prima volta parte un thread che lo prepara e
 //! intanto si risponde [`State::Loading`]; quando è pronto il thread sveglia la UI
-//! (`Wake::Assets`) e la richiesta successiva trova il risultato in cache (in memoria, per la
-//! durata della sessione).
+//! (`Wake::Assets`) e la richiesta successiva trova il risultato in cache (in memoria, entro
+//! [`CACHE_BYTES`] di pixel: oltre escono gli asset usati meno di recente che nessuno mostra).
 //!
 //! - Immagini locali (percorso relativo al file Markdown, assoluto o `file://`) e remote
 //!   (`http(s)://`, scaricate con `platform::http`).
@@ -49,7 +49,66 @@ pub enum State {
 /// Data e dimensione del file di un'immagine locale: se cambiano, si rilegge.
 type Stamp = Option<(SystemTime, u64)>;
 
-static CACHE: LazyLock<Mutex<HashMap<Request, (Stamp, State)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Pixel tenuti in cache, in byte: oltre si tolgono gli asset usati meno di recente che nessuno
+/// sta mostrando.
+const CACHE_BYTES: usize = 64 << 20;
+/// Voci tenute in cache, contando anche quelle senza pixel (errori).
+const CACHE_ENTRIES: usize = 512;
+
+struct Entry {
+    stamp: Stamp,
+    state: State,
+    /// Valore di [`Cache::tick`] all'ultima richiesta.
+    used: u64,
+}
+
+/// Asset già chiesti. Senza un tetto ogni versione di un diagramma che si sta scrivendo
+/// resterebbe in memoria, pixel compresi, fino alla chiusura dell'app.
+#[derive(Default)]
+struct Cache {
+    map: HashMap<Request, Entry>,
+    tick: u64,
+}
+
+impl Cache {
+    fn touch(&mut self) -> u64 {
+        self.tick += 1;
+        self.tick
+    }
+
+    fn put(&mut self, req: Request, stamp: Stamp, state: State) {
+        let used = self.touch();
+        self.map.insert(req, Entry { stamp, state, used });
+    }
+
+    /// Toglie le voci usate meno di recente finché pixel e voci stanno nei tetti. Restano `keep`
+    /// (appena arrivata), gli asset in preparazione e quelli che qualcuno tiene ancora: toglierli
+    /// non libererebbe niente e li farebbe solo preparare di nuovo.
+    fn trim(&mut self, keep: &Request, max_bytes: usize, max_entries: usize) {
+        let bytes = |s: &State| if let State::Ready(r) = s { r.pixels.len() } else { 0 };
+        loop {
+            let heavy = self.map.values().map(|e| bytes(&e.state)).sum::<usize>() > max_bytes;
+            if !heavy && self.map.len() <= max_entries {
+                return;
+            }
+            let oldest = self
+                .map
+                .iter()
+                .filter(|(req, e)| match &e.state {
+                    State::Loading => false,
+                    State::Ready(r) => *req != keep && Arc::strong_count(r) == 1,
+                    // Un errore non ha pixel: toglierlo non alleggerisce.
+                    State::Failed(_) => *req != keep && !heavy,
+                })
+                .min_by_key(|(_, e)| e.used)
+                .map(|(req, _)| req.clone());
+            let Some(req) = oldest else { return };
+            self.map.remove(&req);
+        }
+    }
+}
+
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 static WAKER: OnceLock<Waker> = OnceLock::new();
 
 /// Da chiamare una volta all'avvio: chi svegliare quando un asset è pronto.
@@ -72,18 +131,20 @@ fn stamp(req: &Request) -> Stamp {
 /// thread a parte.
 pub fn get(req: &Request) -> State {
     let mut cache = CACHE.lock().unwrap();
-    let now = match cache.get(req) {
-        Some((_, State::Loading)) => return State::Loading,
-        Some((before, state)) => {
+    let used = cache.touch();
+    let now = match cache.map.get_mut(req) {
+        Some(Entry { state: State::Loading, .. }) => return State::Loading,
+        Some(e) => {
             let now = stamp(req);
-            if *before == now {
-                return state.clone();
+            if e.stamp == now {
+                e.used = used;
+                return e.state.clone();
             }
             now
         }
         None => stamp(req),
     };
-    cache.insert(req.clone(), (now, State::Loading));
+    cache.put(req.clone(), now, State::Loading);
     drop(cache);
     let req = req.clone();
     let spawned = std::thread::Builder::new().name("md-asset".into()).spawn(move || {
@@ -91,7 +152,10 @@ pub fn get(req: &Request) -> State {
             Ok(r) => State::Ready(Arc::new(r)),
             Err(e) => State::Failed(e),
         };
-        CACHE.lock().unwrap().insert(req, (now, state));
+        let mut cache = CACHE.lock().unwrap();
+        cache.put(req.clone(), now, state);
+        cache.trim(&req, CACHE_BYTES, CACHE_ENTRIES);
+        drop(cache);
         if let Some(w) = WAKER.get() {
             w.wake(Wake::Assets);
         }
@@ -104,7 +168,12 @@ pub fn get(req: &Request) -> State {
 
 /// Stato dell'asset senza prepararlo: `None` se nessuno l'ha ancora chiesto.
 pub fn peek(req: &Request) -> Option<State> {
-    CACHE.lock().unwrap().get(req).map(|(_, state)| state.clone())
+    let mut cache = CACHE.lock().unwrap();
+    let used = cache.touch();
+    cache.map.get_mut(req).map(|e| {
+        e.used = used;
+        e.state.clone()
+    })
 }
 
 fn prepare(req: &Request) -> Result<Raster, String> {
@@ -326,6 +395,55 @@ mod tests {
         for s in ["50%€.png", "50%_è.png", "100%", "%2", "%+1.png", "%è"] {
             assert_eq!(percent_decode(s), s);
         }
+    }
+
+    fn diagram(code: &str) -> Request {
+        Request::Mermaid { code: code.into(), dark: true }
+    }
+
+    fn ready(bytes: usize) -> (Arc<Raster>, State) {
+        let r = Arc::new(Raster { w: 1, h: 1, pixels: vec![0; bytes], scale: 1.0 });
+        (r.clone(), State::Ready(r))
+    }
+
+    /// Oltre il tetto escono i più vecchi; resta chi è appena arrivato, chi è stato richiesto da
+    /// poco e chi qualcuno sta ancora mostrando.
+    #[test]
+    fn la_cache_toglie_i_meno_usati_che_nessuno_mostra() {
+        let mut cache = Cache::default();
+        let shown = ready(40).0;
+        cache.put(diagram("mostrato"), None, State::Ready(shown.clone()));
+        for name in ["vecchio", "richiesto", "recente"] {
+            cache.put(diagram(name), None, ready(40).1);
+        }
+        cache.put(diagram("in arrivo"), None, State::Loading);
+        let used = cache.touch();
+        cache.map.get_mut(&diagram("richiesto")).unwrap().used = used;
+        cache.put(diagram("nuovo"), None, ready(40).1);
+        cache.trim(&diagram("nuovo"), 130, 100);
+        let mut left: Vec<&str> = cache.map.keys().map(|r| if let Request::Mermaid { code, .. } = r { code.as_str() } else { "" }).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["in arrivo", "mostrato", "nuovo", "richiesto"]);
+        // Sopra il tetto ma con il resto ancora in uso: esce solo quello che nessuno tiene.
+        cache.trim(&diagram("richiesto"), 50, 100);
+        assert!(!cache.map.contains_key(&diagram("nuovo")));
+        assert_eq!(cache.map.len(), 3);
+        drop(shown);
+        cache.trim(&diagram("richiesto"), 50, 100);
+        assert!(!cache.map.contains_key(&diagram("mostrato")));
+    }
+
+    /// Gli errori non hanno pixel: escono solo per il numero di voci.
+    #[test]
+    fn la_cache_ha_un_tetto_di_voci() {
+        let mut cache = Cache::default();
+        for i in 0..5 {
+            cache.put(diagram(&i.to_string()), None, State::Failed("no".into()));
+        }
+        cache.trim(&diagram("4"), 1 << 20, 3);
+        let mut left: Vec<&str> = cache.map.keys().map(|r| if let Request::Mermaid { code, .. } = r { code.as_str() } else { "" }).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["2", "3", "4"]);
     }
 
     /// Un'immagine rigenerata dall'agente si rivede com'è adesso, e una citata prima di esistere
