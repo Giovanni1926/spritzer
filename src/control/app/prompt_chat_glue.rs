@@ -281,7 +281,13 @@ impl App {
     /// modello scelto.
     pub(super) fn prompt_chat_tokens(&self, id: PaneId) -> u64 {
         let Some(chat) = self.prompt_chat(id) else { return 0 };
-        message_tokens(&chat.view.composer.text(), chat.conversation.model().unwrap_or_default())
+        self.prompt_text_tokens(id, &chat.view.composer.text())
+    }
+
+    /// Token stimati di `text` mandato alla conversazione `id`.
+    pub(super) fn prompt_text_tokens(&self, id: PaneId, text: &str) -> u64 {
+        let Some(chat) = self.prompt_chat(id) else { return 0 };
+        message_tokens(text, chat.conversation.model().unwrap_or_default())
     }
 
     /// La conversazione `id` è cambiata: se è la destinazione della finestra aperta e sono cambiati

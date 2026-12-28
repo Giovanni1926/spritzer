@@ -78,7 +78,12 @@ della percentuale e token consumati si stima dallo storico, con un intervallo di
 - Nella chat la stima compare accanto ai tasti del riquadro SmallMonk, con token del testo,
   contesto riletto dalla cache, agente, modello e costo (vedi
   [conversazioni.md](conversazioni.md#smallmonk)). Limiti e contatore valgono per ogni invio dalla
-  chat, anche a riquadro chiuso.
+  chat, anche a riquadro chiuso: invio, «Invia ora», messaggio in coda riscritto e testo scritto
+  nel pane di un delegato (con il costo della sua conversazione). Le risposte alle schede
+  dell'agente (permessi, domande) non sono messaggi e non si controllano.
+- Un messaggio in coda già controllato o confermato con «Invia comunque» non si richiede di
+  nuovo quando parte; riscriverlo o toglierlo dalla coda ne sostituisce o restituisce il costo.
+  Rinunciando mentre lo si riscrive, il testo resta in modifica.
 - Prima dell'invio il costo stimato si confronta con i limiti (per la sessione si somma a quanto
   già speso): sotto i limiti si invia, sopra si avvisa e si blocca salvo «Invia comunque»
   confermato. Uguale al limite passa.

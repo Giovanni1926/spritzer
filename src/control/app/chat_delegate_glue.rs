@@ -1464,20 +1464,25 @@ impl App {
             self.invalidate();
             return;
         }
-        let Some(text) = chat.view.composer.take() else { return };
-        if text.trim().is_empty() {
+        if !chat.view.composer.has_text() {
             return;
         }
-        self.delegate_send_from_pane(id, &text);
+        let typed = chat.view.composer.text().trim_end().to_string();
+        // Il costo è quello della conversazione del delegato, che riceve il testo.
+        let Some(cost) = self.chat_budget_gate(id, &typed, None) else { return };
+        let Some(text) = self.chat_mut(id).and_then(|c| c.view.composer.take()) else { return };
+        if self.delegate_send_from_pane(id, &text) {
+            self.prompt_budget_record(id, cost.as_ref(), None, &text);
+        }
     }
 
     /// Manda al delegato il testo scritto nel suo pane.
-    pub(super) fn delegate_send_from_pane(&mut self, id: PaneId, text: &str) {
-        let Some((parent, run)) = self.delegate_pane_link(id) else { return };
+    pub(super) fn delegate_send_from_pane(&mut self, id: PaneId, text: &str) -> bool {
+        let Some((parent, run)) = self.delegate_pane_link(id) else { return false };
         let Some(view) = self.parent_view_of(parent) else {
             self.status_msg = "La conversazione delegante non è più aperta.".to_string();
             self.invalidate();
-            return;
+            return false;
         };
         match self.delegate.user_message(parent.0, &run, text, &self.config, self.job.as_ref(), &view) {
             Ok(()) => {
@@ -1486,10 +1491,12 @@ impl App {
                     chat.view.log.scroll_to_end();
                 }
                 self.invalidate();
+                true
             }
             Err(e) => {
                 self.status_msg = e;
                 self.invalidate();
+                false
             }
         }
     }

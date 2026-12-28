@@ -1478,7 +1478,7 @@ impl App {
             }
         }
         if sent {
-            self.prompt_budget_record(dest, cost.as_ref());
+            self.prompt_budget_record(dest, cost.as_ref(), None, &text);
             // Per ogni destinazione: i termini sono della sua sessione (#171).
             self.prompt_terms_sent(&before);
             self.prompt_chat_sent();

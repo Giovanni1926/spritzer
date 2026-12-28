@@ -8,12 +8,13 @@
 //! storico resta su disco. Senza stima la barra ne scrive il motivo.
 
 use super::App;
+use super::panes::PaneState;
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::{prompt_quota, usage};
 use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::PaneId;
-use crate::entity::prompt::budget::{BudgetCheck, PromptBudget};
+use crate::entity::prompt::budget::{BudgetCheck, SessionLedger};
 use crate::entity::prompt::estimate::{
     ApiRates, Cost, Currency, DEFAULT_CACHE_READ_RATIO, PromptLoad, QuotaSample, Tariff, estimate, opencode_currency,
 };
@@ -46,7 +47,7 @@ pub(super) struct CostState {
     scanning: bool,
     /// Speso stimato per pane, con i token della sessione all'ultima lettura (se calano la
     /// sessione è nuova e il contatore riparte).
-    budgets: HashMap<PaneId, (PromptBudget, u64)>,
+    budgets: HashMap<PaneId, (SessionLedger, u64)>,
 }
 
 impl App {
@@ -144,6 +145,19 @@ impl App {
     /// testo o senza stima disponibile).
     pub(super) fn chat_message_cost(&self, dest: PaneId, tokens: u64) -> Option<Cost> {
         (tokens > 0).then(|| self.prompt_estimate_for(dest, tokens)).and_then(Result::ok)
+    }
+
+    /// Il controllo dei limiti di ogni messaggio dalla chat (invio, «Invia ora», messaggio in
+    /// coda riscritto, testo per un delegato): `text` va nella conversazione `id`, al posto del
+    /// messaggio in coda `replacing`. `None` se l'utente rinuncia; altrimenti il costo da passare
+    /// a [`Self::prompt_budget_record`].
+    pub(super) fn chat_budget_gate(&mut self, id: PaneId, text: &str, replacing: Option<&str>) -> Option<Option<Cost>> {
+        let approved = replacing.is_some_and(|m| self.prompt.cost.budgets.get(&id).is_some_and(|(l, _)| l.approved(m, text)));
+        if approved {
+            return Some(None);
+        }
+        let cost = self.chat_message_cost(id, self.prompt_text_tokens(id, text));
+        self.prompt_budget_allows_replacing(id, cost.as_ref(), replacing).then_some(cost)
     }
 
     /// Stima per la chat `dest`: token, costo nella moneta dell'agente (compresa la rilettura
@@ -259,7 +273,11 @@ impl App {
 
     /// Controllo dei limiti prima dell'invio: sopra un limite chiede «Invia comunque».
     pub(super) fn prompt_budget_allows(&mut self, dest: PaneId, cost: Option<&Cost>) -> bool {
-        match self.prompt_budget_alert(dest, cost) {
+        self.prompt_budget_allows_replacing(dest, cost, None)
+    }
+
+    fn prompt_budget_allows_replacing(&mut self, dest: PaneId, cost: Option<&Cost>, replacing: Option<&str>) -> bool {
+        match self.prompt_budget_alert(dest, cost, replacing) {
             Some(lines) => self.prompt_budget_confirm(&lines),
             None => true,
         }
@@ -270,7 +288,7 @@ impl App {
     pub(super) fn prompt_budget_allows_all(&mut self, costs: &[(PaneId, Option<Cost>)]) -> bool {
         let mut lines = Vec::new();
         for (dest, cost) in costs {
-            if let Some(alert) = self.prompt_budget_alert(*dest, cost.as_ref()) {
+            if let Some(alert) = self.prompt_budget_alert(*dest, cost.as_ref(), None) {
                 lines.push(format!("«{}»", self.pane_name(*dest)));
                 lines.extend(alert);
             }
@@ -285,14 +303,14 @@ impl App {
     }
 
     /// Le righe dell'avviso, se il prompt supera un limite del workspace.
-    fn prompt_budget_alert(&mut self, dest: PaneId, cost: Option<&Cost>) -> Option<Vec<String>> {
+    fn prompt_budget_alert(&mut self, dest: PaneId, cost: Option<&Cost>, replacing: Option<&str>) -> Option<Vec<String>> {
         let limits = self.tabs.get(self.active).map(|t| t.settings.budget)?;
         // In una conversazione il contatore della sessione riparte solo con `/new`, non quando
         // cambia il totale del consumo del terminale.
         let total = if self.prompt_is_chat(dest) { 0 } else { self.usage.snapshot().map_or(0, |s| s.total()) };
-        let (budget, _) = self.prompt.cost.budgets.entry(dest).or_insert_with(|| (PromptBudget::new(limits), total));
+        let (budget, _) = self.prompt.cost.budgets.entry(dest).or_insert_with(|| (SessionLedger::new(limits), total));
         budget.set_limits(limits);
-        let BudgetCheck::Block(alert) = budget.check(cost.map(|c| c.amount)) else { return None };
+        let BudgetCheck::Block(alert) = budget.check(cost.map(|c| c.amount), replacing) else { return None };
         let l = lang();
         let mut lines = vec![fill("Costo stimato: {}.", &[&cost.map(|c| cost_text(c, l)).unwrap_or_default()])];
         if let Some(max) = alert.prompt_limit {
@@ -310,10 +328,23 @@ impl App {
         self.win.confirm(tr("Limite di costo superato"), &lines.join("\n"), tr("Invia comunque"), colors)
     }
 
-    /// Prompt partito (o in coda): il costo stimato entra nello speso della sessione.
-    pub(super) fn prompt_budget_record(&mut self, dest: PaneId, cost: Option<&Cost>) {
-        if let (Some((b, _)), Some(c)) = (self.prompt.cost.budgets.get_mut(&dest), cost) {
-            b.record(c.amount);
+    /// Messaggio partito o in coda: il costo stimato entra nello speso della sessione e, se `text`
+    /// aspetta nella coda di una conversazione, resta approvato.
+    pub(super) fn prompt_budget_record(&mut self, dest: PaneId, cost: Option<&Cost>, replacing: Option<&str>, text: &str) {
+        let queued = self
+            .panes
+            .get(&dest)
+            .and_then(PaneState::chat)
+            .and_then(|c| queued_id(c.conversation.queue().iter().map(|q| (q.message.id.as_str(), q.message.text.as_str())), replacing, text));
+        if let Some((ledger, _)) = self.prompt.cost.budgets.get_mut(&dest) {
+            ledger.sent(cost.map(|c| c.amount), replacing, queued.as_deref().map(|id| (id, text)));
+        }
+    }
+
+    /// Un messaggio tolto dalla coda non è più speso.
+    pub(super) fn prompt_budget_removed(&mut self, dest: PaneId, id: &str) {
+        if let Some((ledger, _)) = self.prompt.cost.budgets.get_mut(&dest) {
+            ledger.removed(id);
         }
     }
 
@@ -323,6 +354,13 @@ impl App {
             b.reset_session();
         }
     }
+}
+
+/// Id del messaggio in coda in cui è finito `text`: quello riscritto, se è ancora lì, altrimenti
+/// l'ultimo con lo stesso testo.
+fn queued_id<'a>(queue: impl Iterator<Item = (&'a str, &'a str)>, replacing: Option<&str>, text: &str) -> Option<String> {
+    let same: Vec<&str> = queue.filter(|(_, t)| *t == text).map(|(id, _)| id).collect();
+    same.iter().find(|id| Some(**id) == replacing).or(same.last()).map(|id| id.to_string())
 }
 
 /// Somma delle stime, se sono tutte nella stessa moneta.
@@ -417,6 +455,15 @@ mod tests {
         assert_eq!(observe(&mut last, at(2, 5.0, 9000.0)), None, "altro pane");
         assert_eq!(observe(&mut last, at(2, 6.0, 100.0)), None, "sessione nuova");
         assert_eq!(observe(&mut last, at(2, 8.0, 1100.0)), Some(QuotaSample::new(1000.0, 2.0)));
+    }
+
+    #[test]
+    fn chat_queued_message_is_found_after_the_send() {
+        let queue = [("a", "uno"), ("b", "due"), ("c", "uno")];
+        let find = |replacing, text| queued_id(queue.into_iter(), replacing, text);
+        assert_eq!(find(None, "uno").as_deref(), Some("c"));
+        assert_eq!(find(Some("a"), "uno").as_deref(), Some("a"));
+        assert_eq!(find(None, "tre"), None, "partito subito");
     }
 
     #[test]
