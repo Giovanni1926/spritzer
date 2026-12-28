@@ -26,7 +26,7 @@ use crate::entity::nli::encoder::Scratch;
 use crate::entity::nli::model::Model;
 use crate::entity::nli::profile::Profile;
 use crate::entity::nli::{Judgement, ModelState, Quality};
-use crate::entity::prompt::prose::{Answer, Judge};
+use crate::entity::prompt::prose::Answer;
 
 /// Dopo questo tempo senza richieste il modello si libera.
 const IDLE: Duration = Duration::from_secs(60);
@@ -453,8 +453,10 @@ impl ProseModel {
     }
 }
 
-impl Judge for ProseModel {
-    fn compare(&self, a: &str, b: &str) -> Answer<Judgement> {
+/// Le domande al modello. L'analisi della prosa non le fa più: giudica l'analista di SmallMonk (#274),
+/// e il modello si toglie con #276.
+impl ProseModel {
+    pub fn compare(&self, a: &str, b: &str) -> Answer<Judgement> {
         self.round.borrow_mut().asked = true;
         let swapped = a > b;
         let (first, second) = if swapped { (b, a) } else { (a, b) };
@@ -471,7 +473,7 @@ impl Judge for ProseModel {
         Answer::Pending
     }
 
-    fn quality(&self, text: &str) -> Answer<Quality> {
+    pub fn quality(&self, text: &str) -> Answer<Quality> {
         self.round.borrow_mut().asked = true;
         let mut shared = self.hub.lock();
         if shared.failed.is_some() || shared.source.as_ref().is_none_or(|s| s.quality == Some(false)) {

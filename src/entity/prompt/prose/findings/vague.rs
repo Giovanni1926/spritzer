@@ -192,8 +192,8 @@ fn vague_part(prop: &Prop, card: &Card, tokens: &[Word]) -> Option<(Kind, Range<
     kind_of(verb).map(|kind| (kind, at))
 }
 
-/// Richieste vaghe. Se il modello sa giudicare la frase ([`Judge::quality`]) la nota aspetta la sua
-/// conferma; il secondo valore dice se manca ancora.
+/// Richieste vaghe. La nota sparisce se chi giudica dice che la frase è precisa
+/// ([`Judge::is_precise`]); il secondo valore dice se la sua risposta manca ancora.
 pub fn vagues(text: &Text, material: bool, judge: &dyn Judge) -> (Vec<Finding>, bool) {
     let (mut out, mut pending) = (Vec::new(), false);
     for (at, (prop, card)) in text.props.iter().zip(text.cards).enumerate() {
@@ -220,13 +220,10 @@ pub fn vagues(text: &Text, material: bool, judge: &dyn Judge) -> (Vec<Finding>, 
         if request.is_clear(kind, material) {
             continue;
         }
-        match judge.quality(&prop.resolved) {
-            Answer::Pending => {
-                pending = true;
-                continue;
-            }
-            Answer::Ready(q) if q.specific_aspect >= 0.5 || q.verifiable_condition >= 0.5 => continue,
-            _ => {}
+        match judge.is_precise(&prop.resolved) {
+            Answer::Ready(true) => continue,
+            Answer::Pending => pending = true,
+            Answer::Ready(false) | Answer::Missing => {}
         }
         let range = clause.range.start + part.start..clause.range.start + part.end;
         let shown = sentence.text.get(range.clone()).unwrap_or(&clause.text).to_lowercase();

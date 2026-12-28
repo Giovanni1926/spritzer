@@ -1,9 +1,9 @@
 //! Coppie di proposizioni da confrontare e loro verdetto.
 //!
-//! Prima le regole ([`candidates`], senza modello): scartano le coppie che non parlano della stessa
+//! Prima le regole ([`candidates`]): scartano le coppie che non parlano della stessa
 //! cosa, riconoscono quelle che non possono contrastare (ambienti, condizioni, luoghi diversi,
-//! eccezioni) e trovano i contrasti certi. Poi il modello ([`judge`]) guarda quelle rimaste. Le
-//! esenzioni valgono sempre, anche per un modello preciso. Nel dubbio non c'è contrasto.
+//! eccezioni) e trovano i contrasti certi. Poi un [`Judge`], cioè l'analista di SmallMonk, guarda
+//! quelle rimaste ([`judge`]). Le esenzioni valgono sempre. Nel dubbio non c'è contrasto.
 
 use std::ops::Range;
 
@@ -12,10 +12,9 @@ use super::dev_lexicon::hands::{self, CAN_DO, ONLY_LOOK};
 use super::dev_lexicon::work::FROZEN;
 use super::dev_lexicon::presence::{self, How, Item};
 use super::dev_lexicon::scene::{self, Relation};
+use super::ask::{Breadth, Profile};
 use super::props::Prop;
-use super::{Action, Answer, ClauseKind, ConditionKind, Force, Judge};
-use crate::entity::nli::profile::{Breadth, Level, Profile};
-use crate::entity::nli::Judgement;
+use super::{Action, Answer, ClauseKind, ConditionKind, Force, Judge, Opinion};
 
 /// Perché due proposizioni non possono contrastare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,7 +78,7 @@ pub enum Exception {
 /// Quanto le regole sono sicure di un contrasto.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Strength {
-    /// Non basta: serve anche il modello, con soglie più basse.
+    /// Non basta: serve anche il giudice.
     Hint,
     /// Si mostra, ma come consiglio.
     Advice,
@@ -117,7 +116,7 @@ pub struct Pair {
 pub struct Pairs {
     /// Coppie con qualcosa in comune, in ordine di testo.
     pub list: Vec<Pair>,
-    /// Coppie senza niente in comune che un modello preciso può guardare lo stesso
+    /// Coppie senza niente in comune che il giudice può guardare lo stesso
     /// ([`Breadth::Wide`]).
     pub wide: Vec<(usize, usize)>,
 }
@@ -162,7 +161,7 @@ fn consider(out: &mut Pairs, at: (usize, usize), a: Side, b: Side, profile: &Pro
         clash = kept.map(|found| found.and_then(|f| temper(a, b, f)));
     }
     let shared = shared(a.1, b.1);
-    // «Il framework deve essere Django»: detto come un fatto, ma un modello preciso lo confronta.
+    // «Il framework deve essere Django»: detto come un fatto, ma il giudice lo confronta.
     let told = blocked == Some(Exempt::NotRequest) && (a.1.request || b.1.request) && apart(a, b).is_none();
     let nothing = shared == Shared::Nothing && matches!(clash, Ok(None));
     if nothing || told {
@@ -320,7 +319,7 @@ fn rule(a: Side, b: Side, same_text: bool) -> Ruled {
     if let (None, Some(why)) = (&found, aside) {
         return Err(why);
     }
-    // «Non toccare il codice» e «correggi il bug»: forse due passi, forse no. Decide il modello.
+    // «Non toccare il codice» e «correggi il bug»: forse due passi, forse no. Decide il giudice.
     let changes = |c: &Card| !c.ban && matches!(c.stance, Stance::Wants(Action::Mutate | Action::Add | Action::Remove));
     if found.is_none() && !(b.1.then && same_text) && ((modes.0 == Mode::ReadOnly && changes(b.1)) || (modes.1 == Mode::ReadOnly && changes(a.1))) {
         return Ok(Some((Clash::Mode, Strength::Hint)));
@@ -1125,7 +1124,7 @@ fn shared(a: &Card, b: &Card) -> Shared {
     if axis || concept { Shared::Concept } else { Shared::Nothing }
 }
 
-/// Parlano della stessa cosa, abbastanza da chiederlo al modello.
+/// Parlano della stessa cosa, abbastanza da chiederlo al giudice.
 fn touches(a: &Target, b: &Target) -> bool {
     if a.others || b.others || opposite(a, b) {
         return false;
@@ -1138,7 +1137,7 @@ fn touches(a: &Target, b: &Target) -> bool {
     (!is_generic(&a.key) && b.quals.contains(&a.key)) || (!is_generic(&b.key) && a.quals.contains(&b.key))
 }
 
-/// Coppia che un modello può guardare anche senza niente in comune.
+/// Coppia che il giudice può guardare anche senza niente in comune.
 fn comparable((pa, _): Side, (pb, _): Side) -> bool {
     pa.unsure.is_empty() && pb.unsure.is_empty()
 }
@@ -1198,7 +1197,7 @@ fn twin((pa, a): Side, (pb, b): Side) -> bool {
 pub enum Kind {
     /// Visto dalle regole.
     Contrast(Clash),
-    /// Visto solo dal modello.
+    /// Visto solo dal giudice.
     Seen,
     Repetition,
 }
@@ -1216,11 +1215,12 @@ pub struct Outcome {
     pub verdicts: Vec<Verdict>,
     /// Qualche risposta deve ancora arrivare.
     pub pending: bool,
-    /// Coppie chieste al modello.
+    /// Coppie chieste al giudice.
     pub asked: usize,
 }
 
-/// Verdetto di ogni coppia. I contrasti certi delle regole non passano dal modello.
+/// Verdetto di ogni coppia. I contrasti certi sono solo quelli delle regole e non passano dal
+/// giudice; i suoi sono consigli.
 pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]), judge: &dyn Judge, profile: &Profile) -> Outcome {
     let mut out = Outcome::default();
     let same_text = std::ptr::eq(first.0, second.0);
@@ -1249,21 +1249,21 @@ pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]
     for (at, (pair, _)) in ask.iter().enumerate() {
         let (a, b) = ((&first.0[pair.a], &first.1[pair.a]), (&second.0[pair.b], &second.1[pair.b]));
         let advice = pair.clash.as_ref().filter(|(_, s)| *s == Strength::Advice).map(|(c, _)| c.clone());
-        let mut push = |kind: Kind, certain: bool| out.verdicts.push(Verdict { a: pair.a, b: pair.b, kind, certain });
+        let mut push = |kind: Kind| out.verdicts.push(Verdict { a: pair.a, b: pair.b, kind, certain: false });
         let answer = if at < profile.max_pairs { judge.compare(&a.0.resolved, &b.0.resolved) } else { Answer::Missing };
         match answer {
-            Answer::Ready(scores) => {
+            Answer::Ready(opinion) => {
                 out.asked += 1;
                 // «Leggi il file», «non modificarlo»: due passi, se le regole non dicono altro.
                 let steps = same_text && steps(pair, a.0, b.0);
-                let by_model = !matches!(pair.clash, Some((_, Strength::Advice)));
-                if !(steps && by_model) && contrasts(&scores, pair, a, b, profile) {
+                let by_judge = !matches!(pair.clash, Some((_, Strength::Advice)));
+                if opinion == Opinion::Contrast && !(steps && by_judge) && contrasts(pair, a, b, profile) {
                     let kind = pair.clash.as_ref().map_or(Kind::Seen, |(c, _)| Kind::Contrast(c.clone()));
-                    push(kind, profile.level == Level::Decide);
+                    push(kind);
                 } else if let Some(clash) = advice {
-                    push(Kind::Contrast(clash), false);
-                } else if repeats(&scores, a.1, b.1, profile) && !steps {
-                    push(Kind::Repetition, false);
+                    push(Kind::Contrast(clash));
+                } else if opinion == Opinion::Repetition && !steps && repeats(a.1, b.1) {
+                    push(Kind::Repetition);
                 }
             }
             other => {
@@ -1281,45 +1281,23 @@ pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]
     out
 }
 
-/// Contrasto secondo il modello, con le soglie del profilo.
-fn contrasts(s: &Judgement, pair: &Pair, (pa, a): Side, (pb, b): Side, profile: &Profile) -> bool {
-    let t = &profile.thresholds;
-    // Un modello che guarda tutte le coppie è abbastanza preciso da non volere conferme dalle regole.
-    let trusted = profile.breadth == Breadth::Wide;
-    // Il modello legge tutta la frase: una parola dubbia può cambiarne il senso. E una regola che
-    // vale solo in un caso non contrasta con quella generale.
-    if !pa.unsure.is_empty() || !pb.unsure.is_empty() || (!trusted && one_sided(a, b) && pair.clash.is_none()) {
+/// Il contrasto visto dal giudice può valere: le regole non lo escludono.
+fn contrasts(pair: &Pair, (pa, a): Side, (pb, b): Side, profile: &Profile) -> bool {
+    // Il giudice legge tutta la frase: una parola dubbia può cambiarne il senso.
+    if !pa.unsure.is_empty() || !pb.unsure.is_empty() {
         return false;
     }
-    let forbids = |c: &Card| matches!(c.stance, Stance::Forbids(_));
+    if pair.clash.is_some() {
+        return true;
+    }
+    // Con le sole coppie scelte dalle regole, una che vale solo in un caso non contrasta con quella
+    // generale.
+    if profile.breadth == Breadth::Filtered && one_sided(a, b) {
+        return false;
+    }
     // Due divieti o due permessi vanno insieme.
-    if pair.clash.is_none() && ((forbids(a) && forbids(b)) || (a.force == Force::Allowed && b.force == Force::Allowed)) {
-        return false;
-    }
-    let (min, max, entails) = (s.min_contradiction(), s.max_contradiction(), s.max_entailment());
-    let both = min >= t.contrast_both;
-    let strict = |c: &Card| c.ban || c.force == Force::Must;
-    let allowed = (strict(a) && b.force == Force::Allowed) || (strict(b) && a.force == Force::Allowed);
-    let backed = pair.clash.is_some() || opposite_wishes(a, b);
-    // Senza lo stesso bersaglio a un modello poco preciso serve anche un segno opposto.
-    if pair.shared != Shared::Target && pair.clash.is_none() && !trusted && profile.level == Level::Advise {
-        return both && (forbids(a) != forbids(b) || a.exclusive || b.exclusive);
-    }
-    both || (allowed && max >= t.contrast_allowed)
-        || (backed && max >= t.contrast_backed && entails < t.contrast_backed_entailment)
-        || (max >= t.contrast_alone && entails < t.contrast_alone_entailment)
-}
-
-/// Una vieta e l'altra chiede lo stesso tipo di azione, oppure una vuole solo quello.
-fn opposite_wishes(a: &Card, b: &Card) -> bool {
-    let against = |c: &Card, r: &Card| match (c.stance, r.stance) {
-        (Stance::Forbids(f), Stance::Wants(w)) => {
-            f == w || matches!((f, w), (Action::Mutate, Action::Remove | Action::Add) | (Action::Add, Action::Mutate) | (Action::Use, Action::Add))
-        }
-        _ => false,
-    };
-    let puts = |c: &Card| matches!(c.action, Action::Add | Action::Emit);
-    against(a, b) || against(b, a) || ((a.exclusive || b.exclusive) && (puts(a) || puts(b)))
+    let forbids = |c: &Card| matches!(c.stance, Stance::Forbids(_));
+    !(forbids(a) && forbids(b) || a.force == Force::Allowed && b.force == Force::Allowed)
 }
 
 /// Due passi dello stesso lavoro, con verbi diversi: nella stessa frase o legati da un pronome
@@ -1330,11 +1308,9 @@ fn steps(pair: &Pair, a: &Prop, b: &Prop) -> bool {
     verb(a) != verb(b) && (linked || a.clause.sentence == b.clause.sentence)
 }
 
-fn repeats(s: &Judgement, a: &Card, b: &Card, profile: &Profile) -> bool {
-    let t = &profile.thresholds;
-    s.min_entailment() >= t.repetition
-        && s.max_contradiction() < t.repetition_contrast
-        && !one_sided(a, b)
+/// La ripetizione vista dal giudice può valere.
+fn repeats(a: &Card, b: &Card) -> bool {
+    !one_sided(a, b)
         // Valori diversi sullo stesso asse sono due richieste, non una ripetuta.
         && a.claims.iter().all(|x| b.claims.iter().filter(|y| y.axis == x.axis).all(|y| y.claim == x.claim))
         && matches!((a.stance, b.stance), (Stance::Forbids(_), Stance::Forbids(_)) | (Stance::Wants(_), Stance::Wants(_)) | (Stance::None, _) | (_, Stance::None))

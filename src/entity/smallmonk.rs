@@ -183,6 +183,13 @@ impl Scheduler {
         }
     }
 
+    /// La richiesta `id` non serve più: la toglie dalla coda, o la finisce se è in corso. `true` se
+    /// era in corso, e allora il processo va spento o riavviato pulito.
+    pub fn cancel(&mut self, id: u64) -> bool {
+        self.waiting.retain(|r| r.id != id);
+        self.finish(id)
+    }
+
     /// Richiesta in corso scaduta: la toglie e restituisce il suo id.
     pub fn expire(&mut self, now: Instant) -> Option<u64> {
         let active = self.active.filter(|a| a.deadline <= now)?;
@@ -293,6 +300,28 @@ mod tests {
         s.begin();
         s.ready(now);
         assert_eq!(s.start_request(now).unwrap().text, "c");
+    }
+
+    #[test]
+    fn a_cancelled_request_leaves_its_place() {
+        let now = t0();
+        let mut s = Scheduler::default();
+        s.begin();
+        s.ready(now);
+        for (id, text) in [(1, "a"), (2, "b"), (3, "c")] {
+            s.enqueue(id, text);
+        }
+        assert_eq!(s.start_request(now).unwrap().id, 1);
+        // In coda: la richiesta in corso non si tocca.
+        assert!(!s.cancel(2));
+        assert_eq!((s.active(), s.waiting()), (Some(1), 1));
+        // In corso: il processo si chiude e tocca a quella dopo.
+        assert!(s.cancel(1));
+        assert_eq!((s.state(), s.active()), (State::Stopped, None));
+        s.begin();
+        s.ready(now);
+        assert_eq!(s.start_request(now).unwrap().id, 3);
+        assert!(!s.cancel(9), "mai chiesta");
     }
 
     #[test]

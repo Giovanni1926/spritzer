@@ -1,8 +1,8 @@
 //! Coppie di frasi per categoria (`tests/fixtures/prose/casi.txt`), lette dall'analisi intera.
 
 use crate::entity::i18n::Lang;
-use crate::entity::nli::profile::Profile;
 use crate::entity::prompt::prose::analyze::{Input, analyze};
+use crate::entity::prompt::prose::ask::Profile;
 use crate::entity::prompt::prose::{FindingKind, NoJudge};
 use crate::entity::prompt::spell::{Lexicon, Spell, Verdict};
 

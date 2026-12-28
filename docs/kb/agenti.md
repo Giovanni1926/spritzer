@@ -96,12 +96,13 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 
 ## SmallMonk (analista)
 
-L'analisi della prosa di SmallMonk nella chat usa una CLI fra Claude Code, Codex, opencode,
+L'analisi della prosa (vedi [finestra-prompt.md](finestra-prompt.md#analisi-della-prosa)) usa una CLI fra Claude Code, Codex, opencode,
 GitHub Copilot e Antigravity, scelta in Impostazioni › SmallMonk insieme a modello e ragionamento
 (predefiniti Claude Code e Haiku; gli elenchi vengono letti all'avvio in `chat-models.json`). I
 testi da analizzare vanno al fornitore dell'agente scelto.
 
-- Il processo parte al primo click sul monaco di SmallMonk nella conversazione, uno per tutta
+- Il processo parte al primo click sul monaco di SmallMonk nella conversazione, o alle prime frasi
+  da giudicare nel Prompt Cleaner con l'analisi della prosa accesa, uno per tutta
   l'app, in una cartella vuota di Spritzer (`%LOCALAPPDATA%\spritzer\smallmonk`): niente
   progetto, MCP né delega, nessuno strumento (ogni richiesta di permesso si rifiuta da sola).
 - Le richieste vanno in coda, una alla volta, con risposta JSON e un tempo massimo. Ognuna parte

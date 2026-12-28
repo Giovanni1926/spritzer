@@ -2,9 +2,15 @@
 //!
 //! Un solo [`Analyst`] per tutta l'app, creato al primo click sul monaco o alla prima richiesta e
 //! spento alla chiusura. Le impostazioni (motore, modello, ragionamento) sono in `config.toml`;
-//! cambiarle riavvia il processo. Le richieste testuali e i loro esiti JSON passano da
-//! [`App::smallmonk_ask`] e [`App::smallmonk_take_results`]: sono l'API per le feature che usano
-//! l'analista (#274). Il risveglio è `Wake::Prose`, insieme all'analisi della prosa.
+//! cambiarle riavvia il processo. Ogni richiesta ha il suo id e chi l'ha fatta ne ritira l'esito
+//! ([`App::smallmonk_ask`], [`App::smallmonk_result`]), quindi più finestre possono usare l'analista
+//! insieme. Il risveglio è `Wake::Prose`.
+//!
+//! Per l'analisi della prosa (#274) bastano un [`CliJudge`] e tre chiamate: [`App::smallmonk_consult`]
+//! dopo l'analisi, [`App::smallmonk_collect`] al risveglio, [`App::smallmonk_drop`] quando il testo
+//! cambia.
+
+use std::time::Instant;
 
 use super::App;
 use crate::boundary::system::programs;
@@ -13,6 +19,7 @@ use crate::entity::chat::options::Catalog;
 use crate::entity::chat::Engine;
 use crate::entity::config::Config;
 use crate::entity::i18n::tr;
+use crate::entity::prompt::prose::ask::{CliJudge, Next};
 use crate::entity::smallmonk::{Settings, State};
 
 /// Stato dell'analista nella finestra: l'oggetto del boundary, le ultime scelte mandate e gli
@@ -21,7 +28,35 @@ use crate::entity::smallmonk::{Settings, State};
 pub(super) struct SmallmonkState {
     analyst: Option<Analyst>,
     settings: Option<Settings>,
-    results: Vec<(u64, Result<String, String>)>,
+    results: Results,
+}
+
+/// Esiti delle richieste ancora attese: quelli delle richieste annullate si buttano.
+#[derive(Default)]
+struct Results(Vec<(u64, Option<Result<String, String>>)>);
+
+impl Results {
+    fn expect(&mut self, id: u64) {
+        self.0.push((id, None));
+    }
+
+    fn forget(&mut self, id: u64) {
+        self.0.retain(|(r, _)| *r != id);
+    }
+
+    fn put(&mut self, got: Vec<(u64, Result<String, String>)>) {
+        for (id, result) in got {
+            if let Some(slot) = self.0.iter_mut().find(|(r, _)| *r == id) {
+                slot.1 = Some(result);
+            }
+        }
+    }
+
+    /// Ritira un esito, se è arrivato.
+    fn take(&mut self, id: u64) -> Option<Result<String, String>> {
+        let i = self.0.iter().position(|(r, result)| *r == id && result.is_some())?;
+        self.0.swap_remove(i).1
+    }
 }
 
 impl App {
@@ -33,7 +68,7 @@ impl App {
             self.smallmonk.analyst = Some(Analyst::new(waker, settings.clone()));
             self.smallmonk.settings = Some(settings);
         } else {
-            self.smallmonk_align();
+            self.smallmonk_configure();
         }
         self.smallmonk.analyst.as_mut().expect("SmallMonk creato")
     }
@@ -41,14 +76,23 @@ impl App {
     /// Allinea l'analista alle impostazioni: se motore, modello, ragionamento o comando sono
     /// cambiati, il processo viene riavviato. Se l'analista non è mai partito non fa nulla.
     pub(super) fn smallmonk_align(&mut self) {
+        if self.smallmonk_configure() {
+            // Le risposte dell'agente di prima non valgono più.
+            self.prompt_prose_analyst_changed();
+        }
+    }
+
+    /// Manda all'analista le impostazioni correnti; `true` se sono cambiate.
+    fn smallmonk_configure(&mut self) -> bool {
         let settings = self.config.smallmonk_settings();
         if self.smallmonk.analyst.is_none() || self.smallmonk.settings.as_ref() == Some(&settings) {
-            return;
+            return false;
         }
         self.smallmonk.settings = Some(settings.clone());
         if let Some(analyst) = self.smallmonk.analyst.as_mut() {
             analyst.configure(settings);
         }
+        true
     }
 
     /// Il processo parte al primo click sul monaco e resta pronto in background.
@@ -57,29 +101,64 @@ impl App {
     }
 
     /// Manda una richiesta testuale all'analista (risposta attesa in JSON). Restituisce l'id con
-    /// cui riconoscere l'esito fra quelli di [`Self::smallmonk_take_results`].
-    #[allow(dead_code)]
+    /// cui ritirare l'esito da [`Self::smallmonk_result`].
     pub(super) fn smallmonk_ask(&mut self, text: impl Into<String>) -> u64 {
-        self.smallmonk_ensure().ask(text)
+        let id = self.smallmonk_ensure().ask(text);
+        self.smallmonk.results.expect(id);
+        id
     }
 
-    /// Esiti pronti dell'analista: id della richiesta e testo JSON (o errore leggibile).
-    #[allow(dead_code)]
-    pub(super) fn smallmonk_take_results(&mut self) -> Vec<(u64, Result<String, String>)> {
-        let mut results = std::mem::take(&mut self.smallmonk.results);
+    /// Ritira l'esito di una richiesta, se è arrivato: testo JSON o errore leggibile.
+    pub(super) fn smallmonk_result(&mut self, id: u64) -> Option<Result<String, String>> {
+        self.smallmonk_arrived();
+        self.smallmonk.results.take(id)
+    }
+
+    /// Butta una richiesta che non serve più: il suo esito non arriva.
+    pub(super) fn smallmonk_cancel(&mut self, id: u64) {
+        self.smallmonk.results.forget(id);
         if let Some(analyst) = self.smallmonk.analyst.as_mut() {
-            results.extend(analyst.take_results());
+            analyst.cancel(id);
         }
-        results
+    }
+
+    /// Finita un'analisi della prosa, manda all'analista le domande rimaste, in una richiesta sola,
+    /// e butta quella in corso se non serve più. `hide` copre nelle frasi i valori segreti.
+    pub(super) fn smallmonk_consult(&mut self, judge: &mut CliJudge, hide: &dyn Fn(&str) -> String) {
+        match judge.next() {
+            Next::Wait => {}
+            Next::Cancel(id) => self.smallmonk_cancel(id),
+            Next::Ask { questions, cancel } => {
+                if let Some(id) = cancel {
+                    self.smallmonk_cancel(id);
+                }
+                let id = self.smallmonk_ask(questions.request(hide));
+                judge.sent(id, questions);
+            }
+        }
+    }
+
+    /// Porta al giudice la risposta che aspetta; `true` se l'analisi va rifatta.
+    pub(super) fn smallmonk_collect(&mut self, judge: &mut CliJudge) -> bool {
+        let Some(id) = judge.waiting() else { return false };
+        self.smallmonk_result(id).is_some_and(|result| judge.arrived(id, result, Instant::now()))
+    }
+
+    /// Il testo cambia: butta la richiesta in corso; `true` se c'erano domande, che l'analisi dopo
+    /// rifà.
+    pub(super) fn smallmonk_drop(&mut self, judge: &mut CliJudge) -> bool {
+        let (cancel, waiting) = judge.pause();
+        if let Some(id) = cancel {
+            self.smallmonk_cancel(id);
+        }
+        waiting
     }
 
     /// Risveglio `Wake::Prose`: raccoglie gli esiti dell'analista arrivati dal boundary.
     pub(super) fn smallmonk_arrived(&mut self) {
         let Some(analyst) = self.smallmonk.analyst.as_mut() else { return };
         let got = analyst.take_results();
-        if !got.is_empty() {
-            self.smallmonk.results.extend(got);
-        }
+        self.smallmonk.results.put(got);
     }
 
     /// Spegne l'analista e il suo processo (chiusura di Spritzer).
@@ -222,6 +301,20 @@ mod tests {
             },
         );
         catalog
+    }
+
+    #[test]
+    fn everyone_takes_only_its_own_result() {
+        let mut r = Results::default();
+        for id in 1..=3 {
+            r.expect(id);
+        }
+        assert_eq!(r.take(1), None, "non è ancora arrivato");
+        r.forget(2);
+        r.put(vec![(3, Ok("tre".into())), (2, Ok("annullata".into())), (1, Err("no".into())), (9, Ok("mai chiesta".into()))]);
+        assert_eq!((r.take(1), r.take(1)), (Some(Err("no".into())), None));
+        assert_eq!((r.take(2), r.take(9), r.take(3)), (None, None, Some(Ok("tre".into()))));
+        assert!(r.0.is_empty());
     }
 
     #[test]
