@@ -577,11 +577,45 @@ Un click allarga il riquadro: il campo passa da un terzo a metà del pane e i me
 visibili sopra; in un pane basso il riquadro lascia almeno una riga di messaggi. In cima al
 riquadro ci sono i tasti **Pulisci** e **Analizza la prosa**; sotto il testo c'è un'area che
 scorre con la rotella per il riepilogo della pulizia, le note dell'analisi e la stima del costo.
-Per ora i due tasti non hanno ancora un'azione e l'area resta vuota.
+Per ora **Analizza la prosa** non ha ancora un'azione.
 
 Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo e note; il
 testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda. Da qui non si
 apre più Prompt Cleaner.
+
+### Pulisci
+
+**Pulisci** ripulisce una volta il testo del campo e lo sostituisce; `Ctrl+Z` riporta tutto com'era
+in un passo. Le frasi scritte a mano non si riscrivono, e ripulire un testo già pulito non cambia
+niente.
+
+- Il **materiale incollato** resta al suo posto, nel tag del suo tipo con la provenienza quando si
+  conosce: `<log comando="cargo test" uscita="101">`, `<codice>`, `<stack>`, `<json>`, `<griglia>`,
+  `<diff>`, `<errore>`. Una pagina o un testo incollati restano senza tag; una parola o una frase
+  incollate valgono come scritte a mano, salvo i dati personali.
+- Dal materiale spariscono i colori del terminale, gli spazi a fine riga e le righe vuote ripetute;
+  il JSON va su una riga. Oltre la soglia delle impostazioni del prompt (1.000 token per blocco) il
+  log si raggruppa, il JSON si riduce alla forma, la griglia alle prime righe con le statistiche e lo
+  stack trace ai frame del progetto.
+- IBAN, carte e codici fiscali nel materiale diventano `[••••]`; le frasi che sembrano istruzioni per
+  l'agente si racchiudono come dato.
+- Il codice copiato dall'editor diventa `percorso:riga-riga`. Se sul disco quelle righe sono diverse
+  (file non salvato o cambiato) il codice resta, nel suo tag con l'origine.
+- I segreti che Spritzer conosce diventano il loro nome (`‹DB_PASSWORD›`) in tutto il testo.
+- Accanto a un nome si scrive il **riferimento** solo quando è certo: «`paste_text`
+  (`src/control/app/keys.rs:120-180`)». Vale per un file o un simbolo con un solo candidato nel
+  workspace, per la sezione citata di un file Markdown e per «questo file» se nell'editor c'è un file
+  a vista. Si scrive alla prima volta che il nome compare, con il percorso dalla cartella dell'agente.
+
+Sotto il testo compare il riepilogo: ogni modifica con i token risparmiati («log compattato −1.200
+token», «2 riferimenti», «1 segreto oscurato») e le menzioni lasciate com'erano con il motivo
+(«`config`: più file possibili»): più candidati, un nome con un refuso, «l'errore» e «ieri». Non ci
+sono scelte da fare. Se l'indice del workspace non è pronto, o l'agente lavora in una cartella fuori
+dal workspace attivo, i riferimenti restano tutti com'erano. Si cercano al massimo 20 simboli per
+volta.
+
+Mentre cerca i riferimenti il campo si può usare: se il testo cambia, la pulizia non si applica e il
+riepilogo lo dice. Chiudere il riquadro la annulla.
 
 ### Cose da fare
 

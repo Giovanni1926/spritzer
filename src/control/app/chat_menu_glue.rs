@@ -167,7 +167,7 @@ impl App {
     }
 
     /// Radice dell'indice (il workspace attivo) e cartella dell'agente.
-    fn chat_dirs(&self, id: PaneId) -> (PathBuf, PathBuf) {
+    pub(super) fn chat_dirs(&self, id: PaneId) -> (PathBuf, PathBuf) {
         let root = PathBuf::from(&self.tabs[self.active].cwd);
         let cwd = self.panes.get(&id).map(|p| p.cwd.as_str()).filter(|c| !c.is_empty()).map_or_else(|| root.clone(), PathBuf::from);
         (root, cwd)

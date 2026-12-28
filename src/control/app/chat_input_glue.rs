@@ -11,6 +11,7 @@
 //! Punti di innesto: le azioni degli strumenti del campo (#249, #270) e delle schede (#250, in
 //! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
+use super::chat_clean_glue::Cleaning;
 use super::chat_glue::{ChatPane, now_ms};
 use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
@@ -30,6 +31,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
 use crate::entity::layout::{PaneId, Rect};
+use std::collections::HashMap;
 use std::time::Instant;
 
 const VK_BACK: u16 = 0x08;
@@ -60,6 +62,8 @@ pub(super) struct ChatInput {
     clock_on: bool,
     /// Menu `/` e `@` (#248).
     pub(super) menu: ChatMenu,
+    /// Pulizie di SmallMonk che cercano ancora i riferimenti (#272).
+    pub(super) cleaning: HashMap<PaneId, Cleaning>,
 }
 
 impl ChatInput {

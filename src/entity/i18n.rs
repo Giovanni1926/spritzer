@@ -85,6 +85,26 @@ pub fn fill_lang(l: Lang, it: &'static str, values: &[&str]) -> String {
     s
 }
 
+/// Numero con separatore delle migliaia nella lingua dell'interfaccia (2.100 / 2,100).
+pub fn format_count(n: u64, l: Lang) -> String {
+    let s = n.to_string();
+    let sep = if l == Lang::En { ',' } else { '.' };
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    let first = s.len() % 3;
+    if first > 0 {
+        out.push_str(&s[..first]);
+    }
+    let mut i = first;
+    while i < s.len() {
+        if !out.is_empty() {
+            out.push(sep);
+        }
+        out.push_str(&s[i..i + 3]);
+        i += 3;
+    }
+    out
+}
+
 fn en() -> &'static HashMap<&'static str, &'static str> {
     static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     MAP.get_or_init(|| EN.iter().copied().collect())
@@ -2934,6 +2954,31 @@ static EN: &[(&str, &str)] = &[
     // SmallMonk nella conversazione (#270).
     ("Pulisci", "Clean"),
     ("Analizza la prosa", "Analyze prose"),
+    // Riepilogo di «Pulisci» (src/entity/prompt/clean.rs, src/control/app/chat_clean_glue.rs, #272).
+    ("log compattato", "log compacted"),
+    ("JSON compattato", "JSON compacted"),
+    ("griglia compattata", "grid compacted"),
+    ("1 dato personale oscurato", "1 personal data item masked"),
+    ("1 istruzione sospetta racchiusa come dato", "1 suspicious instruction wrapped as data"),
+    ("{} istruzioni sospette racchiuse come dato", "{} suspicious instructions wrapped as data"),
+    ("1 segreto oscurato", "1 secret masked"),
+    ("{} segreti oscurati", "{} secrets masked"),
+    ("1 blocco racchiuso nel suo tag", "1 block wrapped in its tag"),
+    ("{} blocchi racchiusi nel loro tag", "{} blocks wrapped in their tags"),
+    ("1 riferimento", "1 reference"),
+    ("{} riferimenti", "{} references"),
+    ("{} −{} token", "{} −{} tokens"),
+    ("Niente da pulire", "Nothing to clean"),
+    ("più file possibili", "several possible files"),
+    ("più definizioni possibili", "several possible definitions"),
+    ("nome non trovato, forse {}", "name not found, maybe {}"),
+    ("non trovato nel workspace", "not found in the workspace"),
+    ("nessun file a vista nell'editor", "no file showing in the editor"),
+    ("non indica un punto preciso", "does not point to a specific place"),
+    ("non cercato, troppi nomi nel messaggio", "not searched, too many names in the message"),
+    ("Riferimenti lasciati com'erano: l'indice del workspace non è pronto", "References left as they were: the workspace index is not ready"),
+    ("Cerco i riferimenti…", "Looking up references…"),
+    ("Il testo è cambiato durante la ricerca: pulizia non applicata", "The text changed during the search: cleaning not applied"),
     // Schede delle conversazioni: permessi, domande e piani (src/boundary/ui/chat/cards.rs).
     ("{} vuole eseguire un comando", "{} wants to run a command"),
     ("{} vuole modificare un file", "{} wants to edit a file"),

@@ -361,7 +361,7 @@ impl App {
                 let file = self.prompt_file_text(root, path)?;
                 line_range::definition_range(path, file.text.as_deref()?, line, col, name, kind)
             }
-            MentionKind::Path if line.is_none() && is_markdown(path) && may_cite_section(text, m) => {
+            MentionKind::Path if line.is_none() && is_markdown(path) && line_range::may_cite_section(text, m.start, m.end) => {
                 let file = self.prompt_file_text(root, path)?;
                 line_range::cited_section(text, m.start, m.end, &file.sections).map(|s| s.range)
             }
@@ -544,14 +544,6 @@ fn read_file_text(path: &Path, markdown: bool) -> FileText {
 
 fn is_markdown(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
-}
-
-/// La menzione può citare una sezione: c'è `#` subito dopo o la riga nomina una sezione. Evita di
-/// leggere i file citati per intero.
-fn may_cite_section(text: &str, m: &Mention) -> bool {
-    let line = text[..m.start].rsplit('\n').next().unwrap_or_default().to_lowercase()
-        + &text[m.start..].split('\n').next().unwrap_or_default().to_lowercase();
-    text[m.end..].starts_with('#') || ["sezione", "section", "paragrafo", "capitolo"].iter().any(|w| line.contains(w))
 }
 
 /// Testo per il «Dopo»: con un intervallo `file:inizio-fine`, altrimenti l'etichetta solita.
@@ -808,7 +800,10 @@ mod tests {
 
     #[test]
     fn only_a_line_naming_a_section_reads_the_document() {
-        let cites = |text: &str| may_cite_section(text, &resolve::extract(text).mentions[0]);
+        let cites = |text: &str| {
+            let m = &resolve::extract(text).mentions[0];
+            line_range::may_cite_section(text, m.start, m.end)
+        };
         assert!(cites("la sezione Misure di x.md"));
         assert!(cites("x.md#misure"));
         assert!(!cites("sistema x.md\nnella sezione giusta"));
