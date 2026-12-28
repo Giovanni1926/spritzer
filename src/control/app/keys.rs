@@ -899,7 +899,7 @@ impl App {
         self.note_input();
         let Some(p) = self.panes.get_mut(&pane) else { return };
         let Some(term) = p.term_mut() else {
-            self.chat_insert(pane, text);
+            self.chat_insert_pasted(pane, text);
             return;
         };
         let bracketed = term.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);

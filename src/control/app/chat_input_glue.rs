@@ -265,6 +265,26 @@ impl App {
         self.invalidate();
     }
 
+    /// Incolla testo dagli appunti nel campo della conversazione `id` (`Ctrl+V`, `Maiusc+Ins`,
+    /// tasto destro): il tratto si segna come incollato con la sua provenienza se è una copia
+    /// fatta dentro Spritzer (#271).
+    pub(super) fn chat_insert_pasted(&mut self, id: PaneId, text: &str) {
+        if self.agent_form_insert(id, text) {
+            return;
+        }
+        let Some(chat) = self.chat_mut(id) else { return };
+        if chat.view.read_only {
+            self.status_msg = tr("Il pane di un subagente si legge soltanto").to_string();
+            self.invalidate();
+            return;
+        }
+        chat.view.composer.insert_pasted(text);
+        self.chat_menu_sync(id);
+        blink::input();
+        self.chat_draft_later();
+        self.invalidate();
+    }
+
     // ---------- invio, coda e interruzione ----------
 
     /// Manda ciò che è scritto nel campo, o salva il messaggio in coda che si sta riscrivendo. Con

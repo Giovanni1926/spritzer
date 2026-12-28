@@ -196,6 +196,12 @@ impl Buffer {
         self.undo.last().map_or(0, |e| e.id) != self.saved_id
     }
 
+    /// Id del passo di annulla in cima allo storico (0 se non ce ne sono): due testi con lo stesso
+    /// id vengono dallo stesso passo, anche dopo annulla e ripeti.
+    pub fn edit_id(&self) -> u64 {
+        self.undo.last().map_or(0, |e| e.id)
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_id = self.undo.last().map_or(0, |e| e.id);
     }

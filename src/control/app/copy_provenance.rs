@@ -254,6 +254,23 @@ pub fn clear() {
     lock().clear();
 }
 
+/// Ricorda una copia incollata in un campo: lo stesso testo tiene l'ultima origine e restano solo
+/// le ultime [`MAX_ENTRIES`] copie, dalla più vecchia alla più recente.
+pub fn remember_copy(copies: &mut Vec<(String, Origin)>, text: String, origin: Origin) {
+    copies.retain(|(t, _)| *t != text);
+    copies.push((text, origin));
+    if copies.len() > MAX_ENTRIES {
+        copies.remove(0);
+    }
+}
+
+/// Cerca nel registro condiviso la copia di `text`: restituisce il testo senza a capo in testa e
+/// in coda e la sua origine, se c'è.
+pub fn lookup_pasted(text: &str) -> Option<(String, Origin)> {
+    let entry = lookup(text)?;
+    Some((text.trim_matches(['\n', '\r']).to_string(), entry.origin))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +355,20 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert!(r.lookup("altro").is_some());
         assert_eq!(r.lookup("stesso testo").unwrap().origin, http());
+    }
+
+    #[test]
+    fn remember_copy_keeps_last_origin_and_limit() {
+        let mut copies = Vec::new();
+        remember_copy(&mut copies, "x".into(), terminal());
+        remember_copy(&mut copies, "x".into(), editor());
+        assert_eq!(copies, [("x".to_string(), editor())]);
+        for i in 0..MAX_ENTRIES + 2 {
+            remember_copy(&mut copies, format!("testo {i}"), sql());
+        }
+        assert_eq!(copies.len(), MAX_ENTRIES);
+        assert!(copies.iter().all(|(t, _)| t != "x"));
+        assert_eq!(copies.last().unwrap().0, format!("testo {}", MAX_ENTRIES + 1));
     }
 
     #[test]
