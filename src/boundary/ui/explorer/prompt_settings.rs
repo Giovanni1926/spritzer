@@ -317,9 +317,15 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
             "Segnala nel testo le frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni",
         ),
     });
+    v.push(Row {
+        kind: RowKind::Help("Le frasi dubbie vanno al fornitore dell'agente scelto in Impostazioni › SmallMonk"),
+    });
     v.push(toggle(tr("Analizza le frasi del «Prima»").to_string(), PromptSetting::Prose));
     if s.prose {
-        v.push(Row { kind: prose_status(&s.prose_model) });
+        // Il modello locale non giudica più (#274): la riga serve solo a chi ce l'ha ancora su disco.
+        if s.prose_model != ModelState::Absent {
+            v.push(Row { kind: prose_status(&s.prose_model) });
+        }
         // Le sue regole si spengono e si riaccendono come quelle del lint.
         for rule in RuleId::PROSE {
             v.push(toggle(rule.title(lang()).to_string(), PromptSetting::LintRule(rule)));
@@ -1292,9 +1298,7 @@ mod tests {
     fn prose_model_row_follows_every_state() {
         let row = |m| status_of(&prose_snapshot(m)).expect("riga del modello");
         let button = |l: &str, a| Some((l.to_string(), a));
-        let (text, b) = row(ModelState::Absent);
-        assert_eq!(text, "Modello non scaricato: funzionano le sole regole");
-        assert_eq!(b, button("Scarica (90 MB)", ProseAction::Download));
+        assert!(status_of(&prose_snapshot(ModelState::Absent)).is_none(), "non si propone più di scaricarlo");
         let (text, b) = row(ModelState::Downloading { done: 31 << 20, total: total(FILES) });
         assert_eq!(text, "Scaricamento: 31 di 90 MB");
         assert_eq!(b, button("Annulla", ProseAction::Cancel));
@@ -1322,7 +1326,7 @@ mod tests {
         v.ensure_focus_visible();
         let (x, y) = hit_center(&v, &SHit::Toggle(PromptSetting::Prose));
         assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Set(PromptSetting::Prose, "1".into()))]);
-        assert!(v.sync(prose_snapshot(ModelState::Absent)));
+        assert!(v.sync(prose_snapshot(ModelState::Failed("rete assente".into()))));
         v.focus = Some(PromptSetting::ProseModel);
         v.ensure_focus_visible();
         let (x, y) = hit_center(&v, &SHit::Action(ProseAction::Download));

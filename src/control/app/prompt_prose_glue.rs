@@ -1,9 +1,12 @@
 //! Finestra del prompt: analisi della prosa (frasi in contrasto, ripetute o senza riferimento).
 //!
-//! Le regole stanno in `entity::prompt::prose` e il modello in `boundary::system::prose`; qui si
-//! tiene quello che è già calcolato, si danno al modello e ai dizionari le domande dell'ultima
-//! analisi e si gestisce il modello dalle impostazioni. Le note le scrive `prompt_prose_notes.rs`, i
-//! confronti con i file di istruzioni `prompt_prose_rules.rs`.
+//! Le regole stanno in `entity::prompt::prose`; le coppie che non sanno decidere le giudica
+//! l'analista di SmallMonk (`smallmonk_glue.rs`), con un [`CliJudge`]. Qui si tiene quello che è già
+//! calcolato e si danno all'analista e ai dizionari le domande dell'ultima analisi. Le note le scrive
+//! `prompt_prose_notes.rs`, i confronti con i file di istruzioni `prompt_prose_rules.rs`.
+//!
+//! Il modello locale (`boundary::system::prose`) non giudica più: resta solo la sua riga nelle
+//! impostazioni, per eliminarlo, finché non si toglie (#276).
 //!
 //! Niente fa aspettare la finestra: l'analisi usa le risposte che ci sono e si rifà quando ne
 //! arrivano altre ([`App::prompt_prose_arrived`]). A funzione spenta non si calcola niente e non
@@ -24,18 +27,16 @@ use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::index::FilesMark;
 use crate::boundary::system::prose::models::{FILES, megabytes, total};
 use crate::boundary::system::prose::worker::ProseModel;
-use crate::boundary::ui::explorer::{PromptAnalysis, PromptSetting};
+use crate::boundary::ui::explorer::PromptAnalysis;
 use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, fill, tr};
 use crate::entity::nli::ModelState;
-use crate::entity::nli::profile::Profile;
 use crate::entity::prompt::lint;
+use crate::entity::prompt::prose::ask::{CliJudge, Profile};
 use crate::entity::prompt::prose::{Clause, Finding, Judge, Sentence, analyze};
 use crate::entity::prompt::review;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::spell::{Lexicon, Spell};
-
-const CONFIRM_TEXT: &str = "Per trovare le frasi in contrasto si scarica da GitHub il modello SmallMonk, {} MB. Deriva da mDeBERTa di Microsoft ed è solo per uso non commerciale.\n\nMentre lavora usa circa 105 MB di memoria e la libera dopo un minuto. I testi restano sul computer.\n\nSenza il modello funzionano le sole regole.";
 
 /// Un'analisi più lenta di così non si rifà a ogni pausa nella scrittura, ma alla fine di quella
 /// delle note trattenute.
@@ -71,7 +72,6 @@ struct Reading {
 /// Risultati, con quello da cui dipendono oltre alle frasi.
 struct Judged {
     text: String,
-    profile: Profile,
     attached: bool,
     rules: Vec<Arc<RuleFile>>,
     /// Sono arrivate risposte nuove: i risultati restano a vista ma si rifanno.
@@ -159,8 +159,11 @@ fn read_prompt(
 /// Stato dell'analisi della prosa.
 #[derive(Default)]
 pub(super) struct ProseState {
+    /// Risposte dell'analista e domande ancora da fargli.
+    judge: CliJudge,
+    /// Il vecchio modello locale: solo stato, download ed eliminazione.
     model: ProseModel,
-    /// Cartella del modello in uso (vuota: quello scaricato); `None` a funzione spenta.
+    /// Cartella del modello (vuota: quello scaricato); `None` a funzione spenta.
     source: Option<String>,
     names: Names,
     rules: RulesState,
@@ -173,7 +176,6 @@ struct Request {
     /// C'è almeno un allegato.
     attached: bool,
     rules: Vec<Arc<RuleFile>>,
-    profile: Profile,
     /// Da fare comunque adesso.
     now: bool,
 }
@@ -207,7 +209,7 @@ impl Results {
         let mut old_against = None;
         if let Some(j) = &self.judged {
             let same_rules = j.rules.len() == request.rules.len() && j.rules.iter().zip(&request.rules).all(|(a, b)| Arc::ptr_eq(a, b));
-            let same = same_text && !j.stale && j.attached == request.attached && same_rules && j.profile == request.profile;
+            let same = same_text && !j.stale && j.attached == request.attached && same_rules;
             if same && !(j.rules_wait && request.now) {
                 self.postponed = j.rules_wait;
                 return (j.findings.clone(), j.against.clone());
@@ -228,20 +230,20 @@ impl Results {
         }
         let Some(reading) = &self.reading else { return Default::default() };
         let material = request.attached || !reading.key.material.is_empty();
-        // Prima il prompt: le sue domande al modello passano davanti a quelle sulle regole.
-        let found = analyze::from_clauses(reading.sentences.clone(), reading.clauses.clone(), material, judge, &request.profile);
+        let profile = Profile::default();
+        // Prima il prompt: le sue domande passano davanti a quelle sulle regole.
+        let found = analyze::from_clauses(reading.sentences.clone(), reading.clauses.clone(), material, judge, &profile);
         self.cost = start.elapsed();
         let rules_wait = old_against.is_some();
         let against = old_against.unwrap_or_else(|| {
             let start = Instant::now();
-            let (against, _) = prompt_prose_rules::against(&request.rules, &reading.sentences, &reading.clauses, judge, &request.profile);
+            let (against, _) = prompt_prose_rules::against(&request.rules, &reading.sentences, &reading.clauses, judge, &profile);
             self.rules_cost = start.elapsed();
             against
         });
         let results = (found.findings, against);
         self.judged = Some(Judged {
             text: reading.key.text.clone(),
-            profile: request.profile,
             attached: request.attached,
             rules: request.rules,
             stale: false,
@@ -261,7 +263,7 @@ impl Results {
         }
     }
 
-    /// Risposte nuove dal modello, o modello cambiato.
+    /// Risposte nuove dall'analista, o analista cambiato.
     fn answers_arrived(&mut self) {
         if let Some(j) = &mut self.judged {
             j.stale = true;
@@ -287,16 +289,6 @@ impl ProseState {
         self.results.words_arrived();
     }
 
-    /// Ferma il modello finché si scrive; `true` se aveva domande in sospeso, che l'analisi dopo la
-    /// pausa rifà.
-    pub(super) fn pause(&mut self) -> bool {
-        let waiting = self.model.pause();
-        if waiting {
-            self.results.answers_arrived();
-        }
-        waiting
-    }
-
     /// Vedi [`Results::wait`].
     pub(super) fn wait(&mut self, text: &str, cursor: usize) -> bool {
         self.results.wait(text, cursor)
@@ -307,36 +299,15 @@ impl ProseState {
         self.results.left(text, cursor)
     }
 
-    /// Funzione spenta: via modello, thread e tutto quello che è in memoria.
+    /// Funzione spenta: via tutto quello che è in memoria, e il download in corso.
     fn off(&mut self) {
         self.model.cancel_download();
         self.model.unload();
         self.source = None;
+        self.judge.reset();
         self.names = Names::default();
         self.rules = RulesState::default();
         self.results = Results::default();
-    }
-}
-
-/// Risposta alla conferma della prima accensione.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ProseChoice {
-    Download,
-    RulesOnly,
-    Cancel,
-}
-
-/// Accendere l'analisi senza modello chiede conferma.
-pub(super) fn needs_confirm(key: &PromptSetting, value: &str, model: &ModelState) -> bool {
-    *key == PromptSetting::Prose && value == "1" && *model == ModelState::Absent
-}
-
-/// Pulsante scelto nella conferma (Esc o chiusura = Annulla).
-fn confirm_choice(button: Option<usize>) -> ProseChoice {
-    match button {
-        Some(0) => ProseChoice::Download,
-        Some(1) => ProseChoice::RulesOnly,
-        _ => ProseChoice::Cancel,
     }
 }
 
@@ -355,18 +326,20 @@ impl App {
     // ---- Analisi ----
 
     /// Note della prosa di `text` (il «Prima» senza sezioni vuote), fuori da `material`. Quello che
-    /// dizionari e modello non sanno ancora si chiede in sottofondo. Con `now` falso un testo lungo
-    /// si rilegge alla fine della pausa.
+    /// dizionari e analista non sanno ancora si chiede in sottofondo, senza i valori segreti. Con `now`
+    /// falso un testo lungo si rilegge alla fine della pausa.
     pub(super) fn prompt_prose_found(
         &mut self,
         text: &str,
         material: &[Range<usize>],
         files: &[String],
         ctx: &lint::Context,
+        secrets: &KnownSecrets,
         now: bool,
     ) -> (Vec<ProseNote>, Vec<Against>) {
         self.prompt_prose_align();
         if !self.config.prompt_prose || text.trim().is_empty() || (ctx.answering_question && lint::is_short_answer(text)) {
+            self.prompt_prose_pause();
             return Default::default();
         }
         let tab = self.tabs.get(self.active);
@@ -375,11 +348,10 @@ impl App {
         let ignored = tab.map(|t| t.settings.spell_ignored.iter().cloned().collect::<Vec<_>>()).unwrap_or_default();
         let dictionary = self.config.spell_dictionary.clone();
         let lang = Lang::from_id(&self.config.language);
-        let waker = self.win.waker();
         let rules = if prompt_conflicts_glue::is_disabled(&ctx.disabled) {
             Vec::new()
         } else {
-            let waker = waker.clone();
+            let waker = self.win.waker();
             self.prose.rules.ready(self.prompt.conflicts.files(), lang, move || waker.wake(Wake::Prose))
         };
         let attached = !self.prompt.attach.list.is_empty();
@@ -390,23 +362,50 @@ impl App {
             words: [dictionary.as_slice(), &ignored].concat(),
             names: self.prose.names.version,
         };
-        let request = Request { key, attached, rules, profile: self.prose.model.profile(), now };
+        let request = Request { key, attached, rules, now };
         let (names, speller) = (&self.prose.names.set, self.prompt.spelling.speller());
         let read = || {
             // Le correzioni servono anche a chi ha spento le note dell'ortografia.
             let spell = Spell::new(lang, true, dictionary, ignored);
             read_prompt(text, material, lang, &spell, speller, &|word| names.contains(&word.to_lowercase()))
         };
-        let (findings, against) = self.prose.results.get(request, &self.prose.model, read);
+        self.prose.judge.begin(Instant::now());
+        let (findings, against) = self.prose.results.get(request, &self.prose.judge, read);
         self.prompt_spell_flush();
         if self.prompt.writing {
-            // Il modello usa molta CPU: legge le frasi quando ci si ferma.
-            self.prompt.postponed |= self.prose.pause();
+            // Ogni richiesta costa e il testo sta per cambiare: si chiede quando ci si ferma.
+            self.prompt.postponed |= self.prompt_prose_pause();
         } else {
-            self.prose.model.flush(move || waker.wake(Wake::Prose));
+            let mut judge = std::mem::take(&mut self.prose.judge);
+            self.smallmonk_consult(&mut judge, &|sentence| secrets.obscure(sentence).text);
+            self.prose.judge = judge;
         }
         let antecedent = attached || ctx.last_reply.is_some_and(|r| !r.trim().is_empty());
         (prompt_prose_notes::notes(&findings, &Facts { text, lang: ctx.lang, disabled: &ctx.disabled, antecedent }), against)
+    }
+
+    /// Si sta scrivendo: la richiesta in corso non vale più. `true` se c'erano domande in sospeso, che
+    /// l'analisi dopo la pausa rifà.
+    pub(super) fn prompt_prose_pause(&mut self) -> bool {
+        let mut judge = std::mem::take(&mut self.prose.judge);
+        let waiting = self.smallmonk_drop(&mut judge);
+        self.prose.judge = judge;
+        if waiting {
+            self.prose.results.answers_arrived();
+        }
+        waiting
+    }
+
+    /// L'analista ha cambiato agente, modello o ragionamento: si dimenticano le sue risposte e le si
+    /// chiedono a quello nuovo.
+    pub(super) fn prompt_prose_analyst_changed(&mut self) {
+        if let Some(id) = self.prose.judge.reset() {
+            self.smallmonk_cancel(id);
+        }
+        self.prose.results.answers_arrived();
+        if self.config.prompt_prose {
+            self.prompt_analyze_data();
+        }
     }
 
     /// Mette le note della prosa fra le altre, senza doppioni e senza valori segreti.
@@ -422,11 +421,14 @@ impl App {
         prompt_prose_notes::merge(analysis, actions, notes, secrets);
     }
 
-    /// Risposte del modello, regole dei file o avanzamento del download: si rifà l'analisi se può
+    /// Risposta dell'analista, regole dei file o avanzamento del download: si rifà l'analisi se può
     /// cambiare, e si aggiorna il pannello delle impostazioni.
     pub(super) fn prompt_prose_arrived(&mut self) {
         let rules = self.prose.rules.arrived();
-        if self.prose.model.take_news() | rules {
+        let mut judge = std::mem::take(&mut self.prose.judge);
+        let answers = self.smallmonk_collect(&mut judge);
+        self.prose.judge = judge;
+        if answers | rules {
             self.prose.results.answers_arrived();
             if self.config.prompt_prose {
                 self.prompt_analyze_data();
@@ -440,7 +442,7 @@ impl App {
 
     // ---- Modello ----
 
-    /// Allinea il modello alle impostazioni: lo sceglie all'accensione e quando cambia la cartella,
+    /// Allinea lo stato alle impostazioni: all'accensione guarda se c'è ancora il modello locale,
     /// libera tutto quando la funzione si spegne.
     pub(super) fn prompt_prose_align(&mut self) {
         let wanted = self.config.prompt_prose.then(|| self.config.prompt_nli_dir.trim());
@@ -453,19 +455,13 @@ impl App {
                 self.prose.model.set_source(local_dir(dir));
             }
             None => {
+                self.prompt_prose_pause();
                 self.prose.off();
                 // I dizionari restano solo se servono alle note dell'ortografia.
                 if !(self.config.prompt_spell_check && self.config.spell_check) {
                     self.prompt.spelling.reset();
                 }
             }
-        }
-    }
-
-    /// Prima di chiedere se scaricare: il modello può esserci già.
-    pub(super) fn prompt_prose_look(&mut self) {
-        if !self.config.prompt_prose {
-            self.prose.model.set_source(local_dir(&self.config.prompt_nli_dir));
         }
     }
 
@@ -506,12 +502,6 @@ impl App {
         let t = self.theme;
         PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err }
     }
-
-    /// Conferma della prima accensione: «Scarica», «Solo regole» o «Annulla».
-    pub(super) fn prompt_prose_ask(&mut self) -> ProseChoice {
-        let text = fill(CONFIRM_TEXT, &[&model_megabytes()]);
-        confirm_choice(self.win.choose(&text, &["Scarica", "Solo regole", "Annulla"], self.prompt_prose_colors()))
-    }
 }
 
 #[cfg(test)]
@@ -520,13 +510,11 @@ mod tests {
 
     use super::super::prompt_prose_rules::tests::{ban_push, rule_file};
     use super::*;
-    use crate::entity::i18n::t_str;
-    use crate::entity::nli::{Judgement, Scores};
     use crate::entity::prompt::prose::analyze::sample::*;
     use crate::boundary::system::spell::Speller;
     use crate::boundary::ui::explorer::{NoteSeverity, marked_texts};
     use crate::entity::prompt::instruction_conflicts::InstructionFile;
-    use crate::entity::prompt::prose::{Answer, FindingKind, NoJudge};
+    use crate::entity::prompt::prose::{Answer, FindingKind, NoJudge, Opinion};
     use crate::entity::prompt::review::Family;
     use crate::entity::prompt::spell::Verdict;
 
@@ -544,19 +532,21 @@ mod tests {
         c("Rinomina il campo total").verb("rinominare", Action::Mutate).obj("il campo total", "campo", &["total"], M, S)
     }
 
-    /// Analisi dello stesso testo più volte, contando le letture.
+    /// Analisi dello stesso testo più volte, contando le letture. I tempi veri non contano, o su una
+    /// macchina carica un'analisi lenta farebbe rimandare quella dopo: valgono solo quelli che un test
+    /// scrive in `cost` e `rules_cost`.
     struct Bench {
         results: Results,
         reads: Cell<usize>,
         judge: Asked,
     }
 
-    /// Modello finto: `None` finché non ha risposto.
+    /// Giudice finto: `None` finché non ha risposto.
     #[derive(Default)]
-    struct Asked(RefCell<Option<Judgement>>, Cell<usize>);
+    struct Asked(RefCell<Option<Opinion>>, Cell<usize>);
 
     impl Judge for Asked {
-        fn compare(&self, _: &str, _: &str) -> Answer<Judgement> {
+        fn compare(&self, _: &str, _: &str) -> Answer<Opinion> {
             self.1.set(self.1.get() + 1);
             self.0.borrow().map_or(Answer::Pending, Answer::Ready)
         }
@@ -564,7 +554,7 @@ mod tests {
 
     fn request(parts: &[B]) -> Request {
         let key = TextKey { text: doc(parts).0, material: Vec::new(), lang: Lang::It, words: Vec::new(), names: 0 };
-        Request { key, attached: false, rules: Vec::new(), profile: Profile::default(), now: false }
+        Request { key, attached: false, rules: Vec::new(), now: false }
     }
 
     impl Bench {
@@ -574,11 +564,20 @@ mod tests {
 
         fn run(&mut self, parts: &[B], request: Request) -> (Vec<Finding>, Vec<Against>) {
             let reads = &self.reads;
-            self.results.get(request, &self.judge, || {
+            let costs = (self.results.cost, self.results.rules_cost);
+            let found = self.results.get(request, &self.judge, || {
                 reads.set(reads.get() + 1);
                 let (_, sentences, clauses) = doc(parts);
                 (sentences, clauses)
-            })
+            });
+            // Un'analisi rifatta ha misurato il suo tempo: qui è sempre veloce.
+            if self.results.cost != costs.0 {
+                self.results.cost = Duration::ZERO;
+            }
+            if self.results.rules_cost != costs.1 {
+                self.results.rules_cost = Duration::ZERO;
+            }
+            found
         }
     }
 
@@ -593,9 +592,7 @@ mod tests {
             assert_eq!(b.run(&parts, request(&parts)).0, first);
         }
         assert_eq!((b.reads.get(), b.judge.1.get()), (1, asked));
-        // Un profilo o un allegato diverso rifanno i confronti, non la lettura.
-        let profile = Profile { max_pairs: 7, ..Profile::default() };
-        b.run(&parts, Request { profile, ..request(&parts) });
+        // Un allegato diverso rifà i confronti, non la lettura.
         b.run(&parts, Request { attached: true, ..request(&parts) });
         assert_eq!(b.reads.get(), 1);
         // Parole del dizionario, nomi del progetto e testo sì.
@@ -613,25 +610,21 @@ mod tests {
     }
 
     #[test]
-    fn new_answers_of_the_model_redo_only_the_comparisons() {
-        // Le regole da sole non vedono niente: decide il modello.
+    fn new_answers_of_the_judge_redo_only_the_comparisons() {
+        // Le regole da sole non vedono niente: decide il giudice.
         let parts = ["Raggruppa la query per cliente", "Raggruppa la query per regione"]
             .map(|t| c(t).verb("raggruppare", Action::Other).obj("la query", "query", &[], F, S));
         let mut b = Bench::new();
         b.run(&parts, request(&parts));
         let asked = b.judge.1.get();
-        assert!(asked > 0, "la coppia non è arrivata al modello");
-        *b.judge.0.borrow_mut() = Some(Judgement { forward: contradicts(), backward: contradicts() });
+        assert!(asked > 0, "la coppia non è arrivata al giudice");
+        *b.judge.0.borrow_mut() = Some(Opinion::Contrast);
         b.run(&parts, request(&parts));
         assert_eq!(b.judge.1.get(), asked, "senza risposte nuove non si rifà niente");
         b.results.answers_arrived();
         let (found, _) = b.run(&parts, request(&parts));
         assert!(found.iter().any(|f| f.kind == FindingKind::Contrast), "{found:?}");
         assert_eq!(b.reads.get(), 1);
-    }
-
-    fn contradicts() -> Scores {
-        Scores { entailment: 0.0, neutral: 0.01, contradiction: 0.99 }
     }
 
     #[test]
@@ -751,7 +744,7 @@ mod tests {
         Request { key, ..request(&[]) }
     }
 
-    /// Note della finestra per un testo scritto davvero, senza modello.
+    /// Note della finestra per un testo scritto davvero, con le sole regole.
     fn window(text: &str, results: &mut Results, request: Request, words: &dyn Lexicon) -> (PromptAnalysis, Vec<NoteDo>) {
         let spell = Spell::new(Lang::It, true, Vec::new(), Vec::new());
         let (found, against) =
@@ -916,85 +909,57 @@ mod tests {
     }
 
     #[test]
-    fn confirm_only_when_turning_on_without_the_model() {
-        assert!(needs_confirm(&PromptSetting::Prose, "1", &ModelState::Absent));
-        assert!(!needs_confirm(&PromptSetting::Prose, "0", &ModelState::Absent));
-        assert!(!needs_confirm(&PromptSetting::Templates, "1", &ModelState::Absent));
-        for state in [
-            ModelState::Downloading { done: 0, total: 1 },
-            ModelState::Ready { bytes: 1 },
-            ModelState::Outdated,
-            ModelState::Local("x".into()),
-            ModelState::Failed("x".into()),
-        ] {
-            assert!(!needs_confirm(&PromptSetting::Prose, "1", &state), "{state:?}");
-        }
-    }
-
-    #[test]
-    fn confirm_buttons_and_escape() {
-        assert_eq!(confirm_choice(Some(0)), ProseChoice::Download);
-        assert_eq!(confirm_choice(Some(1)), ProseChoice::RulesOnly);
-        assert_eq!(confirm_choice(Some(2)), ProseChoice::Cancel);
-        assert_eq!(confirm_choice(None), ProseChoice::Cancel);
-    }
-
-    #[test]
-    fn confirm_text_has_the_real_size_and_a_translation() {
-        assert_eq!(model_megabytes(), "90");
-        let en = t_str(Lang::En, CONFIRM_TEXT);
-        assert_ne!(en, CONFIRM_TEXT);
-        for text in [CONFIRM_TEXT, en] {
-            assert!(text.contains("{} MB") && text.contains("mDeBERTa") && text.contains("105 MB") && !text.contains("MIT"), "{text}");
-        }
-    }
-
-    #[test]
     fn the_folder_of_the_model_is_optional() {
         assert_eq!(local_dir("  "), None);
         assert_eq!(local_dir(" C:/m "), Some(PathBuf::from("C:/m")));
     }
 
-    /// Tutto il giro con il modello vero, dalla cartella alla nota:
-    /// `cargo test --release --lib -- prompt_prose --ignored --nocapture`
+    /// Tutto il giro con una CLI vera, dalla richiesta alla nota (consuma l'abbonamento o l'API):
+    /// `cargo test --lib -- the_real_analyst --ignored --nocapture`. `SPRITZER_SMALLMONK` sceglie
+    /// motore, modello e ragionamento (`claude:haiku`, `codex:gpt-5.5:low`), `SPRITZER_PROSE_TEXT` il
+    /// file con il prompt da analizzare.
     #[test]
-    #[ignore = "servono i pesi veri (SPRITZER_NLI_DIR)"]
-    fn the_real_model_adds_its_notes_and_goes_away() {
-        // Coppie che le sole regole non vedono.
-        let text = "Indenta la query con i tab. Rispondi in italiano. Ordina la lista per nome. Mostra i totali in alto. \
-            Indenta la query con quattro spazi. Rispondi in inglese. Ordina la lista per data. Mostra i totali in basso.";
-        let mut s = ProseState { source: Some(String::new()), ..Default::default() };
-        s.model.set_source(local_dir(&std::env::var("SPRITZER_NLI_DIR").expect("SPRITZER_NLI_DIR")));
-        assert!(matches!(s.model.state(), ModelState::Local(_)), "{:?}", s.model.state());
-        s.model.take_news();
+    #[ignore = "usa una CLI vera"]
+    fn the_real_analyst_adds_its_notes() {
+        use crate::boundary::system::smallmonk::Analyst;
+        use crate::entity::chat::Engine;
+        use crate::entity::prompt::prose::ask::Next;
+        use crate::entity::smallmonk::Settings;
+        // Coppie che le sole regole non vedono, e un verbo vago.
+        const TEXT: &str = "Indenta la query con i tab. Rispondi in italiano. Ordina la lista per nome. Mostra i totali in alto. \
+            Indenta la query con quattro spazi. Rispondi in inglese. Ordina la lista per data. Mostra i totali in basso. Migliora il codice.";
+        let text = std::env::var("SPRITZER_PROSE_TEXT").map_or_else(|_| TEXT.to_string(), |f| std::fs::read_to_string(f).expect("prompt"));
+        let choice = std::env::var("SPRITZER_SMALLMONK").unwrap_or_else(|_| "claude:haiku".into());
+        let mut parts = choice.splitn(3, ':').map(str::to_string);
+        let engine = Engine::from_id(&parts.next().unwrap_or_default()).expect("motore");
+        let (model, effort) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
         let (tx, rx) = std::sync::mpsc::channel();
+        let waker = crate::control::input::Waker::new(move |_| tx.send(()).unwrap_or(()));
+        let mut analyst = Analyst::new(waker, Settings { engine, model, effort, ..Settings::default() });
+        let mut s = ProseState::default();
         let run = |s: &mut ProseState| {
-            let request = Request { profile: s.model.profile(), ..text_request(text) };
             let spell = Spell::new(Lang::It, true, Vec::new(), Vec::new());
-            let (found, _) = s.results.get(request, &s.model, || read_prompt(text, &[], Lang::It, &spell, &EveryWord, &|_| false));
-            let tx = tx.clone();
-            s.model.flush(move || tx.send(()).unwrap_or(()));
-            found.into_iter().filter(|f| f.kind == FindingKind::Contrast).collect::<Vec<_>>()
-        };
-        let before = run(&mut s);
-        let start = Instant::now();
-        let mut after = before.clone();
-        while rx.recv_timeout(Duration::from_secs(20)).is_ok() {
-            if s.model.take_news() {
-                s.results.answers_arrived();
-                after = run(&mut s);
-                println!("risposte dopo {:?}: {} contrasti", start.elapsed(), after.len());
+            s.judge.begin(Instant::now());
+            let (found, _) = s.results.get(text_request(&text), &s.judge, || read_prompt(&text, &[], Lang::It, &spell, &EveryWord, &|_| false));
+            for p in prompt_prose_notes::notes(&found, &Facts { text: &text, lang: Lang::It, disabled: &[], antecedent: false }) {
+                println!("  {:?} «{}» — {}", p.note.severity, &text[p.note.range], p.note.message);
             }
-        }
-        for p in prompt_prose_notes::notes(&after, &Facts { text, lang: Lang::It, disabled: &[], antecedent: false }) {
-            println!("{:?} «{}» — {}", p.note.severity, &text[p.note.range], p.note.message);
-        }
-        assert!(after.len() > before.len(), "{before:?}\n{after:?}");
-        s.off();
-        let gone = Instant::now();
-        while s.model.is_loaded() && gone.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(!s.model.is_loaded(), "a funzione spenta il modello non resta in memoria");
+        };
+        println!("Sole regole:");
+        run(&mut s);
+        let Next::Ask { questions, .. } = s.judge.next() else { panic!("niente da chiedere") };
+        let request = questions.request(&|t| t.to_string());
+        println!("\n{request}\n");
+        let start = Instant::now();
+        s.judge.sent(analyst.ask(request), questions);
+        rx.recv_timeout(Duration::from_secs(180)).expect("nessun esito");
+        let (id, result) = analyst.take_results().pop().expect("esito");
+        println!("dopo {:?}: {result:?}\n", start.elapsed());
+        assert!(s.judge.arrived(id, result, Instant::now()));
+        assert_eq!(s.judge.failure(), None);
+        s.results.answers_arrived();
+        println!("Con l'analista:");
+        run(&mut s);
+        assert_eq!(s.judge.next(), Next::Wait, "tutto ha avuto risposta");
     }
 }

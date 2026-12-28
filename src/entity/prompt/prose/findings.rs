@@ -44,7 +44,7 @@ impl Text<'_> {
         sentence.fixes.iter().filter(|f| parts.iter().any(|p| f.range.start < p.end && p.start < f.range.end)).cloned().collect()
     }
 
-    /// Tutte le correzioni della proposizione: il modello la legge intera.
+    /// Tutte le correzioni della proposizione: chi giudica la legge intera.
     fn all_fixes(&self, prop: usize) -> Vec<WordFix> {
         self.fixes(prop, std::slice::from_ref(&self.props[prop].clause.range), false)
     }

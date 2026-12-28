@@ -75,16 +75,10 @@
   - `prompt_templates` (predefinito attivo): template del Prompt Cleaner richiamati per nome nel
     campo «Prima»; da spenti restano solo i termini della sessione e il completamento SQL;
   - `prompt_prose` (predefinito spento; sezione «Analisi della prosa»): segnala nel testo le
-    frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni. La prima
-    accensione, se il modello non c'è, chiede conferma: «Scarica» (modello SmallMonk, 90 MB, da
-    GitHub, solo per uso non commerciale; circa 105 MB di memoria mentre lavora, liberata dopo un
-    minuto; i testi restano sul computer), «Solo regole» (accende senza scaricare) o «Annulla» (resta spento). Da acceso,
-    sotto l'interruttore compare lo stato del modello: non scaricato («Scarica (90 MB)»), in
-    scaricamento (MB scaricati e «Annulla»), pronto («Elimina modello»), pronto ma di una versione
-    precedente di Spritzer («Aggiorna (90 MB)»: quello di prima resta in uso fino alla fine del
-    download, poi si elimina), non disponibile (motivo e «Riprova») o locale. La chiave `prompt_nli_dir` in `config.toml` (nessuna riga nel pannello)
-    indica la cartella di un modello locale da provare; «Ripristina predefiniti» non la tocca.
-    «Elimina modello» chiede conferma. Un errore nel download resta scritto accanto a «Riprova».
+    frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni. Le frasi che le
+    regole non sanno giudicare vanno al fornitore dell'agente scelto in Impostazioni › SmallMonk.
+    Il vecchio modello locale non serve più e non si propone di scaricarlo: se è ancora su disco,
+    sotto l'interruttore compare la sua riga con «Elimina modello», che chiede conferma.
     Da acceso ci sono anche gli interruttori dei quattro tipi di nota (richieste in contrasto,
     richiesta ripetuta, riferimento non chiaro, frase fuori tema), uno per workspace come le altre
     regole. Cosa segnala è in [finestra-prompt.md](finestra-prompt.md#analisi-della-prosa);

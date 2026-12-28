@@ -104,8 +104,8 @@
   segnata apre ancora il suo gruppo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
   aperta, i gruppi né lo scorrimento. L'analisi parte quando ti fermi (circa 0,3 secondi), mai fra un
-  tasto e l'altro; la ricerca dei file descritti a parole e il modello della prosa, più pesanti,
-  aspettano 0,7 secondi senza modifiche. Mentre scrivi, le note nuove che toccano la frase in corso
+  tasto e l'altro; la ricerca dei file descritti a parole e le domande all'analista della prosa,
+  più pesanti, aspettano 0,7 secondi senza modifiche. Mentre scrivi, le note nuove che toccano la frase in corso
   (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi
   come `sql.rs`, versioni e abbreviazioni come `es.` non contano) aspettano: compaiono quando il
   cursore esce dalla frase o dopo 2 secondi senza scrivere (i dati che arrivano in sottofondo,
@@ -520,16 +520,21 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   quantità, file e cartelle, modo di lavorare («solo suggerimenti» e «riscrivi il file»), cose da
   fare e disfare. Non segnalano due frasi che valgono in casi, momenti, luoghi o ruoli diversi.
   Riconoscono solo le formulazioni e gli argomenti che conoscono: molti contrasti detti con altre
-  parole restano senza nota. Con il modello qualche consiglio può essere sbagliato, e un refuso può
+  parole restano senza nota. Un consiglio dell'analista può essere sbagliato, e un refuso può
   nascondere un contrasto.
-- Senza il modello lavorano le sole regole, che riconoscono i contrasti più netti. Con il modello si
-  aggiungono quelli che dipendono dal significato: arrivano in sottofondo, dopo qualche istante, o
-  qualche secondo se il prompt è lungo e il modello grande.
-- Quante coppie di frasi legge il modello dipende dal modello stesso (`breadth` in `model.json`): solo
-  quelle che hanno qualcosa in comune, o tutte, fino a 40 per prompt. Un modello che sa giudicare una
-  frase sola conferma anche la nota «Verbo vago»: se dice che la frase è precisa, la nota non compare.
-- `prompt_nli_dir` in `config.toml` indica la cartella di un modello locale; le impostazioni della
-  finestra ne mostrano il percorso.
+- Le note delle regole si vedono subito. Le coppie di frasi che le regole non sanno decidere, fino a 40
+  per prompt e prima le più sospette, le giudica l'analista di SmallMonk, cioè la CLI scelta in
+  Impostazioni › SmallMonk (vedi [agenti.md](agenti.md#smallmonk-analista)): dopo qualche secondo si
+  aggiungono i contrasti e le ripetizioni che dipendono dal significato, sempre come consigli. Quelli
+  da decidere restano delle sole regole.
+- L'analista conferma anche «Verbo vago»: se dice che la frase è precisa, la nota sparisce.
+- Le frasi da giudicare vanno al fornitore dell'agente scelto e consumano il suo abbonamento o la sua
+  API; le password e le variabili segrete salvate in Spritzer partono coperte. Partono tutte in una
+  richiesta, quando smetti di scrivere: dopo una modifica solo quelle nuove. Se riprendi a scrivere
+  la richiesta in corso si annulla.
+- Se l'agente non è installato, manca l'accesso, non risponde o risponde male, restano le sole
+  regole, senza messaggi. Dopo un errore si riprova passato un minuto, alla prima modifica del testo,
+  o subito cambiando agente o modello.
 - Le note aspettano la fine della frase come le altre, e una coppia aspetta anche quando si sta
   scrivendo nell'altra frase. In un testo lungo l'analisi si rifà alla fine della pausa (2 secondi);
   si leggono i primi 24.000 caratteri circa e le prime 200 richieste.
@@ -541,7 +546,8 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 - Una richiesta contraria a una regola dei file di istruzioni attivi (gli stessi di «Conflitto con le
   istruzioni») dà una nota informativa sulla frase del prompt, con la regola e un collegamento alla
   riga del file (`CLAUDE.md:12`). Sono al più cinque, non bloccano niente e si spengono insieme a
-  «Contraddizioni e ripetizioni». Si guardano le prime 300 richieste dei file.
+  «Contraddizioni e ripetizioni». Si guardano le prime 300 richieste dei file; quelle che le regole
+  non sanno decidere vanno all'analista, al più 20 oltre alle coppie del prompt.
 - «Ignora» si ricorda nel workspace: di un contrasto conta la coppia di frasi, quindi cambiandone una
   la nota torna. «Spegni regola» spegne un tipo di nota nel workspace; si riaccende dalle
   impostazioni della finestra, sotto «Analisi della prosa», o da quelle del workspace, voce «Note del
@@ -551,7 +557,7 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   incollata; oltre è trattato come un documento e resta fuori. Restano fuori anche codice, log e dati
   incollati, i testi copiati da Spritzer con la loro provenienza, i blocchi di codice e i file di
   istruzioni aperti nella finestra.
-  Spenta la funzione, modello e risposte escono subito dalla memoria.
+  Spenta la funzione, le risposte escono subito dalla memoria.
 
 ## Affermazioni sul progetto verificate
 
@@ -868,7 +874,7 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   `budget.max_session`), allegati massimi (`prompt_max_attachments`), agenti paralleli massimi
   della divisione del lavoro (`max_parallel_agents`), controllo ortografico (`prompt_spell_check`,
   insieme a `spell_check`), template del Prompt Cleaner (`prompt_templates`) e parole ignorate in
-  questo workspace (`spell_ignored`), analisi della prosa con il suo modello e le sue regole
+  questo workspace (`spell_ignored`), analisi della prosa con le sue regole
   (`prompt_prose`). Nei campi
   numerici e di costo `Invio` conferma (vuoto nei costi = nessun limite); un valore fuori
   intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
