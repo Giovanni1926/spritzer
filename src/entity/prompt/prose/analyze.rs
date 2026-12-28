@@ -5,12 +5,12 @@
 
 use std::ops::Range;
 
+use super::ask::Profile;
 use super::cards::{cards, Card};
 use super::findings::{self, Text};
 use super::props::{resolve, Prop};
 use super::{clause, extract, normalize, pairs, Analysis, Clause, Finding, FindingKind, Judge, Sentence};
 use crate::entity::i18n::Lang;
-use crate::entity::nli::profile::Profile;
 use crate::entity::prompt::spell::{Lexicon, Spell};
 
 /// Quello che serve all'analisi.
@@ -358,32 +358,22 @@ mod tests {
 
     use super::sample::*;
     use super::*;
-    use crate::entity::nli::profile::{Breadth, Level};
-    use crate::entity::nli::{Judgement, Quality, Scores};
+    use crate::entity::prompt::prose::ask::Breadth;
     use crate::entity::prompt::prose::pairs::{Exempt, Status};
-    use crate::entity::prompt::prose::{Answer, NoJudge};
+    use crate::entity::prompt::prose::{Answer, NoJudge, Opinion};
 
-    // ---- Modelli finti ----
-
-    fn scores(entailment: f32, contradiction: f32) -> Scores {
-        Scores { entailment, neutral: 1.0 - entailment - contradiction, contradiction }
-    }
+    // ---- Giudici finti ----
 
     /// Risponde sempre lo stesso e tiene il conto.
-    struct Fixed(Answer<Judgement>, Answer<Quality>, RefCell<Vec<(String, String)>>);
+    struct Fixed(Answer<Opinion>, Answer<bool>, RefCell<Vec<(String, String)>>);
 
     impl Fixed {
-        fn new(answer: Answer<Judgement>) -> Fixed {
+        fn new(answer: Answer<Opinion>) -> Fixed {
             Fixed(answer, Answer::Missing, RefCell::default())
         }
 
-        /// Contraddizione nei due versi.
-        fn contrast(forward: f32, backward: f32) -> Fixed {
-            Fixed::new(Answer::Ready(Judgement { forward: scores(0.0, forward), backward: scores(0.0, backward) }))
-        }
-
-        fn entails(forward: f32, backward: f32) -> Fixed {
-            Fixed::new(Answer::Ready(Judgement { forward: scores(forward, 0.01), backward: scores(backward, 0.01) }))
+        fn says(opinion: Opinion) -> Fixed {
+            Fixed::new(Answer::Ready(opinion))
         }
 
         fn asked(&self) -> usize {
@@ -392,12 +382,12 @@ mod tests {
     }
 
     impl Judge for Fixed {
-        fn compare(&self, a: &str, b: &str) -> Answer<Judgement> {
+        fn compare(&self, a: &str, b: &str) -> Answer<Opinion> {
             self.2.borrow_mut().push((a.into(), b.into()));
             self.0
         }
 
-        fn quality(&self, _: &str) -> Answer<Quality> {
+        fn is_precise(&self, _: &str) -> Answer<bool> {
             self.1
         }
     }
@@ -412,8 +402,9 @@ mod tests {
         run_with(parts, &NoJudge, &Profile::default())
     }
 
-    fn decide() -> Profile {
-        Profile { level: Level::Decide, ..Profile::default() }
+    /// Solo le coppie scelte dalle regole.
+    fn filtered() -> Profile {
+        Profile { breadth: Breadth::Filtered, ..Profile::default() }
     }
 
     /// Contrasti trovati: prima frase, seconda, se è certo.
@@ -426,17 +417,15 @@ mod tests {
             .collect()
     }
 
-    /// Nessun contrasto con le regole né con un modello, anche preciso, che ne vede dappertutto.
+    /// Nessun contrasto con le regole né con un giudice che ne vede dappertutto.
     fn assert_exempt(parts: &[B]) {
-        for profile in [Profile::default(), decide()] {
-            for judge in [&NoJudge as &dyn Judge, &Fixed::contrast(0.99, 0.99)] {
-                let (source, analysis) = run_with(parts, judge, &profile);
-                assert_eq!(contrasts(&source, &analysis), [], "{source}");
-            }
+        for judge in [&NoJudge as &dyn Judge, &Fixed::says(Opinion::Contrast)] {
+            let (source, analysis) = run_with(parts, judge, &filtered());
+            assert_eq!(contrasts(&source, &analysis), [], "{source}");
         }
     }
 
-    /// Un solo contrasto certo, senza modello.
+    /// Un solo contrasto certo, senza giudice.
     fn assert_certain(parts: &[B]) -> (String, Finding) {
         let (source, analysis) = run(parts);
         let found = contrasts(&source, &analysis);
@@ -473,20 +462,16 @@ mod tests {
         a: String,
         b: String,
         verdict: String,
-        forward: PocScores,
-        backward: PocScores,
     }
 
-    #[derive(Clone, Copy, serde::Deserialize)]
-    struct PocScores {
-        entailment: f32,
-        neutral: f32,
-        contradiction: f32,
-    }
-
-    impl From<PocScores> for Scores {
-        fn from(s: PocScores) -> Scores {
-            Scores { entailment: s.entailment, neutral: s.neutral, contradiction: s.contradiction }
+    impl PocVerdict {
+        fn opinion(&self) -> Opinion {
+            match self.verdict.as_str() {
+                "hedging_conflict" | "hard_conflict" | "numeric_conflict" | "mode_conflict" => Opinion::Contrast,
+                "redundancy" => Opinion::Repetition,
+                "refinement" | "compatible" => Opinion::Nothing,
+                other => panic!("verdetto {other}"),
+            }
         }
     }
 
@@ -494,11 +479,11 @@ mod tests {
         text.trim_end_matches('.').to_string()
     }
 
-    /// Punteggi salvati dal prototipo; una coppia che lui non ha confrontato è un errore.
-    struct Saved(HashMap<(String, String), Judgement>);
+    /// Verdetti salvati dal prototipo; una coppia che lui non ha confrontato è un errore.
+    struct Saved(HashMap<(String, String), Opinion>);
 
     impl Judge for Saved {
-        fn compare(&self, a: &str, b: &str) -> Answer<Judgement> {
+        fn compare(&self, a: &str, b: &str) -> Answer<Opinion> {
             Answer::Ready(*self.0.get(&(bare(a), bare(b))).unwrap_or_else(|| panic!("coppia nuova: «{a}» / «{b}»")))
         }
     }
@@ -593,7 +578,7 @@ mod tests {
             }
             // Stato delle coppie.
             let cards = cards(&props);
-            let found = pairs::candidates(&props, &cards, &Profile::default());
+            let found = pairs::candidates(&props, &cards, &filtered());
             let id = |a: usize, b: usize| format!("P{}-P{}", a + 1, b + 1);
             for poc in &scenario.pairs {
                 let mine = match found.list.iter().find(|p| id(p.a, p.b) == poc.pair).map(|p| p.status) {
@@ -605,29 +590,28 @@ mod tests {
                 };
                 assert_eq!(mine, poc.status, "{name} {}", poc.pair);
             }
-            // Verdetti, con i punteggi salvati.
+            // Verdetti, con le risposte salvate.
             let saved = Saved(
                 scenario
                     .verdicts
                     .iter()
-                    .map(|v| ((bare(&v.a), bare(&v.b)), Judgement { forward: v.forward.into(), backward: v.backward.into() }))
+                    .map(|v| ((bare(&v.a), bare(&v.b)), v.opinion()))
                     .collect(),
             );
             let side = (props.as_slice(), cards.as_slice());
-            let outcome = pairs::judge(&found, side, side, &saved, &Profile::default());
+            let outcome = pairs::judge(&found, side, side, &saved, &filtered());
             for poc in &scenario.verdicts {
                 let mine = outcome.verdicts.iter().find(|v| id(v.a, v.b) == poc.pair).map(|v| (v.kind == pairs::Kind::Repetition, v.certain));
-                let expected = match poc.verdict.as_str() {
-                    "hedging_conflict" | "hard_conflict" | "numeric_conflict" | "mode_conflict" => Some((false, true)),
-                    "redundancy" => Some((true, false)),
-                    "refinement" | "compatible" => None,
-                    other => panic!("verdetto {other}"),
+                let expected = match poc.opinion() {
+                    Opinion::Contrast => Some((false, true)),
+                    Opinion::Repetition => Some((true, false)),
+                    Opinion::Nothing => None,
                 };
                 assert_eq!(mine, expected, "{name} {} {}", poc.pair, poc.verdict);
             }
-            assert_eq!(outcome.verdicts.len(), scenario.verdicts.iter().filter(|v| !matches!(v.verdict.as_str(), "refinement" | "compatible")).count(), "{name}");
+            assert_eq!(outcome.verdicts.len(), scenario.verdicts.iter().filter(|v| v.opinion() != Opinion::Nothing).count(), "{name}");
             // Pronomi, frasi estranee e verbi vaghi.
-            let analysis = from_clauses(sentences, clauses, false, &saved, &Profile::default());
+            let analysis = from_clauses(sentences, clauses, false, &saved, &filtered());
             let of = |kind: FindingKind| analysis.findings.iter().filter(|f| f.kind == kind).map(|f| &source[f.range.clone()]).collect::<Vec<_>>();
             let six = name.starts_with('6');
             assert_eq!(of(FindingKind::Orphan), if six { vec!["la"] } else { vec![] }, "{name}");
@@ -781,9 +765,11 @@ mod tests {
         let parts = [cap("Riassumi in massimo 3 righe"), cap("Riassumi tutto in massimo 15 righe")];
         let (source, analysis) = run(&parts);
         assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, false)]));
-        // Un modello a cui si dà retta la fa diventare una cosa da decidere.
-        let (source, analysis) = run_with(&parts, &Fixed::contrast(0.9, 0.9), &decide());
-        assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, true)]));
+        // Restano un consiglio anche se il giudice è d'accordo, o se non ci vede niente.
+        for opinion in [Opinion::Contrast, Opinion::Nothing] {
+            let (source, analysis) = run_with(&parts, &Fixed::says(opinion), &Profile::default());
+            assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, false)]));
+        }
         // Tetti vicini o soglie di cose diverse: niente.
         let (source, analysis) = run(&[cap("Riassumi in massimo 10 righe"), cap("Riassumi tutto in massimo 15 righe")]);
         assert_eq!(contrasts(&source, &analysis), []);
@@ -797,7 +783,7 @@ mod tests {
     // ---- Esenzioni ----
 
     #[test]
-    fn exemptions_win_over_any_model() {
+    fn exemptions_win_over_the_judge() {
         use Action::*;
         use ConditionKind::*;
         let deploy = |t: &str| c(t).verb("fare", Deliver).obj("deploy", "deploy", &[], M, S);
@@ -898,7 +884,7 @@ mod tests {
         assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, false)]));
     }
 
-    // ---- Il modello ----
+    // ---- Il giudice ----
 
     /// Diverse per il senso, senza parole che le regole conoscono.
     fn tabs() -> [B; 2] {
@@ -909,21 +895,17 @@ mod tests {
     }
 
     #[test]
-    fn what_only_the_model_sees_follows_its_level() {
-        let judge = Fixed::contrast(0.97, 0.9);
-        let (source, analysis) = run_with(&tabs(), &judge, &Profile::default());
+    fn what_only_the_judge_sees_is_advice() {
+        let (source, analysis) = run_with(&tabs(), &Fixed::says(Opinion::Contrast), &Profile::default());
         assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, false)]));
-        let (source, analysis) = run_with(&tabs(), &judge, &decide());
-        assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, true)]));
-        // Sotto le soglie niente.
-        let (source, analysis) = run_with(&tabs(), &Fixed::contrast(0.8, 0.3), &decide());
+        let (source, analysis) = run_with(&tabs(), &Fixed::says(Opinion::Nothing), &Profile::default());
         assert_eq!(contrasts(&source, &analysis), []);
     }
 
     #[test]
-    fn pending_and_missing_models() {
+    fn pending_and_missing_answers() {
         let parts: Vec<B> = tabs().into_iter().chain([no_deps(), install_zod()]).collect();
-        let (source, analysis) = run_with(&parts, &Fixed::new(Answer::Pending), &Profile::default());
+        let (source, analysis) = run_with(&parts, &Fixed::new(Answer::Pending), &filtered());
         assert!(analysis.pending);
         // Quello certo si mostra lo stesso.
         assert!(matches!(contrasts(&source, &analysis)[..], [(_, _, true)]));
@@ -933,8 +915,8 @@ mod tests {
     }
 
     #[test]
-    fn certain_contrasts_do_not_ask_the_model() {
-        let judge = Fixed::contrast(0.0, 0.0);
+    fn certain_contrasts_do_not_ask_the_judge() {
+        let judge = Fixed::says(Opinion::Nothing);
         let (_, analysis) = run_with(&[no_deps(), install_zod()], &judge, &Profile::default());
         assert_eq!(judge.asked(), 0);
         assert_eq!(analysis.findings.len(), 1);
@@ -947,24 +929,23 @@ mod tests {
             c("Rinomina il carrello").verb("rinominare", Action::Mutate).obj("il carrello", "carrello", &[], M, S),
             c("Aggiungi un webhook").verb("aggiungere", Action::Add).obj("un webhook", "webhook", &[], M, S),
         ];
-        let judge = Fixed::contrast(0.0, 0.0);
-        run_with(&parts, &judge, &Profile::default());
+        let judge = Fixed::says(Opinion::Nothing);
+        run_with(&parts, &judge, &filtered());
         assert_eq!(judge.asked(), 0);
-        run_with(&parts, &judge, &Profile { breadth: Breadth::Wide, ..Profile::default() });
+        run_with(&parts, &judge, &Profile::default());
         assert_eq!(judge.asked(), 3);
-        let judge = Fixed::contrast(0.95, 0.95);
-        let wide = Profile { breadth: Breadth::Wide, max_pairs: 2, ..decide() };
-        let (source, analysis) = run_with(&parts, &judge, &wide);
+        let judge = Fixed::says(Opinion::Contrast);
+        let (source, analysis) = run_with(&parts, &judge, &Profile { max_pairs: 2, ..Profile::default() });
         assert_eq!((judge.asked(), contrasts(&source, &analysis).len()), (2, 2));
     }
 
     #[test]
     fn repetitions_are_not_refinements() {
-        let kinds = |parts: &[B], judge: &dyn Judge| run_with(parts, judge, &Profile::default()).1.findings.iter().map(|f| f.kind).collect::<Vec<_>>();
+        let kinds = |parts: &[B], judge: &dyn Judge| run_with(parts, judge, &filtered()).1.findings.iter().map(|f| f.kind).collect::<Vec<_>>();
         let json = c("Restituisci la risposta in JSON").verb("restituire", Action::Emit).obj("la risposta", "risposta", &[], F, S).near("JSON", "json", &[], M, S);
         let keys = c("Usa chiavi camelCase nel JSON della risposta").verb("usare", Action::Use).obj("chiavi camelCase", "chiave", &["camelcase"], F, P).near("JSON", "json", &[], M, S);
-        assert_eq!(kinds(&[json.clone(), keys.clone()], &Fixed::entails(0.01, 0.99)), []);
-        assert_eq!(kinds(&[json.clone(), keys], &Fixed::entails(0.9, 0.9)), [FindingKind::Repetition]);
+        assert_eq!(kinds(&[json.clone(), keys.clone()], &Fixed::says(Opinion::Nothing)), []);
+        assert_eq!(kinds(&[json.clone(), keys], &Fixed::says(Opinion::Repetition)), [FindingKind::Repetition]);
         // Stessa scheda: basta la regola.
         let ban = touch("Non toccare la firma pubblica", "la firma pubblica", "firma", &["pubblico"]);
         let again = c("Non modificare mai la firma pubblica").verb("modificare", Action::Mutate).ban().obj("la firma pubblica", "firma", &["pubblico"], F, S);
@@ -976,7 +957,7 @@ mod tests {
         // Due passi dello stesso lavoro: nella stessa frase, o legati da un pronome.
         let find = c("Trova la causa").verb("trovare", Action::Inspect).obj("la causa", "causa", &[], F, S);
         let fix = c("correggila").verb("correggere", Action::Mutate).enclitic("la", F, S);
-        let sure = Fixed::entails(0.95, 0.95);
+        let sure = Fixed::says(Opinion::Repetition);
         assert_eq!(kinds(&[find.clone(), fix.clone().join(" e ")], &sure), []);
         assert_eq!(kinds(&[find.clone(), fix], &sure), []);
         let again = c("Cerca la causa").verb("cercare", Action::Inspect).obj("la causa", "causa", &[], F, S);
@@ -1148,13 +1129,14 @@ mod tests {
     }
 
     #[test]
-    fn the_quality_head_confirms_vague_verbs() {
+    fn a_precise_sentence_is_not_vague() {
         let parts = [c("Migliora il codice").verb("migliorare", Action::Other).obj("il codice", "codice", &[], M, S)];
-        let run = |quality: Answer<Quality>| run_with(&parts, &Fixed(Answer::Missing, quality, RefCell::default()), &Profile::default()).1;
-        assert_eq!(run(Answer::Ready(Quality::default())).findings.len(), 1);
-        assert_eq!(run(Answer::Ready(Quality { specific_aspect: 0.9, ..Quality::default() })).findings.len(), 0);
+        let run = |precise: Answer<bool>| run_with(&parts, &Fixed(Answer::Missing, precise, RefCell::default()), &Profile::default()).1;
+        assert_eq!(run(Answer::Ready(false)).findings.len(), 1);
+        assert_eq!(run(Answer::Ready(true)).findings.len(), 0);
+        // Mentre si aspetta, la nota delle regole si vede.
         let waiting = run(Answer::Pending);
-        assert!(waiting.pending && waiting.findings.is_empty());
+        assert!(waiting.pending && waiting.findings.len() == 1);
     }
 
     #[test]
@@ -1198,7 +1180,7 @@ mod tests {
         let parts: Vec<B> = (0..20).flat_map(|_| [no_deps(), install_zod(), touch("Non toccare la firma pubblica", "la firma pubblica", "firma", &["pubblico"])]).collect();
         let (_, sentences, clauses) = doc(&parts);
         let start = std::time::Instant::now();
-        let analysis = from_clauses(sentences, clauses, false, &Fixed::contrast(0.1, 0.1), &Profile::default());
+        let analysis = from_clauses(sentences, clauses, false, &Fixed::says(Opinion::Nothing), &Profile::default());
         let took = start.elapsed();
         println!("60 proposizioni: {took:?}, {} risultati", analysis.findings.len());
         // In release sono pochi millisecondi; il margine è per il debug con la macchina carica.

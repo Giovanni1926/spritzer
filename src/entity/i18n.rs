@@ -2767,11 +2767,15 @@ static EN: &[(&str, &str)] = &[
     ("Parole ignorate", "Ignored words"),
     ("Template", "Templates"),
     ("Template nel «Prima»", "Templates in “Before”"),
-    // Analisi della prosa: impostazioni e conferma del download.
+    // Analisi della prosa: impostazioni.
     ("Analisi della prosa", "Prose analysis"),
     (
         "Segnala nel testo le frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni",
         "Highlights sentences that contradict each other, pronouns with no referent and repetitions",
+    ),
+    (
+        "Le frasi dubbie vanno al fornitore dell'agente scelto in Impostazioni › SmallMonk",
+        "Doubtful sentences go to the provider of the agent chosen in Settings › SmallMonk",
     ),
     ("Analizza le frasi del «Prima»", "Analyze the sentences in “Before”"),
     ("Modello non scaricato: funzionano le sole regole", "Model not downloaded: only the rules are active"),
@@ -2783,12 +2787,7 @@ static EN: &[(&str, &str)] = &[
     ("Elimina modello", "Delete model"),
     ("Modello locale: {}", "Local model: {}"),
     ("Modello non disponibile: {}", "Model unavailable: {}"),
-    (
-        "Per trovare le frasi in contrasto si scarica da GitHub il modello SmallMonk, {} MB. Deriva da mDeBERTa di Microsoft ed è solo per uso non commerciale.\n\nMentre lavora usa circa 105 MB di memoria e la libera dopo un minuto. I testi restano sul computer.\n\nSenza il modello funzionano le sole regole.",
-        "To find contradicting sentences the SmallMonk model ({} MB) is downloaded from GitHub. It is derived from Microsoft's mDeBERTa and is for non-commercial use only.\n\nWhile working it uses about 105 MB of memory and releases it after a minute. Your texts stay on this computer.\n\nWithout the model only the rules are active.",
-    ),
     ("Scarica", "Download"),
-    ("Solo regole", "Rules only"),
     ("Ripristina predefiniti", "Restore defaults"),
     ("Esc chiude", "Esc closes"),
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),
@@ -2984,6 +2983,7 @@ static EN: &[(&str, &str)] = &[
     ("La cartella di SmallMonk non è vuota", "The SmallMonk folder is not empty"),
     ("SmallMonk non ha risposto entro {} secondi", "SmallMonk did not answer within {} seconds"),
     ("SmallMonk non ha dato risposta", "SmallMonk gave no answer"),
+    ("La risposta di SmallMonk non si legge", "SmallMonk's answer cannot be read"),
     ("SmallMonk non ha completato la richiesta", "SmallMonk did not complete the request"),
     ("SmallMonk si è chiuso senza risposta (codice {})", "SmallMonk closed without answering (code {})"),
     ("SmallMonk si è chiuso senza risposta: {}", "SmallMonk closed without answering: {}"),

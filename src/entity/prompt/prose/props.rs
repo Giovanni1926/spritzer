@@ -1,7 +1,7 @@
 //! Pronomi delle proposizioni: a cosa si riferiscono, o che non si riferiscono a niente.
 //!
 //! Il riferimento è il nome compatibile per genere e numero più vicino, cercato all'indietro; in
-//! una proposizione l'oggetto viene prima degli altri nomi. Il modello legge la proposizione con il
+//! una proposizione l'oggetto viene prima degli altri nomi. Chi giudica legge la proposizione con il
 //! riferimento al posto del pronome ([`Prop::resolved`]).
 
 use std::ops::Range;

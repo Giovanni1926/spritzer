@@ -1,25 +1,21 @@
-//! Misura dell'analisi della prosa su un corpus di prompt, con i dizionari e (se c'è) il modello
-//! veri. Solo per i test.
+//! Misura dell'analisi della prosa su un corpus di prompt, con i dizionari veri e le sole regole.
+//! Solo per i test.
 //!
 //! `cargo test --lib -- prose::eval::report --ignored --nocapture` stampa contrasti trovati,
 //! mancati e falsi, con e senza refusi. `SPRITZER_PROSE_CORPUS` indica un altro corpus,
-//! `SPRITZER_NLI_DIR` la cartella del modello (senza, valgono le sole regole),
-//! `SPRITZER_PROSE_CEILING` mette al posto del modello un giudice che vede contrasti ovunque: i
-//! trovati sono il massimo a cui può arrivare un modello perfetto (`filtered` o `wide`);
+//! `SPRITZER_PROSE_CEILING` aggiunge un giudice che vede contrasti ovunque: i trovati sono il
+//! massimo a cui può arrivare un giudice perfetto (`filtered` o `wide`);
 //! `SPRITZER_PROSE_TOTALS` stampa solo i totali (per un corpus da non guardare).
 
 use std::fmt::Write as _;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::worker::ProseModel;
 use crate::boundary::system::spell::Speller;
 use crate::entity::i18n::Lang;
-use crate::entity::nli::profile::{Breadth, Profile};
-use crate::entity::nli::{Judgement, Scores};
 use crate::entity::prompt::prose::analyze::{Input, analyze};
-use crate::entity::prompt::prose::{Analysis, Answer, FindingKind, Judge, NoJudge};
+use crate::entity::prompt::prose::ask::{Breadth, Profile};
+use crate::entity::prompt::prose::{Analysis, Answer, FindingKind, Judge, NoJudge, Opinion};
 use crate::entity::prompt::spell::Spell;
 use crate::entity::prompt::spell_lang::is_technical;
 
@@ -160,13 +156,12 @@ fn with_typos(case: &Case, seed: u64) -> Case {
     Case { id: case.id.clone(), text: out, pairs }
 }
 
-/// Giudice che vede un contrasto in ogni coppia: conta le coppie che arrivano al modello.
+/// Giudice che vede un contrasto in ogni coppia: conta le coppie che arrivano al giudice.
 struct AlwaysContrast;
 
 impl Judge for AlwaysContrast {
-    fn compare(&self, _a: &str, _b: &str) -> Answer<Judgement> {
-        let sure = Scores { entailment: 0.0, neutral: 0.0, contradiction: 1.0 };
-        Answer::Ready(Judgement { forward: sure, backward: sure })
+    fn compare(&self, _a: &str, _b: &str) -> Answer<Opinion> {
+        Answer::Ready(Opinion::Contrast)
     }
 }
 
@@ -175,23 +170,17 @@ struct Bench {
     ceiling: Option<Breadth>,
     words: Speller,
     spell: Spell,
-    model: Option<ProseModel>,
 }
 
 impl Bench {
     fn new() -> Self {
-        let model = std::env::var_os("SPRITZER_NLI_DIR").map(|dir| {
-            let mut m = ProseModel::new();
-            m.set_source(Some(PathBuf::from(dir)));
-            m
-        });
         let ceiling = std::env::var("SPRITZER_PROSE_CEILING").ok().map(|b| if b == "wide" { Breadth::Wide } else { Breadth::Filtered });
-        Bench { ceiling, words: Speller::default(), spell: Spell::new(Lang::It, true, Vec::new(), Vec::new()), model }
+        Bench { ceiling, words: Speller::default(), spell: Spell::new(Lang::It, true, Vec::new(), Vec::new()) }
     }
 
     fn once(&self, text: &str) -> Analysis {
-        let mut profile = self.model.as_ref().map_or_else(Profile::default, |m| m.profile());
-        let mut judge: &dyn Judge = self.model.as_ref().map_or(&NoJudge, |m| m);
+        let mut profile = Profile::default();
+        let mut judge: &dyn Judge = &NoJudge;
         if let Some(breadth) = self.ceiling {
             (profile.breadth, profile.max_pairs) = (breadth, 200);
             judge = &AlwaysContrast;
@@ -218,9 +207,6 @@ impl Bench {
             }
             assert!(start.elapsed() < Duration::from_secs(60), "risposte mai arrivate per: {text}");
             self.words.flush(|| {});
-            if let Some(m) = &mut self.model {
-                m.flush(|| {});
-            }
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -372,7 +358,7 @@ fn run(cases: &[Case], first: usize, print: bool) -> Part {
 }
 
 #[test]
-#[ignore = "misura: usa dizionari e modello veri"]
+#[ignore = "misura: usa dizionari veri"]
 fn report() {
     /// Parti misurate insieme: il tempo va quasi tutto nei suggerimenti dei dizionari.
     const PARTS: usize = 3;
@@ -395,7 +381,6 @@ fn report() {
             sum.1 += same;
         }
     }
-    println!("modello: {}", if std::env::var_os("SPRITZER_NLI_DIR").is_some() { "sì" } else { "nessuno" });
     println!("PULITI   {}", all.plain.line());
     println!("tempo medio per prompt: {:.2} ms", all.time.as_secs_f64() * 1000.0 / cases.len().max(1) as f64);
     for (seed, (score, same)) in SEEDS.into_iter().zip(&all.typos) {
@@ -409,7 +394,7 @@ fn report() {
 #[ignore = "misura: usa dizionari veri"]
 fn clauses_as_json() {
     let corpus = std::env::var_os("SPRITZER_PROSE_CORPUS").map(|p| std::fs::read_to_string(p).expect("corpus"));
-    let mut bench = Bench { model: None, ..Bench::new() };
+    let mut bench = Bench::new();
     for case in parse(corpus.as_deref().unwrap_or(DEV)) {
         let a = bench.settled(&case.text);
         for (i, s) in a.sentences.iter().enumerate() {
@@ -439,7 +424,7 @@ fn clauses_as_json() {
 #[test]
 fn rules_alone_find_the_planted_contrasts() {
     let cases = parse(DEV);
-    let mut bench = Bench { model: None, ..Bench::new() };
+    let mut bench = Bench::new();
     let mut log = String::new();
     let (score, _) = measure(&mut bench, &cases, &mut log, true);
     assert_eq!(score.false_certain, 0, "{}\n{log}", score.line());
@@ -465,8 +450,7 @@ fn typos_keep_the_pairs_on_their_sentences() {
     }
 }
 
-/// Prompt normali che restano muti, e prompt a cui manca davvero qualcosa. Con `SPRITZER_NLI_DIR`
-/// vale anche con il modello, che può vedere ripetizioni.
+/// Prompt normali che restano muti, e prompt a cui manca davvero qualcosa.
 #[test]
 fn secondary_notes_only_where_something_is_missing() {
     let notes = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prose/note_dev.txt")).replace("\r\n", "\n");

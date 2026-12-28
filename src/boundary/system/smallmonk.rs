@@ -124,6 +124,7 @@ enum Message {
 enum Command {
     Warm,
     Ask { id: u64, text: String },
+    Cancel(u64),
     Configure(Settings),
     Shutdown,
 }
@@ -198,13 +199,20 @@ impl Analyst {
     }
 
     /// Mette in coda una richiesta testuale; l'esito arriverà con `Wake::Prose` e si ritira con
-    /// [`Self::take_results`] (o [`Self::ask_result`] per una sola richiesta).
+    /// [`Self::take_results`].
     pub fn ask(&mut self, text: impl Into<String>) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         if self.tx.send(Message::Command(Command::Ask { id, text: text.into() })).is_err() {
             self.push_failure(id, tr("SmallMonk non è disponibile").to_string());
         }
         id
+    }
+
+    /// Butta una richiesta che non serve più: se è in corso il suo processo si chiude e ne parte uno
+    /// pulito. Il suo esito può essere già in viaggio: chi l'ha chiesta lo ignora.
+    pub fn cancel(&mut self, id: u64) {
+        let _ = self.tx.send(Message::Command(Command::Cancel(id)));
+        lock(&self.results).retain(|(done, _)| *done != id);
     }
 
     /// Esiti pronti, in ordine di arrivo.
@@ -319,6 +327,13 @@ impl Worker {
             Message::Command(Command::Ask { id, text }) => {
                 self.want_warm = true;
                 self.sched.enqueue(id, text);
+                true
+            }
+            Message::Command(Command::Cancel(id)) => {
+                if self.sched.cancel(id) {
+                    self.active = None;
+                    self.stop_run();
+                }
                 true
             }
             Message::Command(Command::Configure(settings)) => {
@@ -638,6 +653,58 @@ mod tests {
             vec![(1, Ok("{\"ok\":true}".into())), (2, Ok("{\"ok\":true}".into()))],
             "ogni richiesta riparte dal finto pulito"
         );
+        a.shutdown();
+        let _ = std::fs::remove_dir_all(folder);
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// Una richiesta annullata non dà esito e lascia il posto a quella dopo.
+    #[test]
+    fn a_cancelled_request_gives_no_result() {
+        let folder = temp_folder("annulla");
+        // Il primo processo non risponde mai, il secondo sì.
+        let silent = write_recording("annulla-muto", &hello_recording("s1", "{}")[..2]);
+        let good = write_recording("annulla-buono", &hello_recording("s2", "{\"ok\":1}"));
+        let (first, second, count) = (silent.clone(), good.clone(), AtomicU64::new(0));
+        let opener: Opener = Arc::new(
+            move |_key: u32, _engine: Engine, _options: &StartOptions, _job: Option<&Job>, inbox: Arc<ChatInbox>| {
+                let file = if count.fetch_add(1, Ordering::Relaxed) == 0 { &first } else { &second };
+                let text = std::fs::read_to_string(file).map_err(|e| ChatError::new(ErrorKind::Process, e.to_string()))?;
+                Ok(Session::Fake(agent_chat::fake::Local::start(&text, inbox)))
+            },
+        );
+        let mut a = Analyst::with_parts(Waker::default(), Ok(folder.clone()), Settings::default(), Timings::default(), opener);
+        let (old, queued, new) = (a.ask("vecchia"), a.ask("in coda"), a.ask("nuova"));
+        wait_state(&a, State::Busy, Duration::from_secs(10));
+        a.cancel(queued);
+        a.cancel(old);
+        assert_eq!(wait_results(&mut a, 1, Duration::from_secs(10)), vec![(new, Ok("{\"ok\":1}".into()))]);
+        a.shutdown();
+        assert!(a.take_results().is_empty());
+        let _ = std::fs::remove_dir_all(folder);
+        let _ = std::fs::remove_file(silent);
+        let _ = std::fs::remove_file(good);
+    }
+
+    /// Dalla richiesta dell'analisi al verdetto, con una risposta registrata.
+    #[test]
+    fn a_recorded_answer_reaches_the_judge() {
+        use crate::entity::prompt::prose::ask::{CliJudge, Next};
+        use crate::entity::prompt::prose::{Answer, Judge, Opinion};
+        let folder = temp_folder("giudice");
+        let reply = "```json\n{\"coppie\":[{\"id\":1,\"esito\":\"contrasto\"}],\"vaghe\":[{\"id\":3,\"precisa\":true}]}\n```";
+        let file = write_recording("giudice", &hello_recording("s1", reply));
+        let mut a = Analyst::with_parts(Waker::default(), Ok(folder.clone()), Settings::default(), Timings::default(), fake_opener(file.clone()));
+        let mut judge = CliJudge::default();
+        judge.begin(Instant::now());
+        assert_eq!(judge.compare("Usa i tab", "Usa gli spazi"), Answer::Pending);
+        assert_eq!(judge.is_precise("Migliora il codice"), Answer::Pending);
+        let Next::Ask { questions, cancel: None } = judge.next() else { panic!("niente da chiedere") };
+        judge.sent(a.ask(questions.request(&|t| t.to_string())), questions);
+        let (id, result) = wait_result(&mut a, Duration::from_secs(10));
+        assert!(judge.arrived(id, result, Instant::now()));
+        assert_eq!(judge.compare("Usa gli spazi", "Usa i tab"), Answer::Ready(Opinion::Contrast));
+        assert_eq!(judge.is_precise("Migliora il codice"), Answer::Ready(true));
         a.shutdown();
         let _ = std::fs::remove_dir_all(folder);
         let _ = std::fs::remove_file(file);

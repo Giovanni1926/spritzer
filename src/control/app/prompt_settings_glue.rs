@@ -7,7 +7,6 @@
 //! toccare il resto di `config.toml` né tema, lingua e codifica del workspace.
 
 use super::App;
-use super::prompt_prose_glue::{ProseChoice, needs_confirm};
 use crate::boundary::ui::explorer::{ProseAction, PromptSetting, SettingsOp};
 use crate::entity::config::Config;
 use crate::entity::i18n::fill;
@@ -100,25 +99,10 @@ impl App {
                 self.prompt_settings_sync();
             }
             SettingsOp::Set(key, value) => {
-                // Alla prima accensione, senza modello, si chiede conferma del download.
-                let mut download = false;
-                if key == PromptSetting::Prose {
-                    self.prompt_prose_look();
-                }
-                if needs_confirm(&key, &value, &self.prompt_prose_model_state()) {
-                    match self.prompt_prose_ask() {
-                        ProseChoice::Download => download = true,
-                        ProseChoice::RulesOnly => {}
-                        ProseChoice::Cancel => return,
-                    }
-                }
                 let Some(tab) = self.tabs.get_mut(self.active) else { return };
                 let (config_changed, ws_changed) =
                     apply_prompt_setting(&mut self.config, &mut tab.settings, &key, &value);
                 self.prompt_settings_saved(config_changed, ws_changed);
-                if download {
-                    self.prompt_prose_download();
-                }
             }
             SettingsOp::Prose(action) => match action {
                 ProseAction::Download => self.prompt_prose_download(),

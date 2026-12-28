@@ -7,13 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use super::prompt_prose_notes::Against;
 use crate::entity::i18n::Lang;
-use crate::entity::nli::Judgement;
-use crate::entity::nli::profile::Profile;
 use crate::entity::prompt::instruction_conflicts::InstructionFile;
-use crate::entity::prompt::prose::{Answer, Clause, Finding, Judge, Sentence, analyze};
+use crate::entity::prompt::prose::ask::Profile;
+use crate::entity::prompt::prose::{Answer, Clause, Finding, Judge, Opinion, Sentence, analyze};
 use crate::entity::prompt::spell::{Lexicon, Spell, Verdict};
 
-/// Coppie regola-richiesta mandate al modello: quelle del prompt vengono prima.
+/// Coppie regola-richiesta mandate all'analista, oltre a quelle del prompt, che vengono prima.
 const MAX_PAIRS: usize = 20;
 /// Proposizioni delle regole confrontate in tutto: il confronto gira a ogni pausa nella scrittura.
 const MAX_CLAUSES: usize = 300;
@@ -93,14 +92,14 @@ impl RulesState {
     }
 }
 
-/// Modello con un tetto alle domande: oltre risponde che non c'è.
+/// Giudice con un tetto alle domande: oltre risponde che non c'è.
 struct Capped<'a> {
     judge: &'a dyn Judge,
     left: Cell<usize>,
 }
 
 impl Judge for Capped<'_> {
-    fn compare(&self, a: &str, b: &str) -> Answer<Judgement> {
+    fn compare(&self, a: &str, b: &str) -> Answer<Opinion> {
         match self.left.get() {
             0 => Answer::Missing,
             left => {
@@ -156,12 +155,12 @@ pub(super) mod tests {
         c(text).verb("modificare", Action::Mutate).obj(obj, lemma, &[], M, S)
     }
 
-    /// Modello finto che conta le domande.
+    /// Giudice finto che conta le domande.
     #[derive(Default)]
     struct Counting(RefCell<Vec<(String, String)>>);
 
     impl Judge for Counting {
-        fn compare(&self, a: &str, b: &str) -> Answer<Judgement> {
+        fn compare(&self, a: &str, b: &str) -> Answer<Opinion> {
             self.0.borrow_mut().push((a.into(), b.into()));
             Answer::Pending
         }
@@ -183,7 +182,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_model_gets_at_most_a_few_pairs_with_the_rules() {
+    fn the_judge_gets_at_most_a_few_pairs_with_the_rules() {
         // Stesso bersaglio e verbi diversi: le regole da sole non decidono.
         let names: Vec<String> = (0..12).map(|i| format!("Controlla il parser {i}")).collect();
         let parts: Vec<B> = names.iter().map(|n| c(n).verb("controllare", Action::Inspect).obj("il parser", "parser", &[], M, S)).collect();

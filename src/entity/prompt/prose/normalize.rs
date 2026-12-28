@@ -1,4 +1,4 @@
-//! Copia interna del prompt con i refusi corretti: la leggono le regole e il modello.
+//! Copia interna del prompt con i refusi corretti: la leggono le regole e chi giudica.
 //!
 //! Il testo dell'utente non cambia: ogni parola corretta resta in [`Sentence::fixes`] e la mappa
 //! della frase porta sempre al testo di partenza. Le parole che cambiano il senso (negazioni,

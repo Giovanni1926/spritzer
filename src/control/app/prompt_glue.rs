@@ -629,7 +629,7 @@ impl App {
                     // Le ricerche sul testo di prima non servono più: si fermano subito.
                     self.win.kill_timer(SETTLE_TIMER);
                     self.prompt.describe.interrupt();
-                    self.prose.pause();
+                    self.prompt_prose_pause();
                 }
             } else {
                 self.prompt.pending_version = None;
@@ -779,7 +779,7 @@ impl App {
         let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
         let mut task_notes = self.prompt_task_notes(clean, &lint_ctx, has_verify_note);
         let conflict_notes = self.prompt_conflicts_notes(clean, &material, &lint_ctx, &secrets);
-        let prose = self.prompt_prose_found(clean, &prompt_prose_notes::unread(clean, pasted, known, &material), &files, &lint_ctx, release);
+        let prose = self.prompt_prose_found(clean, &prompt_prose_notes::unread(clean, pasted, known, &material), &files, &lint_ctx, &secrets, release);
         match settle {
             Some(ms) if self.prompt.postponed => self.win.set_timer(SETTLE_TIMER, ms),
             _ => self.win.kill_timer(SETTLE_TIMER),
