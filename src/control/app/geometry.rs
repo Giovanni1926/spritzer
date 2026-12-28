@@ -286,8 +286,9 @@ impl App {
         for (id, rect) in rects {
             // Una conversazione si dispone da sé al disegno: niente griglia.
             let Some(p) = self.panes.get_mut(&id).and_then(|p| p.term_mut()) else { continue };
-            let cols = ((rect.w - 4.0) / cw).floor().max(2.0) as u16;
-            let rows = ((header::body_rect(rect).h - 2.0) / ch).floor().max(1.0) as u16;
+            let g = header::term_rect(rect);
+            let cols = (g.w / cw).floor().max(2.0) as u16;
+            let rows = (g.h / ch).floor().max(1.0) as u16;
             if p.vt.size() != (cols, rows) {
                 let res = p.vt.resize(cols, rows, (cw * px).round() as u32, (ch * px).round() as u32);
                 p.pty.resize(cols, rows);

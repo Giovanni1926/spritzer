@@ -15,8 +15,8 @@ use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 
 const PAD: f32 = 12.0;
-const HEAD_H: f32 = 30.0;
-const ROW_H: f32 = 26.0;
+const HEAD_H: f32 = 32.0;
+const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 24.0;
 const BOX: f32 = 12.0;
 const GAP: f32 = 4.0;
@@ -202,7 +202,7 @@ impl MultiPanel {
         };
         let room = (r.w - 2.0 * PAD - close_w - GAP).max(0.0);
         let ty = style::center_y(r.y, HEAD_H, 18.0);
-        d.ui_text_sized(&title, r.x + PAD, ty, room, 20.0, hex(t.fg), style::FONT_SMALL, true);
+        d.ui_text_sized(&title, r.x + PAD, ty, room, 16.0, hex(t.fg), style::FONT_SMALL, true);
         let hov = hover.is_some_and(|(x, y)| self.close.contains(x, y));
         widgets::draw_button(d, t, self.close, close, Style::Normal, true, hov, false);
         for (i, lr) in &self.lines {
@@ -210,13 +210,10 @@ impl MultiPanel {
                 MultiShown::Choose(rows) => {
                     let row = &rows[*i];
                     if hover.is_some_and(|(x, y)| lr.contains(x, y)) {
-                        d.fill_round(lr.x - 4.0, lr.y + 1.0, lr.w + 8.0, ROW_H - 2.0, 4.0, hex(t.accent).with_alpha(0.12));
+                        d.fill_round(lr.x - 4.0, lr.y + 1.0, lr.w + 8.0, ROW_H - 2.0, crate::entity::style::RADIUS_CONTROL, hex(t.accent).with_alpha(0.12));
                     }
                     let by = lr.y + (ROW_H - BOX) / 2.0;
-                    d.outline(lr.x, by, BOX, BOX, hex(if row.checked { t.accent } else { t.muted }), 1.0);
-                    if row.checked {
-                        d.fill(lr.x + 3.0, by + 3.0, BOX - 6.0, BOX - 6.0, hex(t.accent));
-                    }
+                    widgets::checkbox(d, t, lr.x, by, BOX, row.checked, false, true);
                     let color = if row.valid { t.fg } else { t.warn };
                     (format!("{} - {}", row.name, row.state), lr.x + BOX + 8.0, color)
                 }

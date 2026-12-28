@@ -1545,7 +1545,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     }
     widgets::panel_footer(d, t, r, FOOT_H);
     let hint = "↑↓ PgSu/PgGiù rotella scorri · Esc chiudi · Ctrl+B u riapre · aggiornato ogni 5 s";
-    d.ui_text(hint, r.x + style::PANEL_PAD_TITLE, style::center_y(bottom, FOOT_H, 18.0), r.w - 2.0 * style::PANEL_PAD_TITLE, 18.0, hex(t.muted));
+    d.ui_text(hint, r.x + style::PANEL_PAD_TITLE, style::center_y(bottom, FOOT_H, 18.0), r.w - 2.0 * style::PANEL_PAD_TITLE, 18.0, hex(crate::entity::style::secondary(t)));
 }
 
 fn draw_row(d: &mut Draw, t: &Theme, row: &Row, x: f32, y: f32, w: f32, lh: f32) {
@@ -1554,7 +1554,7 @@ fn draw_row(d: &mut Draw, t: &Theme, row: &Row, x: f32, y: f32, w: f32, lh: f32)
             widgets::section_label(d, s, x, y + 10.0, w, lh, hex(t.accent));
         }
         Row::Bar { label, frac, text } => {
-            d.ui_text(label, x, y, 170.0, lh, hex(t.muted));
+            d.ui_text(label, x, y, 170.0, lh, hex(crate::entity::style::secondary(t)));
             let (bx, by, bw) = (x + 174.0, y + 6.0, 110.0);
             d.fill_round(bx, by, bw, 6.0, 3.0, hex(style::tones(t).selected));
             let c = usage::level_color(t, *frac);
@@ -1562,14 +1562,14 @@ fn draw_row(d: &mut Draw, t: &Theme, row: &Row, x: f32, y: f32, w: f32, lh: f32)
             d.ui_text(text, bx + bw + 10.0, y, w - 174.0 - bw - 10.0, lh, hex(if *frac >= 0.8 { c } else { t.fg }));
         }
         Row::Kv(k, val) => {
-            d.ui_text(k, x, y, 170.0, lh, hex(t.muted));
+            d.ui_text(k, x, y, 170.0, lh, hex(crate::entity::style::secondary(t)));
             d.ui_text(val, x + 174.0, y, w - 174.0, lh, hex(t.fg));
         }
         Row::Cols(cols, header) => {
             // Prima colonna larga a sinistra, le altre allineate a destra.
             let first = w * 0.34;
             let cw = (w - first) / (cols.len().max(2) - 1) as f32;
-            let c = hex(if *header { t.muted } else { t.fg });
+            let c = hex(if *header { crate::entity::style::secondary(t) } else { t.fg });
             for (i, s) in cols.iter().enumerate() {
                 if i == 0 {
                     d.ui_text(s, x, y, first - 8.0, lh, c);
@@ -1579,7 +1579,7 @@ fn draw_row(d: &mut Draw, t: &Theme, row: &Row, x: f32, y: f32, w: f32, lh: f32)
                 }
             }
         }
-        Row::Note(s) => d.ui_text(s, x, y, w, lh, hex(t.muted)),
+        Row::Note(s) => d.ui_text(s, x, y, w, lh, hex(crate::entity::style::secondary(t))),
         Row::Gap => {}
     }
 }

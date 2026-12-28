@@ -12,14 +12,17 @@ use crate::entity::style;
 use crate::entity::theme::Theme;
 
 const W: f32 = 580.0;
-const PAD: f32 = 28.0;
-const TITLE_H: f32 = 34.0;
-const TAGLINE_H: f32 = 34.0;
-const BTN_H: f32 = 34.0;
+const PAD: f32 = 32.0;
+const TITLE_H: f32 = 28.0;
+const TAGLINE_H: f32 = 36.0;
+const BTN_H: f32 = 32.0;
 const BTN_GAP: f32 = 8.0;
 const BTN_MIN_W: f32 = 118.0;
-const SHORTCUT_H: f32 = 22.0;
-const SHORTCUTS_GAP: f32 = 14.0;
+const SHORTCUT_H: f32 = 24.0;
+/// Fra i pulsanti e le scorciatoie: 16 sopra e 16 sotto il filo.
+const SHORTCUTS_GAP: f32 = 33.0;
+/// Titolo delle scorciatoie.
+const SHORTCUTS_HEAD_H: f32 = 24.0;
 /// Sotto questa larghezza del riquadro le scorciatoie si nascondono (i pulsanti restano).
 const SHORTCUTS_MIN_W: f32 = 440.0;
 
@@ -213,7 +216,7 @@ impl Welcome {
         let btn_w = (inner_w - (cols as f32 - 1.0) * BTN_GAP) / cols as f32;
         let buttons_h = rows as f32 * BTN_H + (rows as f32 - 1.0) * BTN_GAP;
         let base_h = PAD + TITLE_H + TAGLINE_H + buttons_h + PAD;
-        let with_shortcuts = base_h + SHORTCUTS_GAP + 22.0 + self.lines.len() as f32 * SHORTCUT_H;
+        let with_shortcuts = base_h + SHORTCUTS_GAP + SHORTCUTS_HEAD_H + self.lines.len() as f32 * SHORTCUT_H;
         let show_shortcuts = !self.lines.is_empty() && box_w >= SHORTCUTS_MIN_W && bounds.h >= with_shortcuts + 16.0;
         let box_h = if show_shortcuts { with_shortcuts } else { base_h };
         let x = bounds.x + (bounds.w - box_w) / 2.0;
@@ -232,7 +235,7 @@ impl Welcome {
         let link = show_shortcuts
             .then(|| self.lines.iter().position(|l| l.opens_sheet))
             .flatten()
-            .map(|i| Rect::new(x + PAD, shortcuts_y + 22.0 + i as f32 * SHORTCUT_H, box_w - 2.0 * PAD, SHORTCUT_H));
+            .map(|i| Rect::new(x + PAD, shortcuts_y + SHORTCUTS_HEAD_H + i as f32 * SHORTCUT_H, box_w - 2.0 * PAD, SHORTCUT_H));
         Layout { rect, buttons, show_shortcuts, shortcuts_y, link }
     }
 
@@ -284,7 +287,7 @@ impl Welcome {
             r.y + PAD + TITLE_H,
             r.w - 2.0 * PAD,
             TAGLINE_H,
-            hex(t.muted),
+            hex(crate::entity::style::secondary(t)),
         );
 
         for (br, action) in &l.buttons {
@@ -296,12 +299,12 @@ impl Welcome {
 
         if l.show_shortcuts {
             let mut y = l.shortcuts_y;
-            widgets::rule(d, t, r.x + PAD, y - 6.0, r.w - 2.0 * PAD, 1.0);
-            widgets::section_label(d, "Scorciatoie essenziali", r.x + PAD, y + 4.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.muted));
-            y += 22.0;
+            widgets::rule(d, t, r.x + PAD, y - 17.0, r.w - 2.0 * PAD, 1.0);
+            widgets::section_label(d, "Scorciatoie essenziali", r.x + PAD, y, r.w - 2.0 * PAD, SHORTCUT_H, hex(crate::entity::style::secondary(t)));
+            y += SHORTCUTS_HEAD_H;
             for line in &self.lines {
                 let col = if line.opens_sheet { t.accent } else { t.fg };
-                d.ui_text(&line.display(), r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(col));
+                d.ui_text(&line.display(), r.x + PAD, y + 3.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(col));
                 y += SHORTCUT_H;
             }
         }

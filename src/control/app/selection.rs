@@ -52,8 +52,7 @@ impl App {
     /// Area del testo di un pane (come la disegna `Draw::pane`).
     fn text_rect(&self, id: PaneId) -> Option<Rect> {
         let (_, r) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == id)?;
-        let b = header::body_rect(r);
-        Some(Rect::new(b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0)))
+        Some(header::term_rect(r))
     }
 
     fn grid_pos(&self, id: PaneId, x: f32, y: f32) -> Option<GridPos> {
@@ -338,8 +337,9 @@ impl App {
             return;
         };
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
-        let col = ((x - rect.x - 2.0) / cw).floor().max(0.0) as u32 + 1;
-        let row = ((y - header::body_rect(rect).y - 1.0) / ch).floor().max(0.0) as u32 + 1;
+        let g = header::term_rect(rect);
+        let col = ((x - g.x) / cw).floor().max(0.0) as u32 + 1;
+        let row = ((y - g.y) / ch).floor().max(0.0) as u32 + 1;
         let Some(p) = self.term(id) else { return };
         let mut bytes = Vec::new();
         if p.vt.mode(Mode::SGR_MOUSE) {

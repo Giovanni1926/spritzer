@@ -45,10 +45,10 @@ mod menu;
 
 const DEFAULT_W: f32 = 640.0;
 const MIN_W: f32 = 340.0;
-const HEADER_H: f32 = 30.0;
+const HEADER_H: f32 = 32.0;
 const TOOLS_H: f32 = 28.0;
 const TAB_H: f32 = 24.0;
-const COL_H: f32 = 22.0;
+const COL_H: f32 = 24.0;
 const SUB_BAR_H: f32 = 24.0;
 const SPLIT_GAP: f32 = 5.0;
 const WIDE_THRESHOLD: f32 = 680.0;

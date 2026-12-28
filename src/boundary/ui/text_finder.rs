@@ -26,10 +26,10 @@ use crate::entity::theme::Theme;
 
 const MAX_W: f32 = 1000.0;
 const PAD: f32 = 12.0;
-const QUERY_H: f32 = 30.0;
-const FILTER_H: f32 = 26.0;
-const STATUS_H: f32 = 26.0;
-const ROW_H: f32 = 22.0;
+const QUERY_H: f32 = 28.0;
+const FILTER_H: f32 = 28.0;
+const STATUS_H: f32 = 28.0;
+const ROW_H: f32 = 24.0;
 /// Larghezza di una levetta «Aa»/«ab»/«.*».
 pub(crate) const TOGGLE_W: f32 = 28.0;
 const CLOSE_W: f32 = 30.0;
@@ -164,21 +164,34 @@ pub fn hit_span(hit: &Hit) -> (usize, usize) {
     (a, b)
 }
 
-/// Disegna `text` con `span` evidenziato dal colore `mark` dietro; `mono` sceglie il carattere.
+/// Disegna `text` con `span` evidenziato dal colore `mark` dietro e scritto in `strong`, così si
+/// legge anche quando il resto della riga è in tono secondario; `mono` sceglie il carattere.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_marked(d: &mut Draw, text: &str, span: Option<(usize, usize)>, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color, mono: bool) {
+pub(crate) fn draw_marked(d: &mut Draw, text: &str, span: Option<(usize, usize)>, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color, strong: crate::boundary::platform::gfx::Color, mono: bool) {
     let width = |d: &Draw, s: &str| if mono { d.r.etext_width(s) } else { d.r.ui_text_width(s) };
+    let mut marked = None;
     if let Some((a, b)) = span.filter(|(a, b)| b > a) {
         let x0 = x + width(d, &text[..a]);
         let x1 = x + width(d, &text[..b]);
         if x0 < x + w {
-            d.fill(x0, y, (x1 - x0).min(x + w - x0), h, mark);
+            let x1 = x1.min(x + w);
+            d.fill_round(x0, y, x1 - x0, h, 2.0, mark);
+            marked = Some((x0, x1));
         }
     }
     if mono {
         d.etext(text, x, y, w, h, fg);
     } else {
         d.ui_text(text, x, y, w, h, fg);
+    }
+    if let Some((x0, x1)) = marked {
+        d.push_clip(x0, y, x1 - x0, h);
+        if mono {
+            d.etext(text, x, y, w, h, strong);
+        } else {
+            d.ui_text(text, x, y, w, h, strong);
+        }
+        d.pop_clip();
     }
 }
 
@@ -532,7 +545,7 @@ impl TextFinder {
         let s = g.status;
         widgets::rule(d, t, s.x + PAD, s.y, s.w - 2.0 * PAD, 1.0);
         let (text, err) = self.status_line();
-        d.ui_text(&text, s.x + PAD, s.y + 5.0, s.w - 2.0 * PAD, 18.0, hex(if err { t.err } else { t.muted }));
+        d.ui_text(&text, s.x + PAD, s.y + 5.0, s.w - 2.0 * PAD, 18.0, hex(if err { t.err } else { crate::entity::style::secondary(t) }));
     }
 
     fn draw_field(&self, d: &mut Draw, t: &Theme, r: Rect, text: &str, placeholder: &str, focused: bool) {
@@ -540,7 +553,7 @@ impl TextFinder {
         let ty = r.y + (r.h - 18.0) / 2.0;
         let tx = r.x + 10.0;
         if text.is_empty() {
-            d.ui_text(placeholder, tx, ty, r.w - 20.0, 20.0, hex(t.muted));
+            d.ui_text(placeholder, tx, ty, r.w - 20.0, 20.0, hex(crate::entity::style::secondary(t)));
             if focused {
                 if crate::boundary::ui::blink::show(true) { d.fill(tx, ty + 1.0, 1.0, 16.0, hex(t.fg)); }
             }
@@ -575,10 +588,10 @@ impl TextFinder {
                         right = format!("{} · {}", tr("non salvato"), right);
                     }
                     let rw = d.r.ui_text_width(&right);
-                    d.ui_text(&right, r.x + r.w - rw - 16.0, y + 3.0, rw + 4.0, ROW_H, hex(t.muted));
+                    d.ui_text(&right, r.x + r.w - rw - 16.0, y + 3.0, rw + 4.0, ROW_H, hex(crate::entity::style::secondary(t)));
                     let avail = r.w - 36.0 - nw - 12.0 - rw - 28.0;
                     if !dir.is_empty() && avail > 30.0 {
-                        d.ui_text(&dir, nx + nw + 10.0, y + 3.0, avail, ROW_H, hex(t.muted));
+                        d.ui_text(&dir, nx + nw + 10.0, y + 3.0, avail, ROW_H, hex(crate::entity::style::secondary(t)));
                     }
                 }
                 Row::Item(i) => {
@@ -587,7 +600,7 @@ impl TextFinder {
                         widgets::list_row(d, t, Rect::new(r.x + 6.0, y, r.w - 12.0, ROW_H), true, true, false);
                     }
                     let num = (hit.line + 1).to_string();
-                    d.ui_text(&num, r.x + 24.0, y + 3.0, 50.0, ROW_H, hex(t.muted));
+                    d.ui_text(&num, r.x + 24.0, y + 3.0, 50.0, ROW_H, hex(crate::entity::style::secondary(t)));
                     // Testo senza i bianchi iniziali, con l'occorrenza evidenziata.
                     let (a, b) = hit_span(hit);
                     let lead = hit.line_text.len() - hit.line_text.trim_start().len();
@@ -603,6 +616,7 @@ impl TextFinder {
                         ROW_H - 4.0,
                         hex(t.fg),
                         hex(t.warn).with_alpha(0.35),
+                        hex(t.fg),
                         false,
                     );
                 }
@@ -612,7 +626,7 @@ impl TextFinder {
         if self.rows.len() > vis {
             let th = (r.h * vis as f32 / self.rows.len() as f32).max(12.0);
             let ty = r.y + (r.h - th) * self.scroll as f32 / (self.rows.len() - vis) as f32;
-            d.fill_round(r.x + r.w - 5.0, ty, 2.0, th, 1.0, hex(widgets::tones(t).border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, r.x + r.w, ty, th);
         }
     }
 
@@ -631,7 +645,7 @@ impl TextFinder {
             if is_hit {
                 d.fill_round(r.x + 6.0, y, r.w - 12.0, lh, crate::entity::style::RADIUS_CONTROL, hex(t.surface));
             }
-            d.etext(&(ln + 1).to_string(), r.x + 16.0, y, 50.0, lh, hex(t.muted));
+            d.etext(&(ln + 1).to_string(), r.x + 16.0, y, 50.0, lh, hex(crate::entity::style::secondary(t)));
             // Le colonne dell'occorrenza sono della riga intera; se l'anteprima ripiega
             // sulla riga accorciata del risultato, vanno spostate di `line_offset`.
             let span = is_hit.then(|| {
@@ -641,7 +655,7 @@ impl TextFinder {
                 let a = floor_boundary(line, hit.start as usize);
                 (a, floor_boundary(line, hit.end as usize).max(a))
             });
-            draw_marked(d, line, span, r.x + 66.0, y, r.w - 80.0, lh, hex(t.fg), hex(t.warn).with_alpha(0.4), true);
+            draw_marked(d, line, span, r.x + 66.0, y, r.w - 80.0, lh, hex(t.fg), hex(t.warn).with_alpha(0.4), hex(t.fg), true);
         }
         d.pop_clip();
     }

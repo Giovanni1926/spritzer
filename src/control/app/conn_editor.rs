@@ -867,8 +867,8 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, v: &ConnView) {
     let f = v.footer;
     let pad = style::PANEL_PAD_TITLE;
     widgets::rule(d, t, f.x - pad + 1.0, f.y - 6.0, f.w + 2.0 * pad - 2.0, 1.0);
-    d.ui_text(v.hint, f.x, f.y, f.w, 18.0, hex(t.muted));
-    d.ui_text(v.note, f.x, f.y + 18.0, f.w, 18.0, hex(t.muted));
+    d.ui_text(v.hint, f.x, f.y, f.w, 18.0, hex(crate::entity::style::secondary(t)));
+    d.ui_text(v.note, f.x, f.y + 18.0, f.w, 18.0, hex(crate::entity::style::secondary(t)));
 }
 
 /// Titolo del modulo delle impostazioni generali.

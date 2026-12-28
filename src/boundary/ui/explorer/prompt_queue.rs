@@ -18,7 +18,7 @@ use crate::entity::theme::Theme;
 use std::time::{Duration, Instant};
 
 const PAD: f32 = 12.0;
-const HEAD_H: f32 = 30.0;
+const HEAD_H: f32 = 32.0;
 const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 24.0;
 const ICON_W: f32 = 26.0;
@@ -253,15 +253,15 @@ impl QueuePanel {
         let ty = style::center_y(r.y, HEAD_H, 18.0);
         let title_w = d.r.ui_text_width_sized(&title, style::FONT_SMALL, true) + 8.0;
         d.push_clip(r.x + PAD, r.y, room, HEAD_H);
-        d.ui_text_sized(&title, r.x + PAD, ty, title_w, 20.0, hex(t.fg), style::FONT_SMALL, true);
+        d.ui_text_sized(&title, r.x + PAD, ty, title_w, 16.0, hex(t.fg), style::FONT_SMALL, true);
         let why_w = d.r.ui_text_width(why) + 4.0;
-        d.ui_text_sized(why, r.x + PAD + title_w, ty, why_w, 20.0, hex(color), style::FONT_SMALL, false);
+        d.ui_text_sized(why, r.x + PAD + title_w, ty, why_w, 16.0, hex(color), style::FONT_SMALL, false);
         d.pop_clip();
         for (i, lr) in &self.lines {
             let label = format!("{}. {}", i + 1, s.rows[*i].label);
             let w = d.r.ui_text_width(&label) + 4.0;
             d.push_clip(lr.x, lr.y, lr.w, lr.h);
-            d.ui_text(&label, lr.x, style::center_y(lr.y, lr.h, 18.0), w, 20.0, hex(if s.stopped { t.muted } else { t.fg }));
+            d.ui_text(&label, lr.x, style::center_y(lr.y, lr.h, 18.0), w, 20.0, hex(if s.stopped { crate::entity::style::secondary(t) } else { t.fg }));
             d.pop_clip();
         }
         for (action, br) in &self.hits {

@@ -91,17 +91,17 @@ pub struct Empty {
 const SEARCH_H: f32 = style::INPUT_H;
 const HEADER_H: f32 = style::LIST_HEADER_H;
 const ITEM_H: f32 = style::LIST_ITEM_H;
-const BAR_H: f32 = 42.0;
+const BAR_H: f32 = style::PANEL_FOOTER_H;
 /// Altezza di ogni riga in più della descrizione di una voce.
 const SUB_LINE_H: f32 = 16.0;
 /// Rientro della colonna (ricerca, righe, pulsanti).
 const PAD: f32 = style::PANEL_PAD_COLUMN;
 /// Rientro del testo dentro la riga.
-const TEXT_X: f32 = 10.0;
+const TEXT_X: f32 = style::LIST_TEXT_X;
 
 /// Spazio per la descrizione in una riga larga `row_w`.
 fn sub_w(row_w: f32) -> f32 {
-    row_w - TEXT_X - 6.0
+    row_w - 2.0 * TEXT_X
 }
 
 /// Divide `text` in righe larghe al più `w` (a capo fra le parole; una parola più lunga di `w`
@@ -200,14 +200,14 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&
     out.content_h = y - top + 4.0;
     if active {
         let e = empty.unwrap();
-        let tx = view.x + 14.0;
-        let maxw = (view.w - 28.0 - BAR).max(60.0);
+        let tx = view.x + PAD + TEXT_X;
+        let maxw = (view.w - 2.0 * (PAD + TEXT_X)).max(60.0);
         let lines = wrap(&e.text, maxw, measure);
-        let mut by = view.y + 14.0 + lines.len() as f32 * 18.0 + 14.0;
+        let mut by = view.y + style::SP_16 + lines.len() as f32 * 18.0 + style::SP_12;
         for (label, p) in &e.actions {
             let w = form::button_w(label, measure).min(maxw);
             out.buttons.push((*p, Rect::new(tx, by, w, style::BUTTON_H)));
-            by += 38.0;
+            by += style::BUTTON_H + style::SP_8;
         }
         return out;
     }
@@ -468,7 +468,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     let tw = s.w - 28.0 - 28.0;
     d.push_clip(tx - 1.0, s.y, tw + 2.0, s.h);
     if st.search.text.is_empty() {
-        d.ui_text(texts.0, tx, ty, tw, 20.0, hex(t.muted).with_alpha(0.75));
+        d.ui_text(texts.0, tx, ty, tw, 20.0, hex(crate::entity::style::secondary(t)));
     } else {
         d.text(&st.search.text, tx, ty, 2000.0, 20.0, hex(t.fg), Font::Ui);
     }
@@ -492,10 +492,10 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     if lay.empty
         && let Some(e) = empty
     {
-        let maxw = (v.w - 28.0 - BAR).max(60.0);
+        let maxw = (v.w - 2.0 * (PAD + TEXT_X)).max(60.0);
         let measure = |s: &str| d.r.ui_text_width(s);
         for (i, line) in wrap(&e.text, maxw, &measure).iter().enumerate() {
-            d.text(line, v.x + 14.0, v.y + 14.0 + i as f32 * 18.0, maxw, 18.0, hex(t.muted), Font::Ui);
+            d.text(line, v.x + PAD + TEXT_X, v.y + style::SP_16 + i as f32 * 18.0, maxw, 18.0, hex(crate::entity::style::secondary(t)), Font::Ui);
         }
         for (k, (label, p)) in e.actions.iter().enumerate() {
             let Some((_, r)) = lay.buttons.iter().find(|(q, _)| q == p) else { continue };
@@ -506,7 +506,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     }
     d.push_clip(v.x, v.y, v.w, v.h);
     if !rows.iter().any(|r| r.key().is_some()) {
-        d.ui_text(texts.1, v.x + 14.0, v.y + 10.0, v.w - 28.0, 20.0, hex(t.muted));
+        d.ui_text(texts.1, v.x + PAD + TEXT_X, v.y + 10.0, v.w - 2.0 * (PAD + TEXT_X), 20.0, hex(crate::entity::style::secondary(t)));
     }
     for (row, r) in rows.iter().zip(&lay.rows) {
         if r.y > v.y + v.h || r.y + r.h < v.y {
@@ -527,46 +527,32 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                 let mut x = r.x + TEXT_X;
                 let sub_x;
                 if checkable {
-                    let o = widgets::tones(t);
-                    let cb_s = 14.0;
-                    let cb_y = r.y + 6.0;
-                    if checked {
-                        d.fill_round(x, cb_y, cb_s, cb_s, 3.5, hex(t.accent));
-                        d.polyline(
-                            &[(x + cb_s * 0.22, cb_y + cb_s * 0.52), (x + cb_s * 0.44, cb_y + cb_s * 0.74), (x + cb_s * 0.80, cb_y + cb_s * 0.28)],
-                            hex(t.bg),
-                            Some(1.6),
-                        );
-                    } else {
-                        let cb_hov = st.hover == Some(Part::Check(*key));
-                        d.fill_round(x, cb_y, cb_s, cb_s, 3.5, hex(o.raised));
-                        d.outline_round(x, cb_y, cb_s, cb_s, 3.5, hex(if cb_hov { t.accent } else { o.border_strong }), 1.1);
-                    }
+                    widgets::checkbox(d, t, x, r.y + 7.0, 14.0, checked, st.hover == Some(Part::Check(*key)), true);
                     x += 20.0;
                     sub_x = x;
                 } else {
                     sub_x = r.x + TEXT_X;
                 }
                 if let Some(c) = swatch {
-                    d.fill_round(x, r.y + 8.0, 10.0, 10.0, 3.0, hex(*c));
+                    d.fill_round(x, r.y + 9.0, 10.0, 10.0, 3.0, hex(*c));
                     x += 16.0;
                 } else if let Some(code) = icon.chars().next().filter(|c| glyph::is_icon(*c)) {
-                    widgets::icon(d, code, Rect::new(x, r.y + 3.0, 16.0, 20.0), glyph::Size::Column, hex(t.muted));
-                    x += 18.0;
+                    widgets::icon(d, code, Rect::new(x, r.y + 4.0, 16.0, 20.0), glyph::Size::Column, hex(t.muted));
+                    x += 22.0;
                 } else if !icon.is_empty() {
-                    d.ui_text(icon, x, r.y + 3.0, 16.0, 20.0, hex(t.muted));
-                    x += 18.0;
+                    d.ui_text(icon, x, r.y + 5.0, 16.0, 20.0, hex(crate::entity::style::secondary(t)));
+                    x += 22.0;
                 }
                 if let Some(b) = badge {
-                    b.draw(d, t, x, r.y + 4.0, 14.0, 1.0);
+                    b.draw(d, t, x, r.y + 7.0, 14.0, 1.0);
                     x += 20.0;
                 }
-                d.text(label, x, r.y + 3.0, r.x + r.w - x - 6.0, 20.0, hex(t.fg), Font::Ui);
+                d.text(label, x, r.y + 5.0, r.x + r.w - x - TEXT_X, 20.0, hex(t.fg), Font::Ui);
                 let measure = |s: &str| d.r.ui_text_width(s);
-                let sw = (r.x + r.w - sub_x - 6.0).max(40.0);
+                let sw = (r.x + r.w - sub_x - TEXT_X).max(40.0);
                 let lines = wrap(sub, sw, &measure);
                 for (i, l) in lines.iter().enumerate() {
-                    d.text(l, sub_x, r.y + 21.0 + i as f32 * SUB_LINE_H, sw, 18.0, hex(t.muted), Font::Ui);
+                    d.text(l, sub_x, r.y + 23.0 + i as f32 * SUB_LINE_H, sw, 18.0, hex(crate::entity::style::secondary(t)), Font::Ui);
                 }
             }
         }
@@ -601,10 +587,10 @@ mod tests {
         assert_eq!(wrap("Usage bar, Claude plan, Codex plan", 120.0, &measure), ["Usage bar,", "Claude plan,", "Codex plan"]);
         assert_eq!(wrap("", 120.0, &measure), Vec::<String>::new());
         let rows = vec![Row::Item { key: 0, label: "x".into(), sub: "aaaa bbbb cccc".into(), swatch: None, icon: "", badge: None }];
-        // Colonna larga 130 → riga 106 (rientro 12 per lato) → descrizione 90: «aaaa bbbb» (90)
-        // poi «cccc».
-        let lay = layout(&rows, Rect::new(0.0, 0.0, 130.0, 400.0), 0.0, false, None, &measure);
-        assert_eq!(lay.rows[0].w, 130.0 - 2.0 * PAD);
+        // Colonna larga 138 → riga 114 (rientro 12 per lato) → descrizione 90 (12 per lato):
+        // «aaaa bbbb» (90) poi «cccc».
+        let lay = layout(&rows, Rect::new(0.0, 0.0, 138.0, 400.0), 0.0, false, None, &measure);
+        assert_eq!(lay.rows[0].w, 138.0 - 2.0 * PAD);
         assert_eq!(lay.rows[0].h, ITEM_H + SUB_LINE_H);
     }
 

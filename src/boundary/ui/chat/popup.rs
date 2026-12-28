@@ -9,7 +9,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::style::{self, RADIUS_CONTROL, Surface, tones};
 use crate::entity::theme::Theme;
 
-const ROW_H: f32 = 26.0;
+const ROW_H: f32 = 28.0;
 const PAD: f32 = 4.0;
 /// Righe visibili al massimo.
 const MAX_ROWS: usize = 8;
@@ -17,7 +17,7 @@ const WIDTH: f32 = 460.0;
 const GAP_Y: f32 = 4.0;
 const NOTICE_H: f32 = 40.0;
 const BTN_W: f32 = 150.0;
-const BTN_H: f32 = 26.0;
+const BTN_H: f32 = 28.0;
 
 /// Voce dell'elenco.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,7 +185,7 @@ impl Menu {
         if let Some(p) = &self.popup {
             if p.rows.is_empty() {
                 let row = self.row_rect(0);
-                d.ui_text_as(p.hint, row.x + 8.0, row.y + 4.0, row.w - 16.0, ROW_H - 4.0, hex(t.muted), style::FONT_BODY, false);
+                d.ui_text_as(p.hint, row.x + 8.0, row.y + 4.0, row.w - 16.0, ROW_H - 4.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
             }
             // Colonna dei nomi larga quanto il più lungo, fino a metà dell'elenco.
             let name_w = p.rows.iter().skip(p.top).take(self.shown).map(|row| d.r.ui_text_width(&row.name)).fold(0.0, f32::max);
@@ -203,7 +203,7 @@ impl Menu {
                 let dx = z.x + 8.0 + name_w + 16.0;
                 if right > dx {
                     d.push_clip(dx, z.y, right - dx, z.h);
-                    d.ui_text_as(&row.detail, dx, z.y + 4.0, right - dx, ROW_H - 4.0, hex(t.muted), style::FONT_BODY, false);
+                    d.ui_text_as(&row.detail, dx, z.y + 4.0, right - dx, ROW_H - 4.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
                     d.pop_clip();
                 }
                 if !row.tag.is_empty() {

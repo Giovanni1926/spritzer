@@ -94,7 +94,7 @@ pub fn icon_button(d: &mut Draw, t: &Theme, r: Rect, code: char, size: Size, z: 
 
 /// Lato del glifo dentro un pulsante con etichetta e spazio fra glifo e testo.
 pub const BUTTON_ICON: f32 = 12.0;
-pub const BUTTON_ICON_GAP: f32 = 5.0;
+pub const BUTTON_ICON_GAP: f32 = 6.0;
 
 /// Fondo, bordo e colori di un pulsante condiviso: disegna il riquadro e restituisce colore del
 /// contenuto e peso del testo.
@@ -182,13 +182,12 @@ pub fn switch(d: &mut Draw, t: &Theme, x: f32, y: f32, on: bool, focused: bool, 
     }
 }
 
-/// Fascia del titolo di un pannello `r`: titolo a 20 DIP dal bordo, 14 DIP Semibold, centrato
+/// Fascia del titolo di un pannello `r`: titolo a 24 DIP dal bordo, 14 DIP Semibold, centrato
 /// nei 48 DIP, filo `border` sotto lungo tutto il pannello. `w` è lo spazio per il titolo.
 pub fn panel_title(d: &mut Draw, t: &Theme, r: Rect, title: &str, w: f32) {
     let o = style::tones(t);
     let h = style::PANEL_TITLE_H;
-    let y = style::center_y(r.y, h, 20.0);
-    d.ui_text_as(title, r.x + style::PANEL_PAD_TITLE, y, w, 22.0, hex(t.fg), style::FONT_TITLE, true);
+    d.ui_text_as(title, r.x + style::PANEL_PAD_TITLE, style::center_y(r.y, h, 20.0), w, 22.0, hex(t.fg), style::FONT_TITLE, true);
     d.fill(r.x + 1.0, r.y + h - 1.0, (r.w - 2.0).max(0.0), 1.0, hex(o.border));
 }
 
@@ -218,7 +217,7 @@ pub fn pill_tab(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hov
         d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.hover_raised));
     }
     let lw = d.r.ui_text_width(label);
-    d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w, 20.0, hex(if active { t.fg } else { t.muted }));
+    d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w, 20.0, hex(if active { t.fg } else { style::secondary(t) }));
 }
 
 /// Fondo di una riga d'elenco: raggio 4; selezionata `selected` con la barretta d'accento da
@@ -302,6 +301,38 @@ pub fn toggle_frame(d: &mut Draw, t: &Theme, r: Rect, active: bool, hover: bool,
 /// Filo di separazione `border` (orizzontale o verticale).
 pub fn rule(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32) {
     d.fill(x, y, w, h, hex(style::tones(t).border));
+}
+
+/// Casella di spunta di lato `s` in (`x`, `y`): raggio 4; spuntata fondo `accent` e segno
+/// `onAccent`, altrimenti bordo ben visibile (`accent` sotto il mouse).
+#[allow(clippy::too_many_arguments)]
+pub fn checkbox(d: &mut Draw, t: &Theme, x: f32, y: f32, s: f32, checked: bool, hover: bool, enabled: bool) {
+    let o = style::tones(t);
+    let rad = style::RADIUS_CONTROL;
+    let k = if enabled { 1.0 } else { 0.45 };
+    if checked {
+        d.fill_round(x, y, s, s, rad, hex(t.accent).with_alpha(k));
+        d.polyline(&[(x + s * 0.24, y + s * 0.52), (x + s * 0.43, y + s * 0.71), (x + s * 0.77, y + s * 0.31)], hex(o.on_accent), Some(1.6));
+    } else {
+        d.fill_round(x, y, s, s, rad, hex(o.pane).with_alpha(k));
+        d.outline_round(x, y, s, s, rad, hex(if hover { t.accent } else { style::secondary(t) }).with_alpha(k), 1.0);
+    }
+}
+
+/// Cursore sottile di scorrimento di popup, elenchi e card che non hanno la barra trascinabile
+/// (scrollbar.rs): 3 DIP a 2 dal bordo destro `right`.
+pub fn thin_thumb(d: &mut Draw, t: &Theme, right: f32, y: f32, h: f32) {
+    d.fill_round(right - 5.0, y, 3.0, h, 1.5, hex(t.muted).with_alpha(0.55));
+}
+
+/// Etichetta di ciò che si trascina, accanto al puntatore (`x`, `y`).
+pub fn drag_label(d: &mut Draw, t: &Theme, name: &str, x: f32, y: f32) {
+    let w = d.r.ui_text_width(name).min(240.0) + 24.0;
+    let r = Rect::new(x + 14.0, y + 12.0, w, style::BUTTON_H);
+    surface_with(d, t, r, style::Surface::Popup, Some(t.accent));
+    d.push_clip(r.x, r.y, r.w - 8.0, r.h);
+    d.ui_text(name, r.x + 12.0, style::center_y(r.y, r.h, 18.0), r.w, 20.0, hex(t.fg));
+    d.pop_clip();
 }
 
 // ---------- Popup e modali (#101, studio sezione 5) ----------

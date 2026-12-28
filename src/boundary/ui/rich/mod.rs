@@ -582,13 +582,13 @@ fn draw_deco(d: &mut Draw, t: &Theme, doc: &Doc, deco: &Deco, bx: f32, oy: f32) 
             match &p.img {
                 Some(img) => d.image(img, px, py, p.w, p.h, 1.0),
                 None => {
-                    d.fill_round(px, py, p.w, p.h, 4.0, hex(t.surface).with_alpha(if p.failed { 0.5 } else { 0.8 }));
+                    d.fill_round(px, py, p.w, p.h, crate::entity::style::RADIUS_CONTROL, hex(t.surface).with_alpha(if p.failed { 0.5 } else { 0.8 }));
                     if p.failed {
                         d.outline(px, py, p.w, p.h, hex(t.muted).with_alpha(0.5), 1.0);
                     }
                     let label = if p.alt.is_empty() { "immagine" } else { p.alt.as_str() };
                     d.push_clip(px, py, p.w, p.h);
-                    d.ui_text(label, px + 12.0, py + (p.h - 16.0).max(0.0) / 2.0, (p.w - 16.0).max(1.0), 18.0, hex(t.muted));
+                    d.ui_text(label, px + 12.0, py + (p.h - 16.0).max(0.0) / 2.0, (p.w - 16.0).max(1.0), 18.0, hex(crate::entity::style::secondary(t)));
                     d.pop_clip();
                 }
             }

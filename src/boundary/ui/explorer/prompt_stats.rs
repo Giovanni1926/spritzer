@@ -17,9 +17,9 @@ use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 
 const PAD: f32 = 12.0;
-const HEAD_H: f32 = 28.0;
+const HEAD_H: f32 = 32.0;
 const BTN_H: f32 = 24.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = 8.0;
 const LINE_H: f32 = 20.0;
 
 /// Azione chiesta dal pannello al control.

@@ -18,8 +18,8 @@ use crate::entity::text::syntax::Lang as SyntaxLang;
 use crate::entity::theme::Theme;
 
 const PAD: f32 = 12.0;
-const HEAD_H: f32 = 28.0;
-const ROW_H: f32 = 30.0;
+const HEAD_H: f32 = 32.0;
+const ROW_H: f32 = 32.0;
 const BTN_H: f32 = 24.0;
 const ICON_W: f32 = 24.0;
 const GAP: f32 = 4.0;
@@ -493,7 +493,7 @@ impl MicroPlanView {
         d.fill(r.x, r.y, r.w, HEAD_H, hex(o.chrome));
         let title = self.title(&shown);
         d.push_clip(r.x, r.y, (r.w - 2.0 * PAD - 24.0).max(0.0), HEAD_H);
-        d.ui_text_sized(&title, r.x + PAD, style::center_y(r.y, HEAD_H, 18.0), r.w, 20.0, hex(t.fg), style::FONT_SMALL, true);
+        d.ui_text_sized(&title, r.x + PAD, style::center_y(r.y, HEAD_H, 18.0), r.w, 16.0, hex(t.fg), style::FONT_SMALL, true);
         d.pop_clip();
         let close_hov = hover.is_some_and(|(x, y)| self.close.contains(x, y));
         widgets::close_glyph(d, t, self.close, Zone::Chrome, close_hov);
@@ -507,7 +507,7 @@ impl MicroPlanView {
             if let Mode::Edit { editor, .. } = &mut self.mode {
                 if area.w > 0.0 && area.h > 0.0 {
                     editor.draw_area(d, area, t, et, self.focus, hover, zoom);
-                    d.outline(area.x, area.y, area.w, area.h, hex(if self.focus { t.accent } else { o.border_strong }), 1.0);
+                    d.outline_round(area.x, area.y, area.w, area.h, crate::entity::style::RADIUS_CONTROL, hex(if self.focus { t.accent } else { o.border_strong }), 1.0);
                     if self.focus {
                         caret = editor.text_caret();
                     }
@@ -586,13 +586,13 @@ impl MicroPlanView {
             MicroPhase::Preview => {
                 let edit_w = (d.r.ui_text_width(tr("Modifica")) + 16.0).max(48.0);
                 let ctx = Rect::new(x, y, w, CONTEXT_H);
-                d.fill_round(ctx.x, ctx.y, ctx.w, ctx.h, 4.0, hex(tones(t).hover_pane));
+                d.fill_round(ctx.x, ctx.y, ctx.w, ctx.h, crate::entity::style::RADIUS_CONTROL, hex(tones(t).hover_pane));
                 let text_w = (ctx.w - edit_w - 12.0).max(0.0);
                 d.push_clip(ctx.x + 6.0, ctx.y, text_w, ctx.h);
-                d.ui_text_sized(tr("Contesto comune"), ctx.x + 6.0, ctx.y + 4.0, text_w, 18.0, hex(t.muted), style::FONT_SMALL, false);
+                d.ui_text_sized(tr("Contesto comune"), ctx.x + 6.0, ctx.y + 4.0, text_w, 18.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
                 let empty = shown.context.is_empty();
                 let preview = if empty { tr("Nessun contesto comune").to_string() } else { preview_line(&shown.context, 160) };
-                d.ui_text(&preview, ctx.x + 6.0, ctx.y + 21.0, text_w + 8.0, 18.0, hex(if empty { t.muted } else { t.fg }));
+                d.ui_text(&preview, ctx.x + 6.0, ctx.y + 21.0, text_w + 8.0, 18.0, hex(if empty { crate::entity::style::secondary(t) } else { t.fg }));
                 d.pop_clip();
                 let area = self.list_area;
                 d.push_clip(area.x, area.y, area.w, area.h);
@@ -619,7 +619,7 @@ impl MicroPlanView {
                 let used = wrapped(d, &text, x, y, w, color);
                 y += used + 4.0;
                 if let Some(name) = &shown.destination {
-                    let used = wrapped(d, &fill("Destinazione: «{}».", &[name]), x, y, w, t.muted);
+                    let used = wrapped(d, &fill("Destinazione: «{}».", &[name]), x, y, w, crate::entity::style::secondary(t));
                     y += used + 2.0;
                 }
                 let _ = wrapped(
@@ -628,7 +628,7 @@ impl MicroPlanView {
                     x,
                     y,
                     w,
-                    t.muted,
+                    crate::entity::style::secondary(t),
                 );
             }
             MicroPhase::Waiting { step } => {
@@ -639,7 +639,7 @@ impl MicroPlanView {
                 );
                 y += wrapped(d, &head, x, y, w, t.fg) + 2.0;
                 if let Some(text) = shown.steps.get(*step) {
-                    y += wrapped(d, &format!("«{}»", preview_line(text, 200)), x, y, w, t.muted) + 2.0;
+                    y += wrapped(d, &format!("«{}»", preview_line(text, 200)), x, y, w, crate::entity::style::secondary(t)) + 2.0;
                 }
                 y += wrapped(d, tr("Attendo la fine del turno dell'agente…"), x, y, w, t.fg) + 2.0;
                 let _ = wrapped(
@@ -648,7 +648,7 @@ impl MicroPlanView {
                     x,
                     y,
                     w,
-                    t.muted,
+                    crate::entity::style::secondary(t),
                 );
             }
             MicroPhase::TimedOut { step } => {
@@ -663,7 +663,7 @@ impl MicroPlanView {
                     x,
                     y,
                     w,
-                    t.muted,
+                    crate::entity::style::secondary(t),
                 );
             }
             MicroPhase::Done => {
@@ -679,7 +679,7 @@ impl MicroPlanView {
                     x,
                     y,
                     w,
-                    t.muted,
+                    crate::entity::style::secondary(t),
                 );
             }
             MicroPhase::Failed { step, message } => {

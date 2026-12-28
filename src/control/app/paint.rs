@@ -625,7 +625,7 @@ fn draw_left_column(d: &mut Draw, t: &Theme, v: &LeftColumn) {
         let lw = d.r.ui_text_width(&letter);
         d.ui_text(&letter, ws_letter.x + (ws_letter.w - lw) / 2.0, ws_letter.y + 4.0, ws_letter.w, 20.0, hex(t.base));
         if let Some(c) = ws_dot {
-            d.fill(ws_letter.x + ws_letter.w - 7.0, ws_letter.y - 3.0, 9.0, 9.0, c);
+            d.ellipse(ws_letter.x + ws_letter.w - 2.5, ws_letter.y + 1.5, 4.5, 4.5, c, None);
         }
     }
     draw_ws_selector(d, t, v);
@@ -639,26 +639,26 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     }
     let o = tones(t);
     d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h, hex(o.chrome));
-    // Riquadro arrotondato rientrato di 6 con fondo `hover_chrome` (`selected` sotto il mouse, in
+    // Riquadro arrotondato rientrato di 4, come le righe, con fondo `hover_chrome` (`selected` sotto il mouse, in
     // dissolvenza #104).
     let b = style::ws_box(ws_sel);
     d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(o.hover_chrome));
     d.fill_hover(ws_sel_hover, b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(o.selected));
-    widgets::icon(d, glyph::CHEVRON_DOWN, Rect::new(ws_sel.x + 8.0, ws_sel.y + 4.0, 18.0, ws_sel.h - 8.0), Size::Header, hex(t.muted));
+    widgets::icon(d, glyph::CHEVRON_DOWN, Rect::new(ws_sel.x + 9.0, ws_sel.y, 18.0, ws_sel.h), Size::Header, hex(t.muted));
     d.ellipse(ws_sel.x + 32.0, ws_sel.y + 18.0, style::DOT / 2.0, style::DOT / 2.0, ws_dot.unwrap_or(hex(t.muted)), None);
     // Con la «×» il testo si ferma prima del pulsante.
     let text_end = if ws_gear.w > 0.0 { ws_gear.x - 2.0 } else { ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 } };
-    let name_max = (text_end - ws_sel.x - 52.0).max(40.0);
+    let name_max = (text_end - ws_sel.x - 54.0).max(40.0);
     // Nome del workspace in Semibold, come nel mockup.
     let name = workspace::fit_text(ws_name, name_max, |s: &str| d.r.ui_text_width_sized(s, style::FONT_BODY, true));
     let name_w = d.r.ui_text_width_sized(&name, style::FONT_BODY, true);
     d.push_clip(ws_sel.x, ws_sel.y, text_end - ws_sel.x - 1.0, ws_sel.h - 1.0);
-    d.ui_text_sized(&name, ws_sel.x + 42.0, ws_sel.y, name_max, ws_sel.h, hex(if empty { t.muted } else { t.fg }), style::FONT_BODY, true);
-    let fx = ws_sel.x + 42.0 + name_w + 10.0;
+    d.ui_text_sized(&name, ws_sel.x + 44.0, ws_sel.y - 1.0, name_max, ws_sel.h, hex(if empty { crate::entity::style::secondary(t) } else { t.fg }), style::FONT_BODY, true);
+    let fx = ws_sel.x + 44.0 + name_w + 10.0;
     // Il percorso si accorcia con «…» all'inizio; se non ci sta nemmeno così, sparisce.
     let folder = workspace::fit_path(ws_folder, text_end - 10.0 - fx, |s: &str| d.r.ui_text_width(s));
     if fx + 24.0 < text_end - 10.0 && folder.chars().count() > 1 {
-        d.ui_text(&folder, fx, style::text_top(ws_sel.y, ws_sel.h), text_end - 10.0 - fx, 18.0, hex(t.muted));
+        d.ui_text(&folder, fx, style::center_y(ws_sel.y, ws_sel.h, 18.0), text_end - 10.0 - fx, 18.0, hex(crate::entity::style::secondary(t)));
     }
     d.pop_clip();
     // Ingranaggio: impostazioni del workspace attivo (hover `border`, visibile sul riquadro).
@@ -720,8 +720,9 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         };
         header::draw(d, t, *r, &view);
         let b = header::body_rect(*r);
+        let g = header::term_rect(*r);
         match &p.body {
-            PaneBody::Term(p) => d.pane(&p.vt, b.x + 2.0, b.y + 1.0, b.w - 4.0, b.h - 2.0, *id == focus),
+            PaneBody::Term(p) => d.pane(&p.vt, g.x, g.y, g.w, g.h, *id == focus),
             PaneBody::Chat(c) => c.view.draw(d, t, c.engine, &c.conversation, *id == focus && v.keyboard),
         }
         if let Some((_, text, frac)) = upload_view.as_ref().filter(|(pid, _, _)| pid == id) {
@@ -729,7 +730,7 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         }
         // Link sotto il puntatore: sottolineato.
         if let Some(h) = link_hover.filter(|h| h.pane == *id) {
-            d.link_underline(b.x + 2.0, b.y + 1.0, h.start, h.end, h.row, hex(t.accent));
+            d.link_underline(g.x, g.y, h.start, h.end, h.row, hex(t.accent));
         }
         // Composizione IME in linea sul cursore del pane con focus (una conversazione la disegna
         // nel suo campo).
@@ -737,8 +738,8 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
             && let Some(p) = p.term()
             && let (Some(comp), Some(cur)) = (ime, p.vt.cursor.filter(|_| !p.vt.in_copy_mode()))
         {
-            d.push_clip(b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0));
-            d.ime_composition(b.x + 2.0, b.y + 1.0, (cur.x, cur.y), &comp.text, &comp.attrs, comp.caret, rgb(p.vt.fg), rgb(p.vt.bg));
+            d.push_clip(g.x, g.y, g.w, g.h);
+            d.ime_composition(g.x, g.y, (cur.x, cur.y), &comp.text, &comp.attrs, comp.caret, rgb(p.vt.fg), rgb(p.vt.bg));
             d.pop_clip();
         }
         if let Some(p) = p.term().filter(|p| p.vt.in_copy_mode()) {
@@ -771,9 +772,9 @@ fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView, welcome: &crate::boun
             (crate::entity::i18n::tr("Nessun terminale in questo workspace"), crate::entity::i18n::tr("«+» o Ctrl+B Spazio per aprirne uno"))
         };
         let mw = d.r.ui_text_width(msg);
-        d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(t.muted));
+        d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(crate::entity::style::secondary(t)));
         let hw = d.r.ui_text_width(hint);
-        d.ui_text(hint, area.cx() - hw / 2.0, area.cy() + 2.0, hw + 4.0, 22.0, hex(t.muted));
+        d.ui_text(hint, area.cx() - hw / 2.0, area.cy() + 2.0, hw + 4.0, 22.0, hex(crate::entity::style::secondary(t)));
     }
 }
 

@@ -41,15 +41,15 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Altezza della barra SQL sotto l'intestazione dell'editor.
-pub const BAR_H: f32 = 30.0;
+pub const BAR_H: f32 = 32.0;
 /// Lato dell'icona del motore nel pulsante della connessione.
 const CONN_ICON: f32 = 16.0;
 /// Schede del pannello risultati.
-const TABS_H: f32 = 26.0;
+const TABS_H: f32 = 28.0;
 /// Intestazione della griglia: nome e tipo.
 const HEAD_H: f32 = 36.0;
-const ROW_H: f32 = 22.0;
-const STATUS_H: f32 = 22.0;
+const ROW_H: f32 = 24.0;
+const STATUS_H: f32 = 24.0;
 /// Righe della scheda Messaggi.
 const MSG_H: f32 = 19.0;
 /// Barra di scorrimento (zona sensibile).

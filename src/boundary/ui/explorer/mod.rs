@@ -88,10 +88,11 @@ pub use dock::FloatOp;
 use std::path::{Path, PathBuf};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
 
-use crate::boundary::ui::es;
+use crate::boundary::ui::{es, structure};
+use crate::entity::style;
 use crate::entity::config::DEFAULT_EDITOR_FRAC;
-const PANEL_HEADER_H: f32 = 30.0;
-const ROW_H: f32 = 22.0;
+const PANEL_HEADER_H: f32 = style::SECTION_H;
+const ROW_H: f32 = style::ROW_H;
 
 /// Stesso percorso, secondo le regole di Windows.
 fn rules_same(a: &Path, b: &Path) -> bool {
@@ -103,16 +104,21 @@ fn row_h() -> f32 {
     crate::boundary::ui::es(ROW_H)
 }
 
+/// Rientro di una riga dell'albero alla profondità `depth`.
+fn tree_indent(depth: usize) -> f32 {
+    depth as f32 * es(style::TREE_INDENT)
+}
+
 /// Distanza dal bordo sinistro della colonna all'inizio del nome di una riga dell'albero
 /// (margine, indentazione e ▸/▾), come in `draw_tree`.
 fn name_offset(depth: usize) -> f32 {
-    10.0 + depth as f32 * es(14.0) + es(14.0)
+    structure::column_text_x(0.0) + tree_indent(depth)
 }
 
 /// Larghezza della colonna che mostra per intero un nome largo `text_w` alla profondità
 /// `depth`: indentazione + icona + testo + margine destro (+ marcatore git).
 fn row_fit_width(depth: usize, text_w: f32, git: bool) -> f32 {
-    name_offset(depth) + text_w + 8.0 + if git { es(16.0) } else { 0.0 } + 4.0
+    name_offset(depth) + text_w + style::COLUMN_PAD_X + if git { es(16.0) } else { 0.0 } + 2.0
 }
 
 /// Altezza dell'intestazione del pannello alla scala corrente.
@@ -124,7 +130,7 @@ const MIN_EDITOR_W: f32 = 320.0;
 const MIN_PANES_W: f32 = 240.0;
 /// Barra delle tab dei documenti in cima al pannello dell'editor: altezza, spazio fra le tab e
 /// pulsante «» N» con quelle che non ci stanno.
-const STRIP_H: f32 = 30.0;
+const STRIP_H: f32 = 32.0;
 const STRIP_GAP: f32 = 2.0;
 const STRIP_MORE_W: f32 = 48.0;
 /// Id delle voci del menu «» N» (più l'indice della tab), lontani da quelli di Modulo e SQL.
@@ -2551,7 +2557,7 @@ impl Explorer {
         let c = self.tree_col();
         let git = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)).is_some();
         let x = c.x + name_offset(e.depth);
-        let right = c.x + c.w - 8.0 - if git { es(16.0) } else { 0.0 };
+        let right = c.x + c.w - style::COLUMN_PAD_X - if git { es(16.0) } else { 0.0 };
         Some((x, (right - x).max(0.0)))
     }
 
@@ -2574,6 +2580,9 @@ impl Explorer {
     /// Tooltip con il nome intero sulle righe dell'albero il cui nome è tagliato dalla larghezza
     /// della colonna: riga e nome (non il percorso). `None` sui nomi interi.
     pub fn tree_tooltip_at(&self, x: f32, y: f32, measure: &dyn Fn(&str) -> f32) -> Option<(Rect, String)> {
+        if let Some(hit) = self.git.as_ref().and_then(|g| g.tooltip_at(self.git_rect(), x, y)) {
+            return Some(hit);
+        }
         if self.drag != Drag::None || self.in_other(x, y) || self.creating.is_some()|| self.renaming.is_some() || self.row_drag.as_ref().is_some_and(|r| r.active) {
             return None;
         }
@@ -2604,8 +2613,8 @@ impl Explorer {
     fn layout_rename(&mut self, measure: &dyn Fn(&str) -> f32) {
         let Some((fx, fw)) = self.rename_field_metrics() else { return };
         let Some(r) = self.renaming.as_mut() else { return };
-        r.text_x = fx + 4.0;
-        r.view_w = (fw - 8.0).max(1.0);
+        r.text_x = fx;
+        r.view_w = (fw - 4.0).max(1.0);
         r.edit.keep_visible(r.view_w, measure);
         let mut carets = Vec::with_capacity(r.edit.text.len() + 1);
         carets.push((0, 0.0));
@@ -2633,7 +2642,7 @@ impl Explorer {
     fn refresh_button(&self) -> Rect {
         let c = self.tree_col();
         // Centrato nell'intestazione, che cresce con «Testo degli explorer» (a scala 1: y + 4).
-        Rect::new(c.x + c.w - 30.0, c.y + 4.0 + (panel_header_h() - PANEL_HEADER_H) / 2.0, 24.0, 22.0)
+        Rect::new(c.x + c.w - 30.0, c.y + (panel_header_h() - 24.0) / 2.0, 24.0, 24.0)
     }
 
     /// Pulsanti dell'intestazione dell'albero a sinistra di «Aggiorna»: espandi tutto,
@@ -4895,7 +4904,7 @@ impl Explorer {
         d.fill(c.x, c.y, c.w, c.h, hex(o.chrome));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
         // Etichetta di sezione Semibold 11 col nome della cartella com'è (niente maiuscolo).
-        crate::boundary::ui::structure::section_label(d, t, &format!("{} · {root}", crate::entity::i18n::tr("File")), c.x + 12.0, c.y + es(4.0), c.w - 118.0, es(24.0), crate::boundary::ui::explorer_scale());
+        crate::boundary::ui::structure::section_label(d, t, &format!("{} · {root}", crate::entity::i18n::tr("File")), c.x + style::COLUMN_PAD_X, c.y, c.w - 118.0, panel_header_h(), crate::boundary::ui::explorer_scale());
         let has_doc = self.document_path().is_some_and(|p| p.starts_with(&self.tree.root));
         for (i, b) in self.tree_buttons().iter().enumerate() {
             let enabled = i != 2 || has_doc;
@@ -4926,16 +4935,16 @@ impl Explorer {
         let measure = |s: &str| d.r.etext_width(s);
         self.layout_rename(&measure);
         if let Some(err) = &self.tree.error {
-            d.etext(err, c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(t.muted));
+            d.etext(err, c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(crate::entity::style::secondary(t)));
         } else if self.tree.entries.is_empty() {
-            d.etext("(cartella vuota)", c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(t.muted));
+            d.etext("(cartella vuota)", c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(crate::entity::style::secondary(t)));
         }
         let open = self.document_path();
         let hovered_row = hover.and_then(|(x, y)| self.row_at(x, y));
         // Trascinamento di una voce: cartella di destinazione evidenziata (la radice: contorno dell'elenco).
         let drop_target = self.row_drag.as_ref().filter(|r| r.active).and_then(|r| r.target.as_deref());
         if drop_target.is_some_and(|dt| rules_same(dt, &self.tree.root)) {
-            d.outline(l.x + 1.0, l.y, l.w - 2.0, l.h, hex(t.accent), 1.0);
+            d.outline_round(l.x + style::ROW_INSET, l.y, l.w - 2.0 * style::ROW_INSET, l.h - 2.0, style::RADIUS_CONTROL, hex(t.accent), 1.0);
         }
         // Riga di creazione in linea: le righe sotto il punto di inserimento slittano di una riga.
         let cre = self.creating.as_ref();
@@ -4949,15 +4958,15 @@ impl Explorer {
             // Riga in rinomina: campo di testo completo con selezione e caret.
             if let Some(r) = ren && r.path == e.path {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
-                let x = c.x + 10.0 + e.depth as f32 * es(14.0);
                 if e.dir {
-                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                    structure::column_arrow(d, t, c.x, tree_indent(e.depth), y, row_h(), e.expanded);
                 }
-                let fx = x + es(14.0);
+                let fx = c.x + name_offset(e.depth);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);
-                d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
-                d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
-                d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
+                let field = Rect::new(fx - 4.0, y + 1.0, fw + 4.0, row_h() - 2.0);
+                d.fill_round(field.x, field.y, field.w, field.h, style::RADIUS_CONTROL, hex(t.surface));
+                d.outline_round(field.x, field.y, field.w, field.h, style::RADIUS_CONTROL, hex(t.accent), 1.0);
+                d.push_clip(fx - 1.0, y, fw - 1.0, row_h());
                 let x_of = |p: usize| r.carets.iter().find(|(i, _)| *i == p).map_or(0.0, |(_, w)| *w);
                 let tx = r.text_x - r.edit.scroll;
                 let (a, b) = r.edit.sel();
@@ -4965,7 +4974,7 @@ impl Explorer {
                     let (xa, xb) = (x_of(a), x_of(b));
                     d.fill(tx + xa, y + es(3.0), (xb - xa).max(1.0), row_h() - es(6.0), hex(t.accent).with_alpha(0.35));
                 }
-                d.etext(&r.edit.text, tx, y + es(3.0), (r.view_w + r.edit.scroll).max(4.0), row_h(), hex(t.fg));
+                d.etext(&r.edit.text, tx, structure::row_text_y(y, row_h()), (r.view_w + r.edit.scroll).max(4.0), row_h(), hex(t.fg));
                 if crate::boundary::ui::blink::show(true) {
                     let cx = tx + x_of(r.edit.caret);
                     d.fill(cx - 0.5, y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
@@ -4978,52 +4987,53 @@ impl Explorer {
             // Hover in dissolvenza: va chiamato a ogni frame per questa riga (#104).
             crate::boundary::ui::structure::row_hover(d, t, c.x, c.w, y, row_h(), hovered_row == Some(row) && !drop_hi && !selected);
             if drop_hi {
-                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.accent).with_alpha(0.25));
-                d.outline(c.x + 1.0, y, c.w - 2.0, row_h(), hex(t.accent), 1.0);
+                let rr = style::row_rect(c.x, c.w, y, row_h());
+                d.fill_round(rr.x, rr.y, rr.w, rr.h, style::RADIUS_CONTROL, hex(t.accent).with_alpha(0.25));
+                d.outline_round(rr.x, rr.y, rr.w, rr.h, style::RADIUS_CONTROL, hex(t.accent), 1.0);
             } else if open.as_ref() == Some(&e.path) {
                 // Righe arrotondate rientrate di 4 (src/boundary/ui/structure.rs).
                 crate::boundary::ui::structure::row_selected(d, t, c.x, c.w, y, row_h(), true);
             } else if self.tree_focus && self.tree.is_selected(&e.path) {
                 crate::boundary::ui::structure::row_selected(d, t, c.x, c.w, y, row_h(), false);
             }
-            let x = c.x + 10.0 + e.depth as f32 * es(14.0);
+            let tx = c.x + name_offset(e.depth);
             if e.dir {
-                crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                structure::column_arrow(d, t, c.x, tree_indent(e.depth), y, row_h(), e.expanded);
             }
             // I prompt `.prompt.md` hanno il loro segno al posto della freccia delle cartelle (#176).
             if !e.dir && crate::entity::prompt::file::is_prompt_path(&e.path) {
                 use crate::boundary::ui::icons::{DocGlyph, doc_glyph, doc_glyph_color};
                 let s = es(12.0);
-                doc_glyph(d, DocGlyph::Prompt, x + (es(14.0) - s) / 2.0, y + (row_h() - s) / 2.0, s, hex(doc_glyph_color(DocGlyph::Prompt, t)));
+                doc_glyph(d, DocGlyph::Prompt, structure::column_mark_x(c.x) + tree_indent(e.depth) - s / 2.0, y + (row_h() - s) / 2.0, s, hex(doc_glyph_color(DocGlyph::Prompt, t)));
             }
             let mut name_color = if e.dir { hex(t.fg) } else { hex(t.fg).with_alpha(0.85) };
             // Marcatori git (lettera o pallino a destra) e colore del nome.
-            let mut right = c.x + c.w - 8.0;
+            let mut right = c.x + c.w - style::COLUMN_PAD_X;
             if let Some(m) = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)) {
-                if let Some(col) = git_section::draw_mark(d, t, m, c.x + c.w - 4.0, y, row_h()) {
+                if let Some(col) = git_section::draw_mark(d, t, m, c.x + c.w - 8.0, y, row_h()) {
                     name_color = col;
                 }
                 right -= es(16.0);
             }
-            d.etext(&e.name, x + es(14.0), y + es(3.0), (right - x - es(14.0)).max(0.0), row_h(), name_color);
+            d.etext(&e.name, tx, structure::row_text_y(y, row_h()), (right - tx).max(0.0), row_h(), name_color);
         }
         // Riga di creazione (campo da compilare al posto del popup).
         if let (Some(cr), Some(i)) = (cre, ins) {
             let y = l.y + (i as f32 - self.tree.scroll as f32) * row_h();
             if y + row_h() > l.y && y < l.y + l.h {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
-                let x = c.x + 10.0 + cr.depth as f32 * es(14.0);
                 if cr.folder {
-                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), false, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                    structure::column_arrow(d, t, c.x, tree_indent(cr.depth), y, row_h(), false);
                 }
-                let fx = x + es(14.0);
+                let fx = c.x + name_offset(cr.depth);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);
-                d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
-                d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
-                d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
-                d.etext(&cr.name, fx + 4.0, y + es(3.0), fw - 8.0, row_h(), hex(t.fg));
+                let field = Rect::new(fx - 4.0, y + 1.0, fw + 4.0, row_h() - 2.0);
+                d.fill_round(field.x, field.y, field.w, field.h, style::RADIUS_CONTROL, hex(t.surface));
+                d.outline_round(field.x, field.y, field.w, field.h, style::RADIUS_CONTROL, hex(t.accent), 1.0);
+                d.push_clip(fx - 1.0, y, fw - 1.0, row_h());
+                d.etext(&cr.name, fx, structure::row_text_y(y, row_h()), fw - 4.0, row_h(), hex(t.fg));
                 let tw = d.r.etext_width(&cr.name);
-                if crate::boundary::ui::blink::show(true) { d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent)); }
+                if crate::boundary::ui::blink::show(true) { d.fill((fx + tw).min(fx + fw - 3.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent)); }
                 d.pop_clip();
             }
         }
@@ -5033,7 +5043,7 @@ impl Explorer {
             let track = l.h;
             let h = (track * rows as f32 / n as f32).max(16.0);
             let y = l.y + (track - h) * self.tree.scroll as f32 / (n - rows) as f32;
-            d.fill(c.x + c.w - 5.0, y, 3.0, h, hex(t.muted).with_alpha(0.35));
+            structure::column_thumb(d, t, c.x, c.w, y, h);
         }
         d.pop_clip();
         d.pop_clip();
@@ -5161,7 +5171,8 @@ mod tests {
         ex.layout_rename(&measure);
         let row = ex.inline_row_rect().unwrap();
         let (fx, _) = ex.rename_field_metrics().unwrap();
-        let text_x = fx + 4.0;
+        // Il testo del campo comincia dove cominciava il nome.
+        let text_x = fx;
         let y = row.y + 5.0;
         // Click fra la seconda e la terza lettera: cursore lì, poi trascinamento.
         assert!(ex.click(text_x + 15.0, y));

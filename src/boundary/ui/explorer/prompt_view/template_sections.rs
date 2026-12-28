@@ -320,7 +320,7 @@ pub(super) fn draw_footer(
         if let Some(bg) = bg {
             let x0 = (x_text - SELECT_PAD).max(area.x);
             let w = (text_w + SELECT_PAD).min(area.x + area.w - BAR - x0).max(0.0);
-            d.fill_round(x0, y - 1.0, w, entry.height + 2.0, 4.0, hex(bg));
+            d.fill_round(x0, y - 1.0, w, entry.height + 2.0, crate::entity::style::RADIUS_CONTROL, hex(bg));
             d.fill(x0, y + 1.0, 2.0, (entry.height - 2.0).max(0.0), hex(t.accent));
         }
         let muted = if selected {

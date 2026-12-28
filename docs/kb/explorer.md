@@ -89,5 +89,7 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
   (anche nelle sottocartelle), con il percorso relativo completo; i file e le cartelle ignorati da
   `.gitignore` non compaiono. Al massimo 8 righe visibili, il resto scorre. Nell'albero la
   cartella non tracciata resta marcata con tutto il suo contenuto.
+  A colonna chiusa restano il numero dei file e la lettera di ognuno; branch e percorso intero si
+  leggono fermando il mouse sopra.
 - Nuovo workspace in un nuovo worktree con un nuovo branch dal menu ▾; i workspace mostrano branch
   e worktree. Chiudendo il workspace il worktree si rimuove, dopo conferma.

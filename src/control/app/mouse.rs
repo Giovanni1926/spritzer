@@ -1037,7 +1037,8 @@ impl App {
         if p.vt.terminal().is_mouse_tracking().unwrap_or(false) {
             // Evento rotella all'applicazione (bottoni 64/65).
             let (col, row) = rect.map_or((1, 1), |r| {
-                (((x - r.x - 2.0) / cw).floor().max(0.0) as u32 + 1, ((y - header::body_rect(r).y - 1.0) / ch).floor().max(0.0) as u32 + 1)
+                let g = header::term_rect(r);
+                (((x - g.x) / cw).floor().max(0.0) as u32 + 1, ((y - g.y) / ch).floor().max(0.0) as u32 + 1)
             });
             let button = if up { 64 } else { 65 };
             let mut bytes = Vec::new();

@@ -154,7 +154,7 @@ impl SqlPanel {
             let x = (bar.x + bar.w - w - 12.0).max(right + 10.0);
             // Se non ci sta tutto accanto ai pulsanti non si disegna (non deve sovrapporsi).
             if x + w <= bar.x + bar.w - 4.0 {
-                d.ui_text(&status, x, style::center_y(bar.y, bar.h, 18.0), bar.x + bar.w - x, 18.0, hex(if self.running() { t.warn } else { t.muted }));
+                d.ui_text(&status, x, style::center_y(bar.y, bar.h, 18.0), bar.x + bar.w - x, 18.0, hex(if self.running() { t.warn } else { crate::entity::style::secondary(t) }));
             }
         }
     }
@@ -235,7 +235,7 @@ impl SqlPanel {
                 d.fill_round(rr.x, rr.y, rr.w, rr.h, style::RADIUS_CONTROL, hex(o.hover_chrome));
             }
             let err = i == self.tabs.len() && self.msgs.iter().any(|m| m.error);
-            let color = if err { t.err } else if active { t.fg } else { t.muted };
+            let color = if err { t.err } else if active { t.fg } else { crate::entity::style::secondary(t) };
             d.text(&label, rr.x + 10.0, style::center_y(rr.y, rr.h, 17.0), rr.w - 12.0, rr.h, hex(color), Font::Ui);
             tabs_end = rr.x + rr.w;
         }
@@ -322,7 +322,7 @@ impl SqlPanel {
         let clip_w = if text.is_empty() { fw - 4.0 } else { fw - 26.0 };
         d.push_clip(field.x + 2.0, field.y, clip_w, field.h);
         if text.is_empty() {
-            d.ui_text(tr("Filtra le righe caricate."), field.x + 7.0, ty, fw - 12.0, h, hex(t.muted).with_alpha(0.8));
+            d.ui_text(tr("Filtra le righe caricate."), field.x + 7.0, ty, fw - 12.0, h, hex(crate::entity::style::secondary(t)).with_alpha(0.8));
         } else {
             if active && has_sel {
                 let (a, b) = sel;
@@ -416,7 +416,7 @@ impl SqlPanel {
         let sel_color = hex(widgets::tones(t).selected);
         d.push_clip(r.x, r.y, r.w, r.h);
         if n == 0 {
-            d.ui_text(tr("Nessuna attività SQL finora."), r.x + 12.0, r.y + 6.0, r.w - 20.0, MSG_H, hex(t.muted));
+            d.ui_text(tr("Nessuna attività SQL finora."), r.x + 12.0, r.y + 6.0, r.w - 20.0, MSG_H, hex(crate::entity::style::secondary(t)));
         }
         let first = (self.trace_scroll / MSG_H).floor() as usize;
         let rows = (r.h / MSG_H).ceil() as usize + 1;
@@ -447,7 +447,7 @@ impl SqlPanel {
             let mut right = s.x + s.w - 12.0;
             let w = d.r.ui_text_width(hint);
             right -= w;
-            d.ui_text(hint, right, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            d.ui_text(hint, right, s.y + 3.0, w + 4.0, s.h, hex(crate::entity::style::secondary(t)));
             right -= 16.0;
             if runner::trace::log_path().is_some_and(|p| p.is_file()) {
                 let label = tr("Apri il file di log");
@@ -459,7 +459,7 @@ impl SqlPanel {
             }
             let n = self.trace.len();
             let text = if n == 1 { tr("1 voce (tutte le connessioni)").to_string() } else { fill("{} voci (tutte le connessioni)", &[&n.to_string()]) };
-            d.text(&text, s.x + 12.0, s.y + 3.0, (right - s.x - 16.0).max(10.0), s.h, hex(t.muted), Font::Ui);
+            d.text(&text, s.x + 12.0, s.y + 3.0, (right - s.x - 16.0).max(10.0), s.h, hex(crate::entity::style::secondary(t)), Font::Ui);
             return;
         }
         let running = self.running();
@@ -514,7 +514,7 @@ impl SqlPanel {
         if !hint.is_empty() {
             let w = d.r.ui_text_width(hint);
             right -= w;
-            d.ui_text(hint, right, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            d.ui_text(hint, right, s.y + 3.0, w + 4.0, s.h, hex(crate::entity::style::secondary(t)));
             right -= 16.0;
         }
         if let Some(label) = more_label {
@@ -524,7 +524,7 @@ impl SqlPanel {
             Self::status_link(d, t, r, s, label, hover);
             self.more_rect = Some(r);
         }
-        d.text(&text, s.x + 12.0, s.y + 3.0, (right - s.x - 16.0).max(10.0), s.h, hex(t.muted), Font::Ui);
+        d.text(&text, s.x + 12.0, s.y + 3.0, (right - s.x - 16.0).max(10.0), s.h, hex(crate::entity::style::secondary(t)), Font::Ui);
     }
 
     /// Griglia virtualizzata del risultato corrente in `g`: intestazioni e numeri di riga in
@@ -579,7 +579,7 @@ impl SqlPanel {
                 let class = tb.rs.columns[k].class;
                 let max_chars = ((w - 12.0) / cw).floor().max(1.0) as usize;
                 match row.get(k).and_then(|v| v.as_deref()) {
-                    None => d.text("NULL", cx + 6.0, y + 2.0, w - 10.0, ROW_H, hex(t.muted).with_alpha(0.8), Font::Ui),
+                    None => d.text("NULL", cx + 6.0, y + 2.0, w - 10.0, ROW_H, hex(crate::entity::style::secondary(t)).with_alpha(0.8), Font::Ui),
                     Some(v) => {
                         let s = cell_display(v, max_chars);
                         if class.right() {
@@ -623,7 +623,7 @@ impl SqlPanel {
             let arrow_w = if sorted.is_some() { 14.0 } else { 0.0 };
             let max_chars = ((w - 12.0 - arrow_w) / cw).floor().max(1.0) as usize;
             d.text(&cell_display(&c.name, max_chars), cx + 6.0, g.y + 2.0, w - 10.0 - arrow_w, 18.0, hex(t.fg), Font::Ui);
-            d.text(&cell_display(&c.type_name, max_chars), cx + 6.0, g.y + 18.0, w - 10.0, 16.0, hex(t.muted), Font::Ui);
+            d.text(&cell_display(&c.type_name, max_chars), cx + 6.0, g.y + 18.0, w - 10.0, 16.0, hex(crate::entity::style::secondary(t)), Font::Ui);
             if let Some(a) = sorted {
                 widgets::icon(d, a, Rect::new(cx + w - 16.0, g.y + 1.0, 14.0, 16.0), glyph::Size::Header, hex(t.accent));
             }
@@ -644,15 +644,15 @@ impl SqlPanel {
             }
             let s = (tb.view.row(r) + 1).to_string();
             let tw = s.len() as f32 * cw;
-            d.text(&s, g.x + num_w - 8.0 - tw, y + 2.0, tw + 6.0, ROW_H, hex(t.muted), Font::Ui);
+            d.text(&s, g.x + num_w - 8.0 - tw, y + 2.0, tw + 6.0, ROW_H, hex(crate::entity::style::secondary(t)), Font::Ui);
         }
         d.pop_clip();
         d.fill(g.x + num_w - 1.0, g.y, 1.0, g.h, line);
         if tb.rs.columns.is_empty() {
-            d.ui_text("Nessuna colonna", data_x + 12.0, rows_y + 8.0, 300.0, 18.0, hex(t.muted));
+            d.ui_text("Nessuna colonna", data_x + 12.0, rows_y + 8.0, 300.0, 18.0, hex(crate::entity::style::secondary(t)));
         } else if n == 0 && tb.done {
             let msg = if tb.view.active() && !tb.rs.rows.is_empty() { "Nessuna riga caricata corrisponde al filtro" } else { "Nessuna riga" };
-            d.ui_text(msg, data_x + 12.0, rows_y + 8.0, 400.0, 18.0, hex(t.muted));
+            d.ui_text(msg, data_x + 12.0, rows_y + 8.0, 400.0, 18.0, hex(crate::entity::style::secondary(t)));
         }
 
         // Barre di scorrimento (stessi limiti di `clamp_scroll`).

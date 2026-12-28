@@ -19,8 +19,14 @@ const HEADER_H: f32 = style::PANEL_TITLE_H;
 /// Fascia del campo di ricerca sotto il titolo: 12 sopra, il campo, 8 sotto.
 const SEARCH_H: f32 = 12.0 + style::INPUT_H + 8.0;
 const FOOTER_H: f32 = style::PANEL_FOOTER_H;
-const AREA_H: f32 = 30.0;
-const ROW_H: f32 = 34.0;
+const AREA_H: f32 = 32.0;
+const ROW_H: f32 = 28.0;
+/// Riga con descrizione o conflitto sotto il nome.
+const ROW_TALL_H: f32 = 44.0;
+
+fn row_h(row: &ShortcutRow) -> f32 {
+    if row.description.is_empty() && row.conflict.is_none() { ROW_H } else { ROW_TALL_H }
+}
 const CLOSE_W: f32 = 30.0;
 
 /// Esito di un evento sul foglio delle scorciatoie.
@@ -76,7 +82,7 @@ impl Sheet {
             .iter()
             .map(|l| match l {
                 Line::Area(_) => AREA_H,
-                Line::Row(_) => ROW_H,
+                Line::Row(r) => row_h(r),
             })
             .sum()
     }
@@ -183,7 +189,7 @@ impl Sheet {
         let tx = fx + 10.0;
         let ty = style::center_y(fy, fh, 18.0);
         if self.query.is_empty() {
-            d.ui_text("Cerca per nome o tasto…", tx, ty, fw - 20.0, 20.0, hex(t.muted));
+            d.ui_text("Cerca per nome o tasto…", tx, ty, fw - 20.0, 20.0, hex(crate::entity::style::secondary(t)));
             if crate::boundary::ui::blink::show(true) { d.fill(tx, fy + 6.0, 1.0, 16.0, hex(t.fg)); }
         } else {
             d.ui_text(&self.query, tx, ty, fw - 20.0, 20.0, hex(t.fg));
@@ -197,28 +203,29 @@ impl Sheet {
         let vis = self.visible();
         let lines = Self::lines(&vis);
         if lines.is_empty() {
-            d.ui_text("Nessuna scorciatoia", body.x + 4.0, body.y + 8.0, body.w - 8.0, ROW_H, hex(t.muted));
+            d.ui_text("Nessuna scorciatoia", body.x, body.y + 8.0, body.w, ROW_H, hex(crate::entity::style::secondary(t)));
         }
         let mut y = body.y - self.scroll;
         for line in &lines {
             match line {
                 Line::Area(area) => {
                     if y + AREA_H >= body.y && y <= body.y + body.h {
-                        widgets::section_label(d, area.label(), body.x + 4.0, y + 10.0, body.w - 8.0, 18.0, hex(t.accent));
+                        widgets::section_label(d, area.label(), body.x, y + 10.0, body.w, 18.0, hex(t.accent));
                         widgets::rule(d, t, body.x, y + AREA_H - 2.0, body.w, 1.0);
                     }
                     y += AREA_H;
                 }
                 Line::Row(row) => {
-                    if y + ROW_H >= body.y && y <= body.y + body.h {
+                    let ty = y + 5.0;
+                    if y + row_h(row) >= body.y && y <= body.y + body.h {
                         let keys = row.keys.join(" · ");
                         // La colonna dei tasti può prendersi fino all'80% della riga: le tre
                         // alternative di «Ridimensiona» non vanno troncate.
                         let kw = d.r.ui_text_width(&keys).min(body.w * 0.8);
                         let lw = (body.w - kw - 16.0).max(40.0);
-                        d.ui_text(&row.label, body.x + 4.0, y + 3.0, lw, 18.0, hex(t.fg));
+                        d.ui_text(&row.label, body.x, ty, lw, 18.0, hex(t.fg));
                         let kx = body.x + body.w - kw;
-                        d.ui_text(&keys, kx, y + 3.0, kw + 2.0, 18.0, hex(t.muted));
+                        d.ui_text(&keys, kx, ty, kw + 2.0, 18.0, hex(crate::entity::style::secondary(t)));
                         // Descrizione estesa e, se c'è, il conflitto con editor o terminale.
                         if let Some(conflict) = &row.conflict {
                             let detail = if row.description.is_empty() {
@@ -226,12 +233,12 @@ impl Sheet {
                             } else {
                                 format!("{} · {}", row.description, conflict)
                             };
-                            d.ui_text(&detail, body.x + 4.0, y + 18.0, body.w - 8.0, 14.0, hex(t.warn));
+                            d.ui_text(&detail, body.x, ty + 18.0, body.w, 16.0, hex(t.warn));
                         } else if !row.description.is_empty() {
-                            d.ui_text(&row.description, body.x + 4.0, y + 18.0, body.w - 8.0, 14.0, hex(t.muted));
+                            d.ui_text(&row.description, body.x, ty + 18.0, body.w, 16.0, hex(crate::entity::style::secondary(t)));
                         }
                     }
-                    y += ROW_H;
+                    y += row_h(row);
                 }
             }
         }
@@ -249,7 +256,7 @@ impl Sheet {
         let by = r.y + r.h - FOOTER_H;
         widgets::panel_footer(d, t, r, FOOTER_H);
         let fpad = style::PANEL_PAD_TITLE;
-        d.ui_text("PgSu/PgGi o rotella scorrono · Esc chiudi", r.x + fpad, style::center_y(by, FOOTER_H, 18.0), r.w - 2.0 * fpad, 18.0, hex(t.muted));
+        d.ui_text("PgSu/PgGi o rotella scorrono · Esc chiudi", r.x + fpad, style::center_y(by, FOOTER_H, 18.0), r.w - 2.0 * fpad, 18.0, hex(crate::entity::style::secondary(t)));
     }
 }
 

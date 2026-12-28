@@ -499,7 +499,7 @@ impl Preview {
         d.fill(area.x, area.y, area.w, area.h, hex(t.bg));
         let (ox, oy) = self.origin();
         if self.nodes.is_empty() {
-            d.ui_text("(documento vuoto)", ox, oy, width, 20.0, hex(t.muted));
+            d.ui_text("(documento vuoto)", ox, oy, width, 20.0, hex(crate::entity::style::secondary(t)));
         }
         let mut paper = self.doc.paper(ox, oy, self.scroll - PAD - 4.0, self.scroll - PAD + area.h + 4.0);
         paper.under(d, t);

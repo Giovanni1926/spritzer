@@ -350,7 +350,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, badge: &Option<IndexBadge>) {
             d.fill(q.x, q.y, q.w, q.h, hex(t.surface));
         }
         d.fill(q.x, q.y + 4.0, 1.0, q.h - 8.0, hex(t.surface));
-        d.ui_text(&b.queue_label, q.x + 10.0, crate::entity::style::text_top(r.y, r.h), q.w - 10.0, r.h, hex(if b.open { t.accent } else { t.muted }));
+        d.ui_text(&b.queue_label, q.x + 10.0, crate::entity::style::text_top(r.y, r.h), q.w - 10.0, r.h, hex(if b.open { t.accent } else { crate::entity::style::secondary(t) }));
         end = q.x;
     }
     if let Some(p) = b.pause {
@@ -360,14 +360,14 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, badge: &Option<IndexBadge>) {
     }
     if let Some(frac) = b.frac {
         let pct_x = end - PCT_W;
-        d.ui_text(&percent(frac), pct_x + 4.0, crate::entity::style::text_top(r.y, r.h), PCT_W - 4.0, r.h, hex(t.muted));
+        d.ui_text(&percent(frac), pct_x + 4.0, crate::entity::style::text_top(r.y, r.h), PCT_W - 4.0, r.h, hex(crate::entity::style::secondary(t)));
         let (bx, by) = (pct_x - BAR_W, r.y + r.h / 2.0 - 3.0);
         d.fill(bx, by, BAR_W, 6.0, hex(t.surface));
         let fill = if b.paused { t.muted } else { t.accent };
         d.fill(bx, by, BAR_W * frac, 6.0, hex(fill));
         end = bx - 8.0;
     }
-    d.ui_text(&b.label, r.x + 18.0, crate::entity::style::text_top(r.y, r.h), (end - r.x - 18.0).max(0.0), r.h, hex(t.muted));
+    d.ui_text(&b.label, r.x + 18.0, crate::entity::style::text_top(r.y, r.h), (end - r.x - 18.0).max(0.0), r.h, hex(crate::entity::style::secondary(t)));
 }
 
 #[cfg(test)]

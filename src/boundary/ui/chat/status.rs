@@ -63,7 +63,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, area: Rect, conv: &Conversation, typ
     if let Some(s) = status(conv, now) {
         d.ellipse(x + DOT / 2.0, area.cy(), DOT / 2.0, DOT / 2.0, state_color(t, s.state).unwrap_or(hex(t.muted)), None);
         x += DOT + HEADER_GAP;
-        for (text, color) in [(&s.label, t.fg), (&s.detail, t.muted)] {
+        for (text, color) in [(&s.label, t.fg), (&s.detail, crate::entity::style::secondary(t))] {
             d.ui_text_sized(text, x, area.y, (area.x + area.w - x).max(0.0), area.h, hex(color), FONT_BODY, false);
             if !text.is_empty() {
                 x += d.r.ui_text_width_sized(text, FONT_BODY, false) + SP_8;
@@ -74,7 +74,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, area: Rect, conv: &Conversation, typ
     let keys = tr(keys(conv, typed));
     let kw = d.r.ui_text_width_sized(keys, FONT_SMALL, false);
     if x + kw + HEADER_GAP <= area.x + area.w {
-        d.ui_text_sized(keys, area.x + area.w - kw, area.y, kw + 2.0, area.h, hex(t.muted), FONT_SMALL, false);
+        d.ui_text_sized(keys, area.x + area.w - kw, area.y, kw + 2.0, area.h, hex(crate::entity::style::secondary(t)), FONT_SMALL, false);
     }
     d.pop_clip();
 }

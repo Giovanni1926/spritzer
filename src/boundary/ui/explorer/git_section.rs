@@ -5,15 +5,16 @@
 use crate::boundary::system::git::{Kind, RepoStatus};
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::ui::es;
+use crate::boundary::ui::{es, structure};
+use crate::entity::style;
 use crate::entity::theme::Theme;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::entity::geom::Color;
 
-const HEAD_H: f32 = 26.0;
-const ROW_H: f32 = 20.0;
+const HEAD_H: f32 = style::SECTION_H;
+const ROW_H: f32 = style::ROW_H;
 
 fn head_h() -> f32 {
     crate::boundary::ui::es(HEAD_H)
@@ -24,6 +25,10 @@ fn row_h() -> f32 {
 }
 /// Righe di file mostrate al massimo (le altre si scorrono con la rotella).
 const MAX_ROWS: usize = 8;
+
+/// Sotto questa larghezza la colonna è chiusa: restano il numero dei file e la lettera di ognuno,
+/// centrati (il nome è nel suggerimento).
+const NARROW_W: f32 = 80.0;
 
 /// Marcatore di una riga dell'albero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +130,36 @@ impl GitView {
         Some(self.repo.root.join(c.path.replace('/', "\\")))
     }
 
+    /// Titolo della sezione: branch, commit avanti e indietro, worktree.
+    fn head_text(&self) -> String {
+        let st = &self.repo.status;
+        let mut head = format!("{} · ⎇ {}", crate::entity::i18n::tr("Modifiche"), st.branch_label());
+        if st.ahead > 0 {
+            head.push_str(&format!(" ↑{}", st.ahead));
+        }
+        if st.behind > 0 {
+            head.push_str(&format!(" ↓{}", st.behind));
+        }
+        if self.repo.linked {
+            head.push_str(" · worktree");
+        }
+        head
+    }
+
+    /// Suggerimento a colonna chiusa, dove si vedono solo numero e lettere: titolo o percorso intero.
+    pub fn tooltip_at(&self, r: Rect, x: f32, y: f32) -> Option<(Rect, String)> {
+        if r.w >= NARROW_W || !r.contains(x, y) {
+            return None;
+        }
+        if y < r.y + head_h() {
+            return Some((Rect::new(r.x, r.y, r.w, head_h()), self.head_text()));
+        }
+        let i = self.row_at(r, x, y)?;
+        let c = self.repo.status.changes.get(i)?;
+        let row = Rect::new(r.x, r.y + head_h() + (i - self.scroll) as f32 * row_h(), r.w, row_h());
+        Some((row, format!("{} · {}", c.kind.letter(), c.path)))
+    }
+
     /// Rotella sulla lista dei file.
     pub fn wheel(&mut self, r: Rect, delta: i32) {
         let max = self.repo.status.changes.len().saturating_sub(Self::rows_fit(r).max(1));
@@ -167,11 +202,11 @@ pub fn draw_mark(d: &mut Draw, t: &Theme, mark: Mark, x1: f32, y: f32, row_h: f3
     match mark {
         Mark::File(k) => {
             let c = kind_color(t, k);
-            d.etext(k.letter(), x1 - es(16.0), y + es(3.0), es(14.0), row_h, c);
+            d.etext(k.letter(), x1 - es(16.0), structure::row_text_y(y, row_h), es(14.0), row_h, c);
             Some(c)
         }
         Mark::Dir => {
-            d.fill(x1 - es(12.0), y + row_h / 2.0 - es(2.5), es(5.0), es(5.0), hex(t.warn).with_alpha(0.8));
+            d.ellipse(x1 - es(10.0), y + row_h / 2.0, es(2.5), es(2.5), hex(t.warn), None);
             None
         }
     }
@@ -185,28 +220,29 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         return;
     }
     d.push_clip(r.x, r.y, r.w, r.h);
-    let o = crate::entity::style::tones(t);
+    let o = style::tones(t);
     d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
     let st = &view.repo.status;
     let n = st.changes.len();
-    let mut head = format!("{} · ⎇ {}", crate::entity::i18n::tr("Modifiche"), st.branch_label());
-    if st.ahead > 0 {
-        head.push_str(&format!(" ↑{}", st.ahead));
-    }
-    if st.behind > 0 {
-        head.push_str(&format!(" ↓{}", st.behind));
-    }
-    if view.repo.linked {
-        head.push_str(" · worktree");
-    }
+    let head = view.head_text();
     // Etichetta di sezione Semibold 11, senza maiuscolo forzato (src/boundary/ui/structure.rs).
-    crate::boundary::ui::structure::section_label(d, t, &head, r.x + 12.0, r.y + 1.0, r.w - 50.0, head_h() - 1.0, crate::boundary::ui::explorer_scale());
-    if n > 0 {
-        d.etext(&n.to_string(), r.x + r.w - 34.0, r.y + es(6.0), 28.0, es(20.0), hex(t.muted));
+    let end = r.x + r.w - style::COLUMN_PAD_X;
+    let count = if n > 0 { n.to_string() } else { String::new() };
+    let count_w = if n > 0 { d.r.etext_width(&count) } else { 0.0 };
+    let narrow = r.w < NARROW_W;
+    if narrow {
+        let label = if n > 0 { count.as_str() } else { "⎇" };
+        let w = d.r.etext_width(label);
+        d.etext(label, r.x + (r.w - w) / 2.0, structure::row_text_y(r.y, head_h()), w + 2.0, es(20.0), hex(crate::entity::style::secondary(t)));
+    } else {
+        structure::section_label(d, t, &head, r.x + style::COLUMN_PAD_X, r.y, r.w - 2.0 * style::COLUMN_PAD_X - count_w - style::SP_8, head_h(), crate::boundary::ui::explorer_scale());
+        if n > 0 {
+            d.etext(&count, end - count_w, structure::row_text_y(r.y, head_h()), count_w + 2.0, es(20.0), hex(crate::entity::style::secondary(t)));
+        }
     }
     let top = r.y + head_h();
-    if n == 0 {
-        d.etext("nessuna modifica", r.x + 12.0, top, r.w - 24.0, row_h(), hex(t.muted));
+    if n == 0 && !narrow {
+        d.etext("nessuna modifica", r.x + style::COLUMN_PAD_X, structure::row_text_y(top, row_h()), r.w - 2.0 * style::COLUMN_PAD_X, row_h(), hex(crate::entity::style::secondary(t)));
     }
     let fit = GitView::rows_fit(r);
     let sel_key = selected.map(crate::boundary::system::git::path_key);
@@ -215,12 +251,18 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         let abs = view.repo.root.join(c.path.replace('/', "\\"));
         let is_sel = sel_key.as_ref().is_some_and(|s| *s == crate::boundary::system::git::path_key(&abs));
         let is_hov = hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + row_h());
-        crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h(), is_hov && !is_sel);
+        structure::row_hover(d, t, r.x, r.w, y, row_h(), is_hov && !is_sel);
         if is_sel {
-            crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, row_h(), true);
+            structure::row_selected(d, t, r.x, r.w, y, row_h(), true);
         }
         let col = kind_color(t, c.kind);
-        d.etext(c.kind.letter(), r.x + 12.0, y + es(1.0), es(14.0), row_h(), col);
+        let (tx, ty) = (structure::column_text_x(r.x), structure::row_text_y(y, row_h()));
+        if narrow {
+            let w = d.r.etext_width(c.kind.letter());
+            d.etext(c.kind.letter(), r.x + (r.w - w) / 2.0, ty, w + 2.0, row_h(), col);
+            continue;
+        }
+        d.etext(c.kind.letter(), r.x + style::COLUMN_PAD_X, ty, es(14.0), row_h(), col);
         let path = c.path.trim_end_matches('/');
         let (dir, name) = match path.rfind('/') {
             Some(i) => (&path[..i], &path[i + 1..]),
@@ -228,10 +270,12 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         };
         let name = if c.path.ends_with('/') { format!("{name}/") } else { name.to_string() };
         let name_w = d.r.etext_width(&name);
-        let fg = if c.kind == Kind::Deleted { hex(t.muted) } else { hex(t.fg) };
-        d.etext(&name, r.x + es(28.0), y + es(1.0), r.w - 36.0, row_h(), fg);
-        if !dir.is_empty() && es(28.0) + name_w + 8.0 < r.w - 8.0 {
-            d.etext(dir, r.x + es(28.0) + name_w + 8.0, y + es(1.0), r.w - es(28.0) - 16.0 - name_w, row_h(), hex(t.muted));
+        let fg = if c.kind == Kind::Deleted { hex(crate::entity::style::secondary(t)) } else { hex(t.fg) };
+        d.etext(&name, tx, ty, end - tx, row_h(), fg);
+        let dx = tx + name_w + style::SP_8;
+        if !dir.is_empty() && dx < end {
+            let dir = crate::control::workspace::fit_text(dir, end - dx, |s: &str| d.r.etext_width(s));
+            d.etext(&dir, dx, ty, end - dx, row_h(), hex(crate::entity::style::secondary(t)));
         }
     }
     if n > fit && fit > 0 {
@@ -239,7 +283,7 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         let track = fit as f32 * row_h();
         let h = (track * fit as f32 / n as f32).max(10.0);
         let y = top + (track - h) * view.scroll as f32 / (n - fit) as f32;
-        d.fill(r.x + r.w - 4.0, y, 3.0, h, hex(t.surface));
+        structure::column_thumb(d, t, r.x, r.w, y, h);
     }
     d.pop_clip();
 }
@@ -278,6 +322,18 @@ mod tests {
         assert_eq!(v.mark(Path::new("C:\\Repo\\srcx"), true), None);
         assert_eq!(v.mark(Path::new("C:\\Repository\\src\\app.rs"), false), None);
         assert_eq!(v.mark(Path::new("D:\\x"), false), None);
+    }
+
+    #[test]
+    fn closed_column_explains_letters() {
+        let v = view();
+        let r = Rect::new(500.0, 100.0, 44.0, 200.0);
+        let (row, text) = v.tooltip_at(r, 520.0, 100.0 + HEAD_H + ROW_H + 2.0).unwrap();
+        assert_eq!(row, Rect::new(500.0, 100.0 + HEAD_H + ROW_H, 44.0, ROW_H));
+        assert!(text.ends_with(&v.repo.status.changes[1].path));
+        assert_eq!(v.tooltip_at(r, 520.0, 110.0).unwrap().1, v.head_text());
+        // A colonna aperta i nomi si leggono già.
+        assert_eq!(v.tooltip_at(Rect::new(400.0, 100.0, 220.0, 200.0), 420.0, 110.0), None);
     }
 
     #[test]

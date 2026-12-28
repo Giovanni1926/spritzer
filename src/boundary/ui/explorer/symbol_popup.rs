@@ -25,7 +25,7 @@ const TOP_H: f32 = 28.0;
 /// Riga dell'elenco: nome file in alto, testo della riga sotto.
 const ROW_H: f32 = 40.0;
 /// Riga di stato in fondo («ricerca…», dumb mode, nessun risultato, errore).
-const FOOT_H: f32 = 22.0;
+const FOOT_H: f32 = 24.0;
 /// Margine sotto l'ultima riga.
 const PAD: f32 = 6.0;
 /// Larghezza massima.
@@ -342,7 +342,7 @@ impl SymbolPopup {
                 cx += d.r.ui_text_width(s) + 8.0;
             }
             if !dir.is_empty() && right - cx > 20.0 {
-                d.text(&dir, cx, ry + 3.0, right - cx, 20.0, hex(t.muted), Font::Ui);
+                d.text(&dir, cx, ry + 3.0, right - cx, 20.0, hex(crate::entity::style::secondary(t)), Font::Ui);
             }
             // Testo della riga con il nome evidenziato.
             let (text, hl) = display_line(&f.hit);
@@ -352,11 +352,11 @@ impl SymbolPopup {
                 Some((s, e)) => {
                     let (x0, x1) = (lx + vcol(text, s) as f32 * adv, lx + vcol(text, e) as f32 * adv);
                     d.fill(x0, ly, x1 - x0, 16.0, hex(t.accent).with_alpha(0.3));
-                    d.text_pt(&text[..s], lx, ly, lw2, 16.0, hex(t.muted), pt, false, false);
+                    d.text_pt(&text[..s], lx, ly, lw2, 16.0, hex(crate::entity::style::secondary(t)), pt, false, false);
                     d.text_pt(&text[s..e], x0, ly, lw2, 16.0, hex(t.fg), pt, true, false);
-                    d.text_pt(&text[e..], x1, ly, lw2, 16.0, hex(t.muted), pt, false, false);
+                    d.text_pt(&text[e..], x1, ly, lw2, 16.0, hex(crate::entity::style::secondary(t)), pt, false, false);
                 }
-                None => d.text_pt(text, lx, ly, lw2, 16.0, hex(t.muted), pt, false, false),
+                None => d.text_pt(text, lx, ly, lw2, 16.0, hex(crate::entity::style::secondary(t)), pt, false, false),
             }
             d.pop_clip();
         }
@@ -364,11 +364,11 @@ impl SymbolPopup {
             let bh = shown as f32 * ROW_H;
             let th = (bh * shown as f32 / self.found.len() as f32).max(18.0);
             let ty = top + (bh - th) * (self.scroll as f32 / self.max_scroll().max(1) as f32).min(1.0);
-            d.fill_round(x + w - 6.0, ty, 4.0, th, 2.0, hex(o.border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, x + w, ty, th);
         }
         if let Some((msg, err)) = self.footer() {
             let fy = y + h - PAD - FOOT_H + 2.0;
-            let c = if err { t.err } else { t.muted };
+            let c = if err { t.err } else { crate::entity::style::secondary(t) };
             d.text(&msg, x + 10.0, fy, w - 20.0, FOOT_H, hex(c), Font::Ui);
         }
     }

@@ -578,12 +578,13 @@ pub enum Part {
 // Misure dello stile condiviso (src/entity/style.rs): campi e pulsanti da 28, titolo da 48,
 // contenuto rientrato di 24.
 pub const INPUT_H: f32 = style::INPUT_H;
-const SUB_H: f32 = 18.0;
-const GAP: f32 = 10.0;
+const SUB_H: f32 = 20.0;
+const GAP: f32 = style::SP_12;
 const SECTION_H: f32 = 40.0;
 const BTN_H: f32 = style::BUTTON_H;
 const LINE_H: f32 = 19.0;
-const TITLE_H: f32 = style::PANEL_TITLE_H;
+/// Titolo e riassunto, con 16 DIP prima della prima riga.
+const TITLE_H: f32 = 60.0;
 /// Lato dell'icona «?» del titolo.
 const HELP_W: f32 = 24.0;
 const DROP_W: f32 = style::DROP_W;
@@ -1230,7 +1231,7 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 let mark = hex(t.warn).with_alpha(0.4);
                 // Titolo 14 DIP Semibold, riassunto sotto nel corpo `muted`.
                 draw_marked_words(d, text, &st.highlight, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), mark, true);
-                draw_marked_words(d, sub, &st.highlight, r.x, r.y + 24.0, r.w, 20.0, hex(t.muted), mark, false);
+                draw_marked_words(d, sub, &st.highlight, r.x, r.y + 24.0, r.w, 20.0, hex(crate::entity::style::secondary(t)), mark, false);
             }
             Item::Help { id } => {
                 if let Some(br) = lay.rect(Part::Button(*id)) {
@@ -1270,7 +1271,7 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                     Tone::Muted => (glyph::INFO, t.muted),
                 };
                 widgets::icon(d, code, Rect::new(r.x, r.y + 2.0, 18.0, LINE_H), glyph::Size::Column, hex(c));
-                let fg = if *tone == Tone::Muted { t.muted } else { c };
+                let fg = if *tone == Tone::Muted { crate::entity::style::secondary(t) } else { c };
                 for (i, line) in lay.lines[k].iter().enumerate() {
                     d.text(line, r.x + 20.0, r.y + 2.0 + i as f32 * LINE_H, r.w - 20.0, LINE_H, hex(fg), Font::Ui);
                 }
@@ -1281,7 +1282,7 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 }
             }
             Item::Preview { label, copy, .. } => {
-                d.ui_text(label, r.x, r.y + 3.0, r.w, 20.0, hex(t.muted));
+                d.ui_text(label, r.x, r.y + 3.0, r.w, 20.0, hex(crate::entity::style::secondary(t)));
                 if let Some(br) = lay.rect(Part::Button(*copy)) {
                     widgets::draw_button_icon(d, t, br, glyph::COPY, "Copia", Style::Normal, true, hover == Some(Part::Button(*copy)), focus == Some(*copy));
                 }
@@ -1345,7 +1346,7 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
     let content_h = label_h.max(INPUT_H);
     let label_y = if lines.len() <= 1 { r.y + (INPUT_H - 18.0) / 2.0 } else { r.y + (content_h - label_h) / 2.0 };
     for (i, line) in lines.iter().enumerate() {
-        draw_marked_words(d, line, &st.highlight, r.x, label_y + i as f32 * LINE_H, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark, false);
+        draw_marked_words(d, line, &st.highlight, r.x, label_y + i as f32 * LINE_H, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { crate::entity::style::secondary(t) }), mark, false);
     }
     let hov = hover == Some(Part::Input(f.id)) || hover == Some(Part::Drop(f.id));
     let ty = b.y + (INPUT_H - 18.0) / 2.0;
@@ -1379,7 +1380,7 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
         } else {
             let shown = f.display.as_deref().unwrap_or(&f.value);
             if shown.is_empty() {
-                d.ui_text(&f.placeholder, tx, ty, tw, 20.0, hex(t.muted).with_alpha(0.75));
+                d.ui_text(&f.placeholder, tx, ty, tw, 20.0, hex(crate::entity::style::secondary(t)));
             } else {
                 d.text(shown, tx, ty, tw, 20.0, hex(t.fg), Font::Ui);
             }
@@ -1395,15 +1396,16 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
         draw_button(d, t, br, "Sfoglia…", Style::Normal, true, hover == Some(Part::Button(f.id + BROWSE)), focus == Some(f.id + BROWSE));
     }
     // Riga sotto il campo: errore della modifica, avviso, aiuto.
-    let sy = r.y + content_h + 1.0;
+    let sy = r.y + content_h + 3.0;
     let sw = r.x + r.w - lay.input_x;
     if let (Some(msg), Some(_)) = (edit_error, editing) {
-        d.text(msg, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.err), Font::Ui);
+        d.text(msg, lay.input_x, sy, sw, SUB_H, hex(t.err), Font::Ui);
     } else if let Some(w) = &f.warn {
-        d.text(w, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.warn), Font::Ui);
+        d.text(w, lay.input_x, sy, sw, SUB_H, hex(t.warn), Font::Ui);
     } else if !f.help.is_empty() {
         let help = crate::entity::i18n::tr_str(&f.help);
-        draw_marked_words(d, help, &st.highlight, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85), mark, false);
+        let help = &crate::control::workspace::fit_text(help, sw, |s: &str| d.r.ui_text_width(s));
+        draw_marked_words(d, help, &st.highlight, lay.input_x, sy, sw, SUB_H, hex(crate::entity::style::secondary(t)), mark, false);
     }
 }
 
@@ -1602,13 +1604,13 @@ mod tests {
     #[test]
     fn layout_and_clicks() {
         let it = items();
-        let view = Rect::new(0.0, 0.0, 600.0, 300.0);
+        let view = Rect::new(0.0, 0.0, 600.0, 340.0);
         let lay = layout(&it, view, 0.0, &m);
         assert_eq!(lay.rows.len(), it.len());
         let name = lay.rect(Part::Input(1)).unwrap();
         let browse = lay.rect(Part::Button(5 + BROWSE)).unwrap();
         assert!(browse.x > name.x);
-        assert!(lay.content_h > 300.0);
+        assert!(lay.content_h > view.h);
         let mut st = FormState::default();
         let mut ok = |_: Id, _: &str| Ok(());
         // Click nel campo: modifica con il caret sotto il mouse.

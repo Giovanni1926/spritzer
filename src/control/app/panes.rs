@@ -42,11 +42,11 @@ impl App {
         let Some(rect) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(i, _)| *i == focus).map(|(_, r)| r) else {
             return;
         };
-        let b = header::body_rect(rect);
+        let g = header::term_rect(rect);
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
         let s = self.renderer.dpi / 96.0;
-        let x = ((b.x + 2.0 + c.x as f32 * cw) * s) as i32;
-        let y = ((b.y + 1.0 + c.y as f32 * ch) * s) as i32;
+        let x = ((g.x + c.x as f32 * cw) * s) as i32;
+        let y = ((g.y + c.y as f32 * ch) * s) as i32;
         // La composizione si disegna in linea (src/control/app/ime.rs); resta solo da posizionare
         // la finestra dei candidati subito sotto la cella del cursore.
         self.win.set_ime_candidate_pos(x, y + (ch * s) as i32);
@@ -480,7 +480,7 @@ impl App {
     pub(super) fn split_fits(&self, target: PaneId, axis: Axis) -> bool {
         let layout = &self.tabs[self.active].layout;
         let Some((_, r)) = layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target) else { return true };
-        let min_w = MIN_NEW_COLS * self.renderer.cell_w + 4.0;
+        let min_w = header::FRAME_W + MIN_NEW_COLS * self.renderer.cell_w;
         let min_h = header::FRAME_H + MIN_NEW_ROWS * self.renderer.cell_h;
         layout::split_fits(r, axis, GAP, min_w, min_h)
     }

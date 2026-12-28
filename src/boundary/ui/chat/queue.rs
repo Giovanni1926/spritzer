@@ -16,7 +16,7 @@ const GAP: f32 = 4.0;
 pub const STEP: f32 = ROW_H + GAP;
 /// Righe visibili al massimo: le altre si raggiungono con la rotella.
 const MAX_ROWS: usize = 4;
-const PAD_X: f32 = 10.0;
+const PAD_X: f32 = 12.0;
 const ICON_W: f32 = 24.0;
 /// Sotto questa larghezza «Invia ora» diventa un'icona.
 const TEXT_FROM: f32 = 340.0;
@@ -159,7 +159,7 @@ impl QueueView {
             let room = (buttons[0].1.x - r.x - PAD_X - 4.0).max(0.0);
             let text = if editing { tr("In modifica nel campo").to_string() } else { label(&q.message) };
             let text = shorten(&text, room, |s| d.r.ui_text_width_as(s, FONT_BODY, false));
-            let color = if editing || q.held { t.muted } else { t.fg };
+            let color = if editing || q.held { crate::entity::style::secondary(t) } else { t.fg };
             d.text_as(&text, r.x + PAD_X, text_top(r.y, r.h), room + 2.0, r.h, hex(color), FONT_BODY, false);
         }
         let extra = conv.queue().len().saturating_sub(self.rows());

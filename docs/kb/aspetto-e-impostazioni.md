@@ -102,6 +102,8 @@
 Impostazioni, schede SSH e SQL, consumo, foglio delle scorciatoie e schermata iniziale hanno gli
 stessi controlli:
 
+- **Margini**: titolo del pannello, voci dell'elenco e piede cominciano sulla stessa verticale, a
+  24 dal bordo; anche il modulo ha 24 di margine.
 - **Titolo** del pannello in grassetto leggero più grande del testo, in una fascia alta quanto il
   piede, con un filo sottile sotto. Le schede «Generali», «Linux sandbox», «SSH», «SQL» sono
   pillole arrotondate accanto al titolo; quella aperta ha lo sfondo della selezione.
@@ -115,6 +117,8 @@ stessi controlli:
   o dell'interruttore cresce quanto basta e l'etichetta resta centrata in altezza rispetto al
   controllo; le etichette corte stanno su una riga come prima. Le parole della ricerca
   evidenziate seguono le righe a capo dell'etichetta.
+- **Caselle di spunta** arrotondate, uguali ovunque (connessioni, variabili d'ambiente,
+  importazione, invio a più destinazioni): bordo ben visibile da vuote, fondo d'accento da spuntate.
 - **Pulsanti** arrotondati alti come i campi, con bordo; quello principale (es. «+ Nuova») ha lo
   sfondo d'accento e la scritta in grassetto; «Elimina» ha la scritta rossa; quelli spenti sono
   attenuati.
@@ -212,8 +216,19 @@ Tipografia e spaziature della struttura:
 - il selettore del workspace è un riquadro arrotondato con il nome in grassetto leggero;
 - la riga sotto ogni agente (programma, workspace, cartella) è in testo secondario più piccolo;
 - i pallini di stato nelle colonne e nelle tab sono cerchi;
-- la barra di stato è alta 24 px (prima 22), con il testo centrato e un margine di 12 a sinistra;
-  le altre altezze (righe dell'albero, degli agenti, delle sezioni) sono quelle di prima.
+- la barra di stato è alta 24 px, con il testo centrato e un margine di 12 a sinistra;
+- le altezze seguono una griglia di 4: righe di albero, sessioni, modifiche, subagent, explorer SQL
+  e tabelle da 24, agenti (due righe di testo) da 44, titoli di sezione da 32, voci di menu da 28,
+  campi e pulsanti da 28 (24 quelli compatti dentro barre e righe);
+- File, Sessioni, Agenti ed explorer SQL condividono la stessa griglia: frecce e pallini in una
+  fascia a 12 dal bordo, titoli e nomi tutti a 28, 16 in più per ogni livello dell'albero. In
+  Modifiche la lettera dello stato sta nella fascia e il nome del file a 28;
+- i testi che non ci stanno (titoli delle sessioni, sottoriga degli agenti, cartelle delle
+  modifiche, aiuti dei campi) finiscono con «…».
+
+**Testo secondario**: descrizioni, etichette dei campi, suggerimenti, sottorighe e tab non attive
+usano un grigio che si legge in tutti i temi (contrasto di almeno 4,5 a 1 sul fondo dell'app, dei
+popup e delle righe selezionate). Il grigio più tenue del tema resta per icone e segni.
 
 ## Lingua
 
@@ -251,6 +266,10 @@ l'ombra è più tenue.
 - Nei menu la voce sotto il mouse o scelta con le frecce è un riquadro arrotondato rientrato dai
   bordi; le scorciatoie sono attenuate e allineate a destra; le voci spente sono più tenui; i
   separatori sono fili sottili rientrati dai lati.
+- La ricerca nel terminale (`Ctrl+Shift+F`) è un popup come gli altri, sotto la barra del titolo a
+  destra, con la lente, il cursore e il contatore (rosso se non trova nulla).
+- Il riquadro del consumo che si apre dalla barra in basso e l'etichetta di ciò che si trascina
+  hanno lo stesso stile dei popup.
 - Nei popup di ricerca il campo è arrotondato con il bordo d'accento e l'anello (ha sempre la
   tastiera); le levette «Aa», «ab», «.*» accese hanno un fondo d'accento tenue arrotondato; la riga
   scelta ha lo sfondo della selezione con la barretta d'accento a sinistra.

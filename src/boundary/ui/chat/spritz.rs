@@ -68,7 +68,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, r: Rect, zoom: f32, what: Reasoning,
     let mut x = ox + art + GAP * zoom;
     let verb = format!("{}…", what.verb);
     let time = fmt_duration(elapsed);
-    for (text, color, size, semibold) in [(&verb, t.fg, VERB_FONT, true), (&time, t.muted, TIME_FONT, false)] {
+    for (text, color, size, semibold) in [(&verb, t.fg, VERB_FONT, true), (&time, crate::entity::style::secondary(t), TIME_FONT, false)] {
         let room = (r.x + r.w - x).max(0.0);
         d.ui_text_sized(text, x, r.y, room, r.h, hex(color), size * zoom, semibold);
         x += d.r.ui_text_width_sized(text, size * zoom, semibold) + GAP * zoom;

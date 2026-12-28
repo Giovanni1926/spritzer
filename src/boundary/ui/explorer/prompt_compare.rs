@@ -19,7 +19,7 @@ use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 
 const PAD: f32 = 12.0;
-const HEAD_H: f32 = 30.0;
+const HEAD_H: f32 = 32.0;
 const COL_HEAD_H: f32 = 50.0;
 const LINE_H: f32 = 18.0;
 const GAP: f32 = 8.0;
@@ -203,14 +203,14 @@ impl ComparePanel {
         };
         let room = (r.w - 2.0 * PAD - close_w - GAP).max(0.0);
         let ty = style::center_y(r.y, HEAD_H, 18.0);
-        d.ui_text_sized(&title, r.x + PAD, ty, room, 20.0, hex(t.fg), style::FONT_SMALL, true);
+        d.ui_text_sized(&title, r.x + PAD, ty, room, 16.0, hex(t.fg), style::FONT_SMALL, true);
         let hov = hover.is_some_and(|(x, y)| self.close.contains(x, y));
         widgets::close_glyph(d, t, self.close, Zone::Chrome, hov);
         d.fill(r.x, r.y + HEAD_H, r.w, 1.0, hex(o.border));
 
         if s.columns.is_empty() {
             let msg = tr("Nessuna destinazione da confrontare");
-            d.ui_text(msg, r.x + PAD, ty + HEAD_H + GAP, (r.w - 2.0 * PAD).max(0.0), 20.0, hex(t.muted));
+            d.ui_text(msg, r.x + PAD, ty + HEAD_H + GAP, (r.w - 2.0 * PAD).max(0.0), 20.0, hex(crate::entity::style::secondary(t)));
             d.pop_clip();
             return;
         }
@@ -219,11 +219,11 @@ impl ComparePanel {
             let Some(col) = s.columns.iter().find(|c| c.id == *id) else { continue };
             let hovered = hover.is_some_and(|(x, y)| cr.contains(x, y)) && col.available;
             if !col.available {
-                d.fill_round(cr.x, cr.y, cr.w, cr.h, 6.0, hex(t.warn).with_alpha(0.08));
+                d.fill_round(cr.x, cr.y, cr.w, cr.h, crate::entity::style::RADIUS_POPUP, hex(t.warn).with_alpha(0.08));
             } else if col.selected {
-                d.fill_round(cr.x, cr.y, cr.w, cr.h, 6.0, hex(t.accent).with_alpha(0.18));
+                d.fill_round(cr.x, cr.y, cr.w, cr.h, crate::entity::style::RADIUS_POPUP, hex(t.accent).with_alpha(0.18));
             } else if hovered {
-                d.fill_round(cr.x, cr.y, cr.w, cr.h, 6.0, hex(t.accent).with_alpha(0.08));
+                d.fill_round(cr.x, cr.y, cr.w, cr.h, crate::entity::style::RADIUS_POPUP, hex(t.accent).with_alpha(0.08));
             }
             let accent = if !col.available {
                 t.warn
@@ -252,7 +252,7 @@ impl ComparePanel {
             } else {
                 parts.join(" · ")
             };
-            let detail_color = if col.available { t.muted } else { t.warn };
+            let detail_color = if col.available { crate::entity::style::secondary(t) } else { t.warn };
             d.ui_text_sized(&detail, cr.x + 6.0, cr.y + 26.0, (cr.w - 10.0).max(0.0), 18.0, hex(detail_color), style::FONT_SMALL, false);
             d.pop_clip();
             if i + 1 < self.cols.len() {
@@ -268,7 +268,7 @@ impl ComparePanel {
             if col.available && self.body.w > 0.0 && self.body.h > 0.0 {
                 d.push_clip(cr.x, self.body.y, cr.w, self.body.h);
                 if col.lines.is_empty() {
-                    d.ui_text("—", cr.x + 6.0, self.body.y, cr.w, 20.0, hex(t.muted));
+                    d.ui_text("—", cr.x + 6.0, self.body.y, cr.w, 20.0, hex(crate::entity::style::secondary(t)));
                 }
                 for (li, line) in col.lines.iter().enumerate().skip(first) {
                     let y = self.body.y + (li - first) as f32 * LINE_H - offset;

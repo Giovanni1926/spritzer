@@ -54,7 +54,7 @@ const MIN_W: f32 = 760.0;
 const MAX_FRAC: f32 = 0.9;
 const ROW_H: f32 = 28.0;
 const SEARCH_H: f32 = 48.0;
-const FOOTER_H: f32 = 30.0;
+const FOOTER_H: f32 = 32.0;
 const MAX_ROWS: usize = 14;
 /// Altezza di una riga in più del campo (query su più righe).
 const LINE_H: f32 = 20.0;
@@ -65,7 +65,7 @@ pub const FILES_COLLAPSED: usize = 6;
 /// Larghezza del pulsante ✕ a destra del campo di ricerca.
 const CLOSE_W: f32 = 30.0;
 /// Margine del testo dentro il campo.
-const FIELD_PAD: f32 = 10.0;
+const FIELD_PAD: f32 = 12.0;
 /// Lettere delle scorciatoie degli appunti (`Ctrl+C`/`Ctrl+V`/`Ctrl+X`).
 pub const VK_C: u16 = 0x43;
 pub const VK_V: u16 = 0x56;
@@ -719,7 +719,7 @@ impl FileFinder {
         let tr_ = self.text_rect(bounds);
         let ty = f.y + 6.0;
         if self.edit.text.is_empty() {
-            d.ui_text(tr("Cerca file e testo…"), tr_.x, ty, tr_.w, f.h, hex(t.muted));
+            d.ui_text(tr("Cerca file e testo…"), tr_.x, ty, tr_.w, f.h, hex(crate::entity::style::secondary(t)));
             if crate::boundary::ui::blink::show(true) { d.fill(tr_.x, f.y + 7.0, 1.0, 16.0, hex(t.fg)); }
         } else {
             // Una riga alla volta (query su più righe: le visibili da `field_top`).
@@ -753,7 +753,7 @@ impl FileFinder {
         let top = r.y + self.search_h();
         let layout = self.layout();
         if layout.is_empty() {
-            d.ui_text(tr("Nessun risultato"), r.x + 20.0, top + 5.0, r.w - 40.0, ROW_H, hex(t.muted));
+            d.ui_text(tr("Nessun risultato"), r.x + 20.0, top + 5.0, r.w - 40.0, ROW_H, hex(crate::entity::style::secondary(t)));
         }
         let lx = r.x + 44.0;
         for (k, row) in layout.iter().copied().enumerate().skip(self.scroll).take(MAX_ROWS) {
@@ -764,19 +764,19 @@ impl FileFinder {
             }
             match row {
                 Row::FilesHeader => {
-                    d.ui_text(tr("FILE"), r.x + 16.0, y + 7.0, 200.0, ROW_H, hex(t.muted));
+                    d.ui_text(tr("FILE"), r.x + 16.0, y + 7.0, 200.0, ROW_H, hex(crate::entity::style::secondary(t)));
                     let n = self.total.max(self.items.len()).to_string();
                     let w = d.r.ui_text_width(&n);
-                    d.ui_text(&n, r.x + r.w - 16.0 - w, y + 7.0, w + 2.0, ROW_H, hex(t.muted));
+                    d.ui_text(&n, r.x + r.w - 16.0 - w, y + 7.0, w + 2.0, ROW_H, hex(crate::entity::style::secondary(t)));
                 }
                 Row::TextHeader => {
                     if k > 0 {
                         widgets::rule(d, t, r.x + 10.0, y + 2.0, r.w - 20.0, 1.0);
                     }
-                    d.ui_text(tr("TESTO NEI FILE"), r.x + 16.0, y + 7.0, 260.0, ROW_H, hex(t.muted));
+                    d.ui_text(tr("TESTO NEI FILE"), r.x + 16.0, y + 7.0, 260.0, ROW_H, hex(crate::entity::style::secondary(t)));
                     let (s, err) = self.text_status();
                     let w = d.r.ui_text_width(&s).min(r.w - 300.0).max(0.0);
-                    d.ui_text(&s, r.x + r.w - 16.0 - w, y + 7.0, w + 2.0, ROW_H, hex(if err { t.err } else { t.muted }));
+                    d.ui_text(&s, r.x + r.w - 16.0 - w, y + 7.0, w + 2.0, ROW_H, hex(if err { t.err } else { crate::entity::style::secondary(t) }));
                 }
                 Row::More(n) => {
                     d.ui_text(&fill("altri {} file…", &[&n.to_string()]), lx, y + 5.0, r.w - 60.0, ROW_H, hex(t.accent));
@@ -789,7 +789,7 @@ impl FileFinder {
             let track = MAX_ROWS as f32 * ROW_H;
             let th = (track * MAX_ROWS as f32 / layout.len() as f32).max(12.0);
             let ty = top + (track - th) * self.scroll as f32 / (layout.len() - MAX_ROWS) as f32;
-            d.fill_round(r.x + r.w - 5.0, ty, 2.0, th, 1.0, hex(widgets::tones(t).border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, r.x + r.w, ty, th);
         }
 
         // Piè di pagina: percorso della voce scelta, nota di indicizzazione o aiuto.
@@ -806,7 +806,7 @@ impl FileFinder {
         };
         let nw = if note.is_empty() { 0.0 } else { d.r.ui_text_width(note) + 8.0 };
         if !note.is_empty() {
-            d.ui_text(note, r.x + r.w - 14.0 - nw, fy + 7.0, nw, 18.0, hex(if warn { t.warn } else { t.muted }));
+            d.ui_text(note, r.x + r.w - 14.0 - nw, fy + 7.0, nw, 18.0, hex(if warn { t.warn } else { crate::entity::style::secondary(t) }));
         }
         let path = match self.sel {
             Some(Row::File(i)) => self.items.get(i).map(|e| e.label.as_str()),
@@ -814,7 +814,7 @@ impl FileFinder {
             _ => None,
         };
         if let Some(p) = path {
-            d.ui_text(p, r.x + 14.0, fy + 7.0, (r.w - 40.0 - nw).max(0.0), 18.0, hex(t.muted));
+            d.ui_text(p, r.x + 14.0, fy + 7.0, (r.w - 40.0 - nw).max(0.0), 18.0, hex(crate::entity::style::secondary(t)));
         }
     }
 
@@ -839,7 +839,7 @@ impl FileFinder {
             x += w;
         }
         if !dir.is_empty() && right - x > 40.0 {
-            d.ui_text(dir, x + 10.0, y + 5.0, right - x - 10.0, ROW_H, hex(t.muted));
+            d.ui_text(dir, x + 10.0, y + 5.0, right - x - 10.0, ROW_H, hex(crate::entity::style::secondary(t)));
         }
         if !tag.is_empty() {
             d.ui_text(tag, r.x + r.w - 14.0 - tag_w + 8.0, y + 5.0, tag_w, ROW_H, hex(t.warn));
@@ -860,14 +860,14 @@ impl FileFinder {
         let count = format!("({})", e.count);
         let cw = d.r.ui_text_width(&count);
         if x + cw < right {
-            d.ui_text(&count, x, y + 5.0, cw + 2.0, ROW_H, hex(t.muted));
+            d.ui_text(&count, x, y + 5.0, cw + 2.0, ROW_H, hex(crate::entity::style::secondary(t)));
         }
         x += cw + 14.0;
         if right - x > 30.0 {
             let (a, b) = (e.span.0 as usize, e.span.1 as usize);
             let ok = a <= b && b <= e.line_text.len() && e.line_text.is_char_boundary(a) && e.line_text.is_char_boundary(b);
             let span = ok.then_some((a, b));
-            draw_marked(d, &e.line_text, span, x, y + 5.0, right - x, 18.0, hex(t.muted), hex(t.warn).with_alpha(0.4), true);
+            draw_marked(d, &e.line_text, span, x, y + 5.0, right - x, 18.0, hex(crate::entity::style::secondary(t)), hex(t.warn).with_alpha(0.4), hex(t.fg), true);
         }
     }
 }

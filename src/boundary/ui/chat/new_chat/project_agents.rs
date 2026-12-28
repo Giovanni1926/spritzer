@@ -1,7 +1,7 @@
 //! Parte «Agenti del progetto» (#260) della schermata «Nuova conversazione»: elenco con
 //! interruttore, contenuto da accettare, errori del file e «Aggiungi agente».
 
-use super::{Color, Column, GAP, Item, Kind, PAD, SECTION_GAP, SMALL, BODY, Target};
+use super::{Color, Column, GAP, Item, Kind, PAD, SECTION_GAP, SMALL, SWITCH_W, BODY, Target};
 use crate::boundary::ui::widgets::Style;
 use crate::entity::geom::Rect;
 use crate::entity::i18n::tr;
@@ -41,6 +41,8 @@ pub enum ProjectTarget {
 }
 
 const HEAD_H: f32 = 32.0;
+/// Obiettivo e pulsanti stanno sotto il nome, non sotto l'interruttore.
+const NAME_X: f32 = GAP + SWITCH_W + PAD;
 
 impl Column<'_> {
     fn action(&self, label: &str, style: Style, target: ProjectTarget) -> (Target, Kind, f32) {
@@ -75,13 +77,13 @@ impl Column<'_> {
         let detail = [row.engine.as_str(), &row.model, &row.effort].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         let kind = Kind::Switch { name: row.name.clone(), detail, on: row.on };
         self.row(HEAD_H, Some(Target::Project(ProjectTarget::Toggle(i))), kind);
-        self.text(&row.goal, SMALL, false, Color::Muted, PAD);
+        self.text(&row.goal, SMALL, false, Color::Muted, NAME_X);
         self.y += GAP;
         let buttons = vec![
             self.action(tr("Modifica"), Style::Normal, ProjectTarget::Edit(i)),
             self.action(tr("Elimina"), Style::Normal, ProjectTarget::Delete(i)),
         ];
-        self.inline(PAD, buttons);
+        self.inline(NAME_X, buttons);
         self.y += SECTION_GAP / 2.0;
     }
 

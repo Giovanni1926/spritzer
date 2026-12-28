@@ -189,14 +189,14 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let vw = (r.x + r.w - 20.0 - vx).max(0.0);
     let mut y = r.y + HEAD_H + 6.0;
     let row = |d: &mut Draw, label: &str, value: &str, c: u32, y: &mut f32| {
-        d.ui_text(label, lx, *y, LABEL_W - 8.0, 20.0, hex(t.muted));
+        d.ui_text(label, lx, *y, LABEL_W - 8.0, 20.0, hex(crate::entity::style::secondary(t)));
         let value = crate::control::workspace::fit_text(value, vw, |x: &str| rr.ui_text_width(x));
         d.ui_text(&value, vx, *y, vw, 20.0, hex(c));
         *y += ROW_H;
     };
     row(d, "Tipo", &kind, t.fg, &mut y);
     {
-        d.ui_text("Stato", lx, y, LABEL_W - 8.0, 20.0, hex(t.muted));
+        d.ui_text("Stato", lx, y, LABEL_W - 8.0, 20.0, hex(crate::entity::style::secondary(t)));
         match code {
             Some(g) => super::widgets::icon(d, g, Rect::new(vx, y, 14.0, 20.0), crate::entity::style::glyph::Size::Header, hex(color)),
             None => d.ellipse(vx + 6.0, y + 10.0, 3.5, 3.5, hex(color), None),
@@ -207,7 +207,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     row(d, "Durata", &duration, t.fg, &mut y);
     row(d, "Strumenti usati", &s.tools.to_string(), t.fg, &mut y);
     row(d, "Ultima attività", &last, t.fg, &mut y);
-    d.ui_text(tr("Inizio del prompt"), lx, y, LABEL_W - 8.0, 20.0, hex(t.muted));
+    d.ui_text(tr("Inizio del prompt"), lx, y, LABEL_W - 8.0, 20.0, hex(crate::entity::style::secondary(t)));
     let prompt = if s.prompt_head.is_empty() { vec![dash] } else { wrap(&s.prompt_head, vw, PROMPT_LINES, measure) };
     for line in &prompt {
         d.ui_text(line, vx, y, vw, 20.0, hex(t.fg));
@@ -219,12 +219,12 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let foot_y = b.y - 10.0;
     super::widgets::rule(d, t, r.x + 20.0, foot_y, r.w - 40.0, 1.0);
     let on = s.transcript.is_some();
-    d.fill_round(b.x, b.y, b.w, b.h, 4.0, hex(if on { t.accent } else { t.surface }));
+    d.fill_round(b.x, b.y, b.w, b.h, crate::entity::style::RADIUS_CONTROL, hex(if on { t.accent } else { t.surface }));
     let bl = tr("Apri transcript");
     let bw = measure(bl);
-    d.ui_text(bl, b.x + (b.w - bw) / 2.0, b.y + 4.0, b.w, 20.0, hex(if on { t.base } else { t.muted }));
+    d.ui_text(bl, b.x + (b.w - bw) / 2.0, b.y + 4.0, b.w, 20.0, hex(if on { t.base } else { crate::entity::style::secondary(t) }));
     let hint = if on { tr("Esc chiudi · Invio apre il transcript") } else { tr("transcript non ancora disponibile") };
-    d.ui_text(hint, r.x + 20.0, b.y + 4.0, (b.x - r.x - 30.0).max(0.0), 20.0, hex(t.muted));
+    d.ui_text(hint, r.x + 20.0, b.y + 4.0, (b.x - r.x - 30.0).max(0.0), 20.0, hex(crate::entity::style::secondary(t)));
     d.pop_clip();
 }
 

@@ -488,14 +488,14 @@ impl Popup {
             let dw = d.r.etext_width(&detail).min(detail_w);
             d.etext(&label, lx, ry + es(2.0), (x + w - dw - 18.0 - lx).max(0.0), row_h(), hex(t.fg));
             if !detail.is_empty() {
-                d.etext(&detail, x + w - dw - 8.0, ry + es(2.0), dw + 2.0, row_h(), hex(t.muted));
+                d.etext(&detail, x + w - dw - 8.0, ry + es(2.0), dw + 2.0, row_h(), hex(crate::entity::style::secondary(t)));
             }
         }
         if self.items.len() > SHOWN {
             let track = h - 4.0;
             let th = (track * SHOWN as f32 / self.items.len() as f32).max(12.0);
             let ty = y + 2.0 + (track - th) * self.top as f32 / (self.items.len() - SHOWN) as f32;
-            d.fill_round(x + w - 4.0, ty, 2.0, th, 1.0, hex(o.border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, x + w, ty, th);
         }
         d.pop_clip();
     }

@@ -41,7 +41,7 @@ pub fn tab(
         let i = indicator.unwrap_or_else(|| style::tab_indicator(r));
         d.fill_round(i.x, i.y, i.w, i.h, i.h / 2.0, hex(t.accent));
     }
-    let fg = hex(look.text(t, o));
+    let fg = hex(look.text(t));
     let p = tb::tab_parts(r);
     if let Some(c) = dot {
         d.ellipse(p.dot.0, p.dot.1, style::TAB_DOT / 2.0, style::TAB_DOT / 2.0, c, None);

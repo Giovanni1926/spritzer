@@ -91,7 +91,7 @@ impl ApiForm {
         let hot = over(hover, r);
         widgets::toggle_frame(d, t, r, on, hot, true);
         let lw = d.r.ui_text_width(label);
-        d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w - 4.0, 20.0, hex(if on || hot { t.fg } else { t.muted }));
+        d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w - 4.0, 20.0, hex(if on || hot { t.fg } else { crate::entity::style::secondary(t) }));
         self.hit(h, r);
     }
 
@@ -206,13 +206,13 @@ impl ApiForm {
             let (ly, lh) = (y + 4.0, TOP_H - 8.0);
             let ty = style::center_y(y, TOP_H, 18.0);
             let mut x = r.x + PAD;
-            d.ui_text("Richiesta:", x, ty, 90.0, 18.0, hex(t.muted));
+            d.ui_text("Richiesta:", x, ty, 90.0, 18.0, hex(crate::entity::style::secondary(t)));
             x += d.r.ui_text_width("Richiesta:") + 6.0;
             let label = self.req().map(|q| q.label()).filter(|l| !l.is_empty()).unwrap_or_else(|| tr("Nuova richiesta").to_string());
             let w = dropdown_w(d, &label).min(r.w * 0.45);
             self.dropdown(d, t, Hit::ReqPicker, Rect::new(x, ly, w, lh), &label, t.fg, hover);
             x += w + 16.0;
-            d.ui_text("Ambiente:", x, ty, 90.0, 18.0, hex(t.muted));
+            d.ui_text("Ambiente:", x, ty, 90.0, 18.0, hex(crate::entity::style::secondary(t)));
             x += d.r.ui_text_width("Ambiente:") + 6.0;
             let label = self.env.clone().unwrap_or_else(|| tr("nessuno").to_string());
             let w = dropdown_w(d, &label).min((r.x + r.w - x - PAD).max(40.0));
@@ -371,9 +371,9 @@ impl ApiForm {
                 (None, Some(_)) => tr("Nessun ambiente scelto (menu «Ambiente» in alto).").to_string(),
                 _ => tr("Nessun http-client.env.json: si crea dal menu «Ambiente».").to_string(),
             };
-            d.ui_text(&info, x0, y, w, 18.0, hex(t.muted));
+            d.ui_text(&info, x0, y, w, 18.0, hex(crate::entity::style::secondary(t)));
         } else if self.tab == Tab::Params && rows.is_empty() {
-            d.ui_text("I parametri si leggono e scrivono nella query dell'URL.", x0, y, w, 18.0, hex(t.muted));
+            d.ui_text("I parametri si leggono e scrivono nella query dell'URL.", x0, y, w, 18.0, hex(crate::entity::style::secondary(t)));
         }
     }
 
@@ -397,7 +397,7 @@ impl ApiForm {
         let lw = 90.0;
         let fw = (c.w - 2.0 * PAD - lw).max(60.0);
         let row = |s: &mut Self, d: &mut Draw, label: &str, h: Hit, value: &str, y: f32| {
-            d.ui_text(label, c.x + PAD, style::center_y(y, style::INPUT_H, 18.0), lw, 18.0, hex(t.muted));
+            d.ui_text(label, c.x + PAD, style::center_y(y, style::INPUT_H, 18.0), lw, 18.0, hex(crate::entity::style::secondary(t)));
             s.draw_field(d, t, h, Rect::new(c.x + PAD + lw, y, fw, style::INPUT_H), value, "", vars, true, hover);
         };
         match &auth {
@@ -406,18 +406,18 @@ impl ApiForm {
                 y += 34.0;
                 row(self, d, "Password", Hit::AuthPass, pass, y);
                 y += 38.0;
-                d.ui_text("Scritto come «Authorization: Basic utente password», codificato in base64 all'invio.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+                d.ui_text("Scritto come «Authorization: Basic utente password», codificato in base64 all'invio.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
             }
             Auth::Bearer { token } => {
                 row(self, d, "Token", Hit::Token, token, y);
                 y += 38.0;
-                d.ui_text("Scritto come «Authorization: Bearer token»; puoi usare {{variabili}}.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+                d.ui_text("Scritto come «Authorization: Bearer token»; puoi usare {{variabili}}.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
             }
             Auth::Other(v) => {
-                d.ui_text(&fill("Header Authorization personalizzato: {}", &[v]), c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+                d.ui_text(&fill("Header Authorization personalizzato: {}", &[v]), c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
             }
             Auth::None => {
-                d.ui_text("Nessuna autenticazione.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+                d.ui_text("Nessuna autenticazione.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
             }
         }
     }
@@ -470,19 +470,19 @@ impl ApiForm {
             (Some(v), _) => v.label().to_string(),
             (None, _) => tr("Non è una richiesta SOAP: scegli la versione o importa un WSDL.").to_string(),
         };
-        d.ui_text(&info, c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+        d.ui_text(&info, c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
         y += 26.0;
         let mut total = 70.0;
         if self.wsdl_loading.is_some() {
-            d.ui_text("Caricamento del WSDL…", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+            d.ui_text("Caricamento del WSDL…", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
         } else if let Some((src, res)) = &self.wsdl {
             let (src, res) = (src.clone(), res.clone());
-            d.ui_text(&src, c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted).with_alpha(0.8));
+            d.ui_text(&src, c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)).with_alpha(0.8));
             y += 24.0;
             match res {
                 Err(e) => d.ui_text(&e, c.x + PAD, y, c.w - 2.0 * PAD, 40.0, hex(t.err)),
                 Ok(ops) => {
-                    d.ui_text("Operazioni (clic: genera busta, header e URL):", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+                    d.ui_text("Operazioni (clic: genera busta, header e URL):", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
                     y += 24.0;
                     for (i, op) in ops.iter().enumerate() {
                         // Riga d'elenco: raggio 4, `hoverPane` sotto il mouse.
@@ -493,7 +493,7 @@ impl ApiForm {
                         let params = if op.params.is_empty() { String::new() } else { format!("({})", op.params.join(", ")) };
                         let ty = style::center_y(rr.y, rr.h, 18.0);
                         d.ui_text(&op.name, rr.x + 8.0, ty, rr.w * 0.4, 18.0, hex(t.fg));
-                        d.ui_text(&params, rr.x + rr.w * 0.4, ty, rr.w * 0.6 - 8.0, 18.0, hex(t.muted));
+                        d.ui_text(&params, rr.x + rr.w * 0.4, ty, rr.w * 0.6 - 8.0, 18.0, hex(crate::entity::style::secondary(t)));
                         if rr.y + rr.h > c.y && rr.y < c.y + c.h {
                             self.hit(Hit::Op(i), rr);
                         }
@@ -503,7 +503,7 @@ impl ApiForm {
                 }
             }
         } else {
-            d.ui_text("«Importa WSDL…» legge le operazioni del servizio da un URL (…?WSDL) o da un file.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(t.muted));
+            d.ui_text("«Importa WSDL…» legge le operazioni del servizio da un URL (…?WSDL) o da un file.", c.x + PAD, y, c.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
         }
         self.req_max_scroll = (total + 40.0 - c.h).max(0.0);
     }
@@ -525,10 +525,10 @@ impl ApiForm {
         let by = style::center_y(r.y, SUM_H, bh);
         let mut right = r.x + r.w - PAD;
         match &self.net {
-            Net::Idle => d.ui_text("Premi «Invia» (Ctrl+Invio) per vedere la risposta.", r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(t.muted)),
+            Net::Idle => d.ui_text("Premi «Invia» (Ctrl+Invio) per vedere la risposta.", r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t))),
             Net::Sending(_) => {
                 d.fill(r.x, r.y, r.w * 0.35, 2.0, hex(t.accent));
-                d.ui_text("Invio in corso…", r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(t.muted));
+                d.ui_text("Invio in corso…", r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
             }
             Net::Failed(_) => {
                 d.ui_text_as(tr("Errore"), r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(t.err), style::FONT_BODY, true);
@@ -544,7 +544,7 @@ impl ApiForm {
                 d.ui_text_as(&s, r.x + PAD, ty, r.w * 0.4, 18.0, hex(status_color(t, status)), style::FONT_BODY, true);
                 let mut x = r.x + PAD + d.r.ui_text_width_as(&s, style::FONT_BODY, true).min(r.w * 0.4) + 16.0;
                 for part in [format!("{ms} ms"), size_text(size)] {
-                    d.ui_text(&part, x, ty, 100.0, 18.0, hex(t.muted));
+                    d.ui_text(&part, x, ty, 100.0, 18.0, hex(crate::entity::style::secondary(t)));
                     x += d.r.ui_text_width(&part) + 14.0;
                 }
                 let copy_label = if status >= 400 { "Copia errore" } else { "Copia" };

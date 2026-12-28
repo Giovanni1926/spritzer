@@ -82,7 +82,7 @@ impl SqlSessionsView {
 
         if conn.is_none() {
             let b = self.body_rect();
-            d.ui_text(tr("Scegli una connessione nella barra SQL."), b.x + 12.0, b.y + 10.0, b.w - 24.0, 22.0, hex(t.muted));
+            d.ui_text(tr("Scegli una connessione nella barra SQL."), b.x + 12.0, b.y + 10.0, b.w - 24.0, 22.0, hex(crate::entity::style::secondary(t)));
             d.pop_clip();
             return;
         }
@@ -230,7 +230,7 @@ impl SqlSessionsView {
         let l = self.main_list_rect();
         d.fill(l.x, l.y, l.w, l.h, hex(t.bg));
         if self.tree_rows.is_empty() {
-            d.ui_text(tr("Nessuna sessione corrispondente ai filtri."), l.x + 12.0, l.y + 8.0, l.w - 24.0, 22.0, hex(t.muted));
+            d.ui_text(tr("Nessuna sessione corrispondente ai filtri."), l.x + 12.0, l.y + 8.0, l.w - 24.0, 22.0, hex(crate::entity::style::secondary(t)));
             return;
         }
         let vis = (l.h / row_h()).floor().max(1.0) as usize;
@@ -342,7 +342,7 @@ impl SqlSessionsView {
                     d.fill_round(p.x, p.y, p.w, p.h, style::RADIUS_CONTROL, hex(o.hover_chrome));
                 }
                 let gw = d.r.ui_text_width(glyph);
-                d.ui_text(glyph, b.x + (b.w - gw) / 2.0, style::center_y(b.y, b.h, 18.0), b.w, b.h, hex(if hot { t.fg } else { t.muted }));
+                d.ui_text(glyph, b.x + (b.w - gw) / 2.0, style::center_y(b.y, b.h, 18.0), b.w, b.h, hex(if hot { t.fg } else { crate::entity::style::secondary(t) }));
             }
         }
         for (tab, r) in dtabs {
@@ -420,7 +420,7 @@ impl SqlSessionsView {
                 } else {
                     tr("Nessuna istruzione in esecuzione").to_string()
                 };
-                d.ui_text(&info, c.x + style::PANEL_PAD_COLUMN, style::center_y(c.y, SUB_BAR_H, 18.0), left_max, SUB_BAR_H, hex(t.muted));
+                d.ui_text(&info, c.x + style::PANEL_PAD_COLUMN, style::center_y(c.y, SUB_BAR_H, 18.0), left_max, SUB_BAR_H, hex(crate::entity::style::secondary(t)));
             }
             let btn = |d: &mut Draw, r: Rect, label: &str| {
                 widgets::draw_button(d, t, r, label, widgets::Style::Normal, has_sql, has_sql && hit(hover, r), false);
@@ -517,7 +517,7 @@ impl SqlSessionsView {
                 d.etext(&format!("  {}", n.object), op_x + op_w, y + es(2.0), (op_max - op_w).max(0.0), rh, hex(t.accent));
             }
             let mtxt = n.metrics_summary();
-            d.etext(&mtxt, list.x + list.w - metrics_w + style::GRID_CELL_PAD, y + es(2.0), metrics_w - 8.0, rh, hex(t.muted));
+            d.etext(&mtxt, list.x + list.w - metrics_w + style::GRID_CELL_PAD, y + es(2.0), metrics_w - 8.0, rh, hex(crate::entity::style::secondary(t)));
             d.fill(list.x, y + rh - 1.0, list.w, 1.0, hex(o.border));
         }
         draw_vscroll(d, list, vis_nodes.len(), vis, self.plan_scroll, t);
@@ -526,7 +526,7 @@ impl SqlSessionsView {
 
     fn draw_message(&self, d: &mut Draw, area: Rect, t: &Theme, text: &str, is_err: bool) {
         let mut y = area.y + es(8.0);
-        let col = hex(if is_err { t.err } else { t.muted });
+        let col = hex(if is_err { t.err } else { crate::entity::style::secondary(t) });
         let pad = style::PANEL_PAD_COLUMN;
         for line in wrap_ui(d, text, (area.w - 2.0 * pad).max(40.0)).into_iter().take(14) {
             d.ui_text(&line, area.x + pad, y, (area.w - 20.0).max(0.0), es(20.0), col);
@@ -572,7 +572,7 @@ fn tab_pill(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hot: bo
         d.fill_round(p.x, p.y, p.w, p.h, style::RADIUS_CONTROL, hex(if active { o.selected } else { o.hover_chrome }));
     }
     let lw = d.r.ui_text_width(label);
-    let fg = if active || hot { t.fg } else { t.muted };
+    let fg = if active || hot { t.fg } else { crate::entity::style::secondary(t) };
     d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w - 6.0, 20.0, hex(fg));
 }
 
@@ -618,7 +618,7 @@ fn filter_field(d: &mut Draw, t: &Theme, f: Rect, text: &str, placeholder: &str,
     let right = if clear.is_some() { 22.0 } else { 10.0 };
     d.push_clip(f.x + 2.0, f.y, (f.w - 4.0).max(0.0), f.h);
     if text.is_empty() && !active {
-        d.ui_text(placeholder, f.x + 7.0, ty, (f.w - 12.0).max(0.0), f.h, hex(t.muted).with_alpha(0.8));
+        d.ui_text(placeholder, f.x + 7.0, ty, (f.w - 12.0).max(0.0), f.h, hex(crate::entity::style::secondary(t)).with_alpha(0.8));
     } else {
         let tw = d.r.ui_text_width(text);
         d.ui_text(text, f.x + 7.0, ty, (f.w - 7.0 - right).max(0.0), f.h, hex(t.fg));
@@ -677,7 +677,7 @@ fn draw_key_values(d: &mut Draw, area: Rect, t: &Theme, kvs: &[(String, String)]
 
     let list = Rect::new(area.x, area.y + COL_H, area.w, (area.h - COL_H).max(0.0));
     if kvs.is_empty() {
-        d.ui_text(tr("Nessun dato."), list.x + pad, list.y + 8.0, list.w - 24.0, 22.0, hex(t.muted));
+        d.ui_text(tr("Nessun dato."), list.x + pad, list.y + 8.0, list.w - 24.0, 22.0, hex(crate::entity::style::secondary(t)));
         return;
     }
     let vis = (list.h / row_h()).floor().max(1.0) as usize;
@@ -689,7 +689,7 @@ fn draw_key_values(d: &mut Draw, area: Rect, t: &Theme, kvs: &[(String, String)]
         let hot = hover.is_some_and(|(hx, hy)| hy >= y && hy < y + rh && list.contains(hx, hy));
         row_back(d, t, list.x, y, list.w, rh, sel == Some(i), hot, i % 2 == 1);
         let kt = crate::entity::i18n::tr_str(k);
-        d.etext(kt, list.x + pad, y + es(2.0), key_w - pad - 4.0, rh, hex(t.muted));
+        d.etext(kt, list.x + pad, y + es(2.0), key_w - pad - 4.0, rh, hex(crate::entity::style::secondary(t)));
         d.etext(v, list.x + key_w + style::GRID_CELL_PAD, y + es(2.0), (list.w - key_w - 14.0).max(0.0), rh, hex(t.fg));
         d.fill(list.x, y + rh - 1.0, list.w, 1.0, hex(o.border));
     }
@@ -701,7 +701,7 @@ fn draw_key_values(d: &mut Draw, area: Rect, t: &Theme, kvs: &[(String, String)]
 #[allow(clippy::too_many_arguments)]
 fn draw_grid(d: &mut Draw, area: Rect, t: &Theme, grid: &GridData, filter: &str, scroll: &mut usize, sel: Option<usize>, hover: Option<(f32, f32)>) {
     if grid.columns.is_empty() {
-        d.ui_text(tr("Nessuna riga."), area.x + 12.0, area.y + 8.0, area.w - 24.0, 22.0, hex(t.muted));
+        d.ui_text(tr("Nessuna riga."), area.x + 12.0, area.y + 8.0, area.w - 24.0, 22.0, hex(crate::entity::style::secondary(t)));
         return;
     }
     let o = widgets::tones(t);
@@ -718,7 +718,7 @@ fn draw_grid(d: &mut Draw, area: Rect, t: &Theme, grid: &GridData, filter: &str,
 
     let list = Rect::new(area.x, area.y + COL_H, area.w, (area.h - COL_H).max(0.0));
     if indices.is_empty() {
-        d.ui_text(tr("Nessuna riga."), list.x + 12.0, list.y + 8.0, list.w - 24.0, 22.0, hex(t.muted));
+        d.ui_text(tr("Nessuna riga."), list.x + 12.0, list.y + 8.0, list.w - 24.0, 22.0, hex(crate::entity::style::secondary(t)));
         return;
     }
     let vis = (list.h / row_h()).floor().max(1.0) as usize;
@@ -755,7 +755,7 @@ fn draw_grid(d: &mut Draw, area: Rect, t: &Theme, grid: &GridData, filter: &str,
 fn draw_long_ops(d: &mut Draw, area: Rect, t: &Theme, ops: &[LongOpRow], scroll: &mut usize) {
     let pad = style::PANEL_PAD_COLUMN;
     if ops.is_empty() {
-        d.ui_text(tr("Nessuna operazione lunga registrata per questa sessione."), area.x + pad, area.y + 10.0, area.w - 24.0, 22.0, hex(t.muted));
+        d.ui_text(tr("Nessuna operazione lunga registrata per questa sessione."), area.x + pad, area.y + 10.0, area.w - 24.0, 22.0, hex(crate::entity::style::secondary(t)));
         return;
     }
     let o = widgets::tones(t);
@@ -786,7 +786,7 @@ fn draw_long_ops(d: &mut Draw, area: Rect, t: &Theme, ops: &[LongOpRow], scroll:
             d.fill_round(bx, by, fill_w, 6.0, 3.0, col);
         }
         if !op.message.is_empty() {
-            d.etext(&op.message, bx, by + 7.0, bw, es(16.0), hex(t.muted));
+            d.etext(&op.message, bx, by + 7.0, bw, es(16.0), hex(crate::entity::style::secondary(t)));
         }
     }
     draw_vscroll(d, area, ops.len(), vis, *scroll, t);
@@ -821,7 +821,7 @@ fn draw_highlighted_sql(d: &mut Draw, r: Rect, t: &Theme, et: &Theme, cache: &mu
         let line = &cache.lines[li];
         let y = body.y + vi as f32 * lh - cache.scroll;
         if muted {
-            d.text_pt(&line[range], body.x, y, body.w, lh, hex(t.muted), pt, false, true);
+            d.text_pt(&line[range], body.x, y, body.w, lh, hex(crate::entity::style::secondary(t)), pt, false, true);
             continue;
         }
         let (spans, _) = syntax::highlight(Lang::Sql, line, cache.states[li]);

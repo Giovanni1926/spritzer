@@ -632,7 +632,7 @@ impl Composer {
                 }
             }
             if self.no_text() && l.composing.is_empty() {
-                d.ui_text_sized(&self.placeholder(engine, conv), a.x, y, a.w, l.h, hex(t.muted), FONT * self.zoom, false);
+                d.ui_text_sized(&self.placeholder(engine, conv), a.x, y, a.w, l.h, hex(crate::entity::style::secondary(t)), FONT * self.zoom, false);
             } else {
                 d.layout(&l.text, a.x, y, hex(t.fg));
             }

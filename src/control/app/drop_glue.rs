@@ -221,11 +221,7 @@ pub(super) fn draw_dragged(d: &mut Draw, t: &Theme, dragged: Option<(&[PathBuf],
         [p] => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         _ => crate::entity::i18n::fill("{} elementi", &[&ps.len().to_string()]),
     };
-    let w = d.r.ui_text_width(&name) + 16.0;
-    let (x, y) = (x + 14.0, y + 12.0);
-    d.fill(x, y, w, 24.0, hex(t.surface));
-    d.outline(x, y, w, 24.0, hex(t.accent), 1.0);
-    d.ui_text(&name, x + 8.0, y + 4.0, w, 20.0, hex(t.fg));
+    crate::boundary::ui::widgets::drag_label(d, t, &name, x, y);
 }
 
 /// Zona della «✕» nella sezione `r`.

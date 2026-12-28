@@ -11,9 +11,9 @@ use crate::entity::theme::Theme;
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
 
 const W: f32 = 500.0;
-const ROW_H: f32 = 30.0;
+const ROW_H: f32 = 32.0;
 const SEARCH_H: f32 = 48.0;
-const FOOTER_H: f32 = 30.0;
+const FOOTER_H: f32 = 32.0;
 const MAX_ROWS: usize = 10;
 /// Larghezza del pulsante ✕ a destra del campo di ricerca.
 const CLOSE_W: f32 = 30.0;
@@ -199,7 +199,7 @@ impl Launcher {
         widgets::field_box(d, t, Rect::new(fx, fy, fw, fh), widgets::FieldLook { focused: true, ..Default::default() });
         let tx = fx + 10.0;
         if self.query.is_empty() {
-            d.ui_text("Avvia programma o template…", tx, fy + 6.0, fw - 20.0, fh, hex(t.muted));
+            d.ui_text("Avvia programma o template…", tx, fy + 6.0, fw - 20.0, fh, hex(crate::entity::style::secondary(t)));
             if crate::boundary::ui::blink::show(true) { d.fill(tx, fy + 7.0, 1.0, 16.0, hex(t.fg)); }
         } else {
             d.ui_text(&self.query, tx, fy + 6.0, fw - 20.0, fh, hex(t.fg));
@@ -214,7 +214,7 @@ impl Launcher {
         let vis = self.visible();
         let top = r.y + SEARCH_H;
         if vis.is_empty() {
-            d.ui_text("Nessun risultato", r.x + 20.0, top + 7.0, r.w - 40.0, ROW_H, hex(t.muted));
+            d.ui_text("Nessun risultato", r.x + 20.0, top + 7.0, r.w - 40.0, ROW_H, hex(crate::entity::style::secondary(t)));
         }
         for (row, k) in (self.top..vis.len()).take(MAX_ROWS).enumerate() {
             let e = &self.entries[vis[k]];
@@ -244,7 +244,7 @@ impl Launcher {
             let track = MAX_ROWS as f32 * ROW_H;
             let th = (track * MAX_ROWS as f32 / vis.len() as f32).max(12.0);
             let ty = top + (track - th) * self.top as f32 / (vis.len() - MAX_ROWS) as f32;
-            d.fill_round(r.x + r.w - 5.0, ty, 2.0, th, 1.0, hex(widgets::tones(t).border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, r.x + r.w, ty, th);
         }
 
         // Piè di pagina.
@@ -256,7 +256,7 @@ impl Launcher {
             fy + 7.0,
             r.w - 28.0,
             18.0,
-            hex(t.muted),
+            hex(crate::entity::style::secondary(t)),
         );
     }
 }
