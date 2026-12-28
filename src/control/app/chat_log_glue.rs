@@ -7,7 +7,9 @@
 use super::links::resolve_pane_path;
 use super::{App, GAP};
 use crate::control::input::CursorKind;
+use crate::boundary::ui::chat::agents::AgentsPart;
 use crate::boundary::ui::chat::block::Action;
+use crate::entity::chat::agents::AgentId;
 use crate::entity::i18n::tr;
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP};
@@ -257,6 +259,37 @@ impl App {
             Some(Action::Picture(req, name)) => self.chat_show_picture(&req, &name),
             Some(Action::Toggle(..) | Action::End) | None => {}
         }
+    }
+
+    /// Click sulla riga degli agenti richiamati (#290): la apre, porta a una scheda o ferma una
+    /// delega.
+    pub(super) fn chat_agents_press(&mut self, id: PaneId, part: AgentsPart) {
+        let Some(chat) = self.chat_mut(id) else { return };
+        match part {
+            AgentsPart::Header => {
+                chat.view.toggle_agents();
+            }
+            AgentsPart::Row(i) => {
+                if let Some(agent) = chat.view.agent_id(i) {
+                    chat.view.log.reveal_agent(&chat.conversation, &agent);
+                }
+            }
+            AgentsPart::Stop(i) => {
+                if let Some(AgentId::Delegate(run)) = chat.view.agent_id(i) {
+                    self.delegate_stop_card(id, &run);
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    /// Chiude l'elenco degli agenti; `false` se era già chiuso.
+    pub(super) fn chat_agents_close(&mut self, id: PaneId) -> bool {
+        let closed = self.chat_mut(id).is_some_and(|c| c.view.close_agents());
+        if closed {
+            self.invalidate();
+        }
+        closed
     }
 
     fn chat_show_explorer(&mut self) {

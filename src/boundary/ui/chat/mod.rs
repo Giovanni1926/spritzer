@@ -1,7 +1,7 @@
 //! Conversazione con un agente dentro un pane (#243): disposizione delle sue parti e disegno.
 //!
 //! Il pane si divide in fasce, calcolate solo da [`parts`]: il registro dei messaggi ([`log`], con
-//! i blocchi in [`block`]), le cose da fare (`todos`), la riga di stato ([`status`]), i messaggi in coda
+//! i blocchi in [`block`]), gli agenti richiamati ([`agents`]), le cose da fare (`todos`), la riga di stato ([`status`]), i messaggi in coda
 //! ([`queue`]), la scheda di ciò che l'agente chiede ([`cards`]) e il campo per scrivere
 //! ([`composer`]). Ogni parte tiene il proprio stato di vista e non conosce l'altra: si parlano
 //! attraverso il modello ([`Conversation`]) e chi le possiede (`src/control/app/chat_glue.rs`). Il
@@ -12,6 +12,7 @@
 //! misure dell'ultima disposizione.
 
 pub mod agent_form;
+pub mod agents;
 pub mod attach;
 pub mod block;
 pub mod cards;
@@ -63,6 +64,8 @@ const UI_FONT: &str = "Segoe UI";
 pub struct Parts {
     /// Registro dei messaggi: largo quanto il pane, così la rotella e la barra valgono ovunque.
     pub log: Rect,
+    /// Agenti richiamati (altezza 0 se non ce ne sono o non ci stanno).
+    pub agents: Rect,
     /// Cose da fare dell'agente (altezza 0 se non ce ne sono o non ci stanno).
     pub todos: Rect,
     /// Riga di stato (altezza 0 se il pane è troppo basso).
@@ -87,6 +90,7 @@ pub struct Wanted {
     /// Scheda: intera e minima.
     pub card: (f32, f32),
     pub todos: f32,
+    pub agents: f32,
 }
 
 /// Colonna di testo dentro `area`: centrata, larga al più [`COLUMN_W`].
@@ -114,14 +118,18 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     // La coda prende solo righe intere e lascia al registro il suo minimo.
     let spare = (above - card - status - LOG_MIN_H).max(0.0);
     let queue = (wanted.queue.min(spare) / queue::STEP).floor() * queue::STEP;
-    // Poi le cose da fare, anche loro a righe intere.
-    let todos = (wanted.todos.min(spare - queue) / steps::ROW_H).floor().max(0.0) * steps::ROW_H;
-    let log_h = above - card - status - queue - todos;
+    // Poi le cose da fare e gli agenti, anche loro a righe intere: un elenco aperto delle prime non
+    // toglie ai secondi la loro riga.
+    let rows = |h: f32, room: f32| (h.min(room) / steps::ROW_H).floor().max(0.0) * steps::ROW_H;
+    let todos = rows(wanted.todos, spare - queue - wanted.agents.min(steps::ROW_H));
+    let agents = rows(wanted.agents, spare - queue - todos);
+    let log_h = above - card - status - queue - todos - agents;
     Parts {
         log: Rect::new(body.x, body.y, body.w, log_h),
-        todos: Rect::new(col.x, body.y + log_h, col.w, todos),
-        status: Rect::new(col.x, body.y + log_h + todos, col.w, status),
-        queue: Rect::new(col.x, body.y + log_h + todos + status, col.w, queue),
+        agents: Rect::new(col.x, body.y + log_h, col.w, agents),
+        todos: Rect::new(col.x, body.y + log_h + agents, col.w, todos),
+        status: Rect::new(col.x, body.y + log_h + agents + todos, col.w, status),
+        queue: Rect::new(col.x, body.y + log_h + agents + todos + status, col.w, queue),
         card: Rect::new(col.x, body.y + above - card, col.w, card),
         composer: Rect::new(col.x, body.y + above, col.w, field),
         tools: Rect::new(col.x, body.y + above + field - tools, col.w, tools),
@@ -134,7 +142,7 @@ fn reading(body: Rect) -> Parts {
     let status = if body.h >= STATUS_H + LOG_MIN_H { STATUS_H } else { 0.0 };
     let end = body.y + body.h - status;
     let none = Rect::new(col.x, body.y + body.h, col.w, 0.0);
-    Parts { log: Rect::new(body.x, body.y, body.w, body.h - status), status: Rect::new(col.x, end, col.w, status), todos: none, queue: none, card: none, composer: none, tools: none }
+    Parts { log: Rect::new(body.x, body.y, body.w, body.h - status), status: Rect::new(col.x, end, col.w, status), agents: none, todos: none, queue: none, card: none, composer: none, tools: none }
 }
 
 /// Millisecondi Unix, il tempo degli eventi.
@@ -155,6 +163,7 @@ pub struct View {
     /// Schermata «Nuova conversazione», al posto del registro finché non ci sono messaggi.
     pub start: new_chat::NewChat,
     todos: todos::TodoView,
+    pub agents: agents::AgentsView,
     /// Un menu dell'app, una finestra o la ricerca prendono i tasti: non sono della scheda. Lo dice
     /// chi dispone (`src/control/app/chat_cards_glue.rs`).
     pub covered: bool,
@@ -172,11 +181,13 @@ impl View {
         let width = column(body).w;
         let zoom = self.log.scene.zoom(r);
         let typing = !self.composer.is_empty() || self.composer.editing().is_some() || composing.is_some();
+        self.agents.update(conv);
         let wanted = Wanted {
             composer: self.composer.layout(r, width, zoom, composing),
             queue: queue::wanted(conv.queue().len()),
             card: self.cards.layout(r, width, zoom, conv),
             todos: self.todos.wanted(conv),
+            agents: self.agents.wanted(),
         };
         self.parts = if self.read_only { reading(body) } else { parts(body, wanted) };
         self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
@@ -186,6 +197,7 @@ impl View {
         self.queue.layout(r, self.parts.queue, conv);
         self.cards.place(self.parts.card, typing, self.keys_covered(), std::time::Instant::now());
         self.todos.layout(self.parts.todos, conv);
+        self.agents.layout(r, self.parts.agents);
         // La domanda di fiducia sotto i messaggi toglie spazio al registro.
         self.parts.log = self.start.layout(r, self.parts.log);
         self.log.layout(r, self.parts.log, conv);
@@ -221,12 +233,32 @@ impl View {
         self.todos.close()
     }
 
+    /// Apre o chiude l'elenco degli agenti richiamati; `false` se la riga non c'è.
+    pub fn toggle_agents(&mut self) -> bool {
+        self.agents.toggle()
+    }
+
+    /// Chiude l'elenco degli agenti; `false` se era già chiuso.
+    pub fn close_agents(&mut self) -> bool {
+        self.agents.close()
+    }
+
+    /// Id della voce in posizione `i` dell'elenco disposto.
+    pub fn agent_id(&self, i: usize) -> Option<crate::entity::chat::agents::AgentId> {
+        self.agents.id(i)
+    }
+
     pub fn draw(&self, d: &mut Draw, t: &Theme, engine: Engine, conv: &Conversation, focused: bool) {
         let p = &self.parts;
         if !self.start.full() {
             self.log.draw(d, t, p.log, engine, focused);
         }
         self.start.draw(d, t, focused);
+        let over = match self.hover {
+            Some(input::Part::Agents(part)) => Some(part),
+            _ => None,
+        };
+        self.agents.draw(d, t, over, now_ms());
         self.todos.draw(d, t, conv, self.hover == Some(input::Part::Todos));
         status::draw(d, t, p.status, conv, self.composer.has_content(), now_ms());
         let hover = match self.hover {
@@ -374,11 +406,24 @@ mod tests {
     }
 
     #[test]
+    fn gli_agenti_stanno_sopra_le_cose_da_fare() {
+        let body = Rect::new(0.0, 0.0, 600.0, 600.0);
+        let p = parts(body, Wanted { todos: steps::ROW_H, agents: 3.0 * steps::ROW_H, ..Wanted::default() });
+        assert_eq!((p.agents.h, p.todos.h), (3.0 * steps::ROW_H, steps::ROW_H));
+        assert_eq!((p.log.y + p.log.h, p.agents.y + p.agents.h, p.todos.y + p.todos.h), (p.agents.y, p.todos.y, p.status.y));
+        // In un pane basso un elenco lungo di cose da fare lascia agli agenti la loro riga.
+        let body = Rect::new(0.0, 0.0, 600.0, 300.0);
+        let p = parts(body, Wanted { todos: 9.0 * steps::ROW_H, agents: steps::ROW_H, ..Wanted::default() });
+        assert_eq!(p.agents.h, steps::ROW_H);
+        assert!(p.log.h >= LOG_MIN_H && inside(body, p.agents));
+    }
+
+    #[test]
     fn un_pane_minuscolo_non_esce_dai_bordi() {
         for (w, h) in [(0.0, 0.0), (10.0, 8.0), (40.0, 30.0), (120.0, 90.0), (300.0, 140.0)] {
             let body = Rect::new(7.0, 9.0, w, h);
-            let p = parts(body, Wanted { todos: 90.0, ..wanted(400.0, 3) });
-            assert!(inside(body, p.todos) && inside(body, p.log) && inside(body, p.status) && inside(body, p.queue) && inside(body, p.composer) && inside(body, p.tools), "{w}x{h}: {p:?}");
+            let p = parts(body, Wanted { todos: 90.0, agents: 90.0, ..wanted(400.0, 3) });
+            assert!(inside(body, p.agents) && inside(body, p.todos) && inside(body, p.log) && inside(body, p.status) && inside(body, p.queue) && inside(body, p.composer) && inside(body, p.tools), "{w}x{h}: {p:?}");
         }
         assert_eq!(parts(Rect::new(0.0, 0.0, 300.0, 90.0), Wanted::default()).status.h, 0.0);
     }

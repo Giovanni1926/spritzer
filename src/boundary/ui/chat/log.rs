@@ -18,6 +18,7 @@ use super::track::{PAD_TOP, Track};
 use super::{column, spritz};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
+use crate::entity::chat::agents::AgentId;
 use crate::entity::chat::items::Items;
 use crate::entity::chat::{Conversation, Engine, Entry, EntryKind};
 use crate::entity::geom::Rect;
@@ -271,9 +272,17 @@ impl Log {
 
     /// Apre la scheda della delega `id` e la porta in vista. `false` se non c'è nella conversazione.
     pub fn reveal_delegate(&mut self, conv: &Conversation, id: &str) -> bool {
-        let Some(index) = conv.entries().iter().position(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.id == id)) else {
-            return false;
-        };
+        self.reveal_agent(conv, &AgentId::Delegate(id.to_string()))
+    }
+
+    /// Come [`Self::reveal_delegate`], anche per la scheda di un subagente (#290).
+    pub fn reveal_agent(&mut self, conv: &Conversation, agent: &AgentId) -> bool {
+        let found = conv.entries().iter().position(|e| match (&e.kind, agent) {
+            (EntryKind::Delegate(c), AgentId::Delegate(id)) => &c.id == id,
+            (EntryKind::Step(s), AgentId::Step(id)) => &s.step.id == id,
+            _ => false,
+        });
+        let Some(index) = found else { return false };
         self.open.set(Fold::Row(index), true);
         self.recount(index);
         self.reveal = Some(index);
