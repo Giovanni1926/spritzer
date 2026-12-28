@@ -54,4 +54,6 @@ irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps
 | `%LOCALAPPDATA%\spritzer\sql-trace.log` | traccia delle connessioni SQL |
 | `%LOCALAPPDATA%\spritzer\mcp.json` | porta e token del ponte MCP |
 | `%LOCALAPPDATA%\spritzer\WebView2\` | dati del browser di debug |
+| `%LOCALAPPDATA%\spritzer\captures\` | immagini allegate alle conversazioni |
+| `%LOCALAPPDATA%\spritzer\prompt-drafts\`, `prompt-snippets\`, `prompt-history.json` | bozze, libreria e storico della vecchia finestra Prompt Cleaner: non si leggono più, ma non si cancellano |
 | Gestione credenziali di Windows | password delle connessioni SQL |

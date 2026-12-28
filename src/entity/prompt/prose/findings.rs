@@ -5,13 +5,13 @@
 
 use std::ops::Range;
 
-pub use self::vague::{is_vague, vagues};
+pub use self::vague::{replacement, vagues};
 use super::cards::{canon, find_phrase, words, Card, Claim, Fact, Mode, Policy};
 use super::pairs::{Clash, Exception, Kind, Opposed, Verdict};
 use super::props::Prop;
 use super::{Action, ClauseKind, Finding, FindingKind, Sentence, WordFix};
 use crate::entity::i18n::{fill, Lang};
-use crate::entity::prompt::review::current_sentence;
+use super::sentence::current_sentence;
 
 mod vague;
 

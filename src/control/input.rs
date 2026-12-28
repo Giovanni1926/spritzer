@@ -50,8 +50,6 @@ pub enum Wake {
     Pty,
     /// Dati nuovi della barra o del pannello consumo.
     Usage,
-    /// Fatti nuovi della sessione di destinazione (transcript degli agenti).
-    SessionFacts,
     /// Risultati nuovi del thread git.
     Git,
     /// Rimozioni di worktree in attesa da elaborare.
@@ -131,8 +129,6 @@ pub enum Event {
     Timer(usize),
     /// Segnale di un hook di Claude Code (`spritzer.exe hook`) per un pane.
     Hook { pane: u32, sig: Signal },
-    /// Avviso di un hook di Claude Code per un pane (non cambia lo stato dell'agente).
-    HookNotice { pane: u32, notice: crate::boundary::cli::hook::Notice },
     /// Comando di avvio da riga di comando (JSON di `entity::cli_launch::Launch`) inviato da un
     /// altro processo `spritzer`.
     Launch(String),

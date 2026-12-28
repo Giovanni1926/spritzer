@@ -72,8 +72,8 @@ impl App {
         if !open {
             return;
         }
-        self.prompt_quota_load();
-        let tokens = self.prompt_chat_tokens(id);
+        self.chat_quota_load();
+        let tokens = self.chat_field_tokens(id);
         let label = self.chat_cost_label(id, tokens);
         let mut changed = false;
         if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut)

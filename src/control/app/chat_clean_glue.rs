@@ -7,8 +7,9 @@
 
 use super::App;
 use super::file_finder_glue::{disk_path, rel_label};
-use super::prompt_preview_glue::read_text;
+use crate::boundary::platform::secrets;
 use crate::boundary::system::index::{self, SearchHandle, SymbolQuery, SymbolRequest};
+use crate::boundary::system::sql::secret_key;
 use crate::boundary::ui::chat::composer::Composer;
 use crate::control::input::Wake;
 use crate::entity::i18n::{lang, tr};
@@ -18,7 +19,9 @@ use crate::entity::prompt::file::is_prompt_path;
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::resolve::Candidate;
 use crate::entity::prompt::secret::KnownSecrets;
+use crate::entity::text::encoding::{self, Encoding};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +29,8 @@ use std::sync::{Arc, Mutex};
 const MAX_SYMBOLS: usize = 20;
 /// Definizioni lette per simbolo: ne bastano due per lasciarlo com'era.
 const MAX_CANDIDATES: usize = 20;
+/// Oltre questa dimensione un file citato non si legge.
+const MAX_BYTES: u64 = 1024 * 1024;
 
 /// Una pulizia che aspetta l'indice o la lettura dei file.
 pub(super) struct Cleaning {
@@ -181,6 +186,17 @@ fn has_lines(source: &str, first: usize, last: usize, copy: &str) -> bool {
     there.join("\n").contains(copy.trim_matches('\n'))
 }
 
+/// Testo di un file entro [`MAX_BYTES`]; `None` se manca, è binario o più grande.
+fn read_text(path: &Path) -> Option<String> {
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    encoding::decode_with(&bytes, Encoding::Utf8, None).ok().map(|(text, _)| text)
+}
+
 /// Sostituisce il testo del campo, se è cambiato: un solo `Ctrl+Z` riporta quello di prima.
 fn put_text(composer: &mut Composer, text: &str) -> bool {
     let changed = composer.text() != text;
@@ -191,6 +207,13 @@ fn put_text(composer: &mut Composer, text: &str) -> bool {
 }
 
 impl App {
+    /// Variabili `$env` segrete degli agenti e password salvate delle connessioni SQL. La lettura
+    /// dalla Gestione credenziali costa meno di un millisecondo per connessione: resta sul thread
+    /// dell'interfaccia. Non si tengono da parte: si rileggono ogni volta.
+    pub(super) fn chat_known_secrets(&self) -> KnownSecrets {
+        KnownSecrets::collect(&self.config.agent_env, &self.config.sql.connections, &|name| secrets::get(&secret_key(name)))
+    }
+
     /// «Pulisci»: ripulisce il materiale incollato, poi cerca i riferimenti delle menzioni. Il campo
     /// cambia una volta sola, alla fine.
     pub(super) fn chat_monk_clean(&mut self, id: PaneId) {
@@ -199,7 +222,7 @@ impl App {
         let base = base_of(&root, &cwd);
         let ready = base.as_ref().and_then(|_| self.idx.registry.snapshot(&root)).filter(|s| !s.state.is_dumb() && !s.loading);
         let files = ready.map(|s| index::workspace_files(&s));
-        let secrets = self.prompt_known_secrets();
+        let secrets = self.chat_known_secrets();
         let min_tokens = self.config.prompt_reduce_min_tokens;
         let shown = if self.explorer.visible { self.explorer.shown_file().map(|p| shown_path(&cwd, p)) } else { None };
 
@@ -335,7 +358,7 @@ impl App {
 
     /// Scrive il testo pulito e il riepilogo, se il campo è ancora quello di partenza.
     fn chat_clean_finish(&mut self, id: PaneId, job: Cleaning, mut outcomes: Vec<(Cite, Outcome)>) {
-        let secrets = self.prompt_known_secrets();
+        let secrets = self.chat_known_secrets();
         without_secrets(&mut outcomes, &secrets);
         let cleaned = clean::annotate(job.cleaned, &outcomes);
         let Some(chat) = self.chat_mut(id) else { return };
@@ -457,5 +480,21 @@ mod tests {
         assert_eq!(reference(run("src/a.rs:1-3", Some(source))), None, "righe spostate");
         assert_eq!(reference(run("src/a.rs:2-4", None)), None, "file non leggibile");
         assert!(run("note.prompt.md:2-4", Some(source)).is_empty());
+    }
+
+    #[test]
+    fn missing_binary_and_huge_files_are_not_read() {
+        assert_eq!(read_text(Path::new("non-esiste.rs")), None);
+        for (name, bytes, text) in [
+            ("bin", vec![1u8, 0, 2], None),
+            ("vuoto", Vec::new(), Some("")),
+            ("bom", b"\xEF\xBB\xBFciao".to_vec(), Some("ciao")),
+            ("grande", vec![b'a'; MAX_BYTES as usize + 1], None),
+        ] {
+            let path = std::env::temp_dir().join(format!("spritzer-pulisci-{}-{name}", std::process::id()));
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(read_text(&path).as_deref(), text, "{name}");
+            let _ = std::fs::remove_file(path);
+        }
     }
 }

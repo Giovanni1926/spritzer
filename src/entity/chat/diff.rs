@@ -1,7 +1,6 @@
 //! Differenze di un file come le mostra la chat. Gli agenti le danno in due forme: patch unificata
 //! (Codex, opencode) o testo prima e dopo (Claude Code, ACP).
 
-use crate::entity::prompt::instructions::{DiffOp, diff_lines};
 use serde::{Deserialize, Serialize};
 
 /// Righe uguali tenute attorno a ogni modifica.
@@ -178,6 +177,61 @@ fn hunk_header(l: &str) -> Option<((u32, u32), (u32, u32))> {
     Some((range(parts.next()?)?, range(parts.next()?.strip_prefix('+')?)?))
 }
 
+/// Operazione di un diff per righe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DiffOp {
+    Same(String),
+    Removed(String),
+    Added(String),
+}
+
+/// Diff per righe con LCS. Per testi enormi (prodotto delle righe oltre 4 milioni) ripiega su
+/// tutte le righe tolte e poi aggiunte, per non allocare una tabella troppo grande.
+fn diff_lines(a: &[&str], b: &[&str]) -> Vec<DiffOp> {
+    if a.len().saturating_mul(b.len()) > 4_000_000 {
+        let mut out = Vec::with_capacity(a.len() + b.len());
+        out.extend(a.iter().map(|l| DiffOp::Removed((*l).to_string())));
+        out.extend(b.iter().map(|l| DiffOp::Added((*l).to_string())));
+        return out;
+    }
+    let rows = a.len() + 1;
+    let cols = b.len() + 1;
+    let mut lcs = vec![0u32; rows * cols];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i * cols + j] = if a[i] == b[j] {
+                lcs[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                lcs[(i + 1) * cols + j].max(lcs[i * cols + (j + 1)])
+            };
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            out.push(DiffOp::Same(a[i].to_string()));
+            i += 1;
+            j += 1;
+        } else if lcs[(i + 1) * cols + j] >= lcs[i * cols + (j + 1)] {
+            out.push(DiffOp::Removed(a[i].to_string()));
+            i += 1;
+        } else {
+            out.push(DiffOp::Added(b[j].to_string()));
+            j += 1;
+        }
+    }
+    while i < a.len() {
+        out.push(DiffOp::Removed(a[i].to_string()));
+        i += 1;
+    }
+    while j < b.len() {
+        out.push(DiffOp::Added(b[j].to_string()));
+        j += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +280,17 @@ mod tests {
         assert!(json.contains("\"-- voce\"") && json.contains("\"++ voce\""), "{json}");
         assert_eq!(serde_json::from_str::<FileDiff>(&json).unwrap(), d);
         assert_eq!(DiffLine::from("è".to_string()).text, "è", "senza segno: riga uguale");
+    }
+
+    #[test]
+    fn righe_diverse_con_lcs_e_ripiego_per_i_testi_enormi() {
+        use DiffOp::*;
+        let op = |f: fn(String) -> DiffOp, s: &str| f(s.to_string());
+        assert_eq!(diff_lines(&["- a", "- b"], &["- b", "- c"]), [op(Removed, "- a"), op(Same, "- b"), op(Added, "- c")]);
+        assert!(diff_lines(&[], &[]).is_empty());
+        let big = vec!["x"; 2001];
+        let ops = diff_lines(&big, &big);
+        assert_eq!(ops.len(), 4002);
+        assert_eq!((&ops[0], &ops[2001]), (&op(Removed, "x"), &op(Added, "x")));
     }
 }

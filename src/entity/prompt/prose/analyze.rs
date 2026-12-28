@@ -1139,17 +1139,6 @@ mod tests {
         assert!(waiting.pending && waiting.findings.len() == 1);
     }
 
-    #[test]
-    fn the_lint_and_the_analysis_agree_on_vague_verbs() {
-        use crate::entity::prompt::{lint, prose::findings::is_vague};
-        let ctx = lint::Context::new();
-        for (verb, lemma) in [("sistema", "sistemare"), ("migliora", "migliorare"), ("ottimizza", "ottimizzare"), ("fix", "fix"), ("improve", "improve"), ("optimize", "optimize"), ("optimise", "optimise")] {
-            let notes = lint::lint(&format!("{verb} la pagina degli ordini"), &ctx);
-            assert!(notes.iter().any(|n| n.rule == lint::RuleId::VerbiVaghi), "{verb}");
-            assert!(is_vague(lemma), "{lemma}");
-        }
-    }
-
     // ---- Due testi ----
 
     #[test]

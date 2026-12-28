@@ -8,7 +8,6 @@
 //! le modifiche con [`remap_marks`], che li sposta quando il testo cambia prima o dopo e toglie
 //! quelli che la modifica attraversa.
 
-use crate::entity::style::MarkKind;
 
 /// Tasto della riga in cima al riquadro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,19 +85,6 @@ impl TextMark {
 
     pub fn with_color(start: u32, end: u32, style: MarkStyle, color: u32) -> Self {
         Self { start, end, style, color: Some(color) }
-    }
-
-    /// Segno per una nota del Prompt Cleaner dalla sua famiglia già ridotta a [`MarkKind`].
-    /// `None` per le note senza segno sul testo (variabile, ignorata, informazione).
-    pub fn from_kind(start: u32, end: u32, kind: MarkKind) -> Option<Self> {
-        let style = match kind {
-            MarkKind::Spelling => MarkStyle::Wave,
-            MarkKind::Decide { .. } | MarkKind::Contrast { decide: true } => MarkStyle::Line,
-            MarkKind::Advice | MarkKind::Contrast { decide: false } | MarkKind::Mention => MarkStyle::Dots,
-            MarkKind::Outline => MarkStyle::Outline,
-            MarkKind::Variable | MarkKind::None => return None,
-        };
-        Some(Self::new(start, end, style))
     }
 }
 
@@ -188,11 +174,6 @@ impl Monk {
         self.cost = cost;
     }
 
-    /// Non c'è niente nell'area (né riepilogo, né stato, né note, né costo).
-    pub fn is_empty(&self) -> bool {
-        self.summary.is_empty() && self.status.is_none() && self.notes.is_empty() && self.cost.is_none()
-    }
-
     pub fn scroll(&self) -> f32 {
         self.scroll
     }
@@ -276,6 +257,11 @@ pub fn remap_marks(marks: &mut Vec<TextMark>, old: &str, new: &str) {
 mod tests {
     use super::*;
 
+    /// Non c'è niente nell'area: né riepilogo, né stato, né note, né costo.
+    fn empty(m: &Monk) -> bool {
+        m.summary.is_empty() && m.status.is_none() && m.notes.is_empty() && m.cost.is_none()
+    }
+
     fn note() -> MonkNote {
         MonkNote {
             title: "Richieste in contrasto".into(),
@@ -290,18 +276,18 @@ mod tests {
     #[test]
     fn riquadro_si_apre_e_si_chiude_svuotando() {
         let mut m = Monk::default();
-        assert!(!m.is_open() && m.is_empty());
+        assert!(!m.is_open() && empty(&m));
         assert!(m.toggle());
         assert!(m.is_open());
         m.set_summary(vec!["log compattato −1.200 token".into()]);
         m.set_notes(vec![note()]);
         m.set_status(Some("SmallMonk sta leggendo…".into()));
         m.set_cost(Some("1.200 token ≈ 0,01 $".into()));
-        assert!(!m.is_empty());
+        assert!(!empty(&m));
         assert_eq!((m.summary().len(), m.notes().len(), m.cost()), (1, 1, Some("1.200 token ≈ 0,01 $")));
         assert!(!m.toggle());
         assert!(!m.is_open());
-        assert!(m.is_empty());
+        assert!(empty(&m));
         assert_eq!((m.summary(), m.notes(), m.cost(), m.scroll()), (&[][..], &[][..], None, 0.0));
         assert_eq!(m.status(), None);
         assert!(!m.close(), "già chiuso");
@@ -311,11 +297,11 @@ mod tests {
     fn apertura_dopo_contenuto_riparte_vuoto() {
         let mut m = Monk::default();
         m.open();
-        assert!(m.is_open() && m.is_empty());
+        assert!(m.is_open() && empty(&m));
         m.set_summary(vec!["nota".into()]);
         assert!(m.close());
         m.open();
-        assert!(m.is_empty(), "dopo la chiusura si riapre vuoto");
+        assert!(empty(&m), "dopo la chiusura si riapre vuoto");
     }
 
     #[test]
@@ -378,17 +364,5 @@ mod tests {
         let mut m = marks();
         remap_marks(&mut m, old, old);
         assert_eq!(m, marks());
-    }
-
-    #[test]
-    fn segni_da_mark_kind() {
-        let wave = TextMark::from_kind(1, 4, MarkKind::Spelling).unwrap();
-        assert_eq!((wave.start, wave.end, wave.style, wave.color), (1, 4, MarkStyle::Wave, None));
-        assert_eq!(TextMark::from_kind(0, 2, MarkKind::Decide { risk: false }).unwrap().style, MarkStyle::Line);
-        assert_eq!(TextMark::from_kind(0, 2, MarkKind::Advice).unwrap().style, MarkStyle::Dots);
-        assert_eq!(TextMark::from_kind(0, 2, MarkKind::Outline).unwrap().style, MarkStyle::Outline);
-        assert!(TextMark::from_kind(0, 2, MarkKind::None).is_none());
-        let c = TextMark::with_color(0, 1, MarkStyle::Wave, 0x112233);
-        assert_eq!(c.color, Some(0x112233));
     }
 }

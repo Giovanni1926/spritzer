@@ -18,8 +18,6 @@ pub struct LoadedText {
     pub crlf: bool,
     pub encoding: Encoding,
     pub unit: String,
-    /// Impronta dell'ultima lettura o scrittura ([`crate::boundary::ui::explorer::editor::Editor::changed_on_disk`]).
-    pub disk: u64,
     /// Lunghezza (in colonne) della riga più lunga, per lo scorrimento orizzontale.
     pub max_cols: usize,
 }
@@ -37,32 +35,24 @@ pub fn decode_as(bytes: &[u8], encoding: Encoding) -> Decoded {
 }
 
 impl LoadedText {
-    /// Prepara buffer, fine riga, rientro e impronta da un testo già decodificato.
-    pub fn from_decoded(decoded: Decoded, bytes: &[u8]) -> Self {
+    /// Prepara buffer, fine riga, rientro e riga più lunga da un testo già decodificato.
+    pub fn from_decoded(decoded: Decoded) -> Self {
         let crlf = decoded.text.contains("\r\n");
         let unit = indent_unit(&decoded.text);
         let buf = Buffer::from_owned(decoded.text);
         let max_cols = buf.lines.iter().map(|l| if l.is_ascii() && !l.contains('\t') { l.len() } else { vcol(l, l.len()) }).max().unwrap_or(0);
-        Self { buf, crlf, encoding: decoded.encoding, unit, disk: bytes_hash(bytes), max_cols }
+        Self { buf, crlf, encoding: decoded.encoding, unit, max_cols }
     }
 
     /// Come [`LoadedText::from_decoded`], ma decodificando prima i byte.
     pub fn load(bytes: &[u8], default: Encoding, forced: Option<Encoding>) -> Result<Self, DecodeError> {
-        Ok(Self::from_decoded(decode(bytes, default, forced)?, bytes))
+        Ok(Self::from_decoded(decode(bytes, default, forced)?))
     }
 
     /// Come [`LoadedText::load`], con la codifica scelta («Riapri con codifica»).
     pub fn load_as(bytes: &[u8], encoding: Encoding) -> Self {
-        Self::from_decoded(decode_as(bytes, encoding), bytes)
+        Self::from_decoded(decode_as(bytes, encoding))
     }
-}
-
-/// Impronta del contenuto di un file (stessi byte → stessa impronta).
-pub fn bytes_hash(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut h);
-    h.finish()
 }
 
 /// Rientro usato dal file: tab se la maggioranza delle righe rientrate usa i tab.
@@ -92,7 +82,6 @@ mod tests {
         assert_eq!(loaded.buf.lines, vec!["riga uno", "riga due"]);
         assert_eq!(loaded.unit, "    ");
         assert_eq!(loaded.max_cols, "riga uno".len());
-        assert_eq!(loaded.disk, bytes_hash(bytes));
     }
 
     #[test]

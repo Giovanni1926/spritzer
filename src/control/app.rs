@@ -30,6 +30,7 @@ mod browser_panel;
 mod chat_cards_glue;
 mod chat_clean_glue;
 mod chat_command_glue;
+mod chat_cost_glue;
 mod chat_delegate_glue;
 mod chat_glue;
 pub use chat_delegate_glue::{DelegateHub, Notice, ParentView};
@@ -38,13 +39,16 @@ mod chat_log_glue;
 mod chat_menu_glue;
 mod chat_monk_glue;
 mod chat_options_glue;
+mod chat_prose_files;
 mod chat_prose_glue;
+mod chat_prose_notes;
+mod chat_prose_rules;
+mod chat_prose_text;
 mod chat_spell_glue;
 mod chat_store_glue;
 mod chat_terminal_glue;
 mod new_chat_glue;
 mod project_agents_glue;
-mod aim_glue;
 mod anim_glue;
 pub(crate) mod copy_provenance;
 mod drop_glue;
@@ -63,49 +67,12 @@ mod ime;
 mod launch_glue;
 mod links;
 mod pane_drag;
-mod prompt_applied_glue;
-mod prompt_attach_glue;
-mod prompt_claims_glue;
-mod prompt_compare_glue;
-mod prompt_conflicts_glue;
-mod prompt_constraints_glue;
-mod prompt_controls_glue;
-mod prompt_cost_glue;
-mod prompt_describe_glue;
-mod prompt_draft_glue;
-mod prompt_file_glue;
-mod prompt_impact_glue;
-mod prompt_microplan_glue;
-mod prompt_multi_glue;
-mod prompt_queue_glue;
-mod prompt_preview_glue;
-mod prompt_prose_glue;
-mod prompt_prose_notes;
-mod prompt_prose_rules;
-mod prompt_refs_glue;
-mod prompt_risk_glue;
-mod prompt_secrets_glue;
-mod prompt_sql_glue;
-mod prompt_spell_glue;
-mod prompt_session_glue;
-mod prompt_task_glue;
-mod prompt_unsaved_glue;
-mod prompt_verify_glue;
-mod prompt_history_glue;
-mod prompt_instructions_glue;
-mod prompt_keys_glue;
-mod prompt_library_glue;
-mod prompt_material_glue;
-mod prompt_settings_glue;
-mod prompt_vars_glue;
-mod prompt_terms_glue;
 mod selection;
 mod search;
 mod chat_find_glue;
 mod sessions_glue;
 mod sql_settings;
 mod ssh_settings;
-mod session_facts_glue;
 mod ssh_upload;
 mod subagent_glue;
 mod symbol_glue;
@@ -115,16 +82,12 @@ mod titlebar;
 mod tooltip;
 mod update_glue;
 mod ws_settings;
-mod prompt_lint_glue;
 // Parti di `App` divise per argomento (mappa in docs/ARCHITETTURA.md).
 mod startup;
 mod paint;
-mod prompt_glue;
 mod keys;
 mod mouse;
 mod panes;
-mod prompt_chat_glue;
-mod prompt_destination_glue;
 mod workspaces;
 mod geometry;
 mod menus;
@@ -238,8 +201,6 @@ struct App {
     sidebar: workspace::SidebarState,
     /// Menu a comparsa aperto (src/boundary/ui/menu.rs) e cosa fare con la voce scelta.
     menu: Option<(OpenMenu, MenuCtx)>,
-    /// Stato del modello dell'analisi della prosa del Prompt Cleaner.
-    prose: prompt_prose_glue::ProseState,
     /// Analista di SmallMonk (#273): CLI in background scelta nelle impostazioni.
     smallmonk: smallmonk_glue::SmallmonkState,
     /// Launcher di programmi e template aperto (`Ctrl+B Spazio`, src/boundary/ui/launcher.rs).
@@ -265,8 +226,6 @@ struct App {
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
-    /// Code dei prompt in attesa di invio, una per pane (src/control/app/prompt_queue_glue.rs).
-    prompt_queues: prompt_queue_glue::QueueState,
     next_id: u32,
     prefix: bool,
     /// Modificatori dell'ultimo evento di tastiera o mouse.
@@ -304,8 +263,8 @@ struct App {
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
-    /// Finestra del prompt (#137): destinazione, debounce e trasformazioni annullate.
-    prompt: prompt_glue::PromptState,
+    /// Costo stimato dei messaggi e limiti di costo (src/control/app/chat_cost_glue.rs).
+    chat_cost: chat_cost_glue::CostState,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
     /// Tasto tenuto premuto: ripetuto non risponde alle schede delle conversazioni
@@ -375,8 +334,6 @@ struct App {
     ime: Option<ime::Composition>,
     /// Subagent di Claude Code sotto gli agenti e pannello di dettaglio (src/control/app/subagent_glue.rs).
     subs: subagent_glue::SubState,
-    /// Fatti della sessione di destinazione per i pane con un agente (src/control/app/session_facts_glue.rs).
-    facts: session_facts_glue::FactsState,
     /// Caricamento di file su un pane SSH (src/control/app/ssh_upload.rs).
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
@@ -439,7 +396,6 @@ impl App {
     fn handle_ev(&mut self, ev: Event) -> Reply {
         // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
         if let Some(r) = self.dock_route(&ev) {
-            self.prompt_after_event();
             return r;
         }
         // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
@@ -455,7 +411,6 @@ impl App {
         );
         let reply = self.handle_main(ev);
         self.dock_sync();
-        self.prompt_after_event();
         if touch_docs {
             self.dock_invalidate();
         }
@@ -494,7 +449,6 @@ impl App {
             Event::DropFiles { x, y, paths } => self.on_drop_files(x, y, paths),
             Event::Timer(id) => self.on_timer(id),
             Event::Hook { pane, sig } => self.on_hook_signal(pane, sig),
-            Event::HookNotice { pane, notice } => self.on_hook_notice(pane, notice),
             Event::Launch(json) => self.on_launch_request(&json),
             Event::Paint => self.on_paint(),
             Event::Resize { w, h } => self.on_resize(w, h),
@@ -531,22 +485,13 @@ impl App {
             Wake::Pty => self.drain_inbox(),
             Wake::Browser => self.on_browser_wake(),
             Wake::Usage => {
-                self.prompt_usage_changed();
-                self.prompt_refresh();
+                self.chat_cost_usage_changed();
                 self.refresh_subagents();
                 self.invalidate();
             }
-            Wake::SessionFacts => {
-                self.prompt_session_changed();
-                self.invalidate();
-            }
-            Wake::Spelling => {
-                self.prompt_spell_arrived();
-                self.chat_spell_arrived();
-            }
+            Wake::Spelling => self.chat_spell_arrived(),
             Wake::Prose => {
                 self.smallmonk_arrived();
-                self.prompt_prose_arrived();
                 self.chat_prose_arrived();
             }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
@@ -560,7 +505,6 @@ impl App {
             Wake::Sql => {
                 self.explorer.on_sql_results();
                 self.sql_tests_arrived();
-                self.prompt_sql_arrived();
                 self.invalidate();
             }
             Wake::Files => {
@@ -613,8 +557,6 @@ impl App {
             FS_TIMER => {
                 self.win.kill_timer(FS_TIMER);
                 self.index_fs_tick();
-                self.prompt_file_recheck();
-                self.prompt_constraints_invalidate();
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
@@ -647,21 +589,13 @@ impl App {
             chat_find_glue::CHAT_SEL_TIMER => self.chat_select_tick(),
             chat_glue::IDLE_TIMER => self.chat_idle_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
-            tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
             anim_glue::SPRITZ_TIMER => self.spritz_tick(),
-            prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
-            prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
-            prompt_glue::SETTLE_TIMER => self.prompt_settle_timer(),
-            prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
-            prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
-            prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
             chat_input_glue::DRAFT_TIMER => self.chat_draft_flush(),
             chat_input_glue::CLOCK_TIMER => self.invalidate(),
             chat_spell_glue::SPELL_TIMER => self.chat_spell_tick(),
             chat_monk_glue::MONK_COST_TIMER => self.chat_monk_cost_tick(),
-            prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }
         Reply::Handled
@@ -677,12 +611,6 @@ impl App {
     /// Segnale da `spritzer.exe hook` per il pane `pane`.
     fn on_hook_signal(&mut self, pane: u32, sig: crate::entity::term::prompt::Signal) -> Reply {
         self.on_hook(pane, sig);
-        Reply::Handled
-    }
-
-    /// Avviso da `spritzer.exe hook` per il pane `pane` (es. verifica non riuscita allo `Stop`).
-    fn on_hook_notice(&mut self, pane: u32, notice: crate::boundary::cli::hook::Notice) -> Reply {
-        self.on_hook_notice_for_pane(pane, notice);
         Reply::Handled
     }
 
@@ -747,10 +675,7 @@ impl App {
 
     /// Chiusura della finestra: conferma se un agente lavora o ci sono file da salvare.
     fn on_close(&mut self) -> Reply {
-        if self.confirm_close() && self.prompt_file_confirm_quit() && self.explorer.confirm_quit() {
-            self.prompt_draft_flush();
-            self.prompt_terms_shutdown();
-            self.prompt_controls_shutdown();
+        if self.confirm_close() && self.explorer.confirm_quit() {
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();
             self.smallmonk_shutdown();

@@ -74,7 +74,6 @@ fn wake_code(w: Wake) -> usize {
         Wake::Index => 13,
         Wake::Search => 14,
         Wake::Integrations => 15,
-        Wake::SessionFacts => 16,
         Wake::Spelling => 17,
         Wake::Prose => 19,
         Wake::Editor => 18,
@@ -102,7 +101,6 @@ fn wake_from(code: usize) -> Option<Wake> {
         13 => Wake::Index,
         14 => Wake::Search,
         15 => Wake::Integrations,
-        16 => Wake::SessionFacts,
         17 => Wake::Spelling,
         19 => Wake::Prose,
         18 => Wake::Editor,
@@ -185,12 +183,6 @@ impl Window {
 
     pub fn capture_mouse(self) {
         unsafe { SetCapture(self.0) };
-    }
-
-    /// Nasconde (`false`) o rimostra (`true`) la finestra senza distruggerla: la cattura di una
-    /// regione dello schermo nasconde la finestra dell'app prima di fotografare lo schermo.
-    pub fn set_visible(self, visible: bool) {
-        let _ = unsafe { ShowWindow(self.0, if visible { SW_SHOW } else { SW_HIDE }) };
     }
 
     pub fn release_mouse(self) {
@@ -541,11 +533,6 @@ impl Window {
         (pt.x, pt.y)
     }
 
-    /// Nel punto (`x`, `y`) dello schermo, in pixel, si vede questa finestra e non una che la copre.
-    pub fn shows_at(self, x: i32, y: i32) -> bool {
-        unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == self.0 }
-    }
-
     /// Sposta la finestra (senza cambiarne la dimensione né attivarla) in modo che l'angolo in
     /// alto a sinistra dell'area client stia nel punto (`x`, `y`) dello schermo, in pixel.
     pub fn move_client_to(self, x: i32, y: i32) {
@@ -607,12 +594,6 @@ fn set_cursor(kind: CursorKind) {
             SetCursor(Some(c));
         }
     }
-}
-
-/// `Ctrl` premuto fisicamente adesso: vale anche per un rilascio da un'altra applicazione, che
-/// non aggiorna lo stato della tastiera di questo thread.
-pub fn ctrl_held() -> bool {
-    unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 }
 }
 
 /// Modificatori premuti adesso.
@@ -788,12 +769,8 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
             if let Some(data) = unsafe { super::os::read_launch(lp) } {
                 Event::Launch(String::from_utf8_lossy(data).into_owned())
             } else {
-                use crate::boundary::cli::hook::Incoming;
-                let (pane, message) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
-                match message {
-                    Incoming::State(sig) => Event::Hook { pane, sig },
-                    Incoming::Notice(notice) => Event::HookNotice { pane, notice },
-                }
+                let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
+                Event::Hook { pane, sig }
             }
         }
         WM_SIZE => Event::Resize { w: (lp.0 & 0xffff) as u32, h: ((lp.0 >> 16) & 0xffff) as u32 },

@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn spell_check_only_and_same_rules_as_the_prima() {
+    fn spell_check_is_the_only_switch() {
         let config = Config::default();
         let text = "Città: caza e perche' PARola l' acqua , help";
         let found = notes_for(&config, &ignored(), text, &[], &words());
@@ -334,11 +334,11 @@ mod tests {
         ] {
             assert!(kinds.contains(&kind), "manca {kind:?}: {found:?}");
         }
-        // Chiave `spell_check`, non `prompt_spell_check`.
-        let off = Config { spell_check: false, prompt_spell_check: true, ..Default::default() };
+        let off = Config { spell_check: false, ..Default::default() };
         assert!(notes_for(&off, &ignored(), "caza , perche'", &[], &words()).is_empty());
-        let old_key_only = Config { spell_check: true, prompt_spell_check: false, ..Default::default() };
-        assert!(!notes_for(&old_key_only, &ignored(), "caza", &[], &words()).is_empty());
+        // `prompt_spell_check` era l'interruttore della finestra tolta: spento lì, nella chat non conta.
+        let old_key: Config = toml::from_str("prompt_spell_check = false\n").unwrap();
+        assert!(!notes_for(&old_key, &ignored(), "caza", &[], &words()).is_empty());
     }
 
     #[test]

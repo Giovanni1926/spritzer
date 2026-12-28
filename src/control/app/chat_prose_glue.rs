@@ -1,11 +1,11 @@
 //! «Analizza la prosa» di SmallMonk nella conversazione (#275): legge le frasi scritte nel campo e
 //! mette le note nel riquadro e i segni sul testo.
 //!
-//! La lettura, le regole e le note sono le stesse del Prompt Cleaner (`prompt_prose_glue.rs`,
-//! `prompt_prose_notes.rs`, `prompt_prose_rules.rs`); quello che le regole non sanno decidere lo
-//! giudica l'analista (`smallmonk_glue.rs`). Qui sta il loro giro nella chat: l'analisi parte solo dal
-//! tasto, quindi nessun testo va all'analista prima; mentre si scrive le note seguono le loro frasi e
-//! spariscono se queste cambiano ([`Place`]); a riquadro chiuso, anche dall'invio, tutto si dimentica.
+//! Che cosa si legge è in `chat_prose_text.rs`, le note in `chat_prose_notes.rs`, i file di istruzioni
+//! in `chat_prose_files.rs` e `chat_prose_rules.rs`; quello che le regole non sanno decidere lo giudica
+//! l'analista (`smallmonk_glue.rs`). L'analisi parte solo dal tasto, quindi nessun testo va
+//! all'analista prima; mentre si scrive le note seguono le loro frasi e spariscono se queste cambiano
+//! ([`Place`]); a riquadro chiuso, anche dall'invio, tutto si dimentica.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -14,30 +14,25 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
+use super::chat_prose_files::FilesState;
+use super::chat_prose_notes::{self, Facts, Link, ProseNote, short};
+use super::chat_prose_rules::{self, RuleFile, RulesState};
+use super::chat_prose_text::{names_of, read_prompt, unread};
 use super::chat_spell_glue::utf16_at;
 use super::panes::PaneState;
-use super::prompt_conflicts_glue::PromptConflictsState;
-use super::prompt_glue::NoteDo;
-use super::prompt_prose_glue::{names_of, read_prompt};
-use super::prompt_prose_notes::{self, Facts, ProseNote, short};
-use super::prompt_prose_rules::{self, RuleFile, RulesState};
-use super::prompt_secrets_glue::mask_notes;
 use crate::boundary::system::index;
 use crate::boundary::ui::chat::View;
 use crate::control::input::Wake;
-use crate::entity::chat::monk::{MonkNote, NoteAct, NoteTone, TextMark};
+use crate::entity::chat::monk::{MarkStyle, MonkNote, NoteAct, TextMark};
 use crate::entity::chat::{Conversation, EntryKind};
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::pipeline;
-use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::prompt::prose::ask::{CliJudge, Profile};
 use crate::entity::prompt::prose::findings::Place;
-use crate::entity::prompt::prose::{Clause, Finding, Sentence, analyze};
-use crate::entity::prompt::review::{Family, Group};
+use crate::entity::prompt::prose::{Clause, Finding, FindingKind, Sentence, analyze};
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::spell::{Lexicon, Spell};
-use crate::entity::style::MarkKind;
 
 /// Lunghezza delle frasi citate in una nota.
 const QUOTE_CHARS: usize = 160;
@@ -75,13 +70,13 @@ struct NoteKey {
 
 struct Note {
     shown: MonkNote,
-    mark: MarkKind,
+    mark: Option<MarkStyle>,
     /// Frase segnata e, per una coppia, l'altra.
     main: Place,
     other: Option<Place>,
     /// Da qui si ricava la correzione; `None` per i confronti con i file di istruzioni.
     finding: Option<Finding>,
-    link: Option<CodeSpot>,
+    link: Option<Link>,
     key: NoteKey,
 }
 
@@ -89,7 +84,7 @@ struct Note {
 #[derive(Default)]
 struct Analysis {
     judge: CliJudge,
-    conflicts: PromptConflictsState,
+    files: FilesState,
     rules: RulesState,
     /// Cartella dei file di istruzioni.
     root: PathBuf,
@@ -137,44 +132,38 @@ fn instructions_root(workspace: &Path, agent: &Path) -> PathBuf {
 }
 
 impl Note {
-    fn new(p: ProseNote, finding: Option<Finding>, text: &str, secrets: &KnownSecrets) -> Option<Self> {
-        let mut note = p.note;
-        let main = Place::new(text, note.range.clone())?;
-        let other = match p.other {
+    fn new(n: ProseNote, finding: Option<Finding>, text: &str, secrets: &KnownSecrets) -> Option<Self> {
+        let main = Place::new(text, n.range)?;
+        let other = match n.other {
             Some(range) => Some(Place::new(text, range)?),
             None => None,
         };
+        // Le note citano pezzi del testo: escono senza i valori dei segreti.
+        let hide = |s: &str| secrets.obscure(s).text;
         let part = |place: &Place| text[place.range.clone()].to_string();
         // Di un pronome o di un verbo si cita la frase, che è quella da sistemare.
-        let word = matches!(note.family, Family::RiferimentoOrfano | Family::VerbiVaghi);
+        let word = finding.as_ref().is_some_and(|f| matches!(f.kind, FindingKind::Orphan | FindingKind::Vague));
         let quote = |place: &Place| {
             let said = if word { place.sentence().trim_start_matches(['-', '*', '+', '•', ' ']) } else { &text[place.range.clone()] };
-            short(&secrets.obscure(said).text, QUOTE_CHARS)
+            short(&hide(said), QUOTE_CHARS)
         };
-        let link = note.files.iter().flatten().next().map(|f| (f.label.clone(), f.spot.clone()));
+        let title = hide(&n.title);
         let key = NoteKey {
-            title: note.title.clone(),
-            link: link.as_ref().map(|(label, _)| label.clone()),
+            title: title.clone(),
+            link: n.link.as_ref().map(|l| l.label.clone()),
             texts: [part(&main), other.as_ref().map(part).unwrap_or_default()],
         };
-        mask_notes(std::slice::from_mut(&mut note), secrets);
-        let severity = note.review_meta().severity;
         let mut places: Vec<&Place> = std::iter::once(&main).chain(&other).collect();
         places.sort_by_key(|p| p.range.start);
         let shown = MonkNote {
-            title: note.title,
-            tone: match note.family.group(severity) {
-                Group::Decide => NoteTone::Decide,
-                Group::Info => NoteTone::Info,
-                Group::Advice | Group::Spelling => NoteTone::Advice,
-            },
+            title,
+            tone: n.tone,
             quotes: places.into_iter().map(quote).collect(),
-            message: note.message,
-            fix: note.action,
-            link: link.as_ref().map(|(label, _)| secrets.obscure(label).text),
+            message: hide(&n.message),
+            fix: n.fix.map(|f| hide(&f.label)),
+            link: n.link.as_ref().map(|l| hide(&l.label)),
         };
-        let mark = MarkKind::for_note(note.family, severity, false);
-        Some(Self { shown, mark, main, other, finding, link: link.map(|(_, spot)| spot), key })
+        Some(Self { shown, mark: n.mark, main, other, finding, link: n.link, key })
     }
 
     /// Le frasi della nota, nell'ordine del testo: lo stesso di [`MonkNote::quotes`].
@@ -221,7 +210,7 @@ impl Analysis {
         self.notes.clear();
         self.open = None;
         self.interrupted = false;
-        self.conflicts.invalidate();
+        self.files.invalidate();
         if self.judge.failure().is_some() { self.judge.reset() } else { None }
     }
 
@@ -238,21 +227,21 @@ impl Analysis {
         let (profile, material) = (Profile::default(), source.attached || !source.skip.is_empty());
         // Prima il prompt: le sue domande passano davanti a quelle sulle regole.
         let found = analyze::from_clauses(sentences.clone(), clauses.clone(), material, &self.judge, &profile);
-        let (against, _) = prompt_prose_rules::against(with.rules, sentences, clauses, &self.judge, &profile);
-        let facts = Facts { text: &source.text, lang: source.lang, disabled: &[], antecedent: source.attached || source.answered };
+        let (against, _) = chat_prose_rules::against(with.rules, sentences, clauses, &self.judge, &profile);
+        let facts = Facts { text: &source.text, antecedent: source.attached || source.answered };
         let own = found.findings.into_iter().filter_map(|f| {
-            let note = prompt_prose_notes::notes(std::slice::from_ref(&f), &facts).pop()?;
+            let note = chat_prose_notes::note(&f, &facts)?;
             Note::new(note, Some(f), &source.text, with.secrets)
         });
-        let rules = prompt_prose_notes::against_notes(&against, &[], with.home);
-        let rules = rules.into_iter().filter_map(|p| Note::new(p, None, &source.text, with.secrets));
+        let rules = chat_prose_notes::against_notes(&against, with.home);
+        let rules = rules.into_iter().filter_map(|n| Note::new(n, None, &source.text, with.secrets));
         self.notes = own.chain(rules).filter(|n| !self.ignored.contains(&n.key)).collect();
         true
     }
 
     /// I file di istruzioni si stanno ancora leggendo.
     fn reads_rules(&self) -> bool {
-        self.conflicts.is_loading() || self.rules.is_reading()
+        self.files.is_loading() || self.rules.is_reading()
     }
 
     /// I dizionari non hanno ancora risposto su qualche parola.
@@ -299,13 +288,13 @@ impl Analysis {
         let mut out = Vec::new();
         for note in &self.notes {
             let open = self.open.as_ref() == Some(&note.key);
+            let both = note.finding.as_ref().is_some_and(|f| f.kind == FindingKind::Contrast);
             for (i, place) in std::iter::once(&note.main).chain(&note.other).enumerate() {
-                let kind = if i == 0 || matches!(note.mark, MarkKind::Contrast { .. }) { note.mark } else { MarkKind::None };
                 let (Some(start), Some(end)) = (utf16_at(&self.text, place.range.start), utf16_at(&self.text, place.range.end)) else {
                     continue;
                 };
-                out.extend(TextMark::from_kind(start, end, kind));
-                out.extend(TextMark::from_kind(start, end, if open { MarkKind::Outline } else { MarkKind::None }));
+                let styles = [note.mark.filter(|_| i == 0 || both), open.then_some(MarkStyle::Outline)];
+                out.extend(styles.into_iter().flatten().map(|style| TextMark::new(start, end, style)));
             }
         }
         out
@@ -313,13 +302,8 @@ impl Analysis {
 
     /// Che cosa scrive il pulsante della nota `i`, e dove.
     fn edit(&self, i: usize) -> Option<(Range<usize>, String)> {
-        let finding = self.notes.get(i)?.finding.as_ref()?;
-        let facts = Facts { text: &self.text, lang: lang(), disabled: &[], antecedent: false };
-        match prompt_prose_notes::notes(std::slice::from_ref(finding), &facts).pop()?.action {
-            NoteDo::Edit { range, replacement } => Some((range, replacement)),
-            NoteDo::Fix(s) => Some((s.range, s.replacement)),
-            _ => None,
-        }
+        let fix = chat_prose_notes::fix(self.notes.get(i)?.finding.as_ref()?, &self.text)?;
+        Some((fix.range, fix.text))
     }
 
     /// Apre la nota `i` e restituisce dove comincia la sua frase `quote`.
@@ -352,7 +336,7 @@ impl App {
         let composer = &chat.view.composer;
         let known = composer.pasted_blocks(&cwd);
         let material = pipeline::material_known(&text, composer.pasted(), &known);
-        let skip = prompt_prose_notes::unread(&text, composer.pasted(), &known, &material);
+        let skip = unread(&text, composer.pasted(), &known, &material);
         let (attached, answered) = (!composer.attached.is_empty(), has_answer(&chat.conversation));
         let tab = self.tabs.get(self.active);
         let workspace = PathBuf::from(tab.map(|t| t.cwd.as_str()).unwrap_or_default());
@@ -382,11 +366,11 @@ impl App {
         let Some(mut a) = self.chat_prose.panes.remove(&id) else { return };
         if a.source.is_some() {
             let (waker, root) = (self.win.waker(), a.root.clone());
-            a.conflicts.refresh(Some(root).filter(|r| !r.as_os_str().is_empty()), move || waker.wake(Wake::Prose));
+            a.files.refresh(Some(root).filter(|r| !r.as_os_str().is_empty()), move || waker.wake(Wake::Prose));
             let waker = self.win.waker();
-            let rules = a.rules.ready(a.conflicts.files(), lang(), move || waker.wake(Wake::Prose));
+            let rules = a.rules.ready(a.files.files(), lang(), move || waker.wake(Wake::Prose));
             // I valori dei segreti vivono solo per la durata di questa analisi.
-            let secrets = self.prompt_known_secrets();
+            let secrets = self.chat_known_secrets();
             let home = PathBuf::from(crate::control::workspace::home());
             let words = &self.chat_spell.speller;
             a.run(&With { words, rules: &rules, secrets: &secrets, home: Some(&home), now: Instant::now() });
@@ -452,7 +436,7 @@ impl App {
         for id in ids {
             let Some(mut a) = self.chat_prose.panes.remove(&id) else { continue };
             let waited = a.reads_rules();
-            let news = a.conflicts.poll() | a.rules.arrived() | self.smallmonk_collect(&mut a.judge);
+            let news = a.files.poll() | a.rules.arrived() | self.smallmonk_collect(&mut a.judge);
             let redo = news || waited && !a.reads_rules();
             self.chat_prose.panes.insert(id, a);
             if redo {
@@ -520,9 +504,9 @@ impl App {
             }
             NoteAct::Open => {
                 let root = a.root.clone();
-                let Some(spot) = a.notes.get(i).and_then(|n| n.link.clone()) else { return };
-                let path = root.join(spot.path.replace('/', std::path::MAIN_SEPARATOR_STR));
-                self.chat_log_open_file(Some(path).filter(|p| p.is_file()), spot.line.map(|l| l + 1));
+                let Some(link) = a.notes.get(i).and_then(|n| n.link.clone()) else { return };
+                let path = root.join(link.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+                self.chat_log_open_file(Some(path).filter(|p| p.is_file()), Some(link.line + 1));
             }
             NoteAct::Ignore => {
                 a.ignore(i);
@@ -535,10 +519,10 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::prompt_prose_rules::tests::read_file;
+    use super::super::chat_prose_rules::tests::read_file;
     use super::*;
     use crate::boundary::ui::chat::composer::Composer;
-    use crate::entity::chat::monk::MarkStyle;
+    use crate::entity::chat::monk::NoteTone;
     use crate::entity::chat::{ChatEvent, UserMessage};
     use crate::entity::prompt::prose::ask::{Next, Questions};
     use crate::entity::prompt::spell::Verdict;
@@ -756,6 +740,67 @@ mod tests {
     }
 
     #[test]
+    fn contrasts_survive_lists_and_typos_and_a_plain_prompt_has_no_notes() {
+        let cases = [
+            (
+                "Non modificare le API pubbliche.\n\n- Rinomina `total`\n- Cambia le API pubbliche degli ordini",
+                ["Cambia le API pubbliche degli ordini", "Non modificare le API pubbliche"],
+            ),
+            // Un refuso che cambia il senso.
+            ("nn aggiungere dipendenze. Installa zod per la validazione.", ["Installa zod per la validazione", "nn aggiungere dipendenze"]),
+        ];
+        for (text, marked) in cases {
+            let mut b = Bench::new(text);
+            b.press();
+            assert_eq!(under(&b, MarkStyle::Line), marked, "{text}: {:?}", b.titles());
+        }
+        let mut b = Bench::new("nn aggiungere dipendenze. Installa zod per la validazione.");
+        b.press();
+        assert!(b.a.notes[0].shown.message.ends_with("«nn» è letto come «non»."), "{}", b.a.notes[0].shown.message);
+        let mut b = Bench::new("Aggiungi il campo `sconto` alla griglia degli ordini. Non modificare le API pubbliche. Scrivi i test del campo.");
+        b.press();
+        assert!(b.a.notes.is_empty(), "{:?}", b.titles());
+    }
+
+    /// Testo da `SPRITZER_PROSE_TEXT` (un file) e agente da `SPRITZER_SMALLMONK` (`motore:modello:ragionamento`):
+    /// `cargo test --lib -- the_real_analyst_adds_its_notes --ignored --nocapture`
+    #[test]
+    #[ignore = "usa una CLI vera"]
+    fn the_real_analyst_adds_its_notes() {
+        use crate::boundary::system::smallmonk::Analyst;
+        use crate::entity::chat::Engine;
+        use crate::entity::smallmonk::Settings;
+        // Coppie che le sole regole non vedono, e un verbo vago.
+        const TEXT: &str = "Indenta la query con i tab. Rispondi in italiano. Ordina la lista per nome. Mostra i totali in alto. \
+            Indenta la query con quattro spazi. Rispondi in inglese. Ordina la lista per data. Mostra i totali in basso. Migliora il codice.";
+        let text = std::env::var("SPRITZER_PROSE_TEXT").map_or_else(|_| TEXT.to_string(), |f| std::fs::read_to_string(f).expect("prompt"));
+        let choice = std::env::var("SPRITZER_SMALLMONK").unwrap_or_else(|_| "claude:haiku".into());
+        let mut parts = choice.splitn(3, ':').map(str::to_string);
+        let engine = Engine::from_id(&parts.next().unwrap_or_default()).expect("motore");
+        let (model, effort) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = crate::control::input::Waker::new(move |_| tx.send(()).unwrap_or(()));
+        let mut analyst = Analyst::new(waker, Settings { engine, model, effort, ..Settings::default() });
+        let show = |b: &Bench| b.a.notes.iter().for_each(|n| println!("  {:?} {:?} {}", n.shown.tone, n.shown.quotes, n.shown.message));
+        let mut b = Bench::new(&text);
+        b.press();
+        println!("Sole regole:");
+        show(&b);
+        let request = b.sent.last().expect("niente da chiedere").request(&|t| t.to_string());
+        println!("\n{request}\n");
+        let start = Instant::now();
+        analyst.ask(request);
+        rx.recv_timeout(std::time::Duration::from_secs(180)).expect("nessun esito");
+        let (_, result) = analyst.take_results().pop().expect("esito");
+        println!("dopo {:?}: {result:?}\n", start.elapsed());
+        assert!(b.answer(result));
+        assert_eq!(b.a.judge.failure(), None);
+        println!("Con l'analista:");
+        show(&b);
+        assert_eq!(b.a.judge.next(), Next::Wait, "tutto ha avuto risposta");
+    }
+
+    #[test]
     fn pasted_material_and_code_stay_out() {
         let log = "Installa zod per la validazione.";
         let text = format!("Non aggiungere dipendenze.\n{log}\nRinomina `total` in `amount`.");
@@ -781,8 +826,8 @@ mod tests {
         assert_eq!((n.shown.tone, n.shown.link.as_deref(), n.shown.fix.as_deref()), (NoteTone::Info, Some("CLAUDE.md:4"), None));
         assert_eq!(n.shown.quotes, ["Installa zod per la validazione"]);
         assert!(n.shown.message.contains("Non aggiungere dipendenze esterne"), "{}", n.shown.message);
-        let spot = n.link.as_ref().expect("collegamento");
-        assert_eq!((spot.path.as_str(), spot.line), ("CLAUDE.md", Some(3)));
+        let link = n.link.as_ref().expect("collegamento");
+        assert_eq!((link.path.as_str(), link.line), ("CLAUDE.md", 3));
         assert!(b.a.marks().is_empty(), "è un'informazione: niente segno");
         assert_eq!(b.a.edit(0), None);
     }
@@ -813,7 +858,7 @@ mod tests {
         let text = "Usa la password estate2024. Usa la password estate2024.";
         let second = 28..54;
         let f = Finding {
-            kind: crate::entity::prompt::prose::FindingKind::Repetition,
+            kind: FindingKind::Repetition,
             range: second,
             other: Some(0..26),
             certain: false,
@@ -821,8 +866,7 @@ mod tests {
             rewrite: None,
             fixes: Vec::new(),
         };
-        let facts = Facts { text, lang: Lang::It, disabled: &[], antecedent: false };
-        let p = prompt_prose_notes::notes(std::slice::from_ref(&f), &facts).pop().expect("nota");
+        let p = chat_prose_notes::note(&f, &Facts { text, antecedent: false }).expect("nota");
         let n = Note::new(p, Some(f), text, &secrets).expect("nota");
         assert_eq!(n.shown.quotes.len(), 2);
         assert!(!format!("{:?}", n.shown).contains("estate2024"), "{:?}", n.shown);

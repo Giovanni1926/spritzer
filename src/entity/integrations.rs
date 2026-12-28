@@ -15,8 +15,8 @@ use serde_json::Value;
 
 /// Strumenti che fanno una domanda all'utente (scelte, approvazione del piano).
 pub const QUESTION_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
-/// Strumenti ascoltati in `PreToolUse`: domande, modifica dei file (perimetro) e shell (build).
-pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell";
+/// Strumenti ascoltati in `PreToolUse`: domande e shell (avviso sulle build).
+pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Bash|PowerShell";
 /// Eventi hook di Claude Code collegati dal bridge `spritzer hook` e loro `matcher`
 /// (`None` = evento senza matcher, tutti gli strumenti).
 pub const HOOK_EVENTS: [(&str, Option<&str>); 7] = [
@@ -30,13 +30,14 @@ pub const HOOK_EVENTS: [(&str, Option<&str>); 7] = [
 ];
 
 /// Vero se fra i gruppi `hooks` di un evento in `settings.json` c'è il bridge atteso: un hook
-/// il cui comando è riconosciuto da `is_bridge` e il `matcher` combacia (`None` = gruppo senza
-/// matcher).
+/// il cui comando è riconosciuto da `is_bridge` e il `matcher` comprende tutti gli strumenti attesi
+/// (`None` = gruppo senza matcher). Uno strumento in più, dei collegamenti di versioni precedenti,
+/// non conta.
 pub fn hook_group_matches(groups: &Value, matcher: Option<&str>, is_bridge: &dyn Fn(&str) -> bool) -> bool {
     let Some(gs) = groups.as_array() else { return false };
     gs.iter().any(|g| {
         let matcher_ok = match matcher {
-            Some(m) => g.get("matcher").and_then(Value::as_str) == Some(m),
+            Some(m) => g.get("matcher").and_then(Value::as_str).is_some_and(|have| m.split('|').all(|t| have.split('|').any(|h| h == t))),
             None => g.get("matcher").is_none_or(Value::is_null),
         };
         matcher_ok
@@ -390,10 +391,10 @@ mod tests {
     }
 
     #[test]
-    fn hook_events_cover_edit_write_and_bash() {
+    fn hook_events_cover_questions_and_shell() {
         let matcher = |event: &str| HOOK_EVENTS.iter().find(|(e, _)| *e == event).and_then(|(_, m)| *m);
         let pre = matcher("PreToolUse").unwrap();
-        for tool in ["AskUserQuestion", "ExitPlanMode", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"] {
+        for tool in ["AskUserQuestion", "ExitPlanMode", "Bash", "PowerShell"] {
             assert!(pre.split('|').any(|t| t == tool), "PreToolUse senza {tool}: {pre}");
         }
         assert_eq!(matcher("PostToolUse"), Some(QUESTION_TOOLS));
@@ -418,6 +419,10 @@ mod tests {
         ]);
         assert!(hook_group_matches(&groups, Some(QUESTION_TOOLS), &bridge));
         assert!(!hook_group_matches(&groups, Some(PRETOOLUSE_TOOLS), &bridge));
+        let wider = serde_json::json!([
+            { "matcher": format!("Edit|{PRETOOLUSE_TOOLS}|Write"), "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] }
+        ]);
+        assert!(hook_group_matches(&wider, Some(PRETOOLUSE_TOOLS), &bridge), "strumenti in più");
         assert!(!hook_group_matches(&groups, None, &bridge));
         let no_matcher = serde_json::json!([
             { "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] }

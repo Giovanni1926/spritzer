@@ -1,15 +1,12 @@
-//! Risoluzione dei riferimenti scritti nel prompt: estrazione di menzioni e deittici e scelta fra
-//! i candidati trovati nell'indice, nel catalogo SQL o in git.
+//! Riferimenti scritti in un messaggio: estrazione di menzioni e deittici e scelta fra i candidati
+//! trovati nell'indice.
 //!
-//! Puro e senza I/O: qui non si aprono file né si avviano ricerche. Il control (quando ci sarà la
-//! finestra del prompt) chiede le definizioni con `IndexRegistry::symbols`, i file con `search`,
-//! il catalogo SQL con `sql_catalog::ready` e i commit del giorno prima con `git`; poi passa i
-//! candidati a queste funzioni. Le righe sono sempre 0-based, come nell'indice; [`Reference::label`]
-//! le mostra 1-based (`file:riga`).
+//! Puro e senza I/O: definizioni e file li cerca il control nell'indice del workspace e li passa
+//! qui. Le righe sono sempre 0-based, come nell'indice; [`Candidate::label`] le mostra 1-based
+//! (`file:riga`).
 
 use crate::entity::index::fuzzy;
 use crate::entity::index::{Hit, Origin, SymbolKind};
-use crate::entity::sql_catalog::{Catalog, Load, Obj, ObjKind};
 use regex_lite::{Regex, RegexBuilder};
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -498,15 +495,13 @@ pub enum CandidateKind {
     Symbol(SymbolKind),
     /// Occorrenza di testo o uso (non una definizione).
     Text,
-    /// Voce del catalogo SQL.
-    Table { schema: Option<String>, kind: ObjKind },
 }
 
 /// Possibile bersaglio di una menzione.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Candidate {
     pub name: String,
-    /// Percorso relativo con `/`; `None` per le tabelle.
+    /// Percorso relativo con `/`.
     pub file: Option<String>,
     /// Riga 0-based; `None` per i file senza riga.
     pub line: Option<u32>,
@@ -535,17 +530,6 @@ impl Candidate {
         Candidate { name, file: Some(path), line: None, col: 0, kind: CandidateKind::File }
     }
 
-    /// Voce del catalogo SQL.
-    pub fn table(schema: Option<&str>, name: impl Into<String>, kind: ObjKind) -> Candidate {
-        Candidate {
-            name: name.into(),
-            file: None,
-            line: None,
-            col: 0,
-            kind: CandidateKind::Table { schema: schema.map(str::to_string), kind },
-        }
-    }
-
     /// Candidato da un risultato dell'indice (`Found` del boundary). Il nome si allarga
     /// all'identificatore intero attorno all'occorrenza (`parse` in `parse_status()`).
     pub fn from_hit(hit: &Hit, def: Option<SymbolKind>) -> Candidate {
@@ -562,113 +546,12 @@ impl Candidate {
         Candidate { name, file: Some(file), line: Some(hit.line), col, kind }
     }
 
-    /// Posizione leggibile (`file:riga` 1-based, `schema.tabella`, ...).
+    /// Posizione leggibile (`file:riga` 1-based).
     pub fn label(&self) -> String {
-        match (&self.kind, &self.file) {
-            (CandidateKind::Table { schema: Some(s), .. }, None) => format!("{s}.{}", self.name),
-            (_, Some(f)) => match self.line {
-                Some(l) => format!("{f}:{}", l.saturating_add(1)),
-                None => f.clone(),
-            },
-            _ => self.name.clone(),
-        }
-    }
-
-    /// Riferimento da mettere nel «Dopo».
-    pub fn reference(&self) -> Reference {
-        match &self.kind {
-            CandidateKind::Table { schema, kind } => {
-                Reference::Table { schema: schema.clone(), name: self.name.clone(), kind: *kind }
-            }
-            _ => match &self.file {
-                Some(path) => Reference::File {
-                    path: path.clone(),
-                    line: self.line,
-                    col: matches!(self.kind, CandidateKind::Symbol(_) | CandidateKind::Text).then_some(self.col),
-                },
-                None => Reference::File { path: self.name.clone(), line: self.line, col: None },
-            },
-        }
-    }
-}
-
-/// Riferimento risolto, da aggiungere al «Dopo».
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Reference {
-    /// Posizione in un file del workspace; `line` 0-based.
-    File { path: String, line: Option<u32>, col: Option<u32> },
-    /// Voce del catalogo SQL.
-    Table { schema: Option<String>, name: String, kind: ObjKind },
-    /// Commit di git.
-    Commit { hash: String, date: String, subject: String },
-    /// Errore preso da un pane.
-    PaneError { pane: u32, line: Option<u32>, text: String },
-}
-
-impl Reference {
-    /// Testo mostrato all'utente (`src/entity/sql.rs:1985`, `dbo.orders`, `abc1234 correzione`).
-    pub fn label(&self) -> String {
-        match self {
-            Reference::File { path, line: Some(l), .. } => format!("{path}:{}", l.saturating_add(1)),
-            Reference::File { path, .. } => path.clone(),
-            Reference::Table { schema: Some(s), name, .. } => format!("{s}.{name}"),
-            Reference::Table { schema: None, name, .. } => name.clone(),
-            Reference::Commit { hash, subject, .. } => {
-                let short = &hash[..hash.len().min(7)];
-                if subject.is_empty() {
-                    short.to_string()
-                } else {
-                    format!("{short} {subject}")
-                }
-            }
-            Reference::PaneError { pane, text, .. } => {
-                let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-                format!("pane {pane}: {first}")
-            }
-        }
-    }
-}
-
-/// Nota mostrata nella finestra per una menzione non risolta in modo univoco.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Note {
-    /// Più candidati: l'utente sceglie quale mettere nel «Dopo».
-    Choose { mention: String, candidates: Vec<Candidate> },
-    /// Nessun candidato esatto ma uno vicino (refuso).
-    Forse { mention: String, suggestion: Candidate },
-}
-
-impl Note {
-    /// Titolo della nota: «Scegli» oppure «Forse `nome`».
-    pub fn title(&self) -> String {
-        match self {
-            Note::Choose { .. } => "Scegli".to_string(),
-            Note::Forse { suggestion, .. } => format!("Forse `{}`", suggestion.name),
-        }
-    }
-}
-
-/// Esito della risoluzione di una menzione o di un deittico.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Resolution {
-    /// Riferimenti certi da aggiungere al «Dopo».
-    pub references: Vec<Reference>,
-    /// Note per l'utente (ambiguità, refusi).
-    pub notes: Vec<Note>,
-}
-
-impl Resolution {
-    /// Aggiunge un altro esito, senza doppioni.
-    pub fn merge(&mut self, other: Resolution) {
-        for r in other.references {
-            if !self.references.contains(&r) {
-                self.references.push(r);
-            }
-        }
-        for n in other.notes {
-            if !self.notes.contains(&n) {
-                self.notes.push(n);
-            }
+        match (&self.file, self.line) {
+            (Some(f), Some(l)) => format!("{f}:{}", l.saturating_add(1)),
+            (Some(f), None) => f.clone(),
+            (None, _) => self.name.clone(),
         }
     }
 }
@@ -712,142 +595,55 @@ impl Resolution {
 // Scelta fra i candidati
 // ---------------------------------------------------------------------------------------------
 
-/// Risolve una menzione con i candidati esatti e quelli vicini forniti dall'esterno (indice e
-/// catalogo SQL). Più candidati esatti: decide il materiale incollato (`pasted`) se uno solo è
-/// nominato lì, altrimenti nota «Scegli». Nessun esatto: il nome più vicino entro la soglia di
-/// refuso diventa nota «Forse `nome`».
-pub fn resolve_candidates(mention: &Mention, exact: &[Candidate], near: &[Candidate], pasted: &str) -> Resolution {
-    let exact = dedup_sorted(exact.to_vec());
-    if !exact.is_empty() {
-        if exact.len() == 1 {
-            return Resolution { references: vec![exact[0].reference()], notes: Vec::new() };
-        }
-        if let Some(pick) = pasted_pick(&exact, pasted) {
-            return Resolution { references: vec![pick.reference()], notes: Vec::new() };
-        }
-        return Resolution {
-            references: Vec::new(),
-            notes: vec![Note::Choose { mention: mention.text.clone(), candidates: exact }],
-        };
-    }
+/// Che cosa si è trovato per una menzione.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolved {
+    One(Candidate),
+    /// Più candidati con quel nome, in ordine di posizione.
+    Many(Vec<Candidate>),
+    /// Nessuno con quel nome, ma uno vicino (refuso).
+    Near(Candidate),
+    None,
+}
 
-    let near = dedup_sorted(near.to_vec());
-    if near.is_empty() {
-        return Resolution::default();
+impl Resolved {
+    /// `None` se non c'è nessun candidato esatto.
+    fn exact(candidates: Vec<Candidate>) -> Option<Self> {
+        let mut found = dedup_sorted(candidates);
+        match found.len() {
+            0 => None,
+            1 => found.pop().map(Resolved::One),
+            _ => Some(Resolved::Many(found)),
+        }
+    }
+}
+
+/// Risolve una menzione con i candidati esatti e quelli vicini trovati nell'indice. Senza esatti
+/// vale il nome più vicino entro la soglia di refuso.
+pub fn resolve_candidates(mention: &Mention, exact: &[Candidate], near: &[Candidate]) -> Resolved {
+    if let Some(found) = Resolved::exact(exact.to_vec()) {
+        return found;
     }
     let query = mention.text.rsplit('.').next().unwrap_or(&mention.text);
-    let mut best: Option<(usize, Candidate)> = None;
-    for c in near {
-        let Some(d) = typo_distance(query, &c.name) else { continue };
-        let better = match &best {
-            None => true,
-            Some((bd, bc)) => d < *bd || (d == *bd && c < *bc),
-        };
-        if better {
-            best = Some((d, c));
-        }
-    }
-    match best {
-        Some((_, suggestion)) => Resolution {
-            references: Vec::new(),
-            notes: vec![Note::Forse { mention: mention.text.clone(), suggestion }],
-        },
-        None => Resolution::default(),
-    }
+    let near = near.iter().filter_map(|c| Some((typo_distance(query, &c.name)?, c)));
+    near.min().map_or(Resolved::None, |(_, c)| Resolved::Near(c.clone()))
 }
 
 /// Risolve una menzione di percorso fra i file del workspace (`paths` relativi con `/`), usando
 /// l'indice fuzzy di `entity::index::fuzzy` per il refuso.
-pub fn resolve_file(mention: &Mention, paths: &[String], pasted: &str) -> Resolution {
+pub fn resolve_file(mention: &Mention, paths: &[String]) -> Resolved {
     let q = normalize_path(strip_line_suffix(mention.text.trim()));
     let ql = q.to_lowercase();
-    let mut exact: Vec<Candidate> = Vec::new();
-    for p in paths {
-        let pn = normalize_path(p);
-        let pl = pn.to_lowercase();
-        let base = pl.rsplit('/').next().unwrap_or(&pl);
-        let hit = pl == ql || pl.ends_with(&format!("/{ql}")) || (!ql.contains('/') && base == ql);
-        if hit {
-            exact.push(Candidate::file(pn));
-        }
-    }
-    let exact = dedup_sorted(exact);
-    if !exact.is_empty() {
-        if exact.len() == 1 {
-            return Resolution { references: vec![exact[0].reference()], notes: Vec::new() };
-        }
-        if let Some(pick) = pasted_pick(&exact, pasted) {
-            return Resolution { references: vec![pick.reference()], notes: Vec::new() };
-        }
-        return Resolution {
-            references: Vec::new(),
-            notes: vec![Note::Choose { mention: mention.text.clone(), candidates: exact }],
-        };
-    }
-    let ranked = fuzzy::rank(&q, paths.iter().map(String::as_str), 5);
-    let Some(top) = ranked.first() else {
-        return Resolution::default();
+    let named = |p: &&String| {
+        let p = normalize_path(p).to_lowercase();
+        p == ql || p.ends_with(&format!("/{ql}"))
     };
-    let path = &paths[top.index as usize];
-    let suggestion = Candidate::file(normalize_path(path));
-    Resolution {
-        references: Vec::new(),
-        notes: vec![Note::Forse { mention: mention.text.clone(), suggestion }],
+    if let Some(found) = Resolved::exact(paths.iter().filter(named).map(Candidate::file).collect()) {
+        return found;
     }
-}
-
-/// Candidati esatti del catalogo SQL (tabelle e viste già lette) per la menzione o il nome.
-pub fn table_candidates(cat: &Catalog, query: &str) -> Vec<Candidate> {
-    let (want_schema, want_name) = match query.rsplit_once('.') {
-        Some((s, n)) if !s.is_empty() && !n.is_empty() => (Some(s), n),
-        _ => (None, query),
-    };
-    let want_l = want_name.to_lowercase();
-    let mut out = Vec::new();
-    for schema in &cat.schemas {
-        if let Some(ws) = want_schema
-            && !schema.name.eq_ignore_ascii_case(ws)
-        {
-            continue;
-        }
-        collect_tables(schema, Some(&want_l), &mut out);
-    }
-    dedup_sorted(out)
-}
-
-/// Risolve una menzione di tabella nel catalogo SQL: esatta (una o più, anche fra schemi diversi)
-/// o, se non c'è, il nome di tabella più vicino come refuso.
-pub fn resolve_table(mention: &Mention, cat: &Catalog, pasted: &str) -> Resolution {
-    let exact = table_candidates(cat, &mention.text);
-    if !exact.is_empty() {
-        return resolve_candidates(mention, &exact, &[], pasted);
-    }
-    let mut all = Vec::new();
-    for schema in &cat.schemas {
-        collect_tables(schema, None, &mut all);
-    }
-    let all = dedup_sorted(all);
-    resolve_candidates(mention, &[], &all, pasted)
-}
-
-fn collect_tables(schema: &crate::entity::sql_catalog::Schema, want_l: Option<&str>, out: &mut Vec<Candidate>) {
-    let matches = |obj: &Obj| want_l.is_none_or(|w| obj.name.to_lowercase() == w);
-    for folder in &schema.folders {
-        if !folder.kind.has_columns() {
-            continue;
-        }
-        if let Load::Ready(items) = &folder.items {
-            for obj in items.iter().filter(|o| matches(o)) {
-                out.push(Candidate::table(Some(&schema.name), &obj.name, folder.kind));
-            }
-        }
-    }
-    for lookup in &schema.lookups {
-        if let Load::Ready(page) = &lookup.found {
-            for obj in page.rows.iter().filter(|o| o.kind.has_columns() && matches(o)) {
-                out.push(Candidate::table(Some(&schema.name), &obj.name, obj.kind));
-            }
-        }
+    match fuzzy::rank(&q, paths.iter().map(String::as_str), 5).first() {
+        Some(top) => Resolved::Near(Candidate::file(&paths[top.index as usize])),
+        None => Resolved::None,
     }
 }
 
@@ -909,242 +705,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
-/// Il materiale incollato decide fra più candidati se nomina uno solo di essi (percorso, modulo
-/// `entity::sql`, nome di file, oppure `schema.tabella`).
-fn pasted_pick(candidates: &[Candidate], pasted: &str) -> Option<Candidate> {
-    if pasted.trim().is_empty() {
-        return None;
-    }
-    let mut best: Option<(usize, i32)> = None;
-    let mut ties = 0usize;
-    for (i, c) in candidates.iter().enumerate() {
-        let score = pasted_evidence(c, pasted);
-        if score <= 0 {
-            continue;
-        }
-        match best {
-            None => {
-                best = Some((i, score));
-                ties = 1;
-            }
-            Some((_, b)) if score > b => {
-                best = Some((i, score));
-                ties = 1;
-            }
-            Some((_, b)) if score == b => ties += 1,
-            _ => {}
-        }
-    }
-    if ties == 1 {
-        best.map(|(i, _)| candidates[i].clone())
-    } else {
-        None
-    }
-}
-
-fn pasted_evidence(c: &Candidate, pasted: &str) -> i32 {
-    let p = pasted.to_lowercase().replace('\\', "/");
-    match &c.kind {
-        CandidateKind::Table { schema, .. } => {
-            let mut score = 0;
-            if let Some(s) = schema {
-                let q = format!("{}.{}", s, c.name).to_lowercase();
-                if contains_token(&p, &q) {
-                    score += 70;
-                }
-            }
-            if c.name.chars().count() >= 4 && contains_token(&p, &c.name.to_lowercase()) {
-                score += 30;
-            }
-            score
-        }
-        _ => {
-            let Some(file) = &c.file else { return 0 };
-            let f = file.to_lowercase().replace('\\', "/");
-            let f = f.trim_start_matches("./");
-            let mut score = 0;
-            if contains_token(&p, f) {
-                score += 100;
-            }
-            if let Some(parts) = module_parts(f) {
-                for i in 0..parts.len().saturating_sub(1) {
-                    let suffix = parts[i..].join("::");
-                    if contains_token(&p, &suffix) {
-                        score += if i == 0 { 80 } else { 60 };
-                        break;
-                    }
-                }
-            }
-            let name = f.rsplit('/').next().unwrap_or(f);
-            if name.contains('.') && contains_token(&p, name) {
-                score += 50;
-            }
-            score
-        }
-    }
-}
-
-/// `src/entity/sql.rs` → `["entity", "sql"]` (toglie la radice sorgente e l'estensione).
-fn module_parts(file: &str) -> Option<Vec<String>> {
-    let stem = match file.rsplit_once('.') {
-        Some((s, ext)) if !s.is_empty() && !ext.contains('/') => s,
-        _ => file,
-    };
-    let mut parts: Vec<String> = stem.split('/').filter(|p| !p.is_empty()).map(str::to_string).collect();
-    if matches!(parts.first().map(String::as_str), Some("src" | "lib" | "crates")) {
-        parts.remove(0);
-    }
-    (parts.len() >= 2).then_some(parts)
-}
-
-/// `needle` compare in `hay` (entrambi già minuscoli) con confini non alfanumerici.
-fn contains_token(hay: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return false;
-    }
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    hay.match_indices(needle).any(|(i, _)| {
-        let before = hay[..i].chars().next_back();
-        let after = hay[i + needle.len()..].chars().next();
-        !before.is_some_and(word) && !after.is_some_and(word)
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Deittici
-// ---------------------------------------------------------------------------------------------
-
-/// Errore osservato in un pane (o in una shell della stessa cartella).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PaneError {
-    pub pane: u32,
-    /// Riga 0-based nel pane, se nota.
-    pub line: Option<u32>,
-    pub text: String,
-}
-
-/// Commit letto da git con i file toccati (percorsi relativi, `/`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Commit {
-    pub hash: String,
-    /// `YYYY-MM-DD`.
-    pub date: String,
-    pub subject: String,
-    pub files: Vec<String>,
-}
-
-impl Commit {
-    pub fn short_hash(&self) -> &str {
-        let n = self.hash.len().min(7);
-        &self.hash[..n]
-    }
-}
-
-/// Fatti di sessione per i deittici, forniti dal control (che sa documento attivo, errori dei pane
-/// e commit letti da git).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DeicticContext<'a> {
-    /// Documento attivo nell'editor, percorso relativo al workspace.
-    pub active_file: Option<&'a str>,
-    /// Ultimo errore nel pane di destinazione.
-    pub target_error: Option<&'a PaneError>,
-    /// Ultimi errori delle shell nella stessa cartella del pane di destinazione.
-    pub folder_errors: &'a [PaneError],
-    /// Commit del giorno prima, anche di file non citati (si filtra qui).
-    pub yesterday_commits: &'a [Commit],
-}
-
-/// Risolve un deittico; `cited_files` sono i file già risolti dalle menzioni del prompt (servono a
-/// «ieri»).
-pub fn resolve_deictic(kind: DeicticKind, ctx: &DeicticContext<'_>, cited_files: &[String]) -> Resolution {
-    match kind {
-        DeicticKind::ThisFile => match ctx.active_file.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(path) => Resolution {
-                references: vec![Reference::File { path: normalize_path(path), line: None, col: None }],
-                notes: Vec::new(),
-            },
-            None => Resolution::default(),
-        },
-        DeicticKind::TheError => {
-            let pick = ctx
-                .target_error
-                .filter(|e| !e.text.trim().is_empty())
-                .or_else(|| ctx.folder_errors.iter().find(|e| !e.text.trim().is_empty()));
-            match pick {
-                Some(e) => Resolution {
-                    references: vec![Reference::PaneError {
-                        pane: e.pane,
-                        line: e.line,
-                        text: e.text.trim().to_string(),
-                    }],
-                    notes: Vec::new(),
-                },
-                None => Resolution::default(),
-            }
-        }
-        DeicticKind::Yesterday => {
-            let cited: Vec<String> = cited_files.iter().map(|f| normalize_path(f)).filter(|f| !f.is_empty()).collect();
-            let mut references = Vec::new();
-            for c in ctx.yesterday_commits {
-                let touches = if cited.is_empty() {
-                    true
-                } else {
-                    c.files.iter().any(|f| {
-                        let cf = normalize_path(f);
-                        cited.iter().any(|q| path_matches(&cf, q))
-                    })
-                };
-                if touches {
-                    let r = Reference::Commit { hash: c.hash.clone(), date: c.date.clone(), subject: c.subject.clone() };
-                    if !references.contains(&r) {
-                        references.push(r);
-                    }
-                }
-            }
-            Resolution { references, notes: Vec::new() }
-        }
-    }
-}
-
-/// Risolve tutti i deittici presenti nell'estrazione.
-pub fn resolve_deictics(extraction: &Extraction, ctx: &DeicticContext<'_>, cited_files: &[String]) -> Resolution {
-    let mut out = Resolution::default();
-    for d in &extraction.deictics {
-        out.merge(resolve_deictic(d.kind, ctx, cited_files));
-    }
-    out
-}
-
-fn path_matches(file: &str, cited: &str) -> bool {
-    let f = file.to_lowercase();
-    let c = cited.to_lowercase();
-    f == c
-        || f.ends_with(&format!("/{c}"))
-        || (!c.contains('/') && f.rsplit('/').next().is_some_and(|n| n == c))
-}
-
-/// Data `YYYY-MM-DD` del giorno prima, dal tempo Unix e dallo scarto del fuso locale in secondi.
-pub fn yesterday_date(now_unix: i64, utc_offset_secs: i64) -> String {
-    let local = now_unix.saturating_add(utc_offset_secs);
-    let days = local.div_euclid(86_400) - 1;
-    let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// Giorno civile (anno, mese, giorno) dal numero di giorni dall'epoca (algoritmo `civil_from_days`).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1165,7 +725,6 @@ mod tests {
         // URL con ancora e numero di issue non sono file.
         assert!(extract("vedi https://a.it/x.md#misure e la issue #151").mentions.is_empty());
     }
-    use crate::entity::sql_catalog::{Answer, Branch, ObjKind, Page, Schemas};
 
     fn m(text: &str) -> Mention {
         Mention { text: text.to_string(), kind: MentionKind::Symbol, quoted: true, start: 0, end: text.len() }
@@ -1173,10 +732,6 @@ mod tests {
 
     fn sym(name: &str, file: &str, line0: u32, kind: SymbolKind) -> Candidate {
         Candidate::symbol(name, file, line0, 0, kind)
-    }
-
-    fn labels(r: &Resolution) -> Vec<String> {
-        r.references.iter().map(Reference::label).collect()
     }
 
     #[test]
@@ -1235,175 +790,40 @@ mod tests {
     }
 
     #[test]
-    fn simbolo_unico_diventa_riferimento_file_riga() {
-        let mention = m("split_plsql_units");
-        let c = sym("split_plsql_units", "src/entity/sql.rs", 1984, SymbolKind::Fn);
-        let r = resolve_candidates(&mention, &[c], &[], "");
-        assert_eq!(labels(&r), ["src/entity/sql.rs:1985"]);
-        assert!(r.notes.is_empty());
-    }
-
-    #[test]
-    fn simbolo_ambiguo_scegli_con_tre_candidati() {
-        let mention = m("split");
+    fn simbolo_unico_o_ambiguo() {
+        let one = sym("split_plsql_units", "src/entity/sql.rs", 1984, SymbolKind::Fn);
+        let twice = [one.clone(), one.clone()];
+        assert_eq!(resolve_candidates(&m("split_plsql_units"), &twice, &[]), Resolved::One(one));
         let cs = [
             sym("split", "src/entity/sql.rs", 1445, SymbolKind::Fn),
             sym("split", "src/entity/layout.rs", 78, SymbolKind::Fn),
             sym("split", "src/control/app/panes.rs", 146, SymbolKind::Fn),
         ];
-        let r = resolve_candidates(&mention, &cs, &[], "");
-        assert!(r.references.is_empty());
-        assert_eq!(r.notes.len(), 1);
-        let Note::Choose { candidates, .. } = &r.notes[0] else { panic!("attesa nota Scegli") };
-        assert_eq!(r.notes[0].title(), "Scegli");
+        let Resolved::Many(candidates) = resolve_candidates(&m("split"), &cs, &[]) else { panic!("tre candidati") };
         let got: Vec<String> = candidates.iter().map(Candidate::label).collect();
-        assert_eq!(
-            got,
-            ["src/control/app/panes.rs:147", "src/entity/layout.rs:79", "src/entity/sql.rs:1446"]
-        );
+        assert_eq!(got, ["src/control/app/panes.rs:147", "src/entity/layout.rs:79", "src/entity/sql.rs:1446"]);
     }
 
     #[test]
-    fn materiale_incollato_decide_fra_i_candidati() {
-        let mention = m("split");
-        let cs = [
-            sym("split", "src/entity/sql.rs", 1445, SymbolKind::Fn),
-            sym("split", "src/entity/layout.rs", 78, SymbolKind::Fn),
-            sym("split", "src/control/app/panes.rs", 146, SymbolKind::Fn),
-        ];
-        let pasted = "error[E0599]: no function `split` found in `entity::sql`\n  --> src\\entity\\sql.rs:1446:1";
-        let r = resolve_candidates(&mention, &cs, &[], pasted);
-        assert_eq!(labels(&r), ["src/entity/sql.rs:1446"]);
-        assert!(r.notes.is_empty());
-        // Materiale che non nomina nessuno: resta la scelta.
-        let r = resolve_candidates(&mention, &cs, &[], "un log qualsiasi");
-        assert_eq!(r.notes.len(), 1);
-        assert!(matches!(r.notes[0], Note::Choose { .. }));
-    }
-
-    #[test]
-    fn refuso_diventa_forse_col_nome_piu_vicino() {
-        let mention = m("parse_staus");
+    fn un_refuso_trova_il_nome_piu_vicino() {
         let near = [
-            sym("parse_status", "src/boundary/system/git.rs", 182, SymbolKind::Fn),
             sym("parse_run", "src/entity/sql.rs", 10, SymbolKind::Fn),
+            sym("parse_status", "src/boundary/system/git.rs", 182, SymbolKind::Fn),
         ];
-        let r = resolve_candidates(&mention, &[], &near, "");
-        assert!(r.references.is_empty());
-        let Note::Forse { suggestion, .. } = &r.notes[0] else { panic!("attesa nota Forse") };
-        assert_eq!(r.notes[0].title(), "Forse `parse_status`");
-        assert_eq!(suggestion.label(), "src/boundary/system/git.rs:183");
-        // Troppo lontano: nessuna nota.
-        let r = resolve_candidates(&m("zzzzzzzz"), &[], &near, "");
-        assert!(r.notes.is_empty() && r.references.is_empty());
+        assert_eq!(resolve_candidates(&m("parse_staus"), &[], &near), Resolved::Near(near[1].clone()));
+        assert_eq!(resolve_candidates(&m("zzzzzzzz"), &[], &near), Resolved::None, "troppo lontano");
     }
 
     #[test]
-    fn percorso_unico_e_ambiguo() {
-        let paths = vec!["src/entity/sql.rs".to_string(), "tests/sql.rs".to_string()];
-        let mention = Mention { text: "src/entity/sql.rs".into(), kind: MentionKind::Path, quoted: false, start: 0, end: 17 };
-        let r = resolve_file(&mention, &paths, "");
-        assert_eq!(labels(&r), ["src/entity/sql.rs"]);
-
-        let mention = Mention { text: "sql.rs".into(), kind: MentionKind::Path, quoted: false, start: 0, end: 6 };
-        let r = resolve_file(&mention, &paths, "");
-        assert!(r.references.is_empty());
-        assert_eq!(r.notes[0].title(), "Scegli");
-        // Il materiale incollato nomina un percorso: sceglie quello.
-        let r = resolve_file(&mention, &paths, "panico in src/entity/sql.rs:12");
-        assert_eq!(labels(&r), ["src/entity/sql.rs"]);
-
-        // Refuso di percorso: fuzzy.
-        let typo = Mention { text: "src/entty/sql.rs".into(), kind: MentionKind::Path, quoted: false, start: 0, end: 17 };
-        let r = resolve_file(&typo, &paths, "");
-        assert_eq!(r.notes[0].title(), "Forse `sql.rs`");
-        let Note::Forse { suggestion, .. } = &r.notes[0] else { panic!() };
-        assert_eq!(suggestion.label(), "src/entity/sql.rs");
-    }
-
-    #[test]
-    fn catalogo_sql_tabelle_e_schemi() {
-        let mut cat = Catalog::new(Schemas { names: vec!["dbo".into(), "sales".into()], default: "dbo".into(), engine: crate::entity::sql::Engine::SqlServer });
-        for (schema, rows) in [
-            ("dbo", vec![("clienti", ObjKind::Table), ("v_ordini", ObjKind::View)]),
-            ("sales", vec![("clienti", ObjKind::Table)]),
-        ] {
-            let b = Branch::first(schema, ObjKind::Table, "");
-            cat.apply(&b, Answer::Page(Page { rows: rows.iter().map(|&(n, k)| Obj { name: n.into(), kind: k, parent: String::new() }).collect(), more: false }));
-        }
-        // La seconda cartella (View) non è stata riempita: la tabella dbo.clienti c'è.
-        let cs = table_candidates(&cat, "dbo.clienti");
-        assert_eq!(cs.len(), 1);
-        assert_eq!(cs[0].label(), "dbo.clienti");
-        let mention = Mention { text: "dbo.clienti".into(), kind: MentionKind::Table, quoted: false, start: 0, end: 11 };
-        let r = resolve_table(&mention, &cat, "");
-        assert_eq!(labels(&r), ["dbo.clienti"]);
-        // Senza schema, stesso nome in due schemi: Scegli.
-        let cs = table_candidates(&cat, "clienti");
-        assert_eq!(cs.iter().map(Candidate::label).collect::<Vec<_>>(), ["dbo.clienti", "sales.clienti"]);
-        let mention = Mention { text: "clienti".into(), kind: MentionKind::Table, quoted: false, start: 0, end: 7 };
-        let r = resolve_table(&mention, &cat, "");
-        assert_eq!(r.notes[0].title(), "Scegli");
-        // Refuso sul nome della tabella.
-        let mention = Mention { text: "clientii".into(), kind: MentionKind::Table, quoted: false, start: 0, end: 8 };
-        let r = resolve_table(&mention, &cat, "");
-        assert!(r.notes.iter().any(|n| n.title() == "Forse `clienti`"));
-    }
-
-    #[test]
-    fn deittico_questo_file_segue_il_documento_attivo() {
-        let ctx = DeicticContext { active_file: Some("src/entity/sql.rs"), ..Default::default() };
-        let r = resolve_deictic(DeicticKind::ThisFile, &ctx, &[]);
-        assert_eq!(labels(&r), ["src/entity/sql.rs"]);
-        let r = resolve_deictic(DeicticKind::ThisFile, &DeicticContext::default(), &[]);
-        assert!(r.references.is_empty());
-    }
-
-    #[test]
-    fn deittico_errore_preferisce_il_pane_di_destinazione() {
-        let target = PaneError { pane: 3, line: Some(10), text: "thread 'main' panicked at src/entity/sql.rs:2014".into() };
-        let shell = PaneError { pane: 4, line: None, text: "error: test failed".into() };
-        let shells = [shell];
-        let ctx = DeicticContext { target_error: Some(&target), folder_errors: &shells, ..Default::default() };
-        let r = resolve_deictic(DeicticKind::TheError, &ctx, &[]);
-        assert_eq!(r.references.len(), 1);
-        let Reference::PaneError { pane, line, text } = &r.references[0] else { panic!() };
-        assert_eq!((*pane, *line, text.as_str()), (3, Some(10), "thread 'main' panicked at src/entity/sql.rs:2014"));
-        assert!(r.references[0].label().starts_with("pane 3: thread 'main' panicked"));
-        // Senza errore nel pane di destinazione si ripiega sulle shell della stessa cartella.
-        let ctx = DeicticContext { target_error: None, folder_errors: &shells, ..Default::default() };
-        let r = resolve_deictic(DeicticKind::TheError, &ctx, &[]);
-        assert_eq!(labels(&r), ["pane 4: error: test failed"]);
-    }
-
-    #[test]
-    fn deittico_ieri_filtra_i_commit_sui_file_citati() {
-        let commits = [
-            Commit { hash: "1111111aaaaaaaa".into(), date: "2026-12-21".into(), subject: "split sql".into(), files: vec!["src/entity/sql.rs".into(), "src/entity/sql_catalog.rs".into()] },
-            Commit { hash: "2222222bbbbbbbb".into(), date: "2026-12-21".into(), subject: "tema".into(), files: vec!["src/entity/theme.rs".into()] },
-        ];
-        let ctx = DeicticContext { yesterday_commits: &commits, ..Default::default() };
-        let cited = vec!["src/entity/sql.rs".to_string()];
-        let r = resolve_deictic(DeicticKind::Yesterday, &ctx, &cited);
-        assert_eq!(labels(&r), ["1111111 split sql"]);
-        // Senza file citati restano tutti i commit del giorno prima.
-        let r = resolve_deictic(DeicticKind::Yesterday, &ctx, &[]);
-        assert_eq!(r.references.len(), 2);
-        // Anche un nome di file senza cartella trova il percorso relativo del commit.
-        let r = resolve_deictic(DeicticKind::Yesterday, &ctx, &["sql.rs".into()]);
-        assert_eq!(labels(&r), ["1111111 split sql"]);
-    }
-
-    #[test]
-    fn deittici_tutti_insieme() {
-        let text = "guarda questo file, sistema l'errore e dimmi ieri";
-        let ex = extract(text);
-        let target = PaneError { pane: 1, line: None, text: "panic".into() };
-        let commits = [Commit { hash: "abcdef0123".into(), date: "2026-12-21".into(), subject: "x".into(), files: vec!["a.rs".into()] }];
-        let ctx = DeicticContext { active_file: Some("a.rs"), target_error: Some(&target), folder_errors: &[], yesterday_commits: &commits };
-        let r = resolve_deictics(&ex, &ctx, &["a.rs".into()]);
-        assert_eq!(r.references.len(), 3);
-        assert_eq!(labels(&r), ["a.rs", "pane 1: panic", "abcdef0 x"]);
+    fn percorso_unico_ambiguo_o_con_un_refuso() {
+        let paths = ["src/entity/sql.rs".to_string(), "tests/sql.rs".to_string()];
+        let file = |text: &str| resolve_file(&Mention { kind: MentionKind::Path, quoted: false, ..m(text) }, &paths);
+        let sql = Candidate::file("src/entity/sql.rs");
+        assert_eq!(file("src/entity/sql.rs"), Resolved::One(sql.clone()));
+        assert_eq!(file("Entity/SQL.rs:12"), Resolved::One(sql.clone()));
+        assert_eq!(file("sql.rs"), Resolved::Many(vec![sql.clone(), Candidate::file("tests/sql.rs")]));
+        assert_eq!(file("src/entty/sql.rs"), Resolved::Near(sql));
+        assert_eq!(file("zzz.txt"), Resolved::None);
     }
 
     #[test]
@@ -1425,13 +845,6 @@ mod tests {
     }
 
     #[test]
-    fn data_di_ieri_e_cambi_di_anno() {
-        assert_eq!(yesterday_date(86_400, 0), "1970-01-01");
-        assert_eq!(yesterday_date(0, 3600), "1969-12-31");
-        assert_eq!(yesterday_date(951_868_800, 0), "2000-02-29");
-    }
-
-    #[test]
     fn distanza_di_edit_e_soglia() {
         assert_eq!(edit_distance("parse_staus", "parse_status"), 1);
         assert_eq!(edit_distance("splt", "split"), 1);
@@ -1439,13 +852,5 @@ mod tests {
         assert_eq!(typo_threshold(2), 0);
         assert_eq!(typo_threshold(5), 1);
         assert_eq!(typo_threshold(11), 2);
-    }
-
-    #[test]
-    fn merge_senza_doppioni() {
-        let r = Reference::File { path: "a.rs".into(), line: None, col: None };
-        let mut a = Resolution { references: vec![r.clone()], notes: vec![] };
-        a.merge(Resolution { references: vec![r, Reference::File { path: "b.rs".into(), line: None, col: None }], notes: vec![] });
-        assert_eq!(a.references.len(), 2);
     }
 }

@@ -132,11 +132,6 @@ Il comportamento di riferimento è quello di Windows Terminal.
   Gli a capo veri restano e la selezione a blocco resta per colonne.
 - `Ctrl+C` copia se c'è una selezione, altrimenti invia l'interruzione; `Ctrl+Shift+C` copia
   sempre. `Ctrl+V` e `Ctrl+Shift+V` incollano (bracketed paste).
-- In un pane agente un incolla di 20 righe o più, da tastiera o con il tasto destro, aspetta la
-  scelta: un popup in basso nel pane propone «Apri in Prompt Cleaner» e «Incolla com'è»; `Esc` o un
-  altro tasto incollano il testo invariato. Le shell non fanno proposte. Il tasto destro passa dalla
-  proposta anche se l'agente cattura il mouse. Soglia e spegnimento si regolano con
-  `paste_proposal_lines` e `paste_proposal` in `config.toml`.
 - Tasto destro: copia se c'è una selezione, altrimenti incolla.
 - La copia fatta dal programma (OSC 52: Claude Code, vim, tmux) finisce negli appunti di
   Windows; la lettura degli appunti via OSC 52 è ignorata.

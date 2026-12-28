@@ -33,7 +33,6 @@ L'ingranaggio ⚙ sulla riga del workspace (visibile al passaggio e sul workspac
 - Scheda «Editor»: codifica predefinita dei file del workspace (o «Come le impostazioni
   generali»). Le codifiche scelte per singoli file si ricordano qui (vedi
   [editor.md](editor.md#codifiche)).
-- Scheda «Note del prompt»: regole del lint di Prompt Cleaner accese o spente nel workspace.
 - Scheda «Limiti di costo»: costo massimo per prompt e per sessione nella moneta dell'agente,
   salvati in `layout.json` (`budget.max_prompt`, `budget.max_session`); vuoto = nessun limite
   (vedi [consumo.md](consumo.md#budget-di-costo-del-prompt)).

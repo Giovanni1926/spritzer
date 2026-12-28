@@ -285,13 +285,6 @@ impl App {
     /// Editor attivo (src/boundary/ui/explorer): formattazione, tab dei documenti e tasti del
     /// file, tranne il prefix e le scorciatoie dell'app.
     fn key_editor(&mut self, vk: u16, chord: Chord) -> bool {
-        // Tasti della finestra del prompt (src/control/app/prompt_keys_glue.rs), solo con la
-        // tastiera lì: prima dell'editor e delle scorciatoie con gli stessi tasti.
-        if !self.prefix && !self.keymap.is_prefix(chord) && self.explorer.prompt_focused() && self.prompt_window_key(chord) {
-            self.eat_char();
-            self.invalidate();
-            return true;
-        }
         // Formattazione del documento nell'editor (`format-document`, Ctrl+Shift+L di default):
         // prima dell'editor, che altrimenti scarterebbe la scorciatoia tra i Ctrl sconosciuti.
         if !self.prefix
@@ -303,13 +296,10 @@ impl App {
             self.invalidate();
             return true;
         }
-        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata) e finestra del
-        // prompt (scorciatoia globale configurabile): anche con l'editor attivo, che altrimenti
-        // scarterebbe i tasti non suoi (l'F1 tra questi).
-        if !self.prefix
-            && let Some(a @ (Action::ShowShortcuts | Action::PromptWindow)) = self.keymap.direct(chord)
-        {
-            self.run_action(a);
+        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata): anche con l'editor
+        // attivo, che altrimenti scarterebbe i tasti non suoi (l'F1 tra questi).
+        if !self.prefix && self.keymap.direct(chord) == Some(Action::ShowShortcuts) {
+            self.run_action(Action::ShowShortcuts);
             self.eat_char();
             self.invalidate();
             return true;
@@ -502,16 +492,7 @@ impl App {
             | A::FindFile
             | A::FindInFiles
             | A::OpenToSide
-            | A::ShowShortcuts
-            | A::PromptWindow
-            | A::PromptSend
-            | A::PromptPasteAndSend
-            | A::PromptCopy
-            | A::PromptCapture
-            | A::PromptUndo
-            | A::PromptPrevNote
-            | A::PromptNextNote
-            | A::PromptApplyNote => self.window_action(a),
+            | A::ShowShortcuts => self.window_action(a),
         }
     }
 
@@ -730,15 +711,6 @@ impl App {
                 self.relayout();
             }
             Action::ShowShortcuts => self.open_shortcuts(),
-            Action::PromptWindow
-            | Action::PromptSend
-            | Action::PromptPasteAndSend
-            | Action::PromptCopy
-            | Action::PromptCapture
-            | Action::PromptUndo
-            | Action::PromptPrevNote
-            | Action::PromptNextNote
-            | Action::PromptApplyNote => self.prompt_action(a),
             _ => {}
         }
     }

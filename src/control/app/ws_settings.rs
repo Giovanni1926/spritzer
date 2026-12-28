@@ -21,7 +21,6 @@ use super::{App, SETTINGS_PAGE_WORKSPACE};
 use crate::boundary::ui::conn_list::{self, Row};
 use crate::boundary::ui::form::{Field, Id, Item, Kind};
 use crate::entity::i18n::{fill, lang, tr};
-use crate::entity::prompt::lint::RuleId;
 use crate::entity::text::encoding::Encoding;
 
 /// Un'impostazione del workspace (il valore è l'id del campo, diverso da quelli delle schede
@@ -29,8 +28,6 @@ use crate::entity::text::encoding::Encoding;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WsSetting {
     Encoding,
-    /// Regola del lint del prompt, accesa o spenta.
-    Rule(RuleId),
     /// `budget.max_prompt` in `layout.json` (#278).
     MaxCostPrompt,
     /// `budget.max_session` in `layout.json` (#278).
@@ -40,35 +37,12 @@ enum WsSetting {
 const ENCODING_ID: Id = 101;
 const COST_PROMPT_ID: Id = 102;
 const COST_SESSION_ID: Id = 103;
-/// Id del primo interruttore delle regole; gli altri seguono l'ordine di [`RuleId::ALL`].
-const RULE_ID: Id = 110;
-
-const RULES: [WsSetting; 16] = [
-    WsSetting::Rule(RuleId::VerificaAssente),
-    WsSetting::Rule(RuleId::FormaRispostaAssente),
-    WsSetting::Rule(RuleId::OperazioneRischiosa),
-    WsSetting::Rule(RuleId::VerbiVaghi),
-    WsSetting::Rule(RuleId::RiferimentiNonRisolti),
-    WsSetting::Rule(RuleId::Enfasi),
-    WsSetting::Rule(RuleId::RequisitiAttenuati),
-    WsSetting::Rule(RuleId::Negazioni),
-    WsSetting::Rule(RuleId::RichiesteSparse),
-    WsSetting::Rule(RuleId::MaterialeNonDelimitato),
-    WsSetting::Rule(RuleId::ContraddizioniRipetizioni),
-    WsSetting::Rule(RuleId::FormuleAVuoto),
-    WsSetting::Rule(RuleId::ContrastoRichieste),
-    WsSetting::Rule(RuleId::RiferimentoOrfano),
-    WsSetting::Rule(RuleId::RipetizioneRichieste),
-    WsSetting::Rule(RuleId::FraseEstranea),
-];
-
 impl WsSetting {
     fn id(self) -> Id {
         match self {
             WsSetting::Encoding => ENCODING_ID,
             WsSetting::MaxCostPrompt => COST_PROMPT_ID,
             WsSetting::MaxCostSession => COST_SESSION_ID,
-            WsSetting::Rule(r) => RULE_ID + RuleId::ALL.iter().position(|&x| x == r).unwrap_or(0) as Id,
         }
     }
 
@@ -81,8 +55,6 @@ impl WsSetting {
             WsSetting::Encoding => "Codifica predefinita dei file",
             WsSetting::MaxCostPrompt => "Costo massimo per prompt",
             WsSetting::MaxCostSession => "Costo massimo per sessione",
-            // Già nella lingua dell'interfaccia: `tr` lo lascia invariato.
-            WsSetting::Rule(r) => r.title(lang()),
         }
     }
 
@@ -90,7 +62,6 @@ impl WsSetting {
         match self {
             WsSetting::Encoding => "Codifica predefinita",
             WsSetting::MaxCostPrompt | WsSetting::MaxCostSession => self.label(),
-            WsSetting::Rule(r) => r.title(lang()),
         }
     }
 }
@@ -103,18 +74,12 @@ struct WsTab {
     settings: &'static [WsSetting],
 }
 
-const TABS: [WsTab; 3] = [
+const TABS: [WsTab; 2] = [
     WsTab {
         name: "Editor",
         icon: "✎",
         about: "Impostazioni dell'editor in questo workspace",
         settings: &[WsSetting::Encoding],
-    },
-    WsTab {
-        name: "Note del prompt",
-        icon: "✔",
-        about: "Regole del lint di Prompt Cleaner in questo workspace",
-        settings: &RULES,
     },
     WsTab {
         name: "Limiti di costo",
@@ -190,10 +155,6 @@ impl App {
 
     fn ws_settings_field(&self, s: WsSetting) -> Field {
         match s {
-            WsSetting::Rule(r) => {
-                let on = self.tabs.get(self.ws_ui.tab).is_none_or(|t| !t.settings.prompt_lint_rule_disabled(r.id()));
-                Field::toggle(s.id(), s.label(), on)
-            }
             WsSetting::Encoding => {
                 let own = self.tabs.get(self.ws_ui.tab).and_then(|t| t.settings.default_encoding());
                 let code = own.map(|e| e.name().to_string()).unwrap_or_default();
@@ -232,7 +193,7 @@ impl App {
                 v.extend(Encoding::all().iter().map(|e| (e.label().to_string(), e.name().to_string())));
                 v
             }
-            Some(WsSetting::Rule(_) | WsSetting::MaxCostPrompt | WsSetting::MaxCostSession) | None => Vec::new(),
+            Some(WsSetting::MaxCostPrompt | WsSetting::MaxCostSession) | None => Vec::new(),
         }
     }
 
@@ -240,16 +201,6 @@ impl App {
     pub(super) fn ws_settings_apply(&mut self, id: Id, v: &str) {
         match WsSetting::of(id) {
             Some(WsSetting::Encoding) => {}
-            Some(WsSetting::Rule(r)) => {
-                let tab = self.ws_ui.tab;
-                let Some(t) = self.tabs.get_mut(tab) else { return };
-                if t.settings.set_prompt_lint_rule_disabled(r.id(), v == "0") {
-                    self.save();
-                    self.prompt_analyze_now();
-                    self.invalidate();
-                }
-                return;
-            }
             Some(setting @ (WsSetting::MaxCostPrompt | WsSetting::MaxCostSession)) => {
                 let Some(limit) = parse_cost(v) else { return };
                 let tab = self.ws_ui.tab;
@@ -261,7 +212,6 @@ impl App {
                 };
                 if changed {
                     self.save();
-                    self.prompt_analyze_now();
                     self.chat_monk_cost_refresh_all();
                     self.invalidate();
                 }
@@ -343,12 +293,6 @@ mod tests {
             assert_eq!(TABS.iter().filter(|t| t.settings.contains(&s)).count(), 1);
         }
         assert_eq!(WsSetting::of(0), None);
-    }
-
-    #[test]
-    fn every_lint_rule_has_its_switch() {
-        assert_eq!(RULES.map(|s| s.id()).to_vec(), (RULE_ID..).take(RuleId::ALL.len()).collect::<Vec<_>>());
-        assert_eq!(RULES.to_vec(), RuleId::ALL.map(WsSetting::Rule).to_vec());
     }
 
     #[test]

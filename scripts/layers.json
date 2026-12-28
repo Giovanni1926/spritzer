@@ -1,0 +1,29 @@
+{
+  "max_lines": {
+    "limit": 1500,
+    "until_test_module": true
+  },
+  "forbidden_imports": [
+    {
+      "name": "entity -> control/boundary",
+      "folder": "src/entity",
+      "pattern": "crate::(control|boundary)"
+    },
+    {
+      "name": "entity -> sistema",
+      "folder": "src/entity",
+      "pattern": "windows::|webview2_com|webview2_windows|std::os::windows|platform::win32"
+    },
+    {
+      "name": "control -> sistema",
+      "folder": "src/control",
+      "pattern": "windows::|webview2_com|webview2_windows|std::os::windows|platform::win32"
+    },
+    {
+      "name": "boundary fuori da platform -> sistema",
+      "folder": "src/boundary",
+      "except": ["src/boundary/platform"],
+      "pattern": "windows::|webview2_com|webview2_windows|std::os::windows|platform::win32"
+    }
+  ]
+}

@@ -7,6 +7,7 @@
 //! o riaperta nel frattempo si scarta. La lettura di un file non ha limiti di dimensione.
 
 use super::diff::{self, DiffView};
+use super::editor::Editor;
 use super::preview::{self, Parsed};
 use super::{Doc, Explorer, message};
 use crate::boundary::platform::window::MessageKind;
@@ -165,7 +166,7 @@ fn run_editor(job: EditorJob) -> Result<EditorContent, LoadError> {
         None => (text_load::decode(&bytes, job.default, job.forced).map_err(|_| LoadError::Binary)?, None),
     };
     let preview = (job.lang == Lang::Markdown).then(|| preview::parse_source(&decoded.text));
-    let loaded = LoadedText::from_decoded(decoded, &bytes);
+    let loaded = LoadedText::from_decoded(decoded);
     Ok(EditorContent { loaded, preview, auto })
 }
 
@@ -298,6 +299,29 @@ impl Explorer {
                 d.finish(id, data);
             }
         });
+    }
+
+    /// Ogni editor di documento in ogni collocazione: colonne, tab e finestre staccate.
+    pub(super) fn each_disk_editor_mut(&mut self, mut run: impl FnMut(&mut Editor)) {
+        let groups = self.other.as_deref_mut().into_iter().chain(self.floats.iter_mut().map(|fl| &mut fl.group));
+        for e in self.editor.iter_mut() {
+            run(e);
+        }
+        for p in &mut self.parked {
+            if let Doc::Editor(e) = &mut p.doc {
+                run(e);
+            }
+        }
+        for g in groups {
+            if let Some(e) = g.editor.as_mut() {
+                run(e);
+            }
+            for p in &mut g.parked {
+                if let Doc::Editor(e) = &mut p.doc {
+                    run(e);
+                }
+            }
+        }
     }
 
     /// Toglie la tab dell'editor in caricamento `id` (errore di apertura).

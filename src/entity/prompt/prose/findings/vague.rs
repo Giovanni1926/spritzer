@@ -12,8 +12,59 @@ use super::super::{Action, Answer, Clause, ClauseKind, Finding, FindingKind, Jud
 use super::Text;
 use crate::entity::i18n::{Lang, fill};
 
-/// Verbi che da soli non dicono cosa fare. Comprende quelli della regola «Verbi vaghi» del lint.
-pub fn is_vague(verb: &str) -> bool {
+/// Verbo preciso al posto di quello vago scritto in `said`, con le stesse maiuscole; `None` se non
+/// ce n'è uno sicuro.
+pub fn replacement(said: &str) -> Option<String> {
+    let lower = said.to_lowercase().replace(['’', '‘'], "'");
+    let key = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    precise_verb(&key).map(|verb| match_case(said, verb))
+}
+
+fn precise_verb(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "sistema" => "correggi",
+        "sistemare" => "correggere",
+        "sistemi" => "correggi",
+        "sistemiamo" => "correggiamo",
+        "migliora" => "rifinisci",
+        "migliorare" => "rifinire",
+        "migliori" => "rifinisci",
+        "miglioriamo" => "rifiniamo",
+        "ottimizza" => "rendi più efficiente",
+        "ottimizzare" => "rendere più efficiente",
+        "ottimizzi" => "rendi più efficiente",
+        "dai un'occhiata" => "esamina",
+        "date un'occhiata" => "esaminate",
+        "fix" => "correct",
+        "improve" => "refine",
+        "optimize" | "optimise" => "tune",
+        "look at" => "examine",
+        "sort out" => "resolve",
+        _ => return None,
+    })
+}
+
+fn match_case(original: &str, replacement: &str) -> String {
+    let letters: Vec<char> = original.chars().filter(|c| c.is_alphabetic()).collect();
+    if !letters.is_empty() && letters.iter().all(|c| c.is_uppercase()) {
+        replacement.chars().flat_map(char::to_uppercase).collect()
+    } else if original.chars().next().is_some_and(char::is_uppercase) {
+        capitalize_first(replacement)
+    } else {
+        replacement.to_string()
+    }
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Verbi che da soli non dicono cosa fare.
+fn is_vague(verb: &str) -> bool {
     kind_of(verb).is_some()
 }
 
@@ -436,4 +487,26 @@ impl Request<'_> {
 
 fn italian_noun(word: &str) -> bool {
     lexicon::noun_agreement(word) != Default::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vague_verbs_have_a_precise_one_with_the_same_case() {
+        for (said, precise) in [
+            ("sistema", "correggi"),
+            ("Migliora", "Rifinisci"),
+            ("OTTIMIZZA", "RENDI PIÙ EFFICIENTE"),
+            ("Dai  un’occhiata", "Esamina"),
+            ("optimise", "tune"),
+            ("Look at", "Examine"),
+        ] {
+            assert_eq!(replacement(said).as_deref(), Some(precise), "{said}");
+        }
+        for said in ["", "pulisci", "rinomina"] {
+            assert_eq!(replacement(said), None, "{said}");
+        }
+    }
 }

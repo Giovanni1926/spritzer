@@ -15,8 +15,7 @@ use crate::control::workspace::{self, Program};
 use crate::entity::i18n::tr;
 use crate::entity::layout::{self, Axis, Layout, PaneId};
 use crate::entity::onboarding::HintEvent;
-use crate::entity::prompt::queue as prompt_queue;
-use crate::entity::term::osc::{PromptMarker, Report};
+use crate::entity::term::osc::Report;
 use crate::entity::term::pane::VtPane;
 use crate::entity::term::prompt::{self, Infer};
 use crate::entity::theme::Theme;
@@ -486,13 +485,6 @@ impl App {
     }
 
     pub(super) fn remove_pane(&mut self, id: PaneId) {
-        // Chiusura del pane: la coda dei prompt si svuota avvisando se aveva voci, e l'indice
-        // dei termini della sessione sparisce anche dal file dell'hook (#172).
-        self.prompt_queue_on_panes_closed(&[id]);
-        self.prompt_microplan_on_panes_closed(&[id]);
-        self.prompt_terms_forget(id);
-        self.prompt_controls_forget(id);
-        self.prompt_verify_forget_pane(id);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         self.chat_closed(id);
         self.chat_back_closed(id);
@@ -627,7 +619,6 @@ impl App {
         let mut title_dirty = false;
         let mut save = false;
         let mut prompt_due = false;
-        let mut command_finished = false;
         let mut start_error = None;
         let mut back_to_chat = Vec::new();
         for (key, ev) in self.inbox.drain() {
@@ -641,7 +632,7 @@ impl App {
                     let res = term.vt.feed(&data);
                     // Risposte alle interrogazioni del programma (DA, colori, dimensioni...).
                     term.write(&res.replies);
-                    // Comandi terminati (OSC 133): alimentano il contesto dei prompt e terminal_tail (#163).
+                    // Comandi terminati (OSC 133): li legge terminal_tail (#163).
                     for cmd in &res.finished_commands {
                         crate::boundary::cli::mcp::terminal_command_finished(
                             id.0,
@@ -659,15 +650,7 @@ impl App {
                                 save = true;
                             }
                             // Le marcature OSC 133 le registra il VtPane (commands()).
-                            Report::Cwd(_) | Report::Upload(_) => {}
-                            Report::PromptMarker(m) => {
-                                if matches!(m, PromptMarker::CommandFinished(_)) {
-                                    self.prompt.verify.seq = self.prompt.verify.seq.saturating_add(1);
-                                    let seq = self.prompt.verify.seq;
-                                    self.prompt.verify.pane_seq.insert(id, seq);
-                                    command_finished = true;
-                                }
-                            }
+                            Report::Cwd(_) | Report::Upload(_) | Report::PromptMarker(_) => {}
                             Report::Status { state, app } => {
                                 p.reported = true;
                                 p.reported_app = app;
@@ -733,9 +716,6 @@ impl App {
         }
         if prompt_due {
             self.arm_prompt_timer();
-        }
-        if command_finished && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_data();
         }
         for id in back_to_chat {
             self.terminal_to_chat(id, false);
@@ -807,53 +787,13 @@ impl App {
         let id = PaneId(pane);
         let Some(p) = self.panes.get_mut(&id).filter(|p| p.term().is_some()) else { return };
         p.hooked = true;
-        let before = p.state.clone();
-        let reported = p.reported;
-        let agent = p.app().is_some();
-        let mut turn_end_via_state = false;
-        if !reported {
-            // Il programma invia già OSC 7501.
-            let next = self
-                .panes
-                .get_mut(&id)
-                .and_then(|p| p.infer.on_hook(sig, p.state.as_deref()))
-                .map(|st| st.map(str::to_string));
-            if let Some(st) = next {
-                if sig == prompt::Signal::Done {
-                    turn_end_via_state =
-                        prompt_queue::passage(before.as_deref(), st.as_deref(), agent) == prompt_queue::Passage::TurnEnd;
-                }
-                self.set_state(id, st);
-                self.invalidate();
-            }
+        // Il programma che invia già OSC 7501 dice da sé il suo stato.
+        if p.reported {
+            return;
         }
-        if sig == prompt::Signal::Done && !turn_end_via_state {
-            // Il passaggio di stato non ha chiuso il turno (agente che non invia OSC 7501 o
-            // stato già a riposo): lo dice l'hook, con la guardia contro il segnale doppio.
-            let already_idle = matches!(before.as_deref(), Some("done" | "idle"));
-            self.prompt_microplan_hook_done(id, already_idle);
-        }
-        if sig == prompt::Signal::Clear {
-            // Sessione finita: la coda dei prompt del pane si ferma.
-            self.prompt_queue_stop(id);
-            self.prompt_terms_forget(id);
-            self.prompt_controls_forget(id);
-            self.prompt_microplan_pane_gone(id);
-        }
-    }
-
-    /// Avviso da un hook che non cambia lo stato dell'agente (#160): per ora solo la verifica
-    /// non riuscita dopo otto blocchi dello `Stop`, segnalata nella barra di stato.
-    pub(super) fn on_hook_notice_for_pane(&mut self, pane: u32, notice: crate::boundary::cli::hook::Notice) {
-        match notice {
-            crate::boundary::cli::hook::Notice::VerifyFailed => {
-                let name = self.pane_name(PaneId(pane));
-                self.status_msg = crate::entity::i18n::fill(
-                    "verifica non riuscita in «{}»: l'agente si è fermato dopo otto blocchi",
-                    &[&name],
-                );
-                self.invalidate();
-            }
+        if let Some(st) = p.infer.on_hook(sig, p.state.as_deref()).map(|st| st.map(str::to_string)) {
+            self.set_state(id, st);
+            self.invalidate();
         }
     }
 
@@ -864,14 +804,7 @@ impl App {
         if pane.state == new_state {
             return;
         }
-        let previous = pane.state.clone();
         pane.state = new_state;
-        let working = pane.state.as_deref() == Some("working");
-        // Coda dei prompt e micropiano seguono solo gli agenti nei terminali.
-        let passage = match pane.term() {
-            Some(_) => prompt_queue::passage(previous.as_deref(), pane.state.as_deref(), pane.app().is_some()),
-            None => prompt_queue::Passage::None,
-        };
         let watching = id == focus && self.win.is_foreground();
         let audible = !(self.config.sound_only_unfocused && watching);
         match pane.state.as_deref() {
@@ -884,20 +817,6 @@ impl App {
             }
             Some("done") if audible => sound::play(&self.config.sound_done),
             _ => {}
-        }
-        if working {
-            self.prompt_microplan_saw_working(id);
-        }
-        match passage {
-            prompt_queue::Passage::TurnEnd => {
-                self.prompt_queue_turn_end(id);
-                self.prompt_microplan_turn_end(id);
-            }
-            prompt_queue::Passage::Gone => {
-                self.prompt_queue_stop(id);
-                self.prompt_microplan_pane_gone(id);
-            }
-            prompt_queue::Passage::None => {}
         }
     }
 
@@ -1072,12 +991,6 @@ impl PaneState {
             .as_deref()
             .or(self.program.app())
             .or_else(|| usage::detect_pane(None, self.title(), self.pid()).map(usage::app_name))
-    }
-
-    /// Una shell in cui l'agente è uscito, anche se il suo ultimo stato è rimasto: il comando è
-    /// terminato (OSC 133) e il titolo non è più di un agente.
-    pub(super) fn back_to_shell(&self) -> bool {
-        self.program.app().is_none() && self.term().is_some_and(|t| t.vt.command_ended()) && usage::detect(None, self.title()).is_none()
     }
 
     /// Scrive al programma del terminale; in una conversazione non fa nulla.

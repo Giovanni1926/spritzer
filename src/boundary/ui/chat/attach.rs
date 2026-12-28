@@ -57,7 +57,7 @@ impl Attached {
         }
     }
 
-    /// Gli allegati presenti, che restano nel campo (la matita di Prompt Cleaner).
+    /// Gli allegati presenti, che restano nel campo.
     pub fn list(&self) -> Vec<Attachment> {
         self.chips.iter().map(|c| c.att.clone()).collect()
     }

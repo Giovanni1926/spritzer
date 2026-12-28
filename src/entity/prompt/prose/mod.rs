@@ -30,6 +30,7 @@ pub mod lexicon;
 pub mod normalize;
 pub mod pairs;
 pub mod props;
+pub mod sentence;
 
 use std::ops::Range;
 

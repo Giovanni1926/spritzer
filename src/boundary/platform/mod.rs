@@ -3,17 +3,14 @@
 //!
 //! Contratto per un nuovo backend (macOS, Linux): fornire moduli con la stessa API pubblica.
 //! - [`gfx`]: `Renderer` (font, metriche cella, frame), `Draw` (primitive in DIP con
-//!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`; `Overlay` (disegno trasparente
-//!   sopra tutte le finestre, che mouse e tastiera attraversano: `show` in una `Area` in pixel dello
-//!   schermo, `hide`).
+//!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
 //! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
 //!   timer, cattura del mouse, titolo, IME, dialoghi; finestre secondarie con
-//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`,
-//!   `ctrl_held` (`Ctrl` fisico, per i rilasci da altre applicazioni).
+//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`.
 //!   Docking col mouse: `Window::begin_move_drag` (la finestra segue il mouse col tasto premuto,
 //!   come trascinata per la barra del titolo), `move_client_to`, `set_opacity`,
-//!   `screen_to_client_dip`/`client_dip_to_screen`, `client_to_screen` (pixel), `shows_at` (in quel
-//!   punto dello schermo si vede questa finestra), `cursor_screen_pos`; lo spostamento di una
+//!   `screen_to_client_dip`/`client_dip_to_screen`, `client_to_screen` (pixel),
+//!   `cursor_screen_pos`; lo spostamento di una
 //!   finestra col ciclo del sistema arriva come `Event::MoveStart`, `Event::Moving` (mouse in
 //!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc). `Window::caret_blink_ms()` dà la
 //!   durata di una fase del cursore lampeggiante secondo il sistema (`None` = non lampeggiare).
@@ -25,16 +22,10 @@
 //!   ingrandita). `Window::caption_state()` dà controllo sotto il mouse e premuto, finestra
 //!   ingrandita e attiva (con un ridisegno quando cambiano); `Window::title()` il titolo;
 //!   `Window::set_border_color` il colore del filo attorno alla finestra (può non fare nulla);
-//!   `Window::set_visible(bool)` nasconde e rimostra la finestra (la cattura di una regione la
-//!   nasconde prima di fotografare lo schermo).
 //!   `Window::animations_enabled()` dice se le animazioni di sistema sono accese
 //!   (`SPI_GETCLIENTAREAANIMATION`, da rileggere a `Event::SettingsChanged`).
 //!   Le finestre secondarie tengono la cornice di sistema.
-//! - [`capture`]: cattura di una regione dello schermo per gli allegati del prompt:
-//!   `select_region() -> Result<Option<Raster>, String>` apre un overlay modale su tutto lo
-//!   schermo virtuale (schermo fotografato e attenuato fuori dalla selezione, trascinamento col
-//!   tasto sinistro, `Esc` annulla, ritorna il ritaglio in BGRA premoltiplicato opaco; `None` se
-//!   annullato; chi chiama nasconde prima la propria finestra con `Window::set_visible(false)`);
+//! - [`capture`]: immagini incollate nelle conversazioni:
 //!   `save_png(path, &Raster) -> Result<usize, String>` scrive il PNG in modo atomico (cartelle
 //!   create se mancano, stessa codifica di entity).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).

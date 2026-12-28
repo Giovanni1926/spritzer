@@ -288,7 +288,7 @@ impl Composer {
         &self.copies
     }
 
-    /// Tratti incollati con la provenienza risolta, con le stesse regole del Prompt Cleaner:
+    /// Tratti incollati con la provenienza risolta:
     /// copia identica a meno dei fine riga, su righe intere, ultime copie ricordate. `root` rende
     /// relativi i percorsi dei file copiati dall'editor.
     pub fn pasted_blocks(&self, root: &Path) -> Vec<Known> {
@@ -669,7 +669,7 @@ impl Composer {
         let Some(l) = self.laid.as_ref().filter(|l| l.version == self.buf.version) else {
             // Non ancora impaginato: righe del testo.
             let edge = if up { cur.line == 0 } else { cur.line + 1 == self.buf.lines.len() };
-            return (!edge).then(|| self.buf.vertical(cur, if up { -1 } else { 1 }, None));
+            return (!edge).then(|| self.buf.vertical(cur, if up { -1 } else { 1 }));
         };
         let (x, y, h) = l.caret(offset_of(&self.buf.lines, cur));
         let to = if up { y - h / 2.0 } else { y + h * 1.5 };
@@ -684,7 +684,7 @@ impl Composer {
     fn line_edge(&self, end: bool) -> Pos {
         let cur = self.buf.cursor;
         let Some(l) = self.laid.as_ref().filter(|l| l.version == self.buf.version) else {
-            return if end { self.buf.end(cur, None) } else { Pos::new(cur.line, 0) };
+            return if end { self.buf.end(cur) } else { Pos::new(cur.line, 0) };
         };
         let (_, y, h) = l.caret(offset_of(&self.buf.lines, cur));
         self.pos_on_row(if end { f32::MAX / 4.0 } else { -1.0 }, y + h / 2.0)

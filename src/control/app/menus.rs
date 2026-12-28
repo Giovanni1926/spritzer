@@ -126,48 +126,6 @@ impl App {
                 }
             }
             MenuCtx::Tools => self.tools_menu_action(id),
-            MenuCtx::PromptDest(panes) => {
-                if id == super::prompt_multi_glue::MULTI_MENU_ID {
-                    self.prompt_multi_open();
-                } else if id == super::prompt_compare_glue::COMPARE_MENU_ID {
-                    self.prompt_compare_open();
-                } else if let Some(id) = (id as usize).checked_sub(1).and_then(|i| panes.get(i)).copied() {
-                    self.choose_prompt_destination(id);
-                }
-            }
-            MenuCtx::PromptActions => {
-                if let Some(action) = explorer::HeaderAction::from_menu_id(id) {
-                    self.explorer.prompt_header_action(action);
-                }
-            }
-            MenuCtx::PromptRef(mention, candidates, note) => {
-                if let Some(c) = (id as usize).checked_sub(1).and_then(|i| candidates.get(i)).cloned() {
-                    if let Some(i) = note {
-                        if let Some(note) = self.explorer.prompt_note(i) {
-                            self.prompt_record_applied_choice(note, mention.clone(), candidates.clone());
-                        }
-                        if let Some(snap) = self.explorer.prompt_snapshot() {
-                            self.explorer.prompt_review_mark_advance(snap.console, i);
-                        }
-                    }
-                    self.prompt_choose_reference(mention, c);
-                }
-            }
-            MenuCtx::PromptNote(actions) => {
-                if let Some(action) = (id as usize).checked_sub(1).and_then(|i| actions.get(i)).cloned() {
-                    match action {
-                        super::prompt_applied_glue::NoteMenuAction::MuteRule(rule) => self.prompt_lint_mute(rule),
-                        super::prompt_applied_glue::NoteMenuAction::SpellAdd(word) => self.prompt_spell_add(&word),
-                    }
-                }
-            }
-            MenuCtx::PromptSplit(plan, at) => {
-                if let Some(i) = (id as usize).checked_sub(1)
-                    && let Some(workspace) = plan.workspaces.get(i)
-                {
-                    self.prompt_split_create(i, workspace, at);
-                }
-            }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
@@ -250,18 +208,6 @@ pub(super) enum MenuCtx {
     Explorer(explorer::ContextTarget),
     /// Menu «Strumenti» (chiave inglese) della barra delle tab.
     Tools,
-    /// Scelta della destinazione della finestra del prompt (menu delle destinazioni).
-    PromptDest(Vec<PaneId>),
-    /// Menu «⋯» dell'intestazione del «Prima»: azione scelta in [`explorer::HeaderAction`].
-    PromptActions,
-    /// Nota «Scegli» della finestra del prompt: menzione, possibili bersagli (id = indice + 1) e
-    /// indice della nota nella vista.
-    PromptRef(String, Vec<crate::entity::prompt::resolve::Candidate>, Option<usize>),
-    /// Menu «⋯» della nota aperta della finestra del prompt (#208).
-    PromptNote(Vec<super::prompt_applied_glue::NoteMenuAction>),
-    /// Menu della proposta di divisione del lavoro della finestra del prompt: piano e angolo in
-    /// cui aprire la scelta del programma del worktree (id = indice del workspace + 1).
-    PromptSplit(crate::entity::prompt::impact::SplitPlan, (f32, f32)),
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
     /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).

@@ -21,12 +21,6 @@ const SEARCH_H: f32 = 12.0 + style::INPUT_H + 8.0;
 const FOOTER_H: f32 = style::PANEL_FOOTER_H;
 const AREA_H: f32 = 32.0;
 const ROW_H: f32 = 28.0;
-/// Riga con descrizione o conflitto sotto il nome.
-const ROW_TALL_H: f32 = 44.0;
-
-fn row_h(row: &ShortcutRow) -> f32 {
-    if row.description.is_empty() && row.conflict.is_none() { ROW_H } else { ROW_TALL_H }
-}
 const CLOSE_W: f32 = 30.0;
 
 /// Esito di un evento sul foglio delle scorciatoie.
@@ -82,7 +76,7 @@ impl Sheet {
             .iter()
             .map(|l| match l {
                 Line::Area(_) => AREA_H,
-                Line::Row(r) => row_h(r),
+                Line::Row(_) => ROW_H,
             })
             .sum()
     }
@@ -217,7 +211,7 @@ impl Sheet {
                 }
                 Line::Row(row) => {
                     let ty = y + 5.0;
-                    if y + row_h(row) >= body.y && y <= body.y + body.h {
+                    if y + ROW_H >= body.y && y <= body.y + body.h {
                         let keys = row.keys.join(" · ");
                         // La colonna dei tasti può prendersi fino all'80% della riga: le tre
                         // alternative di «Ridimensiona» non vanno troncate.
@@ -226,19 +220,8 @@ impl Sheet {
                         d.ui_text(&row.label, body.x, ty, lw, 18.0, hex(t.fg));
                         let kx = body.x + body.w - kw;
                         d.ui_text(&keys, kx, ty, kw + 2.0, 18.0, hex(crate::entity::style::secondary(t)));
-                        // Descrizione estesa e, se c'è, il conflitto con editor o terminale.
-                        if let Some(conflict) = &row.conflict {
-                            let detail = if row.description.is_empty() {
-                                conflict.clone()
-                            } else {
-                                format!("{} · {}", row.description, conflict)
-                            };
-                            d.ui_text(&detail, body.x, ty + 18.0, body.w, 16.0, hex(t.warn));
-                        } else if !row.description.is_empty() {
-                            d.ui_text(&row.description, body.x, ty + 18.0, body.w, 16.0, hex(crate::entity::style::secondary(t)));
-                        }
                     }
-                    y += row_h(row);
+                    y += ROW_H;
                 }
             }
         }
@@ -297,15 +280,6 @@ mod tests {
             s.char(c);
         }
         assert_eq!(s.visible().iter().map(|r| r.action).collect::<Vec<_>>(), vec![Action::ShowShortcuts]);
-
-        // Le voci della finestra del prompt sono nel foglio e si cercano per nome.
-        s.char('\u{7f}');
-        for c in "annulla".chars() {
-            s.char(c);
-        }
-        let vis = s.visible();
-        assert!(vis.iter().any(|r| r.action == Action::PromptUndo));
-        assert!(vis.iter().any(|r| r.area == Area::Prompt));
 
         s.char('\u{7f}');
         for c in "zzzz".chars() {

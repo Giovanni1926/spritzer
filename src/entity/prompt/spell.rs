@@ -709,40 +709,6 @@ fn fix_double_capital(token: &str) -> String {
     out
 }
 
-/// Applica più sostituzioni al testo in un solo passo, dall'ultima alla prima perché gli
-/// intervalli originali restino validi (anche con UTF-8). Scarta intervalli non validi o
-/// sovrapposti e i rimpiazzi identici al testo; `None` se non cambia nulla.
-pub fn apply_edits(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Option<String> {
-    edits.retain(|(r, _)| {
-        r.start < r.end
-            && r.end <= text.len()
-            && text.is_char_boundary(r.start)
-            && text.is_char_boundary(r.end)
-    });
-    edits.sort_by(|a, b| b.0.start.cmp(&a.0.start).then_with(|| b.0.end.cmp(&a.0.end)));
-    let mut out = text.to_string();
-    let mut floor = usize::MAX;
-    let mut changed = false;
-    for (range, replacement) in edits {
-        if range.end > floor || text.get(range.clone()) == Some(replacement.as_str()) {
-            continue;
-        }
-        out.replace_range(range.clone(), &replacement);
-        floor = range.start;
-        changed = true;
-    }
-    changed.then_some(out)
-}
-
-/// Applica la prima proposta a ogni segnalazione che ne ha una, in un solo passo di testo.
-pub fn apply_first_suggestions(text: &str, notes: &[Note]) -> Option<String> {
-    let edits = notes
-        .iter()
-        .filter_map(|n| n.suggestions.first().map(|s| (n.range(), s.clone())))
-        .collect();
-    apply_edits(text, edits)
-}
-
 /// Prefissi elisi italiani che si attaccano con l'apostrofo (`l'acqua`, `dell'utente`).
 fn is_it_elided(prefix: &str) -> bool {
     matches!(
@@ -1248,6 +1214,17 @@ mod tests {
         }]);
     }
 
+    /// Il testo con la prima proposta di ogni segnalazione, dall'ultima alla prima.
+    fn fixed(text: &str, notes: &[Note]) -> String {
+        let mut out = text.to_string();
+        for n in notes.iter().rev() {
+            if let Some(s) = n.suggestions.first() {
+                out.replace_range(n.range(), s);
+            }
+        }
+        out
+    }
+
     #[test]
     fn every_spelling_kind_offers_a_correction_and_all_apply_together() {
         let text = "Città: caza e perche' PARola l' acqua , fine";
@@ -1265,8 +1242,7 @@ mod tests {
         for n in &notes {
             assert!(text.is_char_boundary(n.start) && text.is_char_boundary(n.end), "{n:?}");
         }
-        let fixed = apply_first_suggestions(text, &notes).expect("correzioni");
-        assert_eq!(fixed, "Città: casa e perché Parola l'acqua, fine");
+        assert_eq!(fixed(text, &notes), "Città: casa e perché Parola l'acqua, fine");
     }
 
     #[test]
@@ -1279,8 +1255,7 @@ mod tests {
             assert_eq!(&text[n.range()], "caza");
             assert_eq!(n.suggestions.first().map(String::as_str), Some("casa"));
         }
-        let fixed = apply_first_suggestions(text, &notes).unwrap();
-        assert_eq!(fixed, "è casa, casa");
+        assert_eq!(fixed(text, &notes), "è casa, casa");
     }
 
     #[test]
@@ -1289,32 +1264,17 @@ mod tests {
         let notes = it().check(text);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert_eq!(notes[0].text, "caza");
-        let fixed = apply_first_suggestions(text, &notes).unwrap();
-        assert_eq!(fixed, "`caza , perche'` e src/entity/caza.rs, Cargo.toml, casa");
+        assert_eq!(fixed(text, &notes), "`caza , perche'` e src/entity/caza.rs, Cargo.toml, casa");
     }
 
     #[test]
     fn english_words_are_corrected_and_words_without_suggestions_stay() {
         let notes = en().check("helo wrod");
         assert_eq!(notes.len(), 2);
-        assert_eq!(apply_first_suggestions("helo wrod", &notes).as_deref(), Some("hello word"));
+        assert_eq!(fixed("helo wrod", &notes), "hello word");
         let notes = en().check("qqqqqq");
         assert_eq!(notes.len(), 1);
         assert!(notes[0].suggestions.is_empty(), "{:?}", notes[0].suggestions);
-        assert_eq!(apply_first_suggestions("qqqqqq", &notes), None);
-    }
-
-    #[test]
-    fn overlapping_or_invalid_edits_are_skipped() {
-        let text = "abc";
-        assert_eq!(
-            apply_edits(text, vec![(0..2, "X".into()), (1..3, "Y".into())]),
-            Some("aY".into()),
-            "si applica l'intervallo più a destra e si salta quello che si sovrappone"
-        );
-        assert_eq!(apply_edits(text, vec![(0..9, "X".into())]), None);
-        assert_eq!(apply_edits(text, vec![(0..1, "a".into())]), None);
-        assert_eq!(apply_edits("è abc", vec![(0..2, "e".into()), (3..4, "d".into())]), Some("e dbc".into()));
     }
 
     #[test]

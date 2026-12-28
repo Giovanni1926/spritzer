@@ -58,7 +58,7 @@ Per Claude Code come `/context`: system prompt, tool, MCP, memoria, messaggi e s
 La quota di memoria (CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md e MEMORY.md) e il primo
 messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown
 italiano, codice, output di comandi), vicini ai conteggi che mostra `/context`. La stima dei token
-dello stesso testo serve anche a Prompt Cleaner. Le voci stimate sono segnate con `~`.
+dello stesso testo serve anche al costo del messaggio nella conversazione. Le voci stimate sono segnate con `~`.
 
 ## Costo di un prompt
 
@@ -74,7 +74,6 @@ della percentuale e token consumati si stima dallo storico, con un intervallo di
   `budget.max_session` del workspace): costo massimo di un singolo prompt e di una sessione.
 - Si impostano da **Impostazioni del workspace › Limiti di costo** (ingranaggio sulla riga del
   workspace): «Costo massimo per prompt» e «Costo massimo per sessione», vuoto = nessun limite.
-  Restano anche nel pannello impostazioni del Prompt Cleaner finché quella finestra esiste.
 - Nella chat la stima compare accanto ai tasti del riquadro SmallMonk, con token del testo,
   contesto riletto dalla cache, agente, modello e costo (vedi
   [conversazioni.md](conversazioni.md#smallmonk)). Limiti e contatore valgono per ogni invio dalla

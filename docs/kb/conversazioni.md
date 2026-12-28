@@ -88,7 +88,7 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
   Spritzer, non nel progetto). Un messaggio scritto resta nel campo.
 - In una conversazione riaperta o ripresa la domanda compare sotto i messaggi, che restano
   leggibili, al primo gesto che ha bisogno dell'agente: un messaggio, `/`, un'immagine allegata o
-  una tendina. Vale anche per un prompt mandato da Prompt Cleaner, che resta nella sua finestra.
+  una tendina.
 - Dopo «No» non parte nulla; «Sì, mi fido» resta lì per cambiare idea.
 - La risposta vale solo per quella cartella: non per le sottocartelle né per quelle che la
   contengono. Collegamenti e giunzioni valgono per la cartella a cui portano.
@@ -231,8 +231,7 @@ testo da approvare resta tutto visibile: niente diagrammi disegnati, immagini o 
   un permesso o un piano è un rifiuto con l'indicazione di che cosa fare. Il testo del permesso
   rifiutato resta fra i messaggi.
 - Una risposta non porta immagini: se nel campo ce ne sono, restano lì per il prossimo messaggio. Un
-  messaggio di sole immagini, un comando dell'agente (`/review`) e un prompt inviato da Prompt Cleaner
-  non sono risposte: vanno in coda.
+  messaggio di sole immagini e un comando dell'agente (`/review`) non sono risposte: vanno in coda.
 - I tasti valgono solo a campo vuoto, allegati compresi. Nel primo mezzo secondo la scheda non accetta
   né tasti né click, anche quando prende il posto di un'altra o quando si torna alla finestra. Tenere
   premuto un tasto risponde una volta sola.
@@ -590,8 +589,7 @@ speso della sessione. I limiti si impostano da **Impostazioni del workspace › 
 l'avviso e «Invia comunque»; il contatore della sessione riparte con `/new`.
 
 Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo e note; il
-testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda. Da qui non si
-apre più Prompt Cleaner.
+testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda.
 
 ### Pulisci
 
@@ -604,7 +602,7 @@ niente.
   `<diff>`, `<errore>`. Una pagina o un testo incollati restano senza tag; una parola o una frase
   incollate valgono come scritte a mano, salvo i dati personali.
 - Dal materiale spariscono i colori del terminale, gli spazi a fine riga e le righe vuote ripetute;
-  il JSON va su una riga. Oltre la soglia delle impostazioni del prompt (1.000 token per blocco) il
+  il JSON va su una riga. Oltre 1.000 token per blocco (`prompt_reduce_min_tokens` in `config.toml`) il
   log si raggruppa, il JSON si riduce alla forma, la griglia alle prime righe con le statistiche e lo
   stack trace ai frame del progetto.
 - IBAN, carte e codici fiscali nel materiale diventano `[••••]`; le frasi che sembrano istruzioni per
@@ -653,6 +651,19 @@ Ogni nota ha titolo, frasi citate, motivo e **Ignora**. Un click su una frase ci
 cursore lì e la contorna. Dove c'è una correzione c'è anche il suo pulsante («Aggiungi «tranne …»»,
 «Togli questa frase», «Applica»), che si annulla con `Ctrl+Z`. I valori delle variabili segrete
 sono coperti sia nelle note sia in quello che va all'analista.
+
+- I refusi non impediscono di riconoscere una frase: la nota dice com'è stata letta («nn» è letto come
+  «non»), anche con il controllo ortografico spento.
+- Le regole riconoscono i contrasti su git e consegna, test, ambienti, versioni e numeri, scelte che
+  si escludono («Postgres» e «SQLite»), dipendenze, parti pubbliche da non cambiare, file e cartelle,
+  modo di lavorare, cose da fare e disfare. Due frasi che valgono in casi o momenti diversi non si
+  segnalano. Molti contrasti detti con altre parole li trova solo l'analista, sempre come consigli, e
+  un consiglio può essere sbagliato.
+- All'analista vanno, in una richiesta sola, fino a 40 coppie di frasi, prima le più sospette, e fino a
+  20 per i file di istruzioni. Le frasi arrivano al fornitore dell'agente scelto e consumano il suo
+  abbonamento o la sua API.
+- Si leggono i primi 24.000 caratteri circa e le prime 200 richieste. Un testo incollato di sola prosa
+  si legge come uno scritto a mano fino a circa 4.000 caratteri; oltre resta fuori.
 
 Se si modifica una frase la sua nota sparisce; le altre seguono il testo e restano finché non si
 ripreme il tasto o si invia. Scrivere mentre SmallMonk legge ferma l'analisi, e una riga invita a

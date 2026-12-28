@@ -40,74 +40,25 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 
 - Gli hook si collegano e si tolgono da «Integrazioni» (riga «Hook» di Claude Code); il
   collegamento vale per le sessioni di Claude Code avviate da ora. Oltre allo stato dell'agente,
-  con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) e i comandi
-  shell (`Bash` e `PowerShell`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
-- Quando un prompt parte da Prompt Cleaner, Spritzer registra per quella sessione i
-  controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
-  la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
-  - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
-    l'ultima modifica di file (`Edit`, `Write`, `MultiEdit` o `NotebookEdit`), con `Bash` o `PowerShell`: riceve il motivo (non
-    eseguita dopo l'ultima modifica, oppure uscita con il codice N) e continua.
-  - Conta solo il comando eseguito davvero: da solo o dopo `cd x &&`, `VAR=x`, `;` o un a capo,
-    anche seguito da `&& altro`. Citato in un argomento (`echo "cargo test"`) non conta.
-  - L'uscita deve essere quella della verifica: in una pipe (`cargo test 2>&1 | tail -n 40`),
-    seguita da `;`, `||`, `&` o da un altro comando a capo (`cargo test; echo fine`), oppure
-    lanciata in background, non vale, e l'agente riceve il motivo con l'invito a rilanciarla da
-    sola.
-  - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
-    passa, così l'agente non resta in un giro a vuoto; la finestra segnala nella barra di stato
-    che la verifica non è riuscita.
-  - Le modifiche (`Edit`, `Write`, `MultiEdit` e `NotebookEdit`) fuori dal perimetro dichiarato nel prompt (es. «solo
-    `src/entity/sql.rs`» o una cartella come `src/entity/`) vengono rifiutate con il motivo.
-    Limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
-  - Perimetro e verifica valgono anche con l'invio a più destinazioni e per i prompt in coda
-    (applicati quando il prompt parte, ognuno con i controlli della propria voce); un prompt
-    successivo della finestra senza perimetro o senza verifica azzera quello precedente, e i prompt
-    scritti direttamente nel pane non bloccano e azzerano i controlli del turno precedente.
-    Chiudendo il pane, la sessione (`/clear` o fine sessione) o Spritzer, i controlli della
-    sessione vengono rimossi.
-- Il resto del contesto registrato viene aggiunto come `additionalContext`, senza bloccare né
-  rifiutare. Solo i controlli registrati da un prompt mandato dalla finestra possono bloccare o
-  rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro `PreToolUse`
-  sul perimetro e lo `Stop` di verifica non bloccano mai.
-- Con gli hook collegati, quando scrivi nel pane un prompt che contiene un termine confermato
-  nell'indice della sessione (anche con articoli diversi o al plurale), Claude Code riceve anche
-  il termine con la sua destinazione (file, simbolo, etichetta o tabella) in `additionalContext`; i
-  termini solo probabili non vengono aggiunti. L'indice è per sessione, in
-  `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear` (anche scritto
-  nel pane: l'hook cancella il file e la finestra dimentica i termini probabili), alla fine della
-  sessione o chiudendo il pane o Spritzer. Se ci sono anche controlli della finestra o comandi dei
-  terminali, i testi si aggiungono insieme in `additionalContext`.
-- Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
-  l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
-  `%LOCALAPPDATA%\spritzer\hook.log`.
-
-## Prompt Cleaner: invio sicuro
-
-- «Invia» manda il prompt all'agente del selettore accanto, che ne mostra lo stato; un testo su più
-  righe arriva come un solo messaggio (passa dal bracketed paste del pane).
-- Prima di inviare: la destinazione deve essere un pane agente con il bracketed paste attivo. Se
-  l'agente è uscito e il pane è tornato alla shell, l'invio non parte e la finestra lo spiega.
-- Con un dialogo a schermo (richiesta di permesso, domanda, approvazione del piano) l'invio non
-  parte e si riprova quando il dialogo si chiude.
-- Se l'agente sta lavorando, un avviso dice che il messaggio finirà in coda; confermando parte.
-- «Incolla senza inviare» scrive il testo nel prompt dell'agente senza farlo partire; «Copia»
-  mette negli appunti il testo mostrato.
+  con gli hook collegati Spritzer ascolta anche i comandi shell (`Bash` e `PowerShell`) prima che
+  partano, per l'avviso sulle build; ricollegare aggiorna gli eventi ascoltati.
+- Gli hook non bloccano mai l'agente e non rifiutano niente: aggiungono solo contesto
+  (`additionalContext`), cioè i comandi finiti nei terminali e l'avviso prima delle build.
+- Un collegamento fatto con una versione di prima resta valido: gli eventi che non servono più
+  finiscono subito, senza scrivere niente.
 
 ## SmallMonk (analista)
 
 L'analisi della prosa, dal riquadro di SmallMonk nella conversazione (vedi
-[conversazioni.md](conversazioni.md#analizza-la-prosa)) o dal Prompt Cleaner (vedi
-[finestra-prompt.md](finestra-prompt.md#analisi-della-prosa)), usa una CLI fra Claude Code, Codex, opencode,
+[conversazioni.md](conversazioni.md#analizza-la-prosa)), usa una CLI fra Claude Code, Codex, opencode,
 GitHub Copilot e Antigravity, scelta in Impostazioni › SmallMonk insieme a modello e ragionamento
 (predefiniti Claude Code e Haiku; gli elenchi vengono letti all'avvio in `chat-models.json`). I
 testi da analizzare vanno al fornitore dell'agente scelto.
 
-- Il processo parte al primo click sul monaco di SmallMonk nella conversazione, o alle prime frasi
-  da giudicare nel Prompt Cleaner con l'analisi della prosa accesa, uno per tutta
+- Il processo parte al primo click sul monaco di SmallMonk nella conversazione, uno per tutta
   l'app, in una cartella vuota di Spritzer (`%LOCALAPPDATA%\spritzer\smallmonk`): niente
-  progetto, MCP né delega, nessuno strumento (ogni richiesta di permesso si rifiuta da sola). Dalla
-  conversazione il testo parte solo premendo «Analizza la prosa».
+  progetto, MCP né delega, nessuno strumento (ogni richiesta di permesso si rifiuta da sola). Il
+  testo parte solo premendo «Analizza la prosa».
 - Le richieste vanno in coda, una alla volta, con risposta JSON e un tempo massimo. Ognuna parte
   da un contesto pulito, così il costo non cresce con l'uso.
 - Si spegne dopo 5 minuti senza richieste e alla chiusura di Spritzer; cambiare motore o modello
@@ -180,11 +131,6 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
   attiva o aperta in un pane.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
-- In Prompt Cleaner, se il prompt porta a file che la sessione di destinazione non ha
-  letto né modificato e il contesto supera `prompt_new_session_tokens` token in `config.toml`
-  (100.000 di default), una nota dice che conviene una sessione nuova e indica il comando
-  dell'agente (`/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI, `/clear` in Antigravity). Spritzer
-  non scrive nel pane: il comando lo dai tu. Nessuna nota se il prompt non porta a nessun file.
 
 ## Variabili d'ambiente («$env»)
 
@@ -208,7 +154,7 @@ sandbox.
 - I segreti si salvano in `config.toml` cifrati con DPAPI; se non si decifrano (altro utente o
   altra macchina) restano in elenco disattivati e segnalati.
 - Il valore esatto di ogni variabile segreta attiva (anche debole o breve) si oscura sempre con il
-  nome al posto del valore (es. `‹DB_PASSWORD›`) nel testo analizzato da Prompt Cleaner; il
+  nome al posto del valore (es. `‹DB_PASSWORD›`) quando si usa «Pulisci» o «Analizza la prosa»; il
   valore resta solo in memoria durante l'analisi e non viene mai scritto in file o elenchi.
 - Su Windows l'ambiente di un processo avviato non si cambia: un agente partito con variabili
   diverse è «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione

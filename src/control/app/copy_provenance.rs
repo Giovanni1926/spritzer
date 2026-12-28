@@ -1,7 +1,7 @@
 //! Registro delle copie fatte dentro Spritzer: a ogni copia si annotano l'origine e
 //! l'impronta SHA-256 del testo, tenute in memoria con un numero massimo di voci.
 //!
-//! Serve alla finestra del prompt (I-17): quando un blocco incollato ha la stessa impronta di
+//! Serve al campo delle conversazioni: quando un blocco incollato ha la stessa impronta di
 //! una copia registrata, il tipo e gli attributi del blocco vengono dal registro invece di
 //! essere indovinati dalla forma delle righe. Le origini sono i cinque punti di copia:
 //! terminale (pane, comando e uscita quando ci sono), editor (file e righe), griglia SQL

@@ -5,9 +5,6 @@
 //! stessi rettangoli dei click; quello della barra del browser di debug (finestra figlia, che
 //! riceve lei il mouse) lo pubblica il browser ([`browser::hovered_tool`]). Sopra il browser il
 //! tooltip è un ritaglio come i menu (`sync_browser_cutouts`).
-//!
-//! Con la stessa attesa si apre la scheda delle note del Prompt Cleaner sulla parola sottolineata
-//! sotto il mouse (src/boundary/ui/explorer/prompt_card.rs), anche nelle finestre staccate.
 
 use super::{App, GAP, TAB_H, WS_BTN_W, workspace};
 use crate::boundary::ui::header::{self, HeaderBtn};
@@ -18,8 +15,6 @@ use crate::entity::layout::Rect;
 
 /// Id del timer di comparsa.
 pub(super) const TIP_TIMER: usize = 0x5717;
-/// Id del timer della scheda delle note del prompt.
-pub(super) const CARD_TIMER: usize = 0x5718;
 /// Attesa con il mouse fermo sul pulsante prima della comparsa.
 const TIP_DELAY_MS: u32 = 500;
 
@@ -53,25 +48,6 @@ impl App {
             || self.iq_rect().is_some_and(|r| r.contains(x, y));
         let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag || self.left_drag;
         overlay || dragging
-    }
-
-    /// Dopo ogni evento: con il mouse in movimento su una parola sottolineata riparte l'attesa.
-    pub(super) fn prompt_card_wait(&mut self) {
-        if self.explorer.take_prompt_card_arm() {
-            self.win.set_timer(CARD_TIMER, TIP_DELAY_MS);
-        }
-    }
-
-    /// Scaduta l'attesa: apre la scheda delle note sulla parola sotto il mouse.
-    pub(super) fn prompt_card_timer(&mut self) {
-        self.win.kill_timer(CARD_TIMER);
-        let (x, y) = self.tip.last;
-        let covered = self.finders_open() || self.pointer_taken(x, y);
-        if self.explorer.prompt_card_due(covered) {
-            self.prompt_card_previews();
-            self.invalidate();
-            self.dock_invalidate();
-        }
     }
 
     /// Pulsante sotto il punto (DIP) e testo (tradotto) del suo tooltip. `None` fuori dai
@@ -129,7 +105,7 @@ impl App {
         }
         // Albero dei file, sessioni, editor, anteprima, API explorer, immagine e diff.
         if let Some((r, text)) = self.explorer.tooltip_at(x, y) {
-            return Some((r, self.prompt_tip(x, y, text.to_string())));
+            return Some((r, text.to_string()));
         }
         // Righe dell'albero con il nome tagliato dalla larghezza della colonna: il nome intero.
         if let Some(hit) = self.explorer.tree_tooltip_at(x, y, &|s| self.renderer.etext_width(s)) {

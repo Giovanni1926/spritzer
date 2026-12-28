@@ -90,7 +90,7 @@ impl App {
     /// Quella di prima resta fra le sessioni. `false` se l'utente ci ripensa.
     fn chat_reset(&mut self, id: PaneId) -> bool {
         if self.panes.get(&id).and_then(PaneState::chat).is_none_or(|c| c.conversation.entries().is_empty()) {
-            self.prompt_budget_reset(id);
+            self.chat_budget_reset(id);
             return true;
         }
         let ok = self.confirm_busy(&[id], tr("Cominciare una conversazione nuova?"), tr("Comincia"), |what| {
@@ -114,7 +114,7 @@ impl App {
         self.chat_closed(id);
         self.chat_put(id, cwd, engine, file, events);
         // La sessione nuova della chat riparte da zero nel contatore dei costi (#278).
-        self.prompt_budget_reset(id);
+        self.chat_budget_reset(id);
         self.chat_menu_forget(id);
         // Riaprendo una conversazione le modalità larghe tornano a «Chiede sempre»: questa non si
         // riapre, continua con la scelta di adesso.

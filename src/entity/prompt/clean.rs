@@ -1,8 +1,8 @@
 //! Pulizia sul posto del campo della conversazione (#272): «Pulisci» lavora una volta sul testo e
 //! lo sostituisce. Tutto puro: indice, file e segreti li porta il control.
 //!
-//! Due passi. [`clean`] lavora sul materiale incollato con gli stessi passi della finestra del
-//! prompt (`pipeline`), ma ogni blocco resta al suo posto, nel suo tag; i segreti noti si oscurano
+//! Due passi. [`clean`] lavora sul materiale incollato con i passi di
+//! `pipeline`: ogni blocco resta al suo posto, nel suo tag; i segreti noti si oscurano
 //! ovunque. Poi [`cites`] elenca le menzioni della prosa, il control ne cerca i candidati e
 //! [`annotate`] scrive accanto a quelle certe il loro riferimento.
 //!
@@ -15,7 +15,7 @@ use super::known::{Known, KnownKind, segment_known};
 use super::line_range;
 use super::material::{DATA_CLOSE, DATA_OPEN, REDACTED};
 use super::pipeline::{self, Step};
-use super::resolve::{self, Candidate, CandidateKind, DeicticKind, Mention, MentionKind, Note};
+use super::resolve::{self, Candidate, CandidateKind, DeicticKind, Mention, MentionKind, Resolved};
 use super::secret::KnownSecrets;
 use super::segment::{BlockKind, Origin};
 use crate::entity::i18n::{Lang, fill_lang, format_count, t};
@@ -622,41 +622,40 @@ pub fn find_path(m: &Mention, files: &[String], base: &str) -> Find {
     {
         return Find::One(Candidate::file(whole.as_str()));
     }
-    let r = resolve::resolve_file(m, files, "");
-    if let Some(resolve::Reference::File { path, .. }) = r.references.into_iter().next() {
-        return Find::One(Candidate::file(path));
+    match resolve::resolve_file(m, files) {
+        Resolved::One(file) => Find::One(file),
+        Resolved::Many(_) => Find::Left(Why::ManyFiles),
+        Resolved::Near(file) => Find::Left(Why::Typo(file.file.unwrap_or(file.name))),
+        Resolved::None => Find::Left(Why::Missing),
     }
-    Find::Left(match r.notes.into_iter().next() {
-        Some(Note::Choose { .. }) => Why::ManyFiles,
-        Some(Note::Forse { suggestion, .. }) => Why::Typo(suggestion.file.unwrap_or(suggestion.name)),
-        None => Why::Missing,
-    })
 }
 
 /// Il simbolo nominato: certo se ha una sola definizione e nessun altro file porta quel nome.
 /// `exact` sono le definizioni con quel nome, `near` quelle del nome più vicino.
 pub fn find_symbol(m: &Mention, exact: &[Candidate], near: &[Candidate], files: &[String]) -> Find {
     let stem = |f: &str| f.rsplit('/').next().and_then(|n| n.split('.').next()).unwrap_or_default().to_string();
-    let r = resolve::resolve_candidates(m, exact, near, "");
-    if let Some(one) = exact.iter().find(|c| r.references.first() == Some(&c.reference())) {
-        let named: Vec<&String> = files.iter().filter(|f| one.file.as_deref() != Some(f.as_str()) && stem(f) == m.text).collect();
-        return match named.as_slice() {
-            [] => Find::One(one.clone()),
-            // La dichiarazione di un modulo porta al suo file.
-            [file] if one.kind == CandidateKind::Symbol(SymbolKind::Module) => Find::One(Candidate::file(file.as_str())),
-            _ => Find::Left(Why::ManyFiles),
-        };
-    }
-    if let Some(Note::Choose { candidates, .. }) = r.notes.first() {
-        let same = candidates.windows(2).all(|w| w[0].file == w[1].file);
-        return Find::Left(if same { Why::ManyDefinitions } else { Why::ManyFiles });
-    }
-    let named: Vec<&String> = files.iter().filter(|f| stem(f) == m.text).collect();
-    match (named.as_slice(), r.notes.into_iter().next()) {
+    let named = |skip: Option<&str>| -> Vec<&String> { files.iter().filter(|f| skip != Some(f.as_str()) && stem(f) == m.text).collect() };
+    let near = match resolve::resolve_candidates(m, exact, near) {
+        Resolved::One(one) => {
+            return match named(one.file.as_deref()).as_slice() {
+                [] => Find::One(one),
+                // La dichiarazione di un modulo porta al suo file.
+                [file] if one.kind == CandidateKind::Symbol(SymbolKind::Module) => Find::One(Candidate::file(file.as_str())),
+                _ => Find::Left(Why::ManyFiles),
+            };
+        }
+        Resolved::Many(candidates) => {
+            let same = candidates.windows(2).all(|w| w[0].file == w[1].file);
+            return Find::Left(if same { Why::ManyDefinitions } else { Why::ManyFiles });
+        }
+        Resolved::Near(c) => Some(c),
+        Resolved::None => None,
+    };
+    match (named(None).as_slice(), near) {
         ([file], _) => Find::One(Candidate::file(file.as_str())),
         ([_, ..], _) => Find::Left(Why::ManyFiles),
-        ([], Some(Note::Forse { suggestion, .. })) => Find::Left(Why::Typo(suggestion.name)),
-        ([], _) => Find::Left(Why::Missing),
+        ([], Some(c)) => Find::Left(Why::Typo(c.name)),
+        ([], None) => Find::Left(Why::Missing),
     }
 }
 
@@ -954,6 +953,15 @@ mod tests {
         let split = "ERROR login [31mestate[0m2024";
         let c = run(split, &[split], &[], &secrets, DEFAULT);
         assert_eq!(c.text, "<log>\nERROR login ‹DB_PASSWORD›\n</log>");
+    }
+
+    #[test]
+    fn un_nome_incollato_in_una_frase_resta_dov_e() {
+        let none = KnownSecrets::new();
+        let text = "guarda fn main() {} e sistemalo";
+        assert_eq!(run(text, &["fn main() {}"], &[], &none, 0).text, text);
+        let text = "guarda split qui";
+        assert_eq!(run(text, &["split"], &[known(text, "split", KnownKind::Code)], &none, 0).text, text);
     }
 
     #[test]

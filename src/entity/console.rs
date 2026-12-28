@@ -6,17 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// Nome della finestra del prompt nell'app, uguale in tutte le lingue.
-pub const PROMPT_CLEANER: &str = "Prompt Cleaner (SmallMonk)";
-
 /// Tipo di console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConsoleKind {
     Rest,
     Soap,
     Sql,
-    /// Finestra del prompt: console momentanea con «Prima» e «Dopo» (#137).
-    Prompt,
 }
 
 impl ConsoleKind {
@@ -26,7 +21,6 @@ impl ConsoleKind {
             ConsoleKind::Rest => "REST",
             ConsoleKind::Soap => "SOAP",
             ConsoleKind::Sql => "SQL",
-            ConsoleKind::Prompt => "Prompt",
         }
     }
 
@@ -35,7 +29,6 @@ impl ConsoleKind {
         match self {
             ConsoleKind::Rest | ConsoleKind::Soap => "http",
             ConsoleKind::Sql => "sql",
-            ConsoleKind::Prompt => "txt",
         }
     }
 
@@ -44,7 +37,6 @@ impl ConsoleKind {
             ConsoleKind::Rest => "rest",
             ConsoleKind::Soap => "soap",
             ConsoleKind::Sql => "sql",
-            ConsoleKind::Prompt => "prompt",
         }
     }
 
@@ -53,7 +45,6 @@ impl ConsoleKind {
             ConsoleKind::Rest => 0,
             ConsoleKind::Soap => 1,
             ConsoleKind::Sql => 2,
-            ConsoleKind::Prompt => 3,
         }
     }
 }
@@ -66,11 +57,8 @@ pub struct Console {
 }
 
 impl Console {
-    /// Titolo mostrato: «Console REST 1», tranne la finestra del prompt che ha il suo nome.
+    /// Titolo mostrato: «Console REST 1».
     pub fn title(&self) -> String {
-        if self.kind == ConsoleKind::Prompt {
-            return PROMPT_CLEANER.to_string();
-        }
         format!("Console {} {}", self.kind.label(), self.n)
     }
 
@@ -93,7 +81,6 @@ impl Console {
         let ok = match self.kind {
             ConsoleKind::Rest | ConsoleKind::Soap => ext == "http" || ext == "rest",
             ConsoleKind::Sql => ext == "sql",
-            ConsoleKind::Prompt => ext == "txt",
         };
         if ok {
             return chosen.to_path_buf();
@@ -108,7 +95,7 @@ impl Console {
 /// Numerazione delle console: ogni tipo conta da 1, i numeri non si riusano.
 #[derive(Clone, Debug, Default)]
 pub struct Numbering {
-    last: [u32; 4],
+    last: [u32; 3],
 }
 
 impl Numbering {
@@ -164,7 +151,6 @@ mod tests {
         let b = n.next(ConsoleKind::Sql);
         let c = n.next(ConsoleKind::Rest);
         let d = n.next(ConsoleKind::Soap);
-        let e = n.next(ConsoleKind::Prompt);
         assert_eq!(a.title(), "Console REST 1");
         assert_eq!(b.title(), "Console SQL 1");
         assert_eq!(c.title(), "Console REST 2");
@@ -172,9 +158,6 @@ mod tests {
         assert_eq!(c.suggested_name(), "console-rest-2.http");
         assert_eq!(b.suggested_name(), "console-sql-1.sql");
         assert_eq!(d.suggested_name(), "console-soap-1.http");
-        assert_eq!(e.title(), PROMPT_CLEANER);
-        assert_eq!(e.suggested_name(), "console-prompt-1.txt");
-        assert_eq!(e.kind.label(), "Prompt");
     }
 
     #[test]
