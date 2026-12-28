@@ -12,6 +12,7 @@ use crate::boundary::system::index::{self, SearchHandle, SymbolQuery, SymbolRequ
 use crate::boundary::system::sql::secret_key;
 use crate::boundary::ui::chat::composer::Composer;
 use crate::control::input::Wake;
+use crate::entity::chat::monk::Monk;
 use crate::entity::i18n::{lang, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::clean::{self, Cite, Cited, Cleaned, Find, Outcome, Why};
@@ -206,6 +207,15 @@ fn put_text(composer: &mut Composer, text: &str) -> bool {
     changed
 }
 
+/// `Ctrl+Z` nel campo: se annulla la pulizia, il riepilogo sparisce. Mentre si riscrive un
+/// messaggio in coda il campo ha uno storico suo, che non dice niente della pulizia.
+pub(super) fn undo_in_field(composer: &mut Composer, monk: &mut Monk) {
+    composer.undo();
+    if composer.editing().is_none() && monk.clean_step().is_some_and(|s| !composer.has_step(s)) {
+        monk.drop_cleaned();
+    }
+}
+
 impl App {
     /// Variabili `$env` segrete degli agenti e password salvate delle connessioni SQL. La lettura
     /// dalla Gestione credenziali costa meno di un millisecondo per connessione: resta sul thread
@@ -371,7 +381,12 @@ impl App {
             End::Apply => {
                 let changed = put_text(composer, &cleaned.text);
                 let lines = clean::summary(lang(), &cleaned.changes, &outcomes);
-                chat.view.monk.set_summary(lines.iter().map(|l| secrets.obscure(l).text).collect());
+                // Senza modifiche il riepilogo resta legato alla pulizia precedente, se c'è ancora.
+                let step = match changed {
+                    true => Some(composer.step_id()),
+                    false => chat.view.monk.clean_step().filter(|s| composer.has_step(*s)),
+                };
+                chat.view.monk.set_cleaned(lines.iter().map(|l| secrets.obscure(l).text).collect(), step);
                 if changed {
                     self.chat_menu_sync(id);
                     self.chat_draft_later();
@@ -417,6 +432,24 @@ mod tests {
         assert!(!put_text(&mut c, &after));
         c.undo();
         assert_eq!((c.text(), c.pasted().to_vec()), (before, pasted));
+    }
+
+    #[test]
+    fn annullare_la_pulizia_toglie_il_riepilogo_una_modifica_no() {
+        let (mut c, mut monk) = (Composer::default(), Monk::default());
+        c.insert("prima");
+        assert!(put_text(&mut c, "dopo"));
+        monk.set_cleaned(vec!["JSON compattato −422 token".into()], Some(c.step_id()));
+        // Una modifica normale, e il suo annulla, lasciano il riepilogo.
+        c.insert(" ancora");
+        assert_eq!(monk.summary().len(), 1);
+        undo_in_field(&mut c, &mut monk);
+        assert_eq!((c.text().as_str(), monk.summary().len()), ("dopo", 1));
+        // Annullata la pulizia, sparisce; ripetendola resta vuoto.
+        undo_in_field(&mut c, &mut monk);
+        assert_eq!((c.text().as_str(), monk.summary().len()), ("prima", 0));
+        c.redo();
+        assert_eq!((c.text().as_str(), monk.summary().len()), ("dopo", 0));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::boundary::system::{prompt_quota, usage};
 use crate::boundary::ui::chat::usage::snapshot;
 use crate::control::input::Wake;
 use crate::entity::chat::Engine;
-use crate::entity::i18n::{Lang, fill, lang, tr};
+use crate::entity::i18n::{Lang, fill, fill_lang, lang, t, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::budget::{BudgetAlert, BudgetLimits, SessionLedger};
 use crate::entity::prompt::estimate::{
@@ -245,7 +245,7 @@ impl App {
         let Some(max) = self.tabs.get(self.active).and_then(|t| t.settings.budget.session_limit()) else { return };
         let spent = self.chat_cost.budgets.get(&dest).map_or(0.0, SessionLedger::spent);
         s.push_str(" · ");
-        s.push_str(&fill("sessione {} di {}", &[&number(spent, lang()), &number(max, lang())]));
+        s.push_str(&session_text(spent, max, lang()));
     }
 
     /// Controllo dei limiti prima dell'invio: sopra un limite chiede «Invia comunque».
@@ -260,15 +260,7 @@ impl App {
     fn chat_budget_alert(&mut self, dest: PaneId, cost: Option<&Cost>, replacing: Option<&str>) -> Option<Vec<String>> {
         let limits = self.tabs.get(self.active).map(|t| t.settings.budget)?;
         let alert = over_budget(&mut self.chat_cost.budgets, dest, limits, cost, replacing)?;
-        let l = lang();
-        let mut lines = vec![fill("Costo stimato: {}.", &[&cost.map(|c| cost_text(c, l)).unwrap_or_default()])];
-        if let Some(max) = alert.prompt_limit {
-            lines.push(fill("Supera il limite per prompt del workspace ({}).", &[&number(max, l)]));
-        }
-        if let Some(max) = alert.session_limit {
-            lines.push(fill("Con {} già spesi supera il limite per sessione ({}).", &[&number(alert.spent, l), &number(max, l)]));
-        }
-        Some(lines)
+        Some(alert_lines(cost, &alert, lang()))
     }
 
     fn chat_budget_confirm(&mut self, lines: &[String]) -> bool {
@@ -369,6 +361,33 @@ fn number(v: f64, l: Lang) -> String {
     if l == Lang::En { s } else { s.replace('.', ",") }
 }
 
+/// Un importo (speso o limite) senza unità: uno maggiore di zero non appare mai come 0.
+fn amount(v: f64, l: Lang) -> String {
+    if rounds_to_zero(v, l) { fill_lang(l, "meno di {}", &[&number(0.001, l)]) } else { number(v, l) }
+}
+
+/// `v` è maggiore di zero ma [`number`] lo scriverebbe 0.
+fn rounds_to_zero(v: f64, l: Lang) -> bool {
+    v > 0.0 && number(v, l) == "0"
+}
+
+/// Lo speso della sessione rispetto al limite.
+fn session_text(spent: f64, max: f64, l: Lang) -> String {
+    fill_lang(l, "sessione {} di {}", &[&amount(spent, l), &amount(max, l)])
+}
+
+/// Le righe dell'avviso di limite superato.
+fn alert_lines(cost: Option<&Cost>, alert: &BudgetAlert, l: Lang) -> Vec<String> {
+    let mut lines = vec![fill_lang(l, "Costo stimato: {}.", &[&cost.map(|c| cost_text(c, l)).unwrap_or_default()])];
+    if let Some(max) = alert.prompt_limit {
+        lines.push(fill_lang(l, "Supera il limite per prompt del workspace ({}).", &[&amount(max, l)]));
+    }
+    if let Some(max) = alert.session_limit {
+        lines.push(fill_lang(l, "Con {} già spesi supera il limite per sessione ({}).", &[&amount(alert.spent, l), &amount(max, l)]));
+    }
+    lines
+}
+
 /// Carico del messaggio: token del testo e contesto riletto dalla cache.
 fn chat_load_text(tokens: u64, context: u64, l: Lang) -> String {
     let (tok, ctx) = (usage::fmt_tokens(tokens), usage::fmt_tokens(context));
@@ -380,14 +399,15 @@ fn cost_text(c: &Cost, l: Lang) -> String {
         Currency::FiveHourPercent => {
             let one = |v: f64| number((v * 10.0).round() / 10.0, l);
             if c.high < 0.1 {
-                tr("meno dello 0,1% del limite di 5 ore").to_string()
+                t(l, "meno dello 0,1% del limite di 5 ore").to_string()
             } else {
-                fill("{}-{}% del limite di 5 ore", &[&one(c.low), &one(c.high)])
+                fill_lang(l, "{}-{}% del limite di 5 ore", &[&one(c.low), &one(c.high)])
             }
         }
-        Currency::Usd => fill("circa {} $", &[&number(c.amount, l)]),
-        Currency::PremiumRequests => tr("1 richiesta premium per il moltiplicatore del modello").to_string(),
-        Currency::ProviderTokens(_) => fill("circa {} token di input", &[&number(c.amount.round(), l)]),
+        Currency::Usd if rounds_to_zero(c.amount, l) => fill_lang(l, "meno di {} $", &[&number(0.001, l)]),
+        Currency::Usd => fill_lang(l, "circa {} $", &[&number(c.amount, l)]),
+        Currency::PremiumRequests => t(l, "1 richiesta premium per il moltiplicatore del modello").to_string(),
+        Currency::ProviderTokens(_) => fill_lang(l, "circa {} token di input", &[&number(c.amount.round(), l)]),
     }
 }
 
@@ -463,6 +483,40 @@ mod tests {
         assert_eq!(number(2.0, Lang::En), "2");
         assert_eq!(number(0.0, Lang::It), "0");
         assert_eq!(number(1500.0, Lang::En), "1500");
+    }
+
+    #[test]
+    fn a_cost_above_zero_never_reads_as_zero() {
+        let usd = |v: f64| Cost { currency: Currency::Usd, low: v, high: v, amount: v };
+        assert_eq!(cost_text(&usd(0.0), Lang::It), "circa 0 $");
+        assert_eq!(cost_text(&usd(0.000_01), Lang::It), "meno di 0,001 $");
+        assert_eq!(cost_text(&usd(0.000_01), Lang::En), "less than $0.001");
+        // Il confine dell'arrotondamento a tre decimali.
+        assert_eq!(cost_text(&usd(0.000_49), Lang::En), "less than $0.001");
+        assert_eq!(cost_text(&usd(0.000_51), Lang::It), "circa 0,001 $");
+        assert_eq!(cost_text(&usd(0.000_51), Lang::En), "about $0.001");
+    }
+
+    #[test]
+    fn spent_and_limits_above_zero_never_read_as_zero() {
+        assert_eq!(session_text(0.0, 2.0, Lang::It), "sessione 0 di 2");
+        assert_eq!(session_text(0.000_2, 2.0, Lang::It), "sessione meno di 0,001 di 2");
+        assert_eq!(session_text(0.000_2, 2.0, Lang::En), "session less than 0.001 of 2");
+        assert_eq!(session_text(0.000_51, 2.0, Lang::En), "session 0.001 of 2");
+        let cost = Cost { currency: Currency::Usd, low: 0.000_3, high: 0.000_3, amount: 0.000_3 };
+        let alert = BudgetAlert { estimate: 0.000_3, prompt_limit: Some(0.000_1), session_limit: Some(0.000_2), spent: 0.000_1 };
+        assert_eq!(
+            alert_lines(Some(&cost), &alert, Lang::It),
+            [
+                "Costo stimato: meno di 0,001 $.",
+                "Supera il limite per prompt del workspace (meno di 0,001).",
+                "Con meno di 0,001 già spesi supera il limite per sessione (meno di 0,001).",
+            ]
+        );
+        assert_eq!(
+            alert_lines(Some(&cost), &alert, Lang::En)[..2],
+            ["Estimated cost: less than $0.001.", "It exceeds the workspace limit per prompt (less than 0.001)."]
+        );
     }
 
     #[test]

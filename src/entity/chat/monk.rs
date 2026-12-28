@@ -93,6 +93,8 @@ impl TextMark {
 pub struct Monk {
     open: bool,
     summary: Vec<String>,
+    /// Passo di annulla con cui «Pulisci» ha scritto il testo descritto dal riepilogo.
+    clean_step: Option<u64>,
     status: Option<String>,
     notes: Vec<MonkNote>,
     cost: Option<String>,
@@ -132,6 +134,7 @@ impl Monk {
     /// Svuota il contenuto dell'area e riporta lo scorrimento in cima.
     pub fn clear(&mut self) {
         self.summary.clear();
+        self.clean_step = None;
         self.status = None;
         self.notes.clear();
         self.cost = None;
@@ -145,6 +148,23 @@ impl Monk {
 
     pub fn set_summary(&mut self, lines: Vec<String>) {
         self.summary = lines;
+    }
+
+    /// Il passo di annulla dell'ultima pulizia, finché il riepilogo vi si riferisce.
+    pub fn clean_step(&self) -> Option<u64> {
+        self.clean_step
+    }
+
+    /// Riepilogo di una pulizia applicata; `step` è il passo di annulla che ha scritto il testo.
+    pub fn set_cleaned(&mut self, lines: Vec<String>, step: Option<u64>) {
+        self.summary = lines;
+        self.clean_step = step;
+    }
+
+    /// La pulizia è stata annullata: il riepilogo non descrive più il testo.
+    pub fn drop_cleaned(&mut self) {
+        self.summary.clear();
+        self.clean_step = None;
     }
 
     /// A che punto è l'analisi della prosa («SmallMonk sta leggendo…»), sopra le sue note.

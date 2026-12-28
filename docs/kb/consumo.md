@@ -68,6 +68,7 @@ una chiave API, richieste premium con GitHub Copilot CLI, dollari o token del pr
 opencode secondo il provider configurato. Comprende la rilettura del contesto della sessione
 dalla cache, che con un contesto grande pesa più del testo del prompt. Il rapporto fra variazione
 della percentuale e token consumati si stima dallo storico, con un intervallo di previsione.
+Un importo maggiore di zero ma più piccolo di un millesimo si scrive «meno di 0,001», mai 0.
 ## Budget di costo del prompt
 
 - Limiti per workspace, nella moneta dell'agente, salvati in `layout.json` (`budget.max_prompt` e

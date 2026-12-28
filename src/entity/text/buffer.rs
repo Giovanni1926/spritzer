@@ -196,6 +196,11 @@ impl Buffer {
         self.undo.last().map_or(0, |e| e.id)
     }
 
+    /// Il passo di annulla `id` è ancora nello storico, cioè non è stato annullato.
+    pub fn has_step(&self, id: u64) -> bool {
+        self.undo.iter().any(|e| e.id == id)
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_id = self.undo.last().map_or(0, |e| e.id);
     }
