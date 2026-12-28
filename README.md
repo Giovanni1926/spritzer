@@ -32,7 +32,7 @@ Guides: [terminals](https://giovanni1926.github.io/spritzer/en/guide/terminals.h
 
 A conversation is a chat with an agent inside a pane, in place of the terminal (Ctrl+B g, "New conversation" in the `▾` menu or from the launcher). Each agent uses its own sign-in and its own limits: Spritzer does not merge subscriptions.
 
-<p align="center"><img src="site/assets/shots/en/chat-new.webp" alt="The New conversation screen with the agents, the initial model and the project agents" width="800"></p>
+<p align="center"><img src="site/assets/shots/en/chat-new.webp" alt="The New conversation screen with the agents, the starting model and the project agents" width="800"></p>
 
 - Agents Claude Code, Codex, GitHub Copilot CLI, opencode and Antigravity, with model, reasoning and permissions that can be changed halfway through a conversation too.
 - Commands and skills with `/`, workspace files with `@`, image attachments, queued messages and search in the chat.
