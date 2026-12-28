@@ -2931,6 +2931,9 @@ static EN: &[(&str, &str)] = &[
     ("nei pesi manca {}", "the weights lack {}"),
     ("nei pesi {} ha forma {}, serve {}", "in the weights {} has shape {}, expected {}"),
     ("nei pesi {} è {}, serve {}", "in the weights {} is {}, expected {}"),
+    // SmallMonk nella conversazione (#270).
+    ("Pulisci", "Clean"),
+    ("Analizza la prosa", "Analyze prose"),
     // Schede delle conversazioni: permessi, domande e piani (src/boundary/ui/chat/cards.rs).
     ("{} vuole eseguire un comando", "{} wants to run a command"),
     ("{} vuole modificare un file", "{} wants to edit a file"),

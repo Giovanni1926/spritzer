@@ -6,11 +6,12 @@
 use super::View;
 use super::attach::attach_rect;
 use super::cards::Act;
-use super::composer::{Button, button_rect, cleaner_rect};
+use super::composer::{Button, button_rect, monk_rect};
 use super::new_chat::Target;
 use super::popup::Hit;
 use super::queue::RowPart;
 use crate::entity::chat::Conversation;
+use crate::entity::chat::monk::MonkAction;
 use crate::entity::chat::options::Setting;
 use crate::entity::geom::Rect;
 
@@ -23,8 +24,12 @@ pub enum Part {
     Text,
     /// Pulsante del campo.
     Button(Button),
-    /// Matita: porta il testo in Prompt Cleaner (#252).
-    Cleaner,
+    /// Monaco di SmallMonk: apre o chiude il riquadro (#270).
+    Monk,
+    /// Tasto «Pulisci» o «Analizza la prosa» in cima al riquadro.
+    MonkAction(MonkAction),
+    /// Area di riepilogo, note e costo del riquadro: scorre, il click non fa altro.
+    MonkResults,
     /// Tendina sotto il campo (#249).
     Option(Setting),
     /// Messaggio in coda, per posizione.
@@ -65,16 +70,30 @@ impl View {
             let (b, enabled) = self.composer.button(conv);
             return enabled.then_some((Part::Button(b), button));
         }
-        let pencil = cleaner_rect(p.tools);
-        if pencil.contains(x, y) {
-            // Mentre si riscrive un messaggio in coda il campo non è il proprio testo.
-            return self.composer.editing().is_none().then_some((Part::Cleaner, pencil));
+        let monk = monk_rect(p.tools);
+        if monk.contains(x, y) {
+            // Mentre si riscrive un messaggio in coda il riquadro si apre da un altro messaggio.
+            return self.composer.editing().is_none().then_some((Part::Monk, monk));
         }
         if let Some((setting, r)) = self.options.at(x, y) {
             return Some((Part::Option(setting), r));
         }
         if let Some((target, r)) = self.start.at(x, y) {
             return Some((Part::Start(target), r));
+        }
+        if p.monk_header.h > 0.0 {
+            for (i, action) in MonkAction::ALL.into_iter().enumerate() {
+                let r = self.monk_buttons[i];
+                if r.contains(x, y) {
+                    return Some((Part::MonkAction(action), r));
+                }
+            }
+            if p.monk_header.contains(x, y) {
+                return Some((Part::MonkResults, p.monk_header));
+            }
+        }
+        if p.monk_results.h > 0.0 && p.monk_results.contains(x, y) {
+            return Some((Part::MonkResults, p.monk_results));
         }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));
@@ -108,6 +127,10 @@ impl View {
             true
         } else if self.parts.card.contains(x, y) {
             self.cards.scroll_by(-(delta as f32) / 120.0 * WHEEL)
+        } else if self.parts.monk_results.h > 0.0 && self.parts.monk_results.contains(x, y) {
+            let max = super::monk::max_scroll(&self.monk, self.parts.monk_results.h);
+            self.monk.scroll_by(-(delta as f32) / 120.0 * WHEEL, max);
+            true
         } else if self.parts.composer.contains(x, y) {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
         } else if self.parts.todos.contains(x, y) {
@@ -152,13 +175,23 @@ mod tests {
         assert_eq!(at(&v, &conv, (c.x + 20.0, c.y + 15.0)), Some(Part::Text));
         assert_eq!(at(&v, &conv, button), None, "niente da mandare");
         let t = v.parts().tools;
-        let pencil = cleaner_rect(t);
-        let mid = (pencil.x + pencil.w / 2.0, pencil.y + pencil.h / 2.0);
-        assert!(pencil.x + pencil.w < button_rect(t).x);
-        assert_eq!(at(&v, &conv, mid), Some(Part::Cleaner), "anche a campo vuoto");
+        let monk = monk_rect(t);
+        let mid = (monk.x + monk.w / 2.0, monk.y + monk.h / 2.0);
+        assert!(monk.x + monk.w < button_rect(t).x);
+        assert_eq!(at(&v, &conv, mid), Some(Part::Monk), "anche a campo vuoto");
         v.composer.start_edit("u1", "in coda");
         assert_eq!(at(&v, &conv, mid), None, "nel campo c'è il messaggio in coda");
         v.composer.end_edit();
+        // Riquadro aperto: i tasti in cima e l'area di riepilogo hanno la loro zona.
+        v.monk.open();
+        v.layout(&r, body, &conv, None);
+        let b = v.monk_buttons[0];
+        assert!(b.w > 0.0);
+        assert_eq!(at(&v, &conv, (b.x + b.w / 2.0, b.y + b.h / 2.0)), Some(Part::MonkAction(MonkAction::Clean)));
+        let res = v.parts().monk_results;
+        assert_eq!(at(&v, &conv, (res.x + 10.0, res.y + 10.0)), Some(Part::MonkResults));
+        v.monk.close();
+        v.layout(&r, body, &conv, None);
         assert_eq!(at(&v, &conv, (c.x + 20.0, 100.0)), None, "registro");
         conv.send(UserMessage::text("uno"), 1);
         assert_eq!(at(&v, &conv, button), Some(Part::Button(Button::Stop)));

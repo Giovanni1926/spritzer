@@ -18,6 +18,7 @@ mod event;
 mod history;
 mod guard;
 pub mod items;
+pub mod monk;
 pub mod options;
 pub mod project_agents;
 mod permission;

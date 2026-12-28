@@ -1,25 +1,21 @@
-//! Prompt Cleaner e conversazioni (#252): la matita sotto il campo, la conversazione fra le
-//! destinazioni, l'invio al suo campo o alla sua coda e, per stime e consigli, agente, modello e
-//! contesto presi dalla conversazione invece che da un terminale.
+//! Prompt Cleaner e conversazioni (#252): la conversazione fra le destinazioni, l'invio al suo
+//! campo o alla sua coda e, per stime e consigli, agente, modello e contesto presi dalla
+//! conversazione invece che da un terminale.
 //!
-//! La matita copia testo e allegati nella finestra e lascia il campo com'è: si svuota solo dopo
-//! l'invio, e solo se nel frattempo non è stato cambiato ([`Origin`]).
+//! Dalla chat #270 il monaco di SmallMonk sostituisce la matita e non apre più Prompt Cleaner: la
+//! finestra resta per le altre destinazioni finché non la toglie #279.
 
 use super::App;
 use super::chat_glue::ChatPane;
 use super::panes::PaneState;
-use super::prompt_glue::PromptOpen;
-use crate::boundary::platform::gfx;
 use crate::boundary::system::{session_facts, usage};
 use crate::boundary::ui::chat::usage::{has_usage, snapshot};
 use crate::entity::chat::commands::{accepts_images, image_mime, terminal_command};
 use crate::entity::chat::{Attachment, Conversation, Engine, EntryKind, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
-use crate::entity::prompt::attachments::Screenshot;
 use crate::entity::prompt::destination::Destination;
 use crate::entity::prompt::session::SessionFacts;
-use std::path::PathBuf;
 
 /// Caratteri dell'ultima risposta tenuti per i consigli (la coda, dove stanno le domande).
 const REPLY_TAIL: usize = 4_000;
@@ -144,63 +140,6 @@ impl App {
     /// Un posto che può ricevere il prompt: un agente in un terminale o una conversazione.
     pub(super) fn is_prompt_target(&self, id: PaneId) -> bool {
         self.is_agent_pane(id) || self.prompt_chat(id).is_some()
-    }
-
-    /// La matita sotto il campo: apre la finestra con quella conversazione come destinazione e con
-    /// testo e allegati del campo, che resta com'è.
-    pub(super) fn chat_prompt_cleaner(&mut self, id: PaneId) {
-        let Some(chat) = self.prompt_chat(id) else { return };
-        if chat.view.composer.editing().is_some() {
-            return;
-        }
-        let text = chat.view.composer.text();
-        let attached = field_attachments(chat);
-        // Ripetere il click senza aver toccato il campo non deve coprire il lavoro in finestra.
-        let again = self.prompt.chat.origin.clone().filter(|o| o.matches(id, &text, &attached) && self.explorer.prompt_snapshot().is_some());
-        self.open_prompt_window(PromptOpen::Chat(id));
-        let mut hidden = again.as_ref().map(|o| o.hidden.clone()).unwrap_or_default();
-        if again.is_none() && let Some(snap) = self.explorer.prompt_snapshot() {
-            if !text.trim().is_empty() && snap.text != text {
-                // Il testo di un file collegato non si copre: quello del campo va in coda.
-                if self.prompt.file.is_some() {
-                    self.explorer.append_prompt_pasted(snap.console, &text);
-                } else if self.explorer.edit_prompt_text(snap.console, &text) {
-                    // Un passo solo: `Ctrl+Z` riporta ciò che c'era in finestra.
-                    self.explorer.clear_prompt_templates(snap.console);
-                }
-            }
-            hidden = self.prompt_chat_carry(&attached);
-            self.prompt_analyze_now();
-            if let Some(snap) = self.explorer.prompt_snapshot() {
-                self.prompt_draft_track(&snap.text);
-            }
-        }
-        self.prompt.chat.origin = Some(Origin { pane: id, text, attached, hidden });
-        self.prompt_sync_view_inner(true);
-        self.invalidate();
-        self.dock_invalidate();
-    }
-
-    /// Mette le immagini del campo fra gli allegati della finestra, con la miniatura. Restituisce
-    /// quelle che non ci sono entrate (illeggibili, troppo grandi, oltre il limite).
-    fn prompt_chat_carry(&mut self, attached: &[Attachment]) -> Vec<Attachment> {
-        let max = self.config.effective_prompt_max_attachments();
-        self.prompt.attach.list.set_limit(max);
-        let mut left = Vec::new();
-        for a in attached {
-            if self.prompt.attach.list.items().iter().any(|i| i.path == a.path) {
-                continue;
-            }
-            let shot = std::fs::read(&a.path).ok().and_then(|bytes| {
-                let raster = gfx::decode_image(&bytes).ok()?;
-                Screenshot::new(PathBuf::from(&a.path), &raster, bytes.len()).ok()
-            });
-            if shot.is_none_or(|s| self.prompt.attach.add_screenshot(s).is_err()) {
-                left.push(a.clone());
-            }
-        }
-        self.prompt_attach_sync();
-        left
     }
 
     /// Consegna `text` alla conversazione `dest`: con `enter` è un messaggio (in coda se l'agente
