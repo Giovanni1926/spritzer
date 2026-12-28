@@ -37,6 +37,7 @@ mod chat_log_glue;
 mod chat_menu_glue;
 mod chat_monk_glue;
 mod chat_options_glue;
+mod chat_spell_glue;
 mod chat_store_glue;
 mod chat_terminal_glue;
 mod new_chat_glue;
@@ -222,6 +223,8 @@ struct App {
     chat_usage_shown: bool,
     /// Campi per scrivere delle conversazioni: click, bozze (src/control/app/chat_input_glue.rs).
     chat_input: chat_input_glue::ChatInput,
+    /// Ortografia nel campo delle conversazioni (#277, src/control/app/chat_spell_glue.rs).
+    chat_spell: chat_spell_glue::ChatSpell,
     /// Ultimi elenchi di modelli e modalità dichiarati dagli agenti (#249).
     chat_catalog: crate::entity::chat::options::Catalog,
     /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
@@ -532,7 +535,10 @@ impl App {
                 self.prompt_session_changed();
                 self.invalidate();
             }
-            Wake::Spelling => self.prompt_spell_arrived(),
+            Wake::Spelling => {
+                self.prompt_spell_arrived();
+                self.chat_spell_arrived();
+            }
             Wake::Prose => self.prompt_prose_arrived(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
@@ -644,6 +650,7 @@ impl App {
             prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
             chat_input_glue::DRAFT_TIMER => self.chat_draft_flush(),
             chat_input_glue::CLOCK_TIMER => self.invalidate(),
+            chat_spell_glue::SPELL_TIMER => self.chat_spell_tick(),
             prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }

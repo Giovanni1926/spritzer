@@ -140,6 +140,9 @@ pub struct Composer {
     pub(super) dragging: bool,
     /// Segni sul testo di SmallMonk (#270), in unità UTF-16 del testo del campo.
     marks: Vec<TextMark>,
+    /// Onde dell'ortografia (#277), in unità UTF-16 del testo del campo: stanno a parte dai segni
+    /// di SmallMonk perché convivono con quelli anche a riquadro chiuso.
+    spell_marks: Vec<TextMark>,
 }
 
 impl Default for Composer {
@@ -159,6 +162,7 @@ impl Default for Composer {
             reveal: true,
             dragging: false,
             marks: Vec::new(),
+            spell_marks: Vec::new(),
         }
     }
 }
@@ -190,6 +194,11 @@ fn pos_of(lines: &[String], offset: u32) -> Pos {
     }
     let last = lines.len() - 1;
     Pos::new(last, lines[last].len())
+}
+
+/// Offset UTF-16 del confine di byte `byte` in `text`; `None` se non è un confine valido.
+fn utf16_at_byte(text: &str, byte: usize) -> Option<u32> {
+    (byte <= text.len() && text.is_char_boundary(byte)).then(|| text[..byte].encode_utf16().count() as u32)
 }
 
 /// Testo scritto o incollato: a capo uniformati, senza caratteri di controllo.
@@ -225,6 +234,7 @@ impl Composer {
         self.buf.select_all();
         self.buf.insert(&clean(text), Kind::Other);
         self.marks.clear();
+        self.spell_marks.clear();
         self.changed();
     }
 
@@ -241,10 +251,77 @@ impl Composer {
         self.marks.clear();
     }
 
+    /// Onde dell'ortografia (#277), in unità UTF-16 del testo attuale.
+    pub fn spell_marks(&self) -> &[TextMark] {
+        &self.spell_marks
+    }
+
+    pub fn set_spell_marks(&mut self, marks: Vec<TextMark>) {
+        self.spell_marks = marks;
+    }
+
+    pub fn clear_spell_marks(&mut self) {
+        self.spell_marks.clear();
+    }
+
+    /// Sostituisce il tratto di byte `range` con `text` in un solo passo di annulla. `false` se
+    /// il tratto non è valido o il testo non cambia.
+    pub fn replace_bytes(&mut self, range: std::ops::Range<usize>, text: &str) -> bool {
+        let old = self.buf.text();
+        let (Some(start), Some(end)) = (utf16_at_byte(&old, range.start), utf16_at_byte(&old, range.end)) else {
+            return false;
+        };
+        if start >= end && text.is_empty() {
+            return false;
+        }
+        let text = clean(text);
+        if old.get(range.clone()) == Some(text.as_str()) {
+            return false;
+        }
+        let from = pos_of(&self.buf.lines, start);
+        let to = pos_of(&self.buf.lines, end);
+        self.buf.edit(from, to, &text, Kind::Other);
+        self.after_text(&old);
+        true
+    }
+
+    /// Offset UTF-16 del testo sotto il punto (DIP della finestra).
+    pub fn offset_at(&self, x: f32, y: f32) -> Option<u32> {
+        self.laid.as_ref()?;
+        Some(offset_of(&self.buf.lines, self.pos_at(x, y)))
+    }
+
+    /// Zona del tratto di byte `range` nella finestra, dell'ultima disposizione.
+    pub fn range_rect_bytes(&self, range: std::ops::Range<usize>) -> Option<Rect> {
+        let text = self.text();
+        let start = utf16_at_byte(&text, range.start)?;
+        let end = utf16_at_byte(&text, range.end)?;
+        if start >= end {
+            return None;
+        }
+        let laid = self.laid.as_ref()?;
+        let mut out: Option<Rect> = None;
+        for (x, y, w, h) in range_rects(&laid.text, start, end - start) {
+            let r = Rect::new(self.area.x + x, self.area.y - self.scroll + y, w, h);
+            out = Some(match out {
+                Some(prev) => {
+                    let x0 = prev.x.min(r.x);
+                    let y0 = prev.y.min(r.y);
+                    let x1 = (prev.x + prev.w).max(r.x + r.w);
+                    let y1 = (prev.y + prev.h).max(r.y + r.h);
+                    Rect::new(x0, y0, x1 - x0, y1 - y0)
+                }
+                None => r,
+            });
+        }
+        out
+    }
+
     /// Dopo una modifica del testo: i segni seguono il testo; chi li ha messi li aggiorna.
     fn after_text(&mut self, old: &str) {
         let new = self.buf.text();
         remap_marks(&mut self.marks, old, &new);
+        remap_marks(&mut self.spell_marks, old, &new);
         self.changed();
     }
 
@@ -405,6 +482,7 @@ impl Composer {
         self.recall = None;
         self.scroll = 0.0;
         self.marks.clear();
+        self.spell_marks.clear();
         self.changed();
     }
 
@@ -697,11 +775,11 @@ impl Composer {
     /// Segni sul testo (onda, riga piena, puntini, contorno): seguono il testo impaginato e vanno a
     /// capo con lui, perché le zone vengono da `range_rects` sul layout DirectWrite.
     fn draw_marks(&self, d: &mut Draw, t: &Theme, l: &Laid, a: Rect, y: f32) {
-        if self.marks.is_empty() {
+        if self.marks.is_empty() && self.spell_marks.is_empty() {
             return;
         }
         let tone = MarkTone::of(t);
-        for m in &self.marks {
+        for m in self.marks.iter().chain(self.spell_marks.iter()) {
             let s = m.start.min(l.text_len);
             let e = m.end.min(l.text_len);
             if s >= e {
@@ -1038,5 +1116,47 @@ mod tests {
         rows.sort_unstable();
         rows.dedup();
         assert!(rows.len() >= 2, "il segno segue l'a capo del testo: {rows:?}");
+    }
+
+    #[test]
+    fn onde_ortografia_separate_dai_segni_del_monaco_e_rimappate() {
+        let mut c = typed("ciao carello");
+        c.set_marks(vec![TextMark::new(0, 4, MarkStyle::Outline)]);
+        c.set_spell_marks(vec![TextMark::new(5, 12, MarkStyle::Wave)]);
+        c.go(Move::Start, false, &[]);
+        c.insert("X ");
+        assert_eq!((c.marks()[0].start, c.marks()[0].end), (2, 6));
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (7, 14));
+        c.clear_marks();
+        assert!(c.marks().is_empty());
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (7, 14), "togliere i segni del monaco non tocca l'ortografia");
+        c.set_text("nuovo");
+        assert!(c.marks().is_empty() && c.spell_marks().is_empty());
+    }
+
+    #[test]
+    fn sostituire_un_tratto_di_byte_e_un_solo_annulla() {
+        let mut c = typed("Città: carello e caza");
+        c.insert("\nriga");
+        assert!(c.replace_bytes(8..15, "carrello"));
+        assert_eq!(c.text(), "Città: carrello e caza\nriga");
+        assert!(!c.replace_bytes(8..16, "carrello"), "stesso testo: niente passo");
+        c.undo();
+        assert_eq!(c.text(), "Città: carello e caza\nriga", "un Ctrl+Z riporta com'era");
+        c.redo();
+        assert_eq!(c.text(), "Città: carrello e caza\nriga");
+        assert!(!c.replace_bytes(5..6, "x"), "confine UTF-8 non valido");
+    }
+
+    #[test]
+    fn offset_e_rettangolo_del_tratto() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut c = typed("Città carello");
+        c.layout(&r, 400.0, 1.0, None);
+        c.place(Rect::new(10.0, 20.0, 400.0, 100.0), 0.0, 0.0);
+        let rect = c.range_rect_bytes(7..14).expect("zona della parola");
+        assert!(rect.w > 0.0 && rect.h > 0.0);
+        assert!(c.offset_at(rect.x + 1.0, rect.y + 1.0).is_some_and(|o| (6..13).contains(&o)));
+        assert!(c.range_rect_bytes(4..5).is_none(), "fine dentro una lettera accentata");
     }
 }

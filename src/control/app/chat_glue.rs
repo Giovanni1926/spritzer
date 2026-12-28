@@ -642,7 +642,9 @@ impl App {
     pub(super) fn layout_chats(&mut self) {
         let covered = self.keys_elsewhere();
         let shown = self.shown().rects(self.pane_area(), GAP);
-        self.chat_cards_hidden(&shown.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+        let shown_ids: Vec<PaneId> = shown.iter().map(|(id, _)| *id).collect();
+        self.chat_cards_hidden(&shown_ids);
+        self.chat_spell_sync(&shown_ids);
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();
         let (dark, text) = (self.chat_theme.is_dark(), Some(self.config.chat_font_size).filter(|p| *p > 0.0));

@@ -10,6 +10,7 @@ use super::composer::{Button, button_rect, monk_rect};
 use super::new_chat::Target;
 use super::popup::Hit;
 use super::queue::RowPart;
+use super::spell_card::Hit as SpellHit;
 use crate::entity::chat::Conversation;
 use crate::entity::chat::monk::MonkAction;
 use crate::entity::chat::options::Setting;
@@ -30,6 +31,8 @@ pub enum Part {
     MonkAction(MonkAction),
     /// Area di riepilogo, note e costo del riquadro: scorre, il click non fa altro.
     MonkResults,
+    /// Scheda dell'ortografia (#277): forma proposta, «Ignora», «Aggiungi al dizionario».
+    SpellCard(SpellHit),
     /// Tendina sotto il campo (#249).
     Option(Setting),
     /// Messaggio in coda, per posizione.
@@ -55,6 +58,9 @@ impl View {
         // Il menu sta sopra tutto il resto.
         if let Some((hit, r)) = self.menu.hit(x, y) {
             return Some((Part::Menu(hit), r));
+        }
+        if let Some((hit, r)) = self.spell_card.hit(x, y) {
+            return Some((Part::SpellCard(hit), r));
         }
         let attach = attach_rect(p.tools);
         if attach.contains(x, y) {
