@@ -29,6 +29,7 @@ pub mod picker;
 pub mod popup;
 mod plain;
 pub mod queue;
+pub mod spell_card;
 mod spritz;
 mod status;
 mod steps;
@@ -198,6 +199,8 @@ pub struct View {
     pub read_only: bool,
     /// Stato del riquadro SmallMonk (#270): aperto/chiuso, riepilogo, note, costo e scorrimento.
     pub monk: crate::entity::chat::monk::Monk,
+    /// Scheda dell'ortografia aperta con un click su una parola con l'onda (#277).
+    pub spell_card: spell_card::SpellCard,
     /// Zone dei tasti «Pulisci» e «Analizza la prosa» dell'ultima disposizione.
     monk_buttons: [Rect; 2],
     parts: Parts,
@@ -227,6 +230,7 @@ impl View {
         self.parts = if self.read_only { reading(body) } else { parts(body, wanted) };
         self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
         self.composer.place(self.parts.composer, self.parts.monk_header.h, self.parts.tools.h + self.parts.monk_results.h);
+        self.spell_card.layout(r, body, &self.composer);
         self.monk_buttons = if self.parts.monk_header.h > 0.0 { monk::button_rects(r, self.parts.monk_header) } else { [Rect::default(); 2] };
         let scroll_max = if self.parts.monk_results.h > 0.0 { monk::max_scroll(&self.monk, self.parts.monk_results.h) } else { 0.0 };
         self.monk.clamp_scroll(scroll_max);
@@ -343,6 +347,12 @@ impl View {
             let enabled = self.composer.editing().is_none();
             monk::draw_icon(d, t, composer::monk_rect(p.tools), enabled, self.monk.is_open(), over);
         }
+        // La scheda dell'ortografia sta sopra il campo; il menu, se aperto, le sta sopra.
+        let spell_over = match self.hover {
+            Some(input::Part::SpellCard(hit)) => Some(hit),
+            _ => None,
+        };
+        self.spell_card.draw(d, t, spell_over);
         // Il menu sta sopra tutto il resto: si disegna per ultimo.
         if focused {
             let over = match self.hover {

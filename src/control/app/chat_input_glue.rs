@@ -354,6 +354,8 @@ impl App {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
+        } else if chat.view.spell_card.is_open() {
+            chat.view.spell_card.close();
         } else if self.chat_card_escape(id) {
             // La scheda ha già risposto, o non accetta ancora tasti.
         } else if self.chat_agents_close(id) {
@@ -441,6 +443,11 @@ impl App {
         self.note_input();
         blink::input();
         self.invalidate();
+        if !matches!(part, Part::SpellCard(_)) {
+            if let Some(chat) = self.chat_mut(id) {
+                chat.view.spell_card.close();
+            }
+        }
         if part == Part::Text {
             let extend = self.mods.shift;
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
@@ -449,6 +456,11 @@ impl App {
             }
             chat.view.composer.sync(&self.renderer);
             chat.view.log.clear_selection();
+            if count == 1 && !extend && self.chat_spell_click(id, x, y) {
+                self.chat_menu_sync(id);
+                return Some(None);
+            }
+            let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
             chat.view.press_text(x, y, count, extend);
             self.chat_menu_sync(id);
             return Some(Some(id));
@@ -465,6 +477,7 @@ impl App {
             Part::Monk => self.chat_monk_toggle(id),
             Part::MonkAction(action) => self.chat_monk_action(id, action),
             Part::MonkResults => {}
+            Part::SpellCard(hit) => self.chat_spell_card_hit(id, hit),
             Part::Option(setting) => {
                 if let Some(chat) = self.chat_mut(id) {
                     chat.view.start.set_anchor(None);
@@ -583,7 +596,7 @@ impl App {
             Part::Option(Setting::Effort) => "Livello di ragionamento",
             Part::Attach => "Allega un file",
             Part::Unattach(_) => "Togli l'allegato",
-            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) => return None,
+            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) | Part::SpellCard(_) => return None,
             Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
             Part::Agents(AgentsPart::Header) => "Agenti richiamati in questa conversazione",
             Part::Agents(AgentsPart::Row(_)) => "Vai alla sua scheda",

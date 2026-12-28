@@ -59,6 +59,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             delegate: super::chat_delegate_glue::DelegateHub::new(waker.clone()),
             chat_usage_shown: false,
             chat_input: chat_input_glue::ChatInput::load(),
+            chat_spell: Default::default(),
             chat_catalog: chat_models::load_catalog(chat_models::path().as_deref()),
             chat_models: Default::default(),
             chat_known_commands: chat_models::load(chat_models::commands_path().as_deref()),

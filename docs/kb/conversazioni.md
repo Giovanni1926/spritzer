@@ -584,6 +584,21 @@ Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riep
 testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda. Da qui non si
 apre più Prompt Cleaner.
 
+### Ortografia nel campo
+
+Nel campo della conversazione, con o senza il riquadro di SmallMonk aperto, le parole sconosciute,
+le doppie maiuscole, lo spazio prima della punteggiatura e l'apostrofo sbagliato hanno l'onda
+dell'ortografia. Valgono gli stessi dizionari italiano e inglese (frase per frase) e le stesse
+esenzioni: sigle, identificatori, codice fra backtick, percorsi, menzioni `@` e materiale
+incollato. L'accensione è la chiave `spell_check` di `config.toml`.
+
+I segni arrivano dopo una breve pausa dalla battitura, mai fra un tasto e l'altro. Un click su una
+parola con l'onda apre una scheda con le forme proposte: un click su una forma la sostituisce
+(`Ctrl+Z` annulla). La stessa scheda ha **Ignora**, che ricorda la parola in questo workspace
+(`spell_ignored` in `layout.json`), e **Aggiungi al dizionario**, che la aggiunge al dizionario
+personale per tutti i workspace (`spell_dictionary` in `config.toml`). `Esc` o un click fuori
+chiudono la scheda.
+
 ### Cose da fare
 
 Se l'agente tiene un elenco di attività, sopra la riga di stato compare «2 di 5 · Aggiungo i test»:
