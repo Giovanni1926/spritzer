@@ -597,6 +597,23 @@ la voce in corso (o la prima da fare) e il suo posto nell'elenco.
   ricompare con il messaggio successivo.
 - In un pane molto basso la riga non c'è.
 
+### Agenti richiamati
+
+Se la conversazione ha richiamato degli agenti, deleghe o subagenti del motore, sopra il campo (sopra
+le cose da fare) compare «5 agenti · 2 al lavoro», o solo «5 agenti» se nessuno lavora.
+
+- Un click sulla riga apre l'elenco sopra di essa, un altro click o `Esc` lo chiude. Con l'elenco
+  aperto `Esc` chiude quello, senza fermare l'agente.
+- Ogni voce ha lo stato, il nome, «delega» con il motore o «subagente», l'inizio del compito, la
+  durata e i token, se l'agente li dichiara. Prima chi aspetta un permesso, poi chi lavora, poi i
+  finiti dal più recente. Se ne vedono al massimo otto, meno in un pane basso: le altre con la
+  rotella.
+- Un click su una voce apre la sua scheda fra i messaggi e la porta in vista. «Ferma» c'è solo sulle
+  deleghe al lavoro: i subagenti del motore non si fermano uno per uno.
+- I subagenti avviati da un altro subagente stanno nella scheda di quello e non sono voci a parte.
+- L'elenco viene dai messaggi salvati e torna alla riapertura di Spritzer. Nei pane dei delegati e
+  dei subagenti non c'è.
+
 ### Riga di stato
 
 Sopra il campo: che cosa fa l'agente, da quanto e con quanti token («Al lavoro 18 s · 1,2k token»)

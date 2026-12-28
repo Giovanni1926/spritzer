@@ -4,6 +4,7 @@
 //! Gli strumenti del campo (#248, #249, #252) aggiungono qui le loro voci di [`Part`].
 
 use super::View;
+use super::agents::AgentsPart;
 use super::attach::attach_rect;
 use super::cards::Act;
 use super::composer::{Button, button_rect, monk_rect};
@@ -46,6 +47,8 @@ pub enum Part {
     Menu(Hit),
     /// Riga delle cose da fare.
     Todos,
+    /// Riga o voce degli agenti richiamati (#290).
+    Agents(AgentsPart),
 }
 
 impl View {
@@ -104,6 +107,9 @@ impl View {
         if let Some(r) = self.todos.part_at(x, y) {
             return Some((Part::Todos, r));
         }
+        if let Some((part, r)) = self.agents.part_at(x, y) {
+            return Some((Part::Agents(part), r));
+        }
         self.queue.part_at(x, y, conv).map(|(i, part, r)| (Part::Queue(i, part), r))
     }
 
@@ -116,7 +122,7 @@ impl View {
         std::mem::replace(&mut self.hover, part) != part
     }
 
-    /// Rotella sulla scheda, sulla coda, sulle cose da fare o sul testo del campo; `false` se deve
+    /// Rotella sulla scheda, sulla coda, sulle cose da fare, sugli agenti o sul testo del campo; `false` se deve
     /// scorrere il registro.
     pub fn wheel_input(&mut self, x: f32, y: f32, delta: i32, conv: &Conversation) -> bool {
         if self.menu.wheel(x, y, delta < 0) {
@@ -135,6 +141,8 @@ impl View {
             self.composer.wheel(-(delta as f32) / 120.0 * WHEEL)
         } else if self.parts.todos.contains(x, y) {
             self.todos.wheel(delta > 0, conv)
+        } else if self.parts.agents.contains(x, y) {
+            self.agents.wheel(delta > 0)
         } else {
             self.parts.queue.contains(x, y) && self.queue.wheel(delta > 0, conv)
         }

@@ -16,6 +16,7 @@ use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::platform::clipboard;
+use crate::boundary::ui::chat::agents::AgentsPart;
 use crate::boundary::ui::chat::new_chat::{ProjectTarget, Target};
 use crate::boundary::system::chat_drafts;
 use crate::boundary::ui::blink;
@@ -327,14 +328,16 @@ impl App {
     }
 
     /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti risponde alla
-    /// scheda aperta, altrimenti interrompe il turno, altrimenti chiude le cose da fare o toglie la
-    /// selezione.
+    /// scheda aperta, altrimenti chiude l'elenco degli agenti, altrimenti interrompe il turno, altrimenti chiude le cose da
+    /// fare o toglie la selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
         } else if self.chat_card_escape(id) {
             // La scheda ha già risposto, o non accetta ancora tasti.
+        } else if self.chat_agents_close(id) {
+            // Un elenco aperto si chiude prima che `Esc` fermi l'agente.
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
             && !chat.view.close_todos()
@@ -465,6 +468,7 @@ impl App {
             }
             // I click sul menu li prende prima `chat_popup_click`.
             Part::Text | Part::Menu(_) => {}
+            Part::Agents(part) => self.chat_agents_press(id, part),
             Part::Todos => {
                 if let Some(chat) = self.chat_mut(id) {
                     chat.view.toggle_todos(&chat.conversation);
@@ -561,6 +565,9 @@ impl App {
             Part::Unattach(_) => "Togli l'allegato",
             Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) => return None,
             Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
+            Part::Agents(AgentsPart::Header) => "Agenti richiamati in questa conversazione",
+            Part::Agents(AgentsPart::Row(_)) => "Vai alla sua scheda",
+            Part::Agents(AgentsPart::Stop(_)) => "Ferma la delega",
         };
         Some((r, tr(text).to_string()))
     }

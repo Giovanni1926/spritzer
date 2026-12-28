@@ -87,11 +87,14 @@ impl ChatPane {
         agent: String,
         task: String,
     ) -> Self {
+        let mut view = View::default();
+        // L'elenco degli agenti richiamati è della conversazione delegante (#290).
+        view.agents.hidden = true;
         Self {
             engine,
             conversation,
             session: None,
-            view: View::default(),
+            view,
             start: Default::default(),
             file: ChatFile::default(),
             link: ChatLink::Delegate { parent, run, agent, task },
