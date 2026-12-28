@@ -158,8 +158,9 @@ sessione. Non si spegne se:
   animazione» di Windows spento il disegno resta fermo sullo spritz pronto. Mentre l'agente risponde
   o usa strumenti non c'è. Poi resta la riga «Ragionamento 12 s», che si apre se l'agente ne ha dato
   il testo.
-- Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce aperto
-  fino a 30 righe, chiuso oltre; mostra al massimo 1000 righe.
+- Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce
+  chiuso, qualunque sia il numero di righe: un click lo apre e resta come lo si è lasciato. Mostra
+  al massimo 1000 righe.
 - Un click sul nome di un file lo apre nell'editor (nel riquadro di una modifica, alla prima riga
   cambiata). «Apri diff» apre la vista diff del file rispetto a git; in un pane stretto non c'è.
   Da qui non si annullano le modifiche.
