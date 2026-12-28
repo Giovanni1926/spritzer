@@ -997,7 +997,14 @@ mod tests {
         let c = fixture();
         let mut log = Log::default();
         log.layout(&r, AREA, &c);
+        // Con le schede dei file chiuse il turno sta quasi tutto in vista: aperte, c'è da scorrere.
+        for row in [5, 6] {
+            let first = log.track.slots()[row].item.first;
+            log.toggle(Fold::Row(first), true);
+        }
+        log.layout(&r, AREA, &c);
         let (h, built) = (log.track.scroll.max, log.built);
+        assert!(h > 0.0, "il turno non entra in vista");
         log.layout(&r, Rect { w: 320.0, ..AREA }, &c);
         assert!(log.built > built && log.track.scroll.max > h, "più stretto, più lungo");
         let narrow = texts(&log);
