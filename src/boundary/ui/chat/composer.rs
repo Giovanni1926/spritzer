@@ -452,6 +452,16 @@ impl Composer {
         self.after_text(&old);
     }
 
+    /// Passo di annulla in cima allo storico.
+    pub fn step_id(&self) -> u64 {
+        self.buf.edit_id()
+    }
+
+    /// Il passo `id` di [`Self::step_id`] non è stato annullato.
+    pub fn has_step(&self, id: u64) -> bool {
+        self.buf.has_step(id)
+    }
+
     pub fn undo(&mut self) {
         let old = self.buf.text();
         if self.buf.undo() {

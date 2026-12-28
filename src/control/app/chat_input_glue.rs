@@ -224,7 +224,7 @@ impl App {
             Key::NewLine => c.newline(),
             Key::Backspace { word } => c.backspace(word),
             Key::Delete { word } => c.delete(word),
-            Key::Undo => c.undo(),
+            Key::Undo => super::chat_clean_glue::undo_in_field(c, &mut chat.view.monk),
             Key::Redo => c.redo(),
             Key::SelectAll => {
                 chat.view.log.clear_selection();

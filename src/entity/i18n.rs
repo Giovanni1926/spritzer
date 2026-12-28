@@ -2240,6 +2240,8 @@ static EN: &[(&str, &str)] = &[
     ("meno dello 0,1% del limite di 5 ore", "less than 0.1% of the 5-hour limit"),
     ("{}-{}% del limite di 5 ore", "{}-{}% of the 5-hour limit"),
     ("circa {} $", "about ${}"),
+    ("meno di {} $", "less than ${}"),
+    ("meno di {}", "less than {}"),
     (" (consumato {}%)", " ({}% used)"),
     ("1 richiesta premium per il moltiplicatore del modello", "1 premium request times the model multiplier"),
     ("circa {} token di input", "about {} input tokens"),

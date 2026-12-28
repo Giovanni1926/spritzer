@@ -671,6 +671,9 @@ sono scelte da fare. Se l'indice del workspace non è pronto, o l'agente lavora 
 dal workspace attivo, i riferimenti restano tutti com'erano. Si cercano al massimo 20 simboli per
 volta.
 
+Annullando la pulizia con `Ctrl+Z` il riepilogo sparisce (ripetendola con `Ctrl+Y` non torna);
+continuare a scrivere non lo toglie.
+
 Mentre cerca i riferimenti il campo si può usare: se il testo cambia, la pulizia non si applica e il
 riepilogo lo dice. Chiudere il riquadro la annulla.
 
