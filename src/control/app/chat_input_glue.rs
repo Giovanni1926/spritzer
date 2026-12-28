@@ -5,9 +5,10 @@
 //! (`keys.rs`), che quindi valgono anche con il cursore nel campo; il mouse da `selection.rs`,
 //! come per la selezione nei terminali.
 //!
-//! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248).
+//! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248). Il monaco di
+//! SmallMonk e i tasti del suo riquadro sono in `chat_monk_glue.rs` (#270).
 //!
-//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250, in
+//! Punti di innesto: le azioni degli strumenti del campo (#249, #270) e delle schede (#250, in
 //! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
 use super::chat_glue::{ChatPane, now_ms};
@@ -22,6 +23,7 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
+use crate::entity::chat::monk::MonkAction;
 use crate::entity::chat::options::Setting;
 use crate::entity::chat::{Attachment, Draft, Drafts, UserMessage};
 use crate::entity::i18n::{fill, tr};
@@ -303,6 +305,8 @@ impl App {
         let text = chat.view.composer.take();
         let attachments = chat.view.composer.attached.take();
         if text.is_some() || !attachments.is_empty() {
+            // Inviare richiude il riquadro di SmallMonk e ne toglie riepilogo e note (#270).
+            chat.view.monk.close();
             self.chat_send(id, message(text.unwrap_or_default(), attachments));
             self.chat_remember(id);
             if busy && now {
@@ -343,6 +347,9 @@ impl App {
     /// Salva il messaggio in coda che si sta riscrivendo, se c'è, e ne restituisce l'id.
     fn chat_save_edit(&mut self, id: PaneId) -> Option<String> {
         let (msg, text) = self.chat_mut(id)?.view.composer.end_edit()?;
+        if let Some(chat) = self.chat_mut(id) {
+            chat.view.monk.close();
+        }
         self.chat_act(id, |c, at| c.edit_queued(&msg, &text, at));
         Some(msg)
     }
@@ -360,6 +367,8 @@ impl App {
             && chat.conversation.start_edit(msg)
         {
             chat.view.composer.start_edit(msg, &text);
+            // Mentre si modifica un messaggio in coda il monaco è spento: il riquadro si chiude.
+            chat.view.monk.close();
         }
     }
 
@@ -430,7 +439,9 @@ impl App {
                 self.chat_interrupt(id);
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
-            Part::Cleaner => self.chat_prompt_cleaner(id),
+            Part::Monk => self.chat_monk_toggle(id),
+            Part::MonkAction(action) => self.chat_monk_action(id, action),
+            Part::MonkResults => {}
             Part::Option(setting) => {
                 if let Some(chat) = self.chat_mut(id) {
                     chat.view.start.set_anchor(None);
@@ -522,7 +533,11 @@ impl App {
 
     pub(super) fn chat_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
         let (_, part, _) = self.chat_part_at(x, y).filter(|_| self.settings.is_none())?;
-        Some(if part == Part::Text { CursorKind::IBeam } else { CursorKind::Hand })
+        Some(match part {
+            Part::Text => CursorKind::IBeam,
+            Part::MonkResults => CursorKind::Arrow,
+            _ => CursorKind::Hand,
+        })
     }
 
     pub(super) fn chat_tooltip(&self, x: f32, y: f32) -> Option<(Rect, String)> {
@@ -531,7 +546,10 @@ impl App {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
             Part::Button(Button::Save) => "Salva il messaggio in coda (Invio)",
-            Part::Cleaner => "Apri in Prompt Cleaner",
+            Part::Monk => "SmallMonk",
+            Part::MonkAction(MonkAction::Clean) => "Pulisci",
+            Part::MonkAction(MonkAction::Analyze) => "Analizza la prosa",
+            Part::MonkResults => return None,
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",

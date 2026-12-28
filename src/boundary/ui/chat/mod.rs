@@ -21,6 +21,7 @@ mod delegate_card;
 mod file_card;
 pub mod input;
 pub mod log;
+pub mod monk;
 pub mod new_chat;
 pub mod options_bar;
 pub mod picker;
@@ -51,6 +52,10 @@ pub const STATUS_H: f32 = 28.0;
 pub const BOTTOM_PAD: f32 = 12.0;
 /// Il campo occupa al massimo questa parte del pane.
 const COMPOSER_MAX: f32 = 1.0 / 3.0;
+/// Con il riquadro di SmallMonk aperto il campo arriva al massimo a metà del pane (#270).
+const COMPOSER_MAX_OPEN: f32 = 1.0 / 2.0;
+/// Spazio che il riquadro aperto lascia sempre ai messaggi: almeno una riga (#270).
+const MSG_MIN_H: f32 = 24.0;
 /// Sotto questa altezza del pane il campo resta senza la riga degli strumenti.
 const TOOLS_FROM: f32 = 200.0;
 /// Sotto questa altezza del registro la riga di stato sparisce: prima si legge, poi si decora.
@@ -76,6 +81,10 @@ pub struct Parts {
     pub composer: Rect,
     /// Riga degli strumenti in fondo al campo (altezza 0 se il pane è troppo basso).
     pub tools: Rect,
+    /// Riga dei tasti di SmallMonk in cima al riquadro (altezza 0 se il riquadro è chiuso).
+    pub monk_header: Rect,
+    /// Area che scorre di SmallMonk sotto il testo (altezza 0 se il riquadro è chiuso).
+    pub monk_results: Rect,
 }
 
 /// Altezze che le fasce vorrebbero.
@@ -87,6 +96,10 @@ pub struct Wanted {
     /// Scheda: intera e minima.
     pub card: (f32, f32),
     pub todos: f32,
+    /// Il riquadro di SmallMonk è aperto: riga dei tasti, area di riepilogo e metà pane.
+    pub monk_open: bool,
+    /// Altezza che vorrebbe l'area di riepilogo, note e costo.
+    pub monk_results: f32,
 }
 
 /// Colonna di testo dentro `area`: centrata, larga al più [`COLUMN_W`].
@@ -103,9 +116,20 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     let bottom = BOTTOM_PAD.min(body.h * 0.1);
     let room = (body.h - bottom).max(0.0);
     let tools = if body.h >= TOOLS_FROM { composer::TOOLS_H } else { 0.0 };
-    let min = composer::MIN_H + tools;
-    let limit = (body.h * COMPOSER_MAX).max(min).min(room);
-    let field = (wanted.composer + tools).max(min).min(limit);
+    let open = wanted.monk_open;
+    let header_h = if open { monk::HEADER_H } else { 0.0 };
+    let results_want = if open { wanted.monk_results.max(monk::RESULTS_MIN_H) } else { 0.0 };
+    // Il riquadro aperto lascia almeno una riga di messaggi sopra di sé, anche in un pane basso.
+    let cap = if open { (room - MSG_MIN_H).max(0.0) } else { room };
+    let base_min = composer::MIN_H + tools + header_h;
+    let min_box = if open { (base_min + monk::RESULTS_MIN_H).min(cap) } else { base_min };
+    let ratio = if open { COMPOSER_MAX_OPEN } else { COMPOSER_MAX };
+    let limit = (body.h * ratio).max(min_box).min(cap).min(room);
+    let desired = wanted.composer.max(composer::MIN_H) + tools + header_h + results_want;
+    let field = desired.max(min_box).min(limit);
+    let header = if open { header_h.min(field) } else { 0.0 };
+    let after_tools = (field - header - tools).max(0.0);
+    let results_h = if open { results_want.min((after_tools - composer::MIN_H).max(0.0)) } else { 0.0 };
     let above = room - field;
     // L'agente è fermo finché l'utente non risponde: la scheda viene prima di tutto il resto, e prende
     // il posto della riga di stato.
@@ -117,14 +141,17 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     // Poi le cose da fare, anche loro a righe intere.
     let todos = (wanted.todos.min(spare - queue) / steps::ROW_H).floor().max(0.0) * steps::ROW_H;
     let log_h = above - card - status - queue - todos;
+    let box_y = body.y + above;
     Parts {
         log: Rect::new(body.x, body.y, body.w, log_h),
         todos: Rect::new(col.x, body.y + log_h, col.w, todos),
         status: Rect::new(col.x, body.y + log_h + todos, col.w, status),
         queue: Rect::new(col.x, body.y + log_h + todos + status, col.w, queue),
         card: Rect::new(col.x, body.y + above - card, col.w, card),
-        composer: Rect::new(col.x, body.y + above, col.w, field),
-        tools: Rect::new(col.x, body.y + above + field - tools, col.w, tools),
+        composer: Rect::new(col.x, box_y, col.w, field),
+        tools: Rect::new(col.x, box_y + field - tools, col.w, tools),
+        monk_header: Rect::new(col.x, box_y, col.w, header),
+        monk_results: Rect::new(col.x, box_y + field - tools - results_h, col.w, results_h),
     }
 }
 
@@ -134,7 +161,7 @@ fn reading(body: Rect) -> Parts {
     let status = if body.h >= STATUS_H + LOG_MIN_H { STATUS_H } else { 0.0 };
     let end = body.y + body.h - status;
     let none = Rect::new(col.x, body.y + body.h, col.w, 0.0);
-    Parts { log: Rect::new(body.x, body.y, body.w, body.h - status), status: Rect::new(col.x, end, col.w, status), todos: none, queue: none, card: none, composer: none, tools: none }
+    Parts { log: Rect::new(body.x, body.y, body.w, body.h - status), status: Rect::new(col.x, end, col.w, status), todos: none, queue: none, card: none, composer: none, tools: none, monk_header: none, monk_results: none }
 }
 
 /// Millisecondi Unix, il tempo degli eventi.
@@ -160,6 +187,10 @@ pub struct View {
     pub covered: bool,
     /// Si legge soltanto: niente campo per scrivere.
     pub read_only: bool,
+    /// Stato del riquadro SmallMonk (#270): aperto/chiuso, riepilogo, note, costo e scorrimento.
+    pub monk: crate::entity::chat::monk::Monk,
+    /// Zone dei tasti «Pulisci» e «Analizza la prosa» dell'ultima disposizione.
+    monk_buttons: [Rect; 2],
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -172,15 +203,22 @@ impl View {
         let width = column(body).w;
         let zoom = self.log.scene.zoom(r);
         let typing = !self.composer.is_empty() || self.composer.editing().is_some() || composing.is_some();
+        let composer_h = self.composer.layout(r, width, zoom, composing);
+        let monk_open = self.monk.is_open() && !self.read_only;
         let wanted = Wanted {
-            composer: self.composer.layout(r, width, zoom, composing),
+            composer: composer_h,
             queue: queue::wanted(conv.queue().len()),
             card: self.cards.layout(r, width, zoom, conv),
             todos: self.todos.wanted(conv),
+            monk_open,
+            monk_results: if monk_open { monk::wanted_height(&self.monk) } else { 0.0 },
         };
         self.parts = if self.read_only { reading(body) } else { parts(body, wanted) };
         self.composer.attached.warn = crate::entity::chat::commands::accepts_images(conv.options(), conv.model()) == Some(false);
-        self.composer.place(self.parts.composer, self.parts.tools.h);
+        self.composer.place(self.parts.composer, self.parts.monk_header.h, self.parts.tools.h + self.parts.monk_results.h);
+        self.monk_buttons = if self.parts.monk_header.h > 0.0 { monk::button_rects(r, self.parts.monk_header) } else { [Rect::default(); 2] };
+        let scroll_max = if self.parts.monk_results.h > 0.0 { monk::max_scroll(&self.monk, self.parts.monk_results.h) } else { 0.0 };
+        self.monk.clamp_scroll(scroll_max);
         let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
         self.menu.layout(body, self.parts.composer, x);
         self.queue.layout(r, self.parts.queue, conv);
@@ -191,13 +229,13 @@ impl View {
         self.log.layout(r, self.parts.log, conv);
     }
 
-    /// Tendine sotto il campo, dopo [`Self::layout`]: fra la matita e il pulsante. Sono le prime a
+    /// Tendine sotto il campo, dopo [`Self::layout`]: fra il monaco e il pulsante. Sono le prime a
     /// cedere quando lo spazio manca.
     pub fn layout_options(&mut self, r: &Renderer, conv: &Conversation, engine: Engine, catalog: &Catalog) {
         let tools = self.parts.tools;
         let right = composer::button_rect(tools).x - composer::BUTTON_PAD;
-        let pencil = composer::cleaner_rect(tools);
-        let left = pencil.x + pencil.w + composer::BUTTON_PAD;
+        let monk = composer::monk_rect(tools);
+        let left = monk.x + monk.w + composer::BUTTON_PAD;
         self.options.layout(r, left, right, tools, conv, engine, catalog);
     }
 
@@ -247,6 +285,16 @@ impl View {
             _ => None,
         };
         self.composer.draw(d, t, p.composer, engine, conv, focused && !self.log_has_keys() && !self.start.form_active());
+        if p.monk_header.h > 0.0 {
+            let over = match self.hover {
+                Some(input::Part::MonkAction(a)) => Some(a),
+                _ => None,
+            };
+            monk::draw_header(d, t, p.monk_header, self.monk_buttons, over);
+        }
+        if p.monk_results.h > 0.0 {
+            monk::draw_results(d, t, &self.monk, p.monk_results);
+        }
         self.options.draw(d, t, option);
         if self.composer.strip_h() > 0.0 {
             let over = match self.hover {
@@ -259,8 +307,9 @@ impl View {
             let over = matches!(self.hover, Some(input::Part::Button(_)));
             self.composer.draw_button(d, t, composer::button_rect(p.tools), conv, over);
             attach::draw_attach(d, t, attach::attach_rect(p.tools), self.hover == Some(input::Part::Attach));
-            let over = self.hover == Some(input::Part::Cleaner);
-            self.composer.draw_cleaner(d, t, composer::cleaner_rect(p.tools), over);
+            let over = self.hover == Some(input::Part::Monk);
+            let enabled = self.composer.editing().is_none();
+            monk::draw_icon(d, t, composer::monk_rect(p.tools), enabled, self.monk.is_open(), over);
         }
         // Il menu sta sopra tutto il resto: si disegna per ultimo.
         if focused {
@@ -297,7 +346,7 @@ mod tests {
             v.layout(&r, Rect::new(0.0, 0.0, w, 600.0), &conv, None);
             v.layout_options(&r, &conv, Engine::Claude, &Catalog::default());
             let tools = v.parts().tools;
-            let mut row = vec![attach::attach_rect(tools), composer::cleaner_rect(tools)];
+            let mut row = vec![attach::attach_rect(tools), composer::monk_rect(tools)];
             row.extend([Setting::Mode, Setting::Model, Setting::Effort].into_iter().filter_map(|s| v.options.rect(s)));
             row.push(composer::button_rect(tools));
             for pair in row.windows(2) {
@@ -326,6 +375,25 @@ mod tests {
         let body = Rect::new(0.0, 0.0, 600.0, 600.0);
         assert_eq!(parts(body, wanted(120.0, 0)).composer.h, 120.0 + composer::TOOLS_H);
         assert_eq!(parts(body, wanted(5000.0, 0)).composer.h, 200.0);
+    }
+
+    #[test]
+    fn il_riquadro_del_monaco_allarga_a_meta_pane_e_lascia_i_messaggi() {
+        let body = Rect::new(0.0, 0.0, 600.0, 600.0);
+        let open = |composer, results| Wanted { composer, monk_open: true, monk_results: results, ..wanted(0.0, 0) };
+        let p = parts(body, open(5000.0, 0.0));
+        assert_eq!(p.composer.h, 300.0, "metà del pane, non più un terzo");
+        assert!(p.monk_header.h > 0.0 && p.monk_results.h >= monk::RESULTS_MIN_H);
+        assert_eq!(p.monk_header.y, p.composer.y);
+        assert_eq!(p.monk_results.y + p.monk_results.h, p.tools.y, "l'area sta sotto il testo e sopra la riga degli strumenti");
+        assert_eq!(p.tools.y + p.tools.h, p.composer.y + p.composer.h);
+        // In un pane basso il riquadro lascia almeno una riga di messaggi.
+        for h in [220.0, 180.0, 160.0, 120.0] {
+            let low = Rect::new(0.0, 0.0, 600.0, h);
+            let p = parts(low, open(5000.0, 200.0));
+            assert!(p.log.h >= MSG_MIN_H - 0.01, "{h}: registro {:.1}", p.log.h);
+            assert!(inside(low, p.composer) && inside(low, p.monk_header) && inside(low, p.monk_results));
+        }
     }
 
     #[test]
@@ -378,7 +446,17 @@ mod tests {
         for (w, h) in [(0.0, 0.0), (10.0, 8.0), (40.0, 30.0), (120.0, 90.0), (300.0, 140.0)] {
             let body = Rect::new(7.0, 9.0, w, h);
             let p = parts(body, Wanted { todos: 90.0, ..wanted(400.0, 3) });
-            assert!(inside(body, p.todos) && inside(body, p.log) && inside(body, p.status) && inside(body, p.queue) && inside(body, p.composer) && inside(body, p.tools), "{w}x{h}: {p:?}");
+            assert!(
+                inside(body, p.todos)
+                    && inside(body, p.log)
+                    && inside(body, p.status)
+                    && inside(body, p.queue)
+                    && inside(body, p.composer)
+                    && inside(body, p.tools)
+                    && inside(body, p.monk_header)
+                    && inside(body, p.monk_results),
+                "{w}x{h}: {p:?}"
+            );
         }
         assert_eq!(parts(Rect::new(0.0, 0.0, 300.0, 90.0), Wanted::default()).status.h, 0.0);
     }

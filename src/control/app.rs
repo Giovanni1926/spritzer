@@ -35,6 +35,7 @@ pub use chat_delegate_glue::{DelegateHub, Notice, ParentView};
 mod chat_input_glue;
 mod chat_log_glue;
 mod chat_menu_glue;
+mod chat_monk_glue;
 mod chat_options_glue;
 mod chat_store_glue;
 mod chat_terminal_glue;
