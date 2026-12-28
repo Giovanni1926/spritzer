@@ -1385,7 +1385,12 @@ $SceneDefs = [ordered]@{
             $script:chatFake = Write-ChatTurnRecording 'delegate' $now $all
             $script:askText = $ask
         }
-        Act     = { Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4 }
+        Act     = {
+            Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4
+            # Apre l'elenco dalla riga «2 agenti · 2 al lavoro». Cambiano solo due righe: soglia bassa,
+            # altrimenti il secondo tentativo lo richiuderebbe.
+            Until-Changed { Click-Shot 600 840; Start-Sleep -Seconds 1 } 0.003
+        }
     }
     'chat-monk' = @{
         Config  = $monkConfig
