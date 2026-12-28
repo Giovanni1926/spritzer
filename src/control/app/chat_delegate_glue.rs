@@ -2461,6 +2461,75 @@ mod tests {
         assert!(got(&b.call("delegate_result", json!({ "id": "d3" }))).done.unwrap().0.contains("Fatto."), "si può ancora chiedere");
     }
 
+    // ---------- incroci fra avviso sui file, elenco e risveglio (#287, #288, #289) ----------
+
+    #[test]
+    fn l_avviso_aggiunto_alla_consegna_non_rende_il_resoconto_di_nuovo_da_leggere() {
+        let mut b = Bench::new("avviso-e-risveglio");
+        b.launch("uno");
+        b.launch("due");
+        tick();
+        b.events(vec![("d1", edits("a.rs")), ("d2", edits("a.rs")), ("d1", said("Uno.")), ("d1", END), ("d2", said("Due.")), ("d2", END)]);
+        let m = b.wake(&turn_closed()).unwrap();
+        assert!(m.reports == 2 && m.text.contains("anche da «due» (d2): a.rs") && m.text.contains("anche da «uno» (d1): a.rs"), "{}", m.text);
+        // Riletto dopo il risveglio è lo stesso testo, con un avviso solo.
+        let again = answer(&mut b, "delegate_result", json!({ "id": "d1" })).0;
+        assert!(m.text.contains(&again) && again.matches("Avviso di Spritzer").count() == 1, "{again}");
+
+        // Il motore riapre e chiude il turno da solo senza dire altro: niente di nuovo da leggere.
+        b.events(vec![("d1", ChatEvent::TurnStarted), ("d1", END)]);
+        assert!(b.hub.run(1, "d1").unwrap().report_read);
+        assert_eq!(b.wake(&turn_closed()), None);
+        assert_eq!(answer(&mut b, "delegate_result", json!({ "id": "d1" })).0, again);
+        // Se invece dice altro, il resoconto è nuovo e porta ancora l'avviso.
+        let more = ChatEvent::TextDone { item: "t2".into(), text: Some("Finito anche il resto.".into()) };
+        b.events(vec![("d1", ChatEvent::TurnStarted), ("d1", more), ("d1", END)]);
+        let m = b.wake(&turn_closed()).unwrap();
+        assert!(m.reports == 1 && m.text.contains("Finito anche il resto."), "{}", m.text);
+        assert_eq!(m.text.matches("Avviso di Spritzer").count(), 1, "{}", m.text);
+    }
+
+    #[test]
+    fn un_delegato_a_riposo_con_il_resoconto_non_letto_risveglia_lo_stesso() {
+        let mut b = Bench::new("riposo-e-risveglio");
+        b.launch("uno");
+        b.launch("due");
+        let k1 = b.key("d1");
+        b.events(vec![("d1", resumes()), ("d1", session("s-uno")), ("d1", said("Fatto uno.")), ("d1", END)]);
+        let start = Instant::now();
+        b.hub.rest(start);
+        b.hub.rest(start + IDLE);
+        assert_eq!(b.stopped(), [k1], "spento prima che il delegante lo leggesse");
+        assert_eq!(b.wake(&turn_closed()), None, "d2 lavora ancora");
+        b.events(vec![("d2", said("Fatto due.")), ("d2", END)]);
+        let m = b.wake(&turn_closed()).unwrap();
+        assert!(m.reports == 2 && m.text.contains("Fatto uno.") && m.text.contains("Fatto due."), "{}", m.text);
+        // Anche quando a riposo c'è solo lui.
+        b.launch("tre");
+        b.events(vec![("d3", resumes()), ("d3", session("s-tre")), ("d3", said("Fatto tre.")), ("d3", END)]);
+        let start = Instant::now();
+        b.hub.rest(start);
+        b.hub.rest(start + IDLE);
+        assert!(b.hub.run(1, "d3").unwrap().session.is_none());
+        assert_eq!(b.wake(&turn_closed()).map(|m| m.reports), Some(1));
+    }
+
+    #[test]
+    fn delegate_list_segna_letto_il_resoconto_consegnato_dal_risveglio() {
+        let mut b = Bench::new("elenco-e-risveglio");
+        b.launch("uno");
+        b.events(vec![("d1", said("Fatto.")), ("d1", END)]);
+        assert!(answer(&mut b, "delegate_list", json!({})).0.contains("resoconto non letto"));
+        // Una risposta che non arriva a nessuno non conta come lettura.
+        let (tx, rx) = channel();
+        drop(rx);
+        b.hub.handle_still_working("t", Some("d1".into()), tx);
+        assert!(answer(&mut b, "delegate_list", json!({})).0.contains("resoconto non letto"));
+        assert!(b.wake(&turn_closed()).is_some());
+        let list = answer(&mut b, "delegate_list", json!({})).0;
+        assert!(list.contains("resoconto già letto") && !list.contains("resoconto non letto"), "{list}");
+    }
+
     #[test]
     fn un_delegato_ripreso_dall_utente_non_risveglia_chi_aveva_gia_letto() {
         let mut b = Bench::new("ripreso");

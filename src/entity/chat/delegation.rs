@@ -364,7 +364,7 @@ pub fn format_list(rows: &[DelegateRow]) -> String {
             duration_label(r.duration_secs),
             if r.can_continue { "sì" } else { "no" },
             if r.past { " · di prima della riapertura" } else { "" },
-            truncate_one_line(&project_agents::visible(&r.task), LIST_TASK_CHARS),
+            project_agents::visible(&truncate_one_line(&r.task, LIST_TASK_CHARS)),
         ));
     }
     out.push_str("\n\nIl resoconto intero di una delega conclusa si legge con `delegate_result` e il suo id.");

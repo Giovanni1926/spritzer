@@ -892,7 +892,7 @@ mod tests {
         writeln!(stream, "{}", json!({ "ok": true, "agents": [], "catalog": {} })).unwrap();
         let list = session.reply();
         assert_eq!(list["id"], 3);
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), delegation::TOOLS.len());
 
         done(&mut slow, "fine");
         assert_eq!(session.reply()["id"], 1);
