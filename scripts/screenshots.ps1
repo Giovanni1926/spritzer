@@ -68,7 +68,7 @@ $AllScenes = @(
     'first-run',        # schermata di primo avvio
     'chat-new',         # conversazione: schermata Nuova conversazione con agenti del progetto
     'chat-permission',  # conversazione: scheda di permesso sopra il campo
-    'chat-delegate'     # conversazione: scheda della delega in corso e riga in colonna Agenti
+    'chat-delegate'     # conversazione: due deleghe in corso e le loro righe in colonna Agenti
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1627,8 +1627,8 @@ $SceneDefs = [ordered]@{
             $base = New-ChatBaseEvents $script:lang $start
             Write-ChatFile $id $base
             if ($script:lang -eq 'it') {
-                $ask = 'Collega i codici sconto al carrello, poi fai aggiornare la documentazione.'
-                $intro = 'Collego gli sconti e passo la documentazione a documentatore: in `docs/kb/` va scritto che il totale usa i codici sconto.'
+                $ask = 'Collega i codici sconto al carrello, poi fai aggiornare la documentazione e rivedere il diff.'
+                $intro = 'Collego gli sconti, poi passo insieme la documentazione a documentatore e la revisione del diff a revisore.'
                 $task = 'Aggiorna docs/kb/conversazioni.md con i codici sconto nel totale del carrello.'
                 $steps = @(
                     [ordered]@{ kind = 'read'; title = 'README.md'; status = 'done'; summary = '41 righe' },
@@ -1636,9 +1636,14 @@ $SceneDefs = [ordered]@{
                     [ordered]@{ kind = 'edit'; title = 'docs/kb/conversazioni.md'; status = 'done'; summary = '+12 -3' },
                     [ordered]@{ kind = 'execute'; title = 'npm test -- --reporter=dot'; status = 'running' }
                 )
+                $task2 = 'Rivedi il diff dei codici sconto: casi limite e test mancanti.'
+                $steps2 = @(
+                    [ordered]@{ kind = 'read'; title = 'src/cart.ts'; status = 'done'; summary = '52 righe' },
+                    [ordered]@{ kind = 'read'; title = 'src/discounts.ts'; status = 'running' }
+                )
             } else {
-                $ask = 'Wire discount codes into the cart, then have the docs updated.'
-                $intro = 'I wire the discount codes and hand the docs to documentatore: `docs/kb/` must say the total uses discount codes.'
+                $ask = 'Wire discount codes into the cart, then have the docs updated and the diff reviewed.'
+                $intro = 'I wire the discount codes, then hand the docs to documentatore and the diff review to revisore at the same time.'
                 $task = 'Update docs/kb/conversations.md with discount codes in the cart total.'
                 $steps = @(
                     [ordered]@{ kind = 'read'; title = 'README.md'; status = 'done'; summary = '41 lines' },
@@ -1646,18 +1651,28 @@ $SceneDefs = [ordered]@{
                     [ordered]@{ kind = 'edit'; title = 'docs/kb/conversations.md'; status = 'done'; summary = '+12 -3' },
                     [ordered]@{ kind = 'execute'; title = 'npm test -- --reporter=dot'; status = 'running' }
                 )
+                $task2 = 'Review the discount code diff: edge cases and missing tests.'
+                $steps2 = @(
+                    [ordered]@{ kind = 'read'; title = 'src/cart.ts'; status = 'done'; summary = '52 lines' },
+                    [ordered]@{ kind = 'read'; title = 'src/discounts.ts'; status = 'running' }
+                )
             }
             $t = $now
             $card = [ordered]@{
                 id = 'd1'; agent = 'documentatore'; engine = 'copilot'; task = $task
                 status = 'running'; started_at = $t + 350; tokens = 1840; steps = $steps
             }
+            $card2 = [ordered]@{
+                id = 'd2'; agent = 'revisore'; engine = 'codex'; task = $task2
+                status = 'running'; started_at = $t + 420; tokens = 920; steps = $steps2
+            }
             $turn = @(
                 (Ev $t @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }),
                 (Ev ($t + 150) @{ type = 'text_done'; item = 'm1'; text = $intro }),
                 (Ev ($t + 200) @{ type = 'step'; step = [ordered]@{ id = 's1'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
                 (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $(if ($script:lang -eq 'it') { '38 righe' } else { '38 lines' }) }),
-                (Ev ($t + 350) @{ type = 'delegate'; card = $card })
+                (Ev ($t + 350) @{ type = 'delegate'; card = $card }),
+                (Ev ($t + 420) @{ type = 'delegate'; card = $card2 })
             )
             $all = @(); $all += $base; $all += $turn
             $script:chatFake = Write-ChatTurnRecording 'delegate' $now $all
