@@ -145,10 +145,31 @@ fn is_empty(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none())
 }
 
+/// Crea la cartella se manca e dice se è vuota: è lo schema delle cartelle degli agenti di
+/// Spritzer (`models` per gli elenchi, `smallmonk` per l'analista).
+fn ensure_empty(dir: &Path) -> bool {
+    std::fs::create_dir_all(dir).is_ok() && is_empty(dir)
+}
+
+/// Cartella vuota di Spritzer per un agente (`%LOCALAPPDATA%\spritzer\<name>`): la crea se manca
+/// e restituisce `Err` con il motivo se manca la base o se contiene già qualcosa.
+pub fn empty_folder(name: &str) -> Result<PathBuf, String> {
+    let base = folder().ok_or_else(|| "LOCALAPPDATA non impostato".to_string())?;
+    let dir = base.join(name);
+    if !ensure_empty(&dir) {
+        return Err(format!("la cartella {} non è vuota o non si riesce a creare", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// `true` se la cartella esiste ed è vuota (vedi [`empty_folder`]).
+pub(super) fn is_empty_dir(dir: &Path) -> bool {
+    is_empty(dir)
+}
+
 /// Avvia l'agente nella cartella vuota `cwd` e lo chiude appena dichiara modelli e comandi.
 fn ask(engine: Engine, command: String, cwd: &Path) -> Option<Answer> {
-    std::fs::create_dir_all(cwd).ok()?;
-    if !is_empty(cwd) {
+    if !ensure_empty(cwd) {
         return None;
     }
     let inbox = Arc::new(ChatInbox::new(Waker::default()));
@@ -231,5 +252,19 @@ mod tests {
         std::fs::write(dir.join("CLAUDE.md"), "x").unwrap();
         assert!(ask(Engine::Claude, "claude".into(), &dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Stesso schema della cartella vuota: una cartella creata da zero è vuota, con un file no.
+    #[test]
+    fn empty_folder_schema() {
+        let dir = std::env::temp_dir().join(format!("spritzer-models-empty-{}", std::process::id())).join("dati");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ensure_empty(&dir));
+        assert!(is_empty_dir(&dir));
+        std::fs::write(dir.join("x"), "x").unwrap();
+        assert!(!is_empty(&dir));
+        assert!(!ensure_empty(&dir));
+        assert!(!is_empty_dir(&dir));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

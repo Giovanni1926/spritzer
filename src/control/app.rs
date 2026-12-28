@@ -127,6 +127,7 @@ mod workspaces;
 mod geometry;
 mod menus;
 mod settings_glue;
+mod smallmonk_glue;
 mod start_failure_glue;
 mod welcome_glue;
 mod shortcuts_glue;
@@ -233,6 +234,8 @@ struct App {
     menu: Option<(OpenMenu, MenuCtx)>,
     /// Stato del modello dell'analisi della prosa del Prompt Cleaner.
     prose: prompt_prose_glue::ProseState,
+    /// Analista di SmallMonk (#273): CLI in background scelta nelle impostazioni.
+    smallmonk: smallmonk_glue::SmallmonkState,
     /// Launcher di programmi e template aperto (`Ctrl+B Spazio`, src/boundary/ui/launcher.rs).
     launcher: Option<Launcher>,
     /// Popup di scelta del workspace (`Ctrl+B w`, pulsante nella barra): righe come la
@@ -405,6 +408,7 @@ impl Handler for App {
         // sessioni di monitoraggio SQL, infine il job (con l'App).
         self.inbox.close();
         self.delegate_shutdown();
+        self.smallmonk_shutdown();
         self.panes.clear();
         crate::boundary::system::sql::sessions::close_all();
         crate::boundary::system::file_ops::cleanup_backups();
@@ -533,7 +537,10 @@ impl App {
                 self.invalidate();
             }
             Wake::Spelling => self.prompt_spell_arrived(),
-            Wake::Prose => self.prompt_prose_arrived(),
+            Wake::Prose => {
+                self.smallmonk_arrived();
+                self.prompt_prose_arrived();
+            }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
             // Documento o pagina PDF pronta (o errore): si ridisegna; la vista è #268.
@@ -736,6 +743,7 @@ impl App {
             self.prompt_controls_shutdown();
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();
+            self.smallmonk_shutdown();
             crate::boundary::system::sql::sessions::close_all();
             self.win.quit();
         }

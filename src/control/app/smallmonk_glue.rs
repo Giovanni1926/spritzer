@@ -1,0 +1,278 @@
+//! SmallMonk (#273): l'analista CLI in background scelto nelle impostazioni.
+//!
+//! Un solo [`Analyst`] per tutta l'app, creato al primo click sul monaco o alla prima richiesta e
+//! spento alla chiusura. Le impostazioni (motore, modello, ragionamento) sono in `config.toml`;
+//! cambiarle riavvia il processo. Le richieste testuali e i loro esiti JSON passano da
+//! [`App::smallmonk_ask`] e [`App::smallmonk_take_results`]: sono l'API per le feature che usano
+//! l'analista (#274). Il risveglio è `Wake::Prose`, insieme all'analisi della prosa.
+
+use super::App;
+use crate::boundary::system::programs;
+use crate::boundary::system::smallmonk::Analyst;
+use crate::entity::chat::options::Catalog;
+use crate::entity::chat::Engine;
+use crate::entity::config::Config;
+use crate::entity::i18n::tr;
+use crate::entity::smallmonk::{Settings, State};
+
+/// Stato dell'analista nella finestra: l'oggetto del boundary, le ultime scelte mandate e gli
+/// esiti pronti per chi li aspetta.
+#[derive(Default)]
+pub(super) struct SmallmonkState {
+    analyst: Option<Analyst>,
+    settings: Option<Settings>,
+    results: Vec<(u64, Result<String, String>)>,
+}
+
+impl App {
+    /// Crea l'analista al primo uso e lo allinea sempre alle impostazioni correnti.
+    fn smallmonk_ensure(&mut self) -> &mut Analyst {
+        let settings = self.config.smallmonk_settings();
+        if self.smallmonk.analyst.is_none() {
+            let waker = self.win.waker();
+            self.smallmonk.analyst = Some(Analyst::new(waker, settings.clone()));
+            self.smallmonk.settings = Some(settings);
+        } else {
+            self.smallmonk_align();
+        }
+        self.smallmonk.analyst.as_mut().expect("SmallMonk creato")
+    }
+
+    /// Allinea l'analista alle impostazioni: se motore, modello, ragionamento o comando sono
+    /// cambiati, il processo viene riavviato. Se l'analista non è mai partito non fa nulla.
+    pub(super) fn smallmonk_align(&mut self) {
+        let settings = self.config.smallmonk_settings();
+        if self.smallmonk.analyst.is_none() || self.smallmonk.settings.as_ref() == Some(&settings) {
+            return;
+        }
+        self.smallmonk.settings = Some(settings.clone());
+        if let Some(analyst) = self.smallmonk.analyst.as_mut() {
+            analyst.configure(settings);
+        }
+    }
+
+    /// Il processo parte al primo click sul monaco e resta pronto in background.
+    pub(super) fn smallmonk_warm(&mut self) {
+        self.smallmonk_ensure().warm();
+    }
+
+    /// Manda una richiesta testuale all'analista (risposta attesa in JSON). Restituisce l'id con
+    /// cui riconoscere l'esito fra quelli di [`Self::smallmonk_take_results`].
+    #[allow(dead_code)]
+    pub(super) fn smallmonk_ask(&mut self, text: impl Into<String>) -> u64 {
+        self.smallmonk_ensure().ask(text)
+    }
+
+    /// Esiti pronti dell'analista: id della richiesta e testo JSON (o errore leggibile).
+    #[allow(dead_code)]
+    pub(super) fn smallmonk_take_results(&mut self) -> Vec<(u64, Result<String, String>)> {
+        let mut results = std::mem::take(&mut self.smallmonk.results);
+        if let Some(analyst) = self.smallmonk.analyst.as_mut() {
+            results.extend(analyst.take_results());
+        }
+        results
+    }
+
+    /// Risveglio `Wake::Prose`: raccoglie gli esiti dell'analista arrivati dal boundary.
+    pub(super) fn smallmonk_arrived(&mut self) {
+        let Some(analyst) = self.smallmonk.analyst.as_mut() else { return };
+        let got = analyst.take_results();
+        if !got.is_empty() {
+            self.smallmonk.results.extend(got);
+        }
+    }
+
+    /// Spegne l'analista e il suo processo (chiusura di Spritzer).
+    pub(super) fn smallmonk_shutdown(&mut self) {
+        if let Some(mut analyst) = self.smallmonk.analyst.take() {
+            analyst.shutdown();
+        }
+    }
+
+    /// Stato del processo dell'analista, se è già partito.
+    #[allow(dead_code)]
+    pub(super) fn smallmonk_state(&self) -> Option<State> {
+        self.smallmonk.analyst.as_ref().map(Analyst::state)
+    }
+}
+
+/// Motori fra quelli installati (rilevamento non ancora finito: tutti, come nel launcher).
+pub(super) fn installed_engines(det: Option<&programs::Detected>) -> Vec<Engine> {
+    match det {
+        Some(det) => Engine::ALL.into_iter().filter(|engine| det.of(*engine).ok()).collect(),
+        None => Engine::ALL.to_vec(),
+    }
+}
+
+/// Scelte del campo «Motore» delle impostazioni.
+pub(super) fn engine_choices() -> Vec<(String, String)> {
+    installed_engines(programs::detected()).into_iter().map(|engine| (engine.name().to_string(), engine.id().to_string())).collect()
+}
+
+/// Scelte del campo «Modello»: modelli dichiarati dall'agente (elenchi letti all'avvio in
+/// `chat-models.json`).
+pub(super) fn model_choices(catalog: &Catalog, engine: Engine) -> Vec<(String, String)> {
+    catalog
+        .get(&engine)
+        .into_iter()
+        .flat_map(|options| &options.models)
+        .map(|model| {
+            let label = if model.name.is_empty() { model.id.clone() } else { model.name.clone() };
+            (label, model.id.clone())
+        })
+        .collect()
+}
+
+/// Scelte del campo «Ragionamento»: vuoto (predefinito dell'agente) più i livelli del modello.
+pub(super) fn effort_choices(catalog: &Catalog, engine: Engine, model: &str) -> Vec<(String, String)> {
+    let mut choices = vec![(tr("Predefinito").to_string(), String::new())];
+    let Some(model) = catalog.get(&engine).and_then(|options| options.models.iter().find(|m| m.id == model)) else {
+        return choices;
+    };
+    choices.extend(model.efforts.iter().map(|effort| {
+        let label = if effort.name.is_empty() { effort.id.clone() } else { effort.name.clone() };
+        (label, effort.id.clone())
+    }));
+    choices
+}
+
+/// Nome mostrato del modello scelto (vuoto = «Predefinito»).
+pub(super) fn model_label(catalog: &Catalog, engine: Engine, model: &str) -> String {
+    if model.trim().is_empty() {
+        return tr("Predefinito").to_string();
+    }
+    catalog
+        .get(&engine)
+        .and_then(|options| options.models.iter().find(|m| m.id == model))
+        .map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() })
+        .unwrap_or_else(|| model.to_string())
+}
+
+/// Nome mostrato del livello di ragionamento scelto (vuoto = «Predefinito»).
+pub(super) fn effort_label(catalog: &Catalog, engine: Engine, model: &str, effort: &str) -> String {
+    if effort.trim().is_empty() {
+        return tr("Predefinito").to_string();
+    }
+    catalog
+        .get(&engine)
+        .and_then(|options| options.models.iter().find(|m| m.id == model))
+        .and_then(|m| m.efforts.iter().find(|e| e.id == effort))
+        .map(|e| if e.name.is_empty() { e.id.clone() } else { e.name.clone() })
+        .unwrap_or_else(|| effort.to_string())
+}
+
+/// Cambia motore e riporta modello e ragionamento ai predefiniti del nuovo motore (Haiku per
+/// Claude Code, la scelta dell'agente per gli altri).
+pub(super) fn set_engine(config: &mut Config, engine: Engine) {
+    if config.smallmonk_engine_value() == engine {
+        return;
+    }
+    config.smallmonk_engine = engine.id().to_string();
+    config.smallmonk_model = Settings::default_model(engine).to_string();
+    config.smallmonk_effort.clear();
+}
+
+/// Cambia modello; se il livello di ragionamento non esiste per il nuovo modello lo azzera.
+pub(super) fn set_model(config: &mut Config, catalog: &Catalog, model: &str) {
+    config.smallmonk_model = model.to_string();
+    let engine = config.smallmonk_engine_value();
+    if !effort_choices(catalog, engine, model).iter().any(|(_, id)| id == &config.smallmonk_effort) {
+        config.smallmonk_effort.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::system::programs::{Detected, Found};
+    use crate::entity::chat::{AgentOptions, EffortOption, ModelOption};
+    use crate::entity::smallmonk::DEFAULT_MODEL;
+
+    fn detected(claude: bool, codex: bool, opencode: bool, copilot: bool, antigravity: bool) -> Detected {
+        let found = |ok| if ok { Found::InPath } else { Found::Missing };
+        Detected {
+            claude: found(claude),
+            codex: found(codex),
+            opencode: found(opencode),
+            copilot: found(copilot),
+            antigravity: found(antigravity),
+            git_bash: None,
+            wsl: Vec::new(),
+        }
+    }
+
+    fn catalog() -> Catalog {
+        let mut catalog = Catalog::default();
+        catalog.insert(
+            Engine::Claude,
+            AgentOptions {
+                models: vec![
+                    ModelOption {
+                        id: "haiku".into(),
+                        name: "Haiku 5".into(),
+                        efforts: vec![
+                            EffortOption { id: "low".into(), name: "Basso".into() },
+                            EffortOption { id: "high".into(), name: "Alto".into() },
+                        ],
+                        ..Default::default()
+                    },
+                    ModelOption { id: "sonnet".into(), ..Default::default() },
+                ],
+                ..Default::default()
+            },
+        );
+        catalog
+    }
+
+    #[test]
+    fn engine_choices_only_installed_and_all_until_detection() {
+        assert_eq!(installed_engines(None), Engine::ALL);
+        let det = detected(true, false, true, false, false);
+        assert_eq!(installed_engines(Some(&det)), vec![Engine::Claude, Engine::Opencode]);
+        assert_eq!(installed_engines(Some(&detected(false, false, false, false, false))), Vec::new());
+    }
+
+    #[test]
+    fn model_and_effort_choices_come_from_the_catalog() {
+        let catalog = catalog();
+        assert_eq!(
+            model_choices(&catalog, Engine::Claude),
+            vec![("Haiku 5".to_string(), "haiku".to_string()), ("sonnet".to_string(), "sonnet".to_string())]
+        );
+        assert_eq!(
+            effort_choices(&catalog, Engine::Claude, "haiku"),
+            vec![
+                ("Predefinito".to_string(), String::new()),
+                ("Basso".to_string(), "low".to_string()),
+                ("Alto".to_string(), "high".to_string()),
+            ]
+        );
+        assert_eq!(effort_choices(&catalog, Engine::Claude, "sonnet"), vec![("Predefinito".to_string(), String::new())]);
+        assert!(model_choices(&catalog, Engine::Codex).is_empty());
+        assert_eq!(model_label(&catalog, Engine::Claude, "haiku"), "Haiku 5");
+        assert_eq!(model_label(&catalog, Engine::Claude, ""), "Predefinito");
+        assert_eq!(model_label(&catalog, Engine::Claude, "sconosciuto"), "sconosciuto");
+        assert_eq!(effort_label(&catalog, Engine::Claude, "haiku", "high"), "Alto");
+        assert_eq!(effort_label(&catalog, Engine::Claude, "haiku", ""), "Predefinito");
+    }
+
+    #[test]
+    fn changing_engine_resets_model_and_effort() {
+        let catalog = catalog();
+        let mut c = Config::default();
+        assert_eq!((c.smallmonk_engine_value(), c.smallmonk_model.as_str()), (Engine::Claude, DEFAULT_MODEL));
+        c.smallmonk_effort = "high".into();
+        set_engine(&mut c, Engine::Claude);
+        assert_eq!(c.smallmonk_effort, "high", "stesso motore: non tocca");
+        set_engine(&mut c, Engine::Codex);
+        assert_eq!((c.smallmonk_engine_value(), c.smallmonk_model.as_str(), c.smallmonk_effort.as_str()), (Engine::Codex, "", ""));
+        set_engine(&mut c, Engine::Claude);
+        assert_eq!((c.smallmonk_model.as_str(), c.smallmonk_effort.as_str()), (DEFAULT_MODEL, ""));
+        // Cambiando modello si azzera solo il livello che il nuovo modello non ha.
+        c.smallmonk_effort = "high".into();
+        set_model(&mut c, &catalog, "haiku");
+        assert_eq!(c.smallmonk_effort, "high");
+        set_model(&mut c, &catalog, "sonnet");
+        assert_eq!((c.smallmonk_model.as_str(), c.smallmonk_effort.as_str()), ("sonnet", ""));
+    }
+}

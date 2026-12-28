@@ -4,7 +4,7 @@
 
 - `Ctrl+,`, `Ctrl+B ,` o l'ingranaggio. Schede «Generali», «Linux sandbox», «SSH», «SQL»
   (click o `PgSu`/`PgGiù`); ✕ per chiudere.
-- «Generali» ha nove categorie a sinistra e le righe a destra; la ricerca filtra per nome
+- «Generali» ha dieci categorie a sinistra e le righe a destra; la ricerca filtra per nome
   della categoria e dell'impostazione e guarda anche la descrizione della categoria e il testo di
   aiuto delle impostazioni (es. «scorrimento» trova Scrollback), evidenziando le parole trovate
   nel nome e nell'aiuto:
@@ -14,6 +14,12 @@
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
   - Agenti e consumo: barra del consumo, piani Claude e Codex;
+  - SmallMonk: motore dell'analista (Claude Code, Codex, opencode, GitHub Copilot, Antigravity,
+    fra quelli installati), modello e ragionamento dagli elenchi letti all'avvio
+    (`chat-models.json`; predefinito Claude Code con Haiku). I testi da analizzare vanno al
+    fornitore dell'agente scelto. Le chiavi in `config.toml` sono `smallmonk_engine`,
+    `smallmonk_model` e `smallmonk_effort`; cambiare motore o modello riavvia l'analista (vedi
+    [agenti.md](agenti.md#smallmonk-analista));
   - Integrazioni: la checklist del collegamento con gli agenti (sotto);
   - Terminali e finestre: quanti terminali affiancati nella pagina, marcature dei comandi
     (OSC 133, Sì/No; vedi [terminali.md](terminali.md#marcature-dei-comandi)); in fondo la

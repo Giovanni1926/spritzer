@@ -19,12 +19,14 @@
 //! menu, ←→ e valore scelto passano tutti di qui.
 
 use super::conn_editor::{ConnUi, Page};
+use super::smallmonk_glue;
 use super::{App, EXPLORER_SCALE_MAX, EXPLORER_SCALE_MIN, EXPLORER_SCALE_STEP, ICON_SCALE_MAX, ICON_SCALE_MIN, ICON_SCALE_STEP, MenuCtx, apply_theme_to, host_threads};
 use crate::boundary::platform::sound;
 use crate::boundary::system::{integrations, usage};
 use crate::boundary::ui::conn_list::{self, Row};
 use crate::boundary::ui::form::{Button, Field, Id, Item, Kind, Section, Style, Tone};
 use crate::boundary::ui::menu::MenuItem;
+use crate::entity::chat::Engine;
 use crate::entity::config::{Config, IndexSpeed, ShiftEnter};
 use crate::entity::guide::{self, Topic};
 use crate::entity::integrations::{Agent, Check, Fix, State, What};
@@ -74,11 +76,14 @@ pub(super) enum Setting {
     HintsReset,
     ChatTheme,
     ChatText,
+    SmallmonkEngine,
+    SmallmonkModel,
+    SmallmonkEffort,
 }
 
 use Setting as S;
 
-const ALL: [Setting; 38] = [
+const ALL: [Setting; 41] = [
     S::Theme,
     S::TerminalTheme,
     S::EditorTheme,
@@ -117,6 +122,9 @@ const ALL: [Setting; 38] = [
     S::HintsReset,
     S::ChatTheme,
     S::ChatText,
+    S::SmallmonkEngine,
+    S::SmallmonkModel,
+    S::SmallmonkEffort,
 ];
 
 /// Scelte proposte per lo scrollback (righe di storico del terminale).
@@ -173,6 +181,9 @@ impl Setting {
             S::AntigravityCommand => "Comando di Antigravity",
             S::Hints => "Suggerimenti",
             S::HintsReset => "Mostra di nuovo i suggerimenti",
+            S::SmallmonkEngine => "Motore",
+            S::SmallmonkModel => "Modello",
+            S::SmallmonkEffort => "Ragionamento",
         }
     }
 
@@ -217,7 +228,7 @@ const TERMINAL_ADVANCED: [Setting; 8] = [
     S::AntigravityCommand,
 ];
 
-const GENERAL: [Category; 9] = [
+const GENERAL: [Category; 10] = [
     // Icone: glifi di Segoe Fluent Icons (`entity::style::glyph`), disegnati con `widgets::icon`.
     Category {
         name: "Aspetto",
@@ -240,6 +251,13 @@ const GENERAL: [Category; 9] = [
         icon: "\u{E9D9}",
         about: "Barra del consumo e piani degli abbonamenti",
         settings: &[S::UsageBar, S::ClaudePlan, S::CodexPlan],
+        advanced: &[],
+    },
+    Category {
+        name: "SmallMonk",
+        icon: "\u{E8BD}",
+        about: "Analista della prosa: motore, modello e ragionamento. I testi da analizzare vanno al fornitore dell'agente scelto",
+        settings: &[S::SmallmonkEngine, S::SmallmonkModel, S::SmallmonkEffort],
         advanced: &[],
     },
     Category {
@@ -449,6 +467,9 @@ impl App {
             S::ShellIntegration => tr("comando, output e codice di uscita dei comandi eseguiti; vale per le nuove shell").to_string(),
             S::ShellCommand => tr("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe").to_string(),
             S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand | S::AntigravityCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),
+            S::SmallmonkEngine => tr("L'agente CLI che analizza la prosa: i testi da analizzare vanno al fornitore dell'agente scelto").to_string(),
+            S::SmallmonkModel => tr("modello dell'agente scelto, fra quelli letti all'avvio (chat-models.json)").to_string(),
+            S::SmallmonkEffort => tr("livello di ragionamento del modello scelto").to_string(),
             _ => String::new(),
         }
     }
@@ -548,6 +569,9 @@ impl App {
             S::OpenCodeCommand => c.opencode_command.clone(),
             S::CopilotCommand => c.copilot_command.clone(),
             S::AntigravityCommand => c.antigravity_command.clone(),
+            S::SmallmonkEngine => c.smallmonk_engine_value().id().to_string(),
+            S::SmallmonkModel => c.smallmonk_model.clone(),
+            S::SmallmonkEffort => c.smallmonk_effort.clone(),
             _ => String::new(),
         }
     }
@@ -592,6 +616,9 @@ impl App {
             S::OpenCodeCommand => c.opencode_command.clone(),
             S::CopilotCommand => c.copilot_command.clone(),
             S::AntigravityCommand => c.antigravity_command.clone(),
+            S::SmallmonkEngine => c.smallmonk_engine_value().name().to_string(),
+            S::SmallmonkModel => smallmonk_glue::model_label(&self.chat_catalog, c.smallmonk_engine_value(), &c.smallmonk_model),
+            S::SmallmonkEffort => smallmonk_glue::effort_label(&self.chat_catalog, c.smallmonk_engine_value(), &c.smallmonk_model, &c.smallmonk_effort),
             S::HintsReset => fill("{} già visti", &[&c.hints_seen.len().to_string()]),
             _ => String::new(),
         }
@@ -626,6 +653,11 @@ impl App {
             S::EditorEncoding => Encoding::all().iter().map(|e| (e.label().to_string(), e.name().to_string())).collect(),
             S::Scrollback => SCROLLBACK_CHOICES.iter().map(|n| (fill("{} righe di storico", &[&n.to_string()]), n.to_string())).collect(),
             S::ShiftEnter => SHIFT_ENTERS.iter().map(|e| (tr(shift_enter_label(*e)).to_string(), shift_enter_code(*e).to_string())).collect(),
+            S::SmallmonkEngine => smallmonk_glue::engine_choices(),
+            S::SmallmonkModel => smallmonk_glue::model_choices(&self.chat_catalog, self.config.smallmonk_engine_value()),
+            S::SmallmonkEffort => {
+                smallmonk_glue::effort_choices(&self.chat_catalog, self.config.smallmonk_engine_value(), &self.config.smallmonk_model)
+            }
             _ => Vec::new(),
         }
     }
@@ -711,6 +743,19 @@ impl App {
             S::OpenCodeCommand => self.config.opencode_command = v.trim().to_string(),
             S::CopilotCommand => self.config.copilot_command = v.trim().to_string(),
             S::AntigravityCommand => self.config.antigravity_command = v.trim().to_string(),
+            S::SmallmonkEngine => {
+                let Some(engine) = Engine::from_id(v) else { return };
+                smallmonk_glue::set_engine(&mut self.config, engine);
+                self.smallmonk_align();
+            }
+            S::SmallmonkModel => {
+                smallmonk_glue::set_model(&mut self.config, &self.chat_catalog, v);
+                self.smallmonk_align();
+            }
+            S::SmallmonkEffort => {
+                self.config.smallmonk_effort = v.trim().to_string();
+                self.smallmonk_align();
+            }
             // Interruttori: si cambia solo se il valore è davvero diverso.
             S::SoundOnlyUnfocused if on != self.config.sound_only_unfocused => return self.general_cycle(id, 1),
             S::UsageBar if on != self.config.usage_bar => return self.general_cycle(id, 1),
@@ -850,6 +895,36 @@ impl App {
                 self.config.shift_enter = SHIFT_ENTERS[cycle(i, SHIFT_ENTERS.len())];
             }
             S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand | S::AntigravityCommand => {}
+            S::SmallmonkEngine => {
+                let choices = smallmonk_glue::engine_choices();
+                if choices.is_empty() {
+                    return;
+                }
+                let cur = self.config.smallmonk_engine_value().id();
+                let i = choices.iter().position(|(_, v)| v == cur).unwrap_or(0);
+                if let Some(engine) = Engine::from_id(&choices[cycle(i, choices.len())].1) {
+                    smallmonk_glue::set_engine(&mut self.config, engine);
+                }
+                self.smallmonk_align();
+            }
+            S::SmallmonkModel => {
+                let engine = self.config.smallmonk_engine_value();
+                let choices = smallmonk_glue::model_choices(&self.chat_catalog, engine);
+                if choices.is_empty() {
+                    return;
+                }
+                let i = choices.iter().position(|(_, v)| v == &self.config.smallmonk_model).unwrap_or(0);
+                let next = choices[cycle(i, choices.len())].1.clone();
+                smallmonk_glue::set_model(&mut self.config, &self.chat_catalog, &next);
+                self.smallmonk_align();
+            }
+            S::SmallmonkEffort => {
+                let engine = self.config.smallmonk_engine_value();
+                let choices = smallmonk_glue::effort_choices(&self.chat_catalog, engine, &self.config.smallmonk_model);
+                let i = choices.iter().position(|(_, v)| v == &self.config.smallmonk_effort).unwrap_or(0);
+                self.config.smallmonk_effort = choices[cycle(i, choices.len())].1.clone();
+                self.smallmonk_align();
+            }
         }
         self.general_saved(s);
     }
@@ -1457,6 +1532,17 @@ mod tests {
         assert_eq!(button_of_fix(Fix::Mcp), None);
         // Gli id dei pulsanti non coincidono con quelli delle impostazioni.
         assert!(ALL.iter().all(|s| s.id() != B_FIX_STATUSLINE && s.id() != B_FIX_HOOK));
+    }
+
+    #[test]
+    fn smallmonk_category_has_engine_model_and_reasoning() {
+        let c = GENERAL.iter().find(|c| c.name == "SmallMonk").unwrap();
+        assert_eq!(c.settings, [S::SmallmonkEngine, S::SmallmonkModel, S::SmallmonkEffort]);
+        assert!(c.about.contains("fornitore dell'agente scelto"));
+        assert_eq!(
+            (S::SmallmonkEngine.label(), S::SmallmonkModel.label(), S::SmallmonkEffort.label()),
+            ("Motore", "Modello", "Ragionamento")
+        );
     }
 
     #[test]

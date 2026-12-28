@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::entity::agent_env::AgentEnv;
+use crate::entity::chat::Engine;
 use crate::entity::sandbox::SandboxConfig;
+use crate::entity::smallmonk::{self, DEFAULT_ENGINE, DEFAULT_MODEL};
 use crate::entity::sql::SqlConfig;
 use crate::entity::ssh::SshConfig;
 use crate::entity::text::encoding::Encoding;
@@ -112,6 +114,16 @@ pub struct Config {
     /// Cartella di un modello locale da provare per l'analisi della prosa (solo da file).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prompt_nli_dir: String,
+    /// Motore CLI dell'analista di SmallMonk (#273): `claude` (predefinito), `codex`, `opencode`,
+    /// `copilot` o `antigravity`; un nome sconosciuto ripiega su Claude Code.
+    #[serde(default = "default_smallmonk_engine")]
+    pub smallmonk_engine: String,
+    /// Modello dell'analista di SmallMonk (predefinito `haiku`); vuoto = quello dell'agente.
+    #[serde(default = "default_smallmonk_model")]
+    pub smallmonk_model: String,
+    /// Livello di ragionamento dell'analista; vuoto = quello predefinito dell'agente.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub smallmonk_effort: String,
     /// Il «Dopo» della finestra del prompt affiancato come terza colonna (#207). Vale da 1200
     /// DIP; sotto quella larghezza torna una scheda senza perdere la scelta.
     #[serde(default)]
@@ -418,6 +430,9 @@ impl Default for Config {
             prompt_templates: true,
             prompt_prose: false,
             prompt_nli_dir: String::new(),
+            smallmonk_engine: default_smallmonk_engine(),
+            smallmonk_model: default_smallmonk_model(),
+            smallmonk_effort: String::new(),
             prompt_after_pinned: false,
             usage_bar: true,
             update_check: true,
@@ -462,6 +477,14 @@ fn is_yes(v: &bool) -> bool {
 
 fn default_language() -> String {
     "it".into()
+}
+
+fn default_smallmonk_engine() -> String {
+    DEFAULT_ENGINE.id().to_string()
+}
+
+fn default_smallmonk_model() -> String {
+    DEFAULT_MODEL.to_string()
 }
 
 fn default_prompt_new_session_tokens() -> u64 {
@@ -685,6 +708,30 @@ impl Config {
         let config_changed = self.reset_prompt_defaults();
         let workspace_changed = workspace.reset_prompt_defaults();
         config_changed || workspace_changed
+    }
+
+    /// Motore dell'analista di SmallMonk (`smallmonk_engine`): un nome sconosciuto o vuoto ripiega
+    /// su Claude Code.
+    pub fn smallmonk_engine_value(&self) -> Engine {
+        Engine::from_id(self.smallmonk_engine.trim()).unwrap_or(DEFAULT_ENGINE)
+    }
+
+    /// Impostazioni dell'analista di SmallMonk, con la riga di comando configurata per il motore.
+    pub fn smallmonk_settings(&self) -> smallmonk::Settings {
+        let engine = self.smallmonk_engine_value();
+        let command = match engine {
+            Engine::Claude => &self.claude_command,
+            Engine::Codex => &self.codex_command,
+            Engine::Copilot => &self.copilot_command,
+            Engine::Opencode => &self.opencode_command,
+            Engine::Antigravity => &self.antigravity_command,
+        };
+        smallmonk::Settings {
+            engine,
+            command: command.trim().to_string(),
+            model: self.smallmonk_model.trim().to_string(),
+            effort: self.smallmonk_effort.trim().to_string(),
+        }
     }
 
     /// Piano Claude in uso: la scelta manuale se non vuota, altrimenti quello rilevato, altrimenti "".
@@ -1199,6 +1246,39 @@ mod tests {
         assert!(!c.prompt_prose);
         assert_eq!(c.prompt_nli_dir, "C:\\modelli\\nli");
         assert!(!c.reset_prompt_defaults());
+    }
+
+    #[test]
+    fn smallmonk_defaults_roundtrip_and_command() {
+        let c = Config::default();
+        assert_eq!(c.smallmonk_engine, "claude");
+        assert_eq!(c.smallmonk_model, "haiku");
+        assert_eq!(c.smallmonk_effort, "");
+        assert_eq!(c.smallmonk_engine_value(), Engine::Claude);
+        let s = c.smallmonk_settings();
+        assert_eq!((s.engine, s.model.as_str(), s.effort.as_str()), (Engine::Claude, "haiku", ""));
+        assert_eq!(s.command, c.claude_command);
+        // Un config.toml senza le chiavi nuove parte da Claude Code con Haiku.
+        let old: Config = toml::from_str("font_size = 12.0\n").unwrap();
+        assert_eq!(old.smallmonk_engine, "claude");
+        assert_eq!(old.smallmonk_model, "haiku");
+        assert_eq!(old.smallmonk_effort, "");
+        // Scritte a mano e rilette nel roundtrip; un motore sconosciuto ripiega su Claude Code.
+        let custom: Config = toml::from_str(
+            "smallmonk_engine = \"codex\"\nsmallmonk_model = \"gpt-5.5\"\nsmallmonk_effort = \"high\"\ncodex_command = \"codex --full-auto\"\n",
+        )
+        .unwrap();
+        assert_eq!(custom.smallmonk_engine_value(), Engine::Codex);
+        let s = custom.smallmonk_settings();
+        assert_eq!((s.engine, s.model.as_str(), s.effort.as_str()), (Engine::Codex, "gpt-5.5", "high"));
+        assert_eq!(s.command, "codex --full-auto");
+        let text = toml::to_string_pretty(&custom).unwrap();
+        assert!(text.contains("smallmonk_engine = \"codex\""));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), custom);
+        let unknown: Config = toml::from_str("smallmonk_engine = \"gemini\"\n").unwrap();
+        assert_eq!(unknown.smallmonk_engine_value(), Engine::Claude);
+        // L'effort vuoto non compare nel file.
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("smallmonk_effort"));
     }
 
     #[test]
