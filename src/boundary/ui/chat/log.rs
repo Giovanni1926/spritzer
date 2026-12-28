@@ -771,8 +771,8 @@ mod tests {
         assert!(t[0].starts_with("Collega i codici sconto"), "{t:#?}");
         assert_eq!(t[1], "Ragionamento|2,1 s");
         assert_eq!(t[3], "2 letture · 1 ricerca");
-        assert!(t[5].starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{}", t[5]);
-        assert!(t[6].starts_with("tests/cart.test.ts|Apri diff|+6|"), "{}", t[6]);
+        assert_eq!(t[5], "src/cart.ts|Apri diff|+4|−1");
+        assert_eq!(t[6], "tests/cart.test.ts|Apri diff|+6");
         assert_eq!(t[7], "Eseguito|npm test -- --reporter=dot|27 test passati · 5,7 s");
         assert!(t[8].contains("Codice|Carrello|Sconto|Totale|WELCOME10|48,00 €"), "{}", t[8]);
         assert_eq!(t.len(), 9);
@@ -802,11 +802,40 @@ mod tests {
         let at = spot(&log, &diff);
         log.mouse_down(at.cx(), at.cy());
         assert_eq!(log.mouse_up(at.cx() + 30.0, at.cy()), None);
-        // Una scheda aperta da sé si chiude al primo click.
+        // Un riquadro di file nasce chiuso: si apre con un click e con un altro si richiude.
         let card = log.track.slots()[5].item.first;
+        click(&mut log, &Action::Toggle(Fold::Row(card), true));
+        log.layout(&r, area, &c);
+        let t = &texts(&log)[5];
+        assert!(t.starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{t}");
         click(&mut log, &Action::Toggle(Fold::Row(card), false));
         log.layout(&r, area, &c);
         assert_eq!(texts(&log)[5], "src/cart.ts|Apri diff|+4|−1");
+    }
+
+    #[test]
+    fn file_cards_start_closed_whatever_their_size() {
+        use crate::entity::chat::{FileChange, FileDiff};
+        let r = renderer();
+        let mut c = Conversation::default();
+        for n in [1, 31, 500] {
+            let diff = FileDiff::from_texts("", &"x\n".repeat(n));
+            let change = FileChange { id: format!("f{n}"), path: format!("a{n}.rs"), diff, ..Default::default() };
+            c.apply(ChatEvent::File { change }, 1);
+        }
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let closed = ["a1.rs|Apri diff|+1", "a31.rs|Apri diff|+31", "a500.rs|Apri diff|+500"];
+        assert_eq!(texts(&log), closed);
+        // Anche l'altezza presunta di una riga mai impaginata è quella da chiusa.
+        for s in log.track.slots() {
+            assert_eq!(block::guess(c.entries(), &s.item, AREA.w, 1.0), super::super::file_card::HEAD_H);
+        }
+        // La scelta dell'utente resta anche quando il registro si reimpagina.
+        let first = log.track.slots()[0].item.first;
+        click(&mut log, &Action::Toggle(Fold::Row(first), true));
+        log.layout(&r, Rect { w: 500.0, ..AREA }, &c);
+        assert_eq!(texts(&log), ["a1.rs|Apri diff|+1|x", closed[1], closed[2]]);
     }
 
     /// Dentro una riga di passi ognuno si apre da solo, e una sezione `<details>` pure.

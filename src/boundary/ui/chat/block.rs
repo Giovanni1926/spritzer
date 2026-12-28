@@ -399,7 +399,7 @@ pub fn guess(entries: &[Entry], item: &Item, width: f32, zoom: f32) -> f32 {
         EntryKind::User(m) => lines(&m.text) * 20.0 + 2.0 * BOX_Y,
         EntryKind::Text { text, .. } => lines(text) * 20.0,
         EntryKind::Plan { request, .. } => lines(&request.text) * 20.0 + 40.0,
-        EntryKind::File(f) => file_card::guess(f),
+        EntryKind::File(_) => file_card::HEAD_H,
         EntryKind::Question { request, .. } => request.questions.len() as f32 * 48.0,
         EntryKind::Step(_) | EntryKind::Thinking { .. } => steps::ROW_H,
         EntryKind::Error(_) | EntryKind::Stopped(_) => 20.0,

@@ -69,7 +69,7 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Pa
         }
         EntryKind::Step(s) if s.step.kind == StepKind::Task => task(m, entries, item, open, &mut out),
         EntryKind::Step(_) => group(m, item, row, open, &mut out),
-        EntryKind::File(f) => card(m, f, file_card::lines(f) > 0 && row_open(file_card::opens(f)), &mut out),
+        EntryKind::File(f) => card(m, f, file_card::lines(f) > 0 && row_open(false), &mut out),
         EntryKind::Plan { request, reply } => {
             push(&mut out, tr("Piano").to_string(), "\n");
             markdown_parts(m, item, request.text.trim(), false, open, &mut out);
@@ -401,7 +401,7 @@ mod tests {
         c
     }
 
-    /// Ogni riga, aperta e chiusa: gli stessi pezzi del blocco impaginato, con gli stessi
+    /// Ogni riga, com'è nata, aperta e chiusa: gli stessi pezzi del blocco impaginato, con gli stessi
     /// separatori. A schermo un nome può essere accorciato con «…».
     fn same_as_the_blocks(c: &Conversation, width: f32) {
         let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
@@ -417,7 +417,8 @@ mod tests {
             let mut row = Open::default();
             row.set(Fold::Row(item.first), true);
             let whole = Open::default().with_whole(HashSet::from([item.first]));
-            for (open, how) in [(&closed, "no"), (&row, "sì"), (&whole, "tutta")] {
+            let untouched = Open::default();
+            for (open, how) in [(&untouched, "com'è"), (&closed, "no"), (&row, "sì"), (&whole, "tutta")] {
                 let cx = Ctx { r: &r, entries, width, zoom: 1.0, open, media };
                 let (built, _) = block::build(&cx, item, None);
                 let model = parts(&m, entries, item, open);
