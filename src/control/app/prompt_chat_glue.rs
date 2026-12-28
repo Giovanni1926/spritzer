@@ -9,13 +9,14 @@ use super::App;
 use super::chat_glue::ChatPane;
 use super::panes::PaneState;
 use crate::boundary::system::{session_facts, usage};
-use crate::boundary::ui::chat::usage::{has_usage, snapshot};
+use crate::boundary::ui::chat::usage::snapshot;
 use crate::entity::chat::commands::{accepts_images, image_mime, terminal_command};
 use crate::entity::chat::{Attachment, Conversation, Engine, EntryKind, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::destination::Destination;
 use crate::entity::prompt::session::SessionFacts;
+use crate::entity::tokens::{self, ModelFamily, TextKind};
 
 /// Caratteri dell'ultima risposta tenuti per i consigli (la coda, dove stanno le domande).
 const REPLY_TAIL: usize = 4_000;
@@ -130,6 +131,11 @@ fn clear_field(chat: &mut ChatPane) {
 fn image(path: String) -> Attachment {
     let mime = image_mime(&path).unwrap_or("image/png").to_string();
     Attachment { path, mime }
+}
+
+/// Token stimati di un messaggio scritto nella chat, come prosa per la famiglia del modello.
+pub(super) fn message_tokens(text: &str, model: &str) -> u64 {
+    tokens::estimate_for(text, TextKind::Prose, ModelFamily::from_model(model))
 }
 
 impl App {
@@ -248,17 +254,41 @@ impl App {
         }
     }
 
-    /// Consumo della conversazione `id` per la stima del costo: `None` se è un terminale,
-    /// `Some(None)` se l'agente non ha ancora detto nulla.
+    /// La conversazione `id` è una conversazione (non un terminale).
+    pub(super) fn prompt_is_chat(&self, id: PaneId) -> bool {
+        self.prompt_chat(id).is_some()
+    }
+
+    /// Consumo della conversazione `id` per la stima del costo: agente, modello e contesto
+    /// vengono dalla conversazione stessa, anche prima che l'agente abbia mandato dati di
+    /// consumo. `None` se è un terminale, `Some(None)` per un agente senza consumo noto.
     pub(super) fn prompt_chat_usage(&self, id: PaneId) -> Option<Option<(usage::Agent, usage::Snapshot)>> {
         let chat = self.prompt_chat(id)?;
-        let agent = usage_agent(chat.engine).filter(|_| has_usage(&chat.conversation));
-        Some(agent.map(|a| (a, snapshot(&chat.conversation))))
+        Some(usage_agent(chat.engine).map(|a| (a, snapshot(&chat.conversation))))
+    }
+
+    /// Agente, modello e contesto (token) della conversazione `id` per la stima del costo.
+    pub(super) fn prompt_chat_identity(&self, id: PaneId) -> Option<(String, String, u64)> {
+        let chat = self.prompt_chat(id)?;
+        Some((
+            chat.engine.name().to_string(),
+            chat.conversation.model().unwrap_or_default().to_string(),
+            chat.conversation.usage().context_used.unwrap_or(0),
+        ))
+    }
+
+    /// Token stimati del testo scritto nel campo della conversazione `id`, per la famiglia del
+    /// modello scelto.
+    pub(super) fn prompt_chat_tokens(&self, id: PaneId) -> u64 {
+        let Some(chat) = self.prompt_chat(id) else { return 0 };
+        message_tokens(&chat.view.composer.text(), chat.conversation.model().unwrap_or_default())
     }
 
     /// La conversazione `id` è cambiata: se è la destinazione della finestra aperta e sono cambiati
     /// turno, contesto o modello, si rifanno consigli, barra e stime.
     pub(super) fn prompt_chat_changed(&mut self, id: PaneId) {
+        // Il riquadro SmallMonk aperto mostra agente, modello, contesto e costo del messaggio.
+        self.chat_monk_cost_refresh(id);
         if self.prompt.destination != Some(id) {
             return;
         }
@@ -334,5 +364,12 @@ mod tests {
     fn agente_del_consumo() {
         assert_eq!(usage_agent(Engine::Antigravity), None);
         assert_eq!(usage_agent(Engine::Opencode), Some(usage::Agent::OpenCode));
+    }
+
+    #[test]
+    fn token_del_messaggio_stimati_come_prosa() {
+        assert_eq!(message_tokens("", "claude-opus-5-5"), 0);
+        assert!(message_tokens("ciao a tutti", "claude-opus-5-5") > 0);
+        assert_eq!(message_tokens("ciao a tutti", "claude-opus-5-5"), message_tokens("ciao a tutti", "gpt-5"));
     }
 }

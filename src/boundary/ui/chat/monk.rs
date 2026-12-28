@@ -115,8 +115,8 @@ pub(super) fn button_rects(r: &Renderer, header: Rect) -> [Rect; 2] {
     [first, second]
 }
 
-/// Disegna la riga dei tasti in cima al riquadro.
-pub(super) fn draw_header(d: &mut Draw, t: &Theme, header: Rect, rects: [Rect; 2], hover: Option<MonkAction>) {
+/// Disegna la riga dei tasti in cima al riquadro e, accanto ai tasti, la stima del costo (#278).
+pub(super) fn draw_header(d: &mut Draw, t: &Theme, header: Rect, rects: [Rect; 2], hover: Option<MonkAction>, cost: Option<&str>) {
     if header.h <= 0.0 {
         return;
     }
@@ -137,11 +137,26 @@ pub(super) fn draw_header(d: &mut Draw, t: &Theme, header: Rect, rects: [Rect; 2
         d.ui_text_sized(label, x, r.y, text_w.max(1.0), r.h, hex(color), FONT, false);
         d.pop_clip();
     }
+    if let Some(cost) = cost.filter(|c| !c.is_empty()) {
+        let pad_x = PAD_X.min(header.w * 0.1);
+        let start = rects
+            .iter()
+            .rfind(|r| r.w > 0.0)
+            .map_or(header.x + pad_x, |r| r.x + r.w + BTN_GAP * 2.0);
+        let right = header.x + header.w - pad_x;
+        let avail = (right - start).max(0.0);
+        if avail > 4.0 {
+            let w = d.r.ui_text_width_as(cost, FONT, false).max(1.0);
+            d.push_clip(start, header.y, avail, header.h);
+            d.ui_text_sized(cost, start, header.y, w, header.h, hex(style::secondary(t)), FONT, false);
+            d.pop_clip();
+        }
+    }
 }
 
-/// Altezza che il contenuto dell'area vorrebbe (righe del riepilogo, delle note e del costo).
+/// Altezza che il contenuto dell'area vorrebbe (righe del riepilogo e delle note).
 pub(super) fn wanted_height(m: &Monk) -> f32 {
-    let lines = m.summary().len() + m.notes().len() + usize::from(m.cost().is_some());
+    let lines = m.summary().len() + m.notes().len();
     if lines == 0 { 0.0 } else { lines as f32 * LINE_H + 2.0 * BODY_PAD_Y }
 }
 
@@ -180,9 +195,6 @@ pub(super) fn draw_results(d: &mut Draw, t: &Theme, m: &Monk, area: Rect) {
     for text in m.notes() {
         line(text, t.fg, y);
         y += LINE_H;
-    }
-    if let Some(text) = m.cost() {
-        line(text, style::secondary(t), y);
     }
     drop(line);
     d.pop_clip();
@@ -233,9 +245,13 @@ mod tests {
         m.set_summary(vec!["log compattato −1.200 token".into(), "2 riferimenti".into()]);
         m.set_notes(vec!["richiesta in contrasto".into()]);
         m.set_cost(Some("1.200 token ≈ 0,01 $".into()));
+        // La stima del costo sta accanto ai tasti in cima, non nell'area che scorre.
         let h = wanted_height(&m);
-        assert_eq!(h, 4.0 * LINE_H + 2.0 * BODY_PAD_Y);
+        assert_eq!(h, 3.0 * LINE_H + 2.0 * BODY_PAD_Y);
         assert_eq!(max_scroll(&m, 40.0), h - 40.0);
         assert_eq!(max_scroll(&m, 500.0), 0.0);
+        m.set_summary(Vec::new());
+        m.set_notes(Vec::new());
+        assert_eq!(wanted_height(&m), 0.0, "solo la stima non allunga l'area");
     }
 }

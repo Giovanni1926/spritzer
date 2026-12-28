@@ -31,9 +31,15 @@ enum WsSetting {
     Encoding,
     /// Regola del lint del prompt, accesa o spenta.
     Rule(RuleId),
+    /// `budget.max_prompt` in `layout.json` (#278).
+    MaxCostPrompt,
+    /// `budget.max_session` in `layout.json` (#278).
+    MaxCostSession,
 }
 
 const ENCODING_ID: Id = 101;
+const COST_PROMPT_ID: Id = 102;
+const COST_SESSION_ID: Id = 103;
 /// Id del primo interruttore delle regole; gli altri seguono l'ordine di [`RuleId::ALL`].
 const RULE_ID: Id = 110;
 
@@ -60,6 +66,8 @@ impl WsSetting {
     fn id(self) -> Id {
         match self {
             WsSetting::Encoding => ENCODING_ID,
+            WsSetting::MaxCostPrompt => COST_PROMPT_ID,
+            WsSetting::MaxCostSession => COST_SESSION_ID,
             WsSetting::Rule(r) => RULE_ID + RuleId::ALL.iter().position(|&x| x == r).unwrap_or(0) as Id,
         }
     }
@@ -71,6 +79,8 @@ impl WsSetting {
     fn label(self) -> &'static str {
         match self {
             WsSetting::Encoding => "Codifica predefinita dei file",
+            WsSetting::MaxCostPrompt => "Costo massimo per prompt",
+            WsSetting::MaxCostSession => "Costo massimo per sessione",
             // Già nella lingua dell'interfaccia: `tr` lo lascia invariato.
             WsSetting::Rule(r) => r.title(lang()),
         }
@@ -79,6 +89,7 @@ impl WsSetting {
     fn short(self) -> &'static str {
         match self {
             WsSetting::Encoding => "Codifica predefinita",
+            WsSetting::MaxCostPrompt | WsSetting::MaxCostSession => self.label(),
             WsSetting::Rule(r) => r.title(lang()),
         }
     }
@@ -92,7 +103,7 @@ struct WsTab {
     settings: &'static [WsSetting],
 }
 
-const TABS: [WsTab; 2] = [
+const TABS: [WsTab; 3] = [
     WsTab {
         name: "Editor",
         icon: "✎",
@@ -104,6 +115,12 @@ const TABS: [WsTab; 2] = [
         icon: "✔",
         about: "Regole del lint di Prompt Cleaner in questo workspace",
         settings: &RULES,
+    },
+    WsTab {
+        name: "Limiti di costo",
+        icon: "$",
+        about: "Limiti di costo dei messaggi dalla chat in questo workspace",
+        settings: &[WsSetting::MaxCostPrompt, WsSetting::MaxCostSession],
     },
 ];
 
@@ -188,6 +205,18 @@ impl App {
                     .display(shown)
                     .help(tr("per i file senza BOM che non sono UTF-8 valido; «Riapri con codifica» corregge un file"))
             }
+            WsSetting::MaxCostPrompt | WsSetting::MaxCostSession => {
+                let limit = self.tabs.get(self.ws_ui.tab).and_then(|t| match s {
+                    WsSetting::MaxCostPrompt => t.settings.prompt_max_cost_prompt(),
+                    WsSetting::MaxCostSession => t.settings.prompt_max_cost_session(),
+                    _ => None,
+                });
+                let value = limit.map(|v| format_cost(v, lang())).unwrap_or_default();
+                Field::text(s.id(), s.label(), &value)
+                    .placeholder(tr("nessun limite"))
+                    .help(tr("Nella moneta dell'agente; vuoto = nessun limite"))
+                    .check(check_cost)
+            }
         }
     }
 
@@ -203,7 +232,7 @@ impl App {
                 v.extend(Encoding::all().iter().map(|e| (e.label().to_string(), e.name().to_string())));
                 v
             }
-            Some(WsSetting::Rule(_)) | None => Vec::new(),
+            Some(WsSetting::Rule(_) | WsSetting::MaxCostPrompt | WsSetting::MaxCostSession) | None => Vec::new(),
         }
     }
 
@@ -217,6 +246,23 @@ impl App {
                 if t.settings.set_prompt_lint_rule_disabled(r.id(), v == "0") {
                     self.save();
                     self.prompt_analyze_now();
+                    self.invalidate();
+                }
+                return;
+            }
+            Some(setting @ (WsSetting::MaxCostPrompt | WsSetting::MaxCostSession)) => {
+                let Some(limit) = parse_cost(v) else { return };
+                let tab = self.ws_ui.tab;
+                let Some(t) = self.tabs.get_mut(tab) else { return };
+                let changed = match setting {
+                    WsSetting::MaxCostPrompt => t.settings.set_prompt_max_cost_prompt(limit),
+                    WsSetting::MaxCostSession => t.settings.set_prompt_max_cost_session(limit),
+                    _ => false,
+                };
+                if changed {
+                    self.save();
+                    self.prompt_analyze_now();
+                    self.chat_monk_cost_refresh_all();
                     self.invalidate();
                 }
                 return;
@@ -264,6 +310,28 @@ impl App {
     }
 }
 
+/// Numero con al massimo tre cifre decimali, senza zeri in coda.
+fn format_cost(v: f64, l: crate::entity::i18n::Lang) -> String {
+    let mut s = format!("{v:.3}");
+    s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
+    if l == crate::entity::i18n::Lang::En { s } else { s.replace('.', ",") }
+}
+
+/// Valore di un limite di costo: vuoto = nessun limite, altrimenti un numero finito non
+/// negativo (virgola o punto come separatore decimale).
+fn parse_cost(raw: &str) -> Option<Option<f64>> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Some(None);
+    }
+    let v = t.replace(',', ".").parse::<f64>().ok()?;
+    (v.is_finite() && v >= 0.0).then_some(Some(v))
+}
+
+fn check_cost(v: &str) -> Option<&'static str> {
+    if parse_cost(v).is_some() { None } else { Some(tr("serve un numero non negativo o vuoto")) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,5 +349,22 @@ mod tests {
     fn every_lint_rule_has_its_switch() {
         assert_eq!(RULES.map(|s| s.id()).to_vec(), (RULE_ID..).take(RuleId::ALL.len()).collect::<Vec<_>>());
         assert_eq!(RULES.to_vec(), RuleId::ALL.map(WsSetting::Rule).to_vec());
+    }
+
+    #[test]
+    fn cost_limits_are_parsed_formatted_and_checked() {
+        assert_eq!(parse_cost(""), Some(None));
+        assert_eq!(parse_cost("  "), Some(None));
+        assert_eq!(parse_cost("0,75"), Some(Some(0.75)));
+        assert_eq!(parse_cost("5"), Some(Some(5.0)));
+        assert_eq!(parse_cost("0"), Some(Some(0.0)));
+        assert_eq!(parse_cost("-1"), None);
+        assert_eq!(parse_cost("x"), None);
+        assert_eq!(check_cost("1,5"), None);
+        assert!(check_cost("-1").is_some());
+        assert_eq!(format_cost(0.75, crate::entity::i18n::Lang::It), "0,75");
+        assert_eq!(format_cost(5.0, crate::entity::i18n::Lang::En), "5");
+        assert_eq!(WsSetting::of(COST_PROMPT_ID), Some(WsSetting::MaxCostPrompt));
+        assert_eq!(WsSetting::of(COST_SESSION_ID), Some(WsSetting::MaxCostSession));
     }
 }

@@ -54,6 +54,8 @@ impl App {
     pub(super) fn prompt_usage_changed(&mut self) {
         self.prompt_quota_load();
         self.prompt_quota_arrived();
+        // Il riquadro SmallMonk aperto può mostrare una stima cambiata dallo storico del limite.
+        self.chat_monk_cost_refresh_all();
         let Some(target) = self.usage_target() else { return };
         let Some(snap) = self.usage.snapshot() else { return };
         let pane = self.tabs[self.active].layout.focus;
@@ -75,6 +77,7 @@ impl App {
         {
             store.push_live(plan, sample);
             save(store);
+            self.chat_monk_cost_refresh_all();
         }
         if plan == Plan::Claude
             && self.config.claude_plan_effective() != "api"
@@ -135,6 +138,47 @@ impl App {
             return None;
         }
         Some(self.prompt_estimate_for(dest, tokens))
+    }
+
+    /// Costo stimato di un messaggio di `tokens` token inviato dalla chat `dest` (`None` senza
+    /// testo o senza stima disponibile).
+    pub(super) fn chat_message_cost(&self, dest: PaneId, tokens: u64) -> Option<Cost> {
+        (tokens > 0).then(|| self.prompt_estimate_for(dest, tokens)).and_then(Result::ok)
+    }
+
+    /// Stima per la chat `dest`: token, costo nella moneta dell'agente (compresa la rilettura
+    /// del contesto dalla cache), agente, modello e contesto della conversazione; il motivo se
+    /// la stima manca. `None` senza testo.
+    pub(super) fn chat_cost_label(&self, dest: PaneId, tokens: u64) -> Option<String> {
+        if tokens == 0 {
+            return None;
+        }
+        let (agent, model, context) = self.prompt_chat_identity(dest)?;
+        let l = lang();
+        Some(match self.prompt_estimate_for(dest, tokens) {
+            Ok(cost) => {
+                let mut s = chat_load_text(tokens, context, l);
+                s.push_str(" · ");
+                s.push_str(&cost_text(&cost, l));
+                if cost.currency == Currency::FiveHourPercent
+                    && let Some(used) = self
+                        .prompt_chat_usage(dest)
+                        .and_then(|o| o)
+                        .and_then(|(_, snap)| snap.primary.map(|l| l.used_percent))
+                {
+                    s.push_str(&fill(" (consumato {}%)", &[&number(used.round(), l)]));
+                }
+                s.push_str(" · ");
+                s.push_str(&agent);
+                if !model.is_empty() {
+                    s.push_str(" · ");
+                    s.push_str(&model);
+                }
+                self.append_session_suffix(dest, &mut s);
+                s
+            }
+            Err(why) => tr(why.text()).to_string(),
+        })
     }
 
     fn prompt_estimate_for(&self, dest: PaneId, tokens: u64) -> Result<Cost, NoEstimate> {
@@ -199,13 +243,18 @@ impl App {
         {
             s.push_str(&fill(" (consumato {}%)", &[&number(used.round(), lang())]));
         }
-        let limits = self.tabs.get(self.active)?.settings.budget;
-        if let Some(max) = limits.session_limit() {
-            let spent = self.prompt.destination.and_then(|d| self.prompt.cost.budgets.get(&d)).map_or(0.0, |(b, _)| b.spent());
-            s.push_str(" · ");
-            s.push_str(&fill("sessione {} di {}", &[&number(spent, lang()), &number(max, lang())]));
+        if let Some(dest) = self.prompt.destination {
+            self.append_session_suffix(dest, &mut s);
         }
         Some(s)
+    }
+
+    /// Aggiunge lo speso della sessione rispetto al limite del workspace, se c'è.
+    fn append_session_suffix(&self, dest: PaneId, s: &mut String) {
+        let Some(max) = self.tabs.get(self.active).and_then(|t| t.settings.budget.session_limit()) else { return };
+        let spent = self.prompt.cost.budgets.get(&dest).map_or(0.0, |(b, _)| b.spent());
+        s.push_str(" · ");
+        s.push_str(&fill("sessione {} di {}", &[&number(spent, lang()), &number(max, lang())]));
     }
 
     /// Controllo dei limiti prima dell'invio: sopra un limite chiede «Invia comunque».
@@ -238,7 +287,9 @@ impl App {
     /// Le righe dell'avviso, se il prompt supera un limite del workspace.
     fn prompt_budget_alert(&mut self, dest: PaneId, cost: Option<&Cost>) -> Option<Vec<String>> {
         let limits = self.tabs.get(self.active).map(|t| t.settings.budget)?;
-        let total = self.usage.snapshot().map_or(0, |s| s.total());
+        // In una conversazione il contatore della sessione riparte solo con `/new`, non quando
+        // cambia il totale del consumo del terminale.
+        let total = if self.prompt_is_chat(dest) { 0 } else { self.usage.snapshot().map_or(0, |s| s.total()) };
         let (budget, _) = self.prompt.cost.budgets.entry(dest).or_insert_with(|| (PromptBudget::new(limits), total));
         budget.set_limits(limits);
         let BudgetCheck::Block(alert) = budget.check(cost.map(|c| c.amount)) else { return None };
@@ -263,6 +314,13 @@ impl App {
     pub(super) fn prompt_budget_record(&mut self, dest: PaneId, cost: Option<&Cost>) {
         if let (Some((b, _)), Some(c)) = (self.prompt.cost.budgets.get_mut(&dest), cost) {
             b.record(c.amount);
+        }
+    }
+
+    /// Nuova sessione nella conversazione (`/new`): il contatore di spesa riparte da zero.
+    pub(super) fn prompt_budget_reset(&mut self, dest: PaneId) {
+        if let Some((b, _)) = self.prompt.cost.budgets.get_mut(&dest) {
+            b.reset_session();
         }
     }
 }
@@ -319,6 +377,12 @@ fn number(v: f64, l: Lang) -> String {
     if l == Lang::En { s } else { s.replace('.', ",") }
 }
 
+/// Carico del messaggio: token del testo e contesto riletto dalla cache.
+fn chat_load_text(tokens: u64, context: u64, l: Lang) -> String {
+    let (tok, ctx) = (usage::fmt_tokens(tokens), usage::fmt_tokens(context));
+    crate::entity::i18n::fill_lang(l, "{} token (contesto {} dalla cache)", &[&tok, &ctx])
+}
+
 fn cost_text(c: &Cost, l: Lang) -> String {
     match &c.currency {
         Currency::FiveHourPercent => {
@@ -371,5 +435,11 @@ mod tests {
         assert_eq!(number(2.0, Lang::En), "2");
         assert_eq!(number(0.0, Lang::It), "0");
         assert_eq!(number(1500.0, Lang::En), "1500");
+    }
+
+    #[test]
+    fn chat_load_shows_prompt_tokens_and_cache_context() {
+        assert_eq!(chat_load_text(380, 120_000, Lang::It), "380 token (contesto 120k dalla cache)");
+        assert_eq!(chat_load_text(380, 120_000, Lang::En), "380 tokens (120k context from cache)");
     }
 }

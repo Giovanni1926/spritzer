@@ -576,8 +576,18 @@ Nella riga sotto il testo, al posto della matita, c'è il monaco di SmallMonk, i
 Un click allarga il riquadro: il campo passa da un terzo a metà del pane e i messaggi restano
 visibili sopra; in un pane basso il riquadro lascia almeno una riga di messaggi. In cima al
 riquadro ci sono i tasti **Pulisci** e **Analizza la prosa**; sotto il testo c'è un'area che
-scorre con la rotella per il riepilogo della pulizia, le note dell'analisi e la stima del costo.
-Per ora i due tasti non hanno ancora un'azione e l'area resta vuota.
+scorre con la rotella per il riepilogo della pulizia e le note dell'analisi. Per ora i due tasti
+non hanno ancora un'azione: il riepilogo e le note restano vuoti.
+
+Accanto ai tasti c'è la stima del messaggio scritto nel campo: i token del testo, il contesto
+della conversazione riletto dalla cache e il costo nella moneta dell'agente (percentuale del
+limite di 5 ore con l'abbonamento Claude Code o Codex, dollari con la chiave API, richieste
+premium con Copilot, dollari o token del provider con opencode), con l'agente e il modello della
+conversazione. Si aggiorna dopo una pausa nella scrittura e dopo **Pulisci**; se la stima non c'è
+compare il motivo. Quando un limite di costo del workspace è impostato accanto compare anche lo
+speso della sessione. I limiti si impostano da **Impostazioni del workspace › Limiti di costo**
+(vedi [consumo.md](consumo.md#budget-di-costo-del-prompt)): oltre il limite l'invio si ferma con
+l'avviso e «Invia comunque»; il contatore della sessione riparte con `/new`.
 
 Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo e note; il
 testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda. Da qui non si
