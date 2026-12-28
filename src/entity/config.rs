@@ -710,10 +710,24 @@ impl Config {
         config_changed || workspace_changed
     }
 
-    /// Motore dell'analista di SmallMonk (`smallmonk_engine`): un nome sconosciuto o vuoto ripiega
-    /// su Claude Code.
+    /// Il motore scritto in `smallmonk_engine`, se può fare da analista.
+    fn smallmonk_choice(&self) -> Option<Engine> {
+        Engine::from_id(self.smallmonk_engine.trim()).filter(|e| smallmonk::can_analyze(*e))
+    }
+
+    /// Motore dell'analista di SmallMonk: un nome sconosciuto, vuoto o di un motore che non può
+    /// farlo ripiega su Claude Code.
     pub fn smallmonk_engine_value(&self) -> Engine {
-        Engine::from_id(self.smallmonk_engine.trim()).unwrap_or(DEFAULT_ENGINE)
+        self.smallmonk_choice().unwrap_or(DEFAULT_ENGINE)
+    }
+
+    /// Un motore non valido torna al predefinito con il suo modello e ragionamento.
+    fn normalize_smallmonk(&mut self) {
+        if self.smallmonk_choice().is_none() {
+            self.smallmonk_engine = default_smallmonk_engine();
+            self.smallmonk_model = default_smallmonk_model();
+            self.smallmonk_effort.clear();
+        }
     }
 
     /// Impostazioni dell'analista di SmallMonk, con la riga di comando configurata per il motore.
@@ -755,6 +769,7 @@ impl Config {
                 let mut c: Self = toml::from_str(&s).unwrap_or_default();
                 crate::entity::agent_env::unseal_registered(&mut c.agent_env);
                 c.sql.migrate_engines();
+                c.normalize_smallmonk();
                 c
             }
             Err(_) => Self::default(),
@@ -1279,6 +1294,22 @@ mod tests {
         assert_eq!(unknown.smallmonk_engine_value(), Engine::Claude);
         // L'effort vuoto non compare nel file.
         assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("smallmonk_effort"));
+    }
+
+    #[test]
+    fn smallmonk_antigravity_in_an_old_config_goes_back_to_the_default() {
+        let mut old: Config = toml::from_str(
+            "smallmonk_engine = \"antigravity\"\nsmallmonk_model = \"gemini-4-neon\"\nsmallmonk_effort = \"high\"\n",
+        )
+        .unwrap();
+        assert_eq!(old.smallmonk_engine_value(), Engine::Claude, "Antigravity non parte mai");
+        old.normalize_smallmonk();
+        let s = old.smallmonk_settings();
+        assert_eq!((s.engine, s.model.as_str(), s.effort.as_str()), (Engine::Claude, "haiku", ""));
+        // Un motore valido resta com'è.
+        let mut codex: Config = toml::from_str("smallmonk_engine = \"codex\"\nsmallmonk_model = \"m\"\n").unwrap();
+        codex.normalize_smallmonk();
+        assert_eq!((codex.smallmonk_engine_value(), codex.smallmonk_model.as_str()), (Engine::Codex, "m"));
     }
 
     #[test]

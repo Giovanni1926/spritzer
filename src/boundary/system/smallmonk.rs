@@ -13,6 +13,7 @@
 
 use super::agent_chat::{self, ChatInbox, ChatSession, StartOptions};
 use super::chat_models;
+use super::programs;
 use crate::boundary::platform::pty::Job;
 use crate::control::input::{Wake, Waker};
 use crate::entity::chat::{ChatCommand, ChatError, ChatEvent, Engine, PermissionMode, Reply, TurnEnd, UserMessage};
@@ -244,6 +245,14 @@ fn open_real(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>
     agent_chat::open(key, engine, options, job, inbox).map(Session::Real)
 }
 
+/// Il motivo da dire al posto dell'errore di avvio se nessun motore installato può fare da
+/// analista.
+fn unavailable() -> Option<String> {
+    let found = programs::detected()?;
+    let installed: Vec<Engine> = Engine::ALL.into_iter().filter(|e| found.of(*e).ok()).collect();
+    smallmonk::no_engine_reason(&installed).map(|why| tr(why).to_string())
+}
+
 fn error_text(error: &ChatError) -> String {
     let message = tr_str(&error.message);
     match error.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
@@ -425,7 +434,8 @@ impl Worker {
             mcp: None,
             isolated: true,
         };
-        let session = (self.opener)(0, self.settings.engine, &options, job.as_ref(), inbox.clone()).map_err(|error| error_text(&error))?;
+        let session = (self.opener)(0, self.settings.engine, &options, job.as_ref(), inbox.clone())
+            .map_err(|error| unavailable().unwrap_or_else(|| error_text(&error)))?;
         Ok(Run { session, inbox, _job: job, startup_error: None })
     }
 

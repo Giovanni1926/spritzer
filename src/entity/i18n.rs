@@ -2769,6 +2769,7 @@ static EN: &[(&str, &str)] = &[
     ),
     ("Scarica", "Download"),
     ("Solo regole", "Rules only"),
+    ("nessun motore adatto: Antigravity non permette di escludere MCP, plugin e hook", "no suitable engine: Antigravity cannot exclude MCP, plugins and hooks"),
     ("Ripristina predefiniti", "Restore defaults"),
     ("Esc chiude", "Esc closes"),
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),

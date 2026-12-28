@@ -20,6 +20,21 @@ pub const REQUEST: Duration = Duration::from_secs(120);
 pub const DEFAULT_ENGINE: Engine = Engine::Claude;
 pub const DEFAULT_MODEL: &str = "haiku";
 
+/// Motori che possono fare da analista: quelli da cui si possono escludere server MCP, plugin e
+/// hook dell'utente. Antigravity non lo permette. È la sola regola, per impostazioni e avvio.
+pub const ENGINES: [Engine; 4] = [Engine::Claude, Engine::Codex, Engine::Opencode, Engine::Copilot];
+
+pub fn can_analyze(engine: Engine) -> bool {
+    ENGINES.contains(&engine)
+}
+
+/// Perché l'analista non è disponibile quando fra i motori installati (`installed`) non ce n'è
+/// nessuno che possa farlo.
+pub fn no_engine_reason(installed: &[Engine]) -> Option<&'static str> {
+    (!installed.is_empty() && !installed.iter().any(|e| can_analyze(*e)))
+        .then_some("nessun motore adatto: Antigravity non permette di escludere MCP, plugin e hook")
+}
+
 /// Tempi dell'analista (predefiniti: 5 minuti di riposo, 2 minuti per richiesta).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timings {
