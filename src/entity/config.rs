@@ -111,9 +111,6 @@ pub struct Config {
     /// ripetizioni); di default spenta e assente dal file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_prose: bool,
-    /// Cartella di un modello locale da provare per l'analisi della prosa (solo da file).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub prompt_nli_dir: String,
     /// Motore CLI dell'analista di SmallMonk (#273): `claude` (predefinito), `codex`, `opencode`,
     /// `copilot` o `antigravity`; un nome sconosciuto ripiega su Claude Code.
     #[serde(default = "default_smallmonk_engine")]
@@ -429,7 +426,6 @@ impl Default for Config {
             prompt_spell_check: true,
             prompt_templates: true,
             prompt_prose: false,
-            prompt_nli_dir: String::new(),
             smallmonk_engine: default_smallmonk_engine(),
             smallmonk_model: default_smallmonk_model(),
             smallmonk_effort: String::new(),
@@ -1225,27 +1221,32 @@ mod tests {
     fn prompt_prose_defaults_read_write_and_reset() {
         // Spenta di default; assente dal file: spenta e non scritta nel file di default.
         let c = Config::default();
-        assert!(!c.prompt_prose && c.prompt_nli_dir.is_empty());
+        assert!(!c.prompt_prose);
         let default_toml = toml::to_string_pretty(&c).unwrap();
         assert!(!default_toml.contains("prompt_prose"), "{default_toml}");
-        assert!(!default_toml.contains("prompt_nli_dir"), "{default_toml}");
         let empty: Config = toml::from_str("").unwrap();
-        assert!(!empty.prompt_prose && empty.prompt_nli_dir.is_empty());
-        // Scritte a mano e rilette; il roundtrip le conserva.
-        let parsed: Config = toml::from_str("prompt_prose = true\nprompt_nli_dir = 'C:\\modelli\\nli'\n").unwrap();
+        assert!(!empty.prompt_prose);
+        // Scritta a mano e riletta; il roundtrip la conserva.
+        let parsed: Config = toml::from_str("prompt_prose = true\n").unwrap();
         assert!(parsed.prompt_prose);
-        assert_eq!(parsed.prompt_nli_dir, "C:\\modelli\\nli");
         let s = toml::to_string_pretty(&parsed).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), parsed);
         let mut c = parsed;
         assert!(!c.set_prompt_prose(true));
         assert!(c.set_prompt_prose(false));
         assert!(c.set_prompt_prose(true));
-        // Ripristino predefiniti: torna spenta, la cartella del modello locale resta.
         assert!(c.reset_prompt_defaults());
         assert!(!c.prompt_prose);
-        assert_eq!(c.prompt_nli_dir, "C:\\modelli\\nli");
         assert!(!c.reset_prompt_defaults());
+    }
+
+    #[test]
+    fn the_old_model_folder_key_is_ignored() {
+        // `prompt_nli_dir` delle versioni col modello locale: si legge senza errori e non si riscrive.
+        let old: Config = toml::from_str("prompt_prose = true\nprompt_nli_dir = 'C:\\modelli\\nli'\n").unwrap();
+        assert!(old.prompt_prose);
+        assert_eq!(old, toml::from_str("prompt_prose = true\n").unwrap());
+        assert!(!toml::to_string_pretty(&old).unwrap().contains("prompt_nli_dir"));
     }
 
     #[test]

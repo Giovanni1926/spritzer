@@ -30,7 +30,6 @@ pub mod integrations;
 pub mod keymap;
 pub mod keys;
 pub mod layout;
-pub mod nli;
 pub mod onboarding;
 pub mod pdf_view;
 pub mod prompt;

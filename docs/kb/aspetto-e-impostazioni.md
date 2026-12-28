@@ -77,8 +77,9 @@
   - `prompt_prose` (predefinito spento; sezione «Analisi della prosa»): segnala nel testo le
     frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni. Le frasi che le
     regole non sanno giudicare vanno al fornitore dell'agente scelto in Impostazioni › SmallMonk.
-    Il vecchio modello locale non serve più e non si propone di scaricarlo: se è ancora su disco,
-    sotto l'interruttore compare la sua riga con «Elimina modello», che chiede conferma.
+    Non c'è più un modello locale: i pesi scaricati dalle versioni di prima
+    (`%LOCALAPPDATA%\spritzer\prose\`) si cancellano da soli all'avvio, e la vecchia chiave
+    `prompt_nli_dir` in `config.toml` è ignorata.
     Da acceso ci sono anche gli interruttori dei quattro tipi di nota (richieste in contrasto,
     richiesta ripetuta, riferimento non chiaro, frase fuori tema), uno per workspace come le altre
     regole. Cosa segnala è in [finestra-prompt.md](finestra-prompt.md#analisi-della-prosa);
