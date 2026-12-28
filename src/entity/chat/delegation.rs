@@ -822,9 +822,9 @@ impl DelegateCard {
         end.saturating_sub(self.started_at)
     }
 
-    /// La scheda nasce aperta mentre lavora e richiusa quando il lavoro è finito.
+    /// La scheda nasce sempre chiusa, anche mentre lavora: la apre l'utente.
     pub fn opens(&self) -> bool {
-        self.is_active()
+        false
     }
 
     /// Segna la delega interrotta (per esempio alla chiusura di Spritzer o della conversazione).
@@ -1824,7 +1824,7 @@ mod tests {
     fn scheda_della_delega_stati_durata_consumo_e_interruzione() {
         let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta orders.ts", 1_000);
         assert_eq!(card.status, DelegateStatus::Running);
-        assert!(card.is_active() && card.opens());
+        assert!(card.is_active() && !card.opens(), "nasce chiusa anche al lavoro");
         assert_eq!(card.duration_ms(43_000), 42_000);
         card.tokens = Some(2_100);
         card.steps = vec![DelegateStep {
@@ -1836,7 +1836,7 @@ mod tests {
         let files = vec![TouchedFile { path: "src/orders.ts".into(), kind: TouchedKind::Modified }];
         card.finish(DelegateOutcome::Finished, Some("Fatto.".into()), Some("solo commenti".into()), files.clone(), 59_000);
         assert_eq!(card.status, DelegateStatus::Finished);
-        assert!(!card.is_active() && !card.opens(), "a lavoro finito si richiude");
+        assert!(!card.is_active() && !card.opens());
         assert_eq!(card.duration_ms(99_000), 58_000);
         assert_eq!(card.report.as_deref(), Some("Fatto."));
         assert_eq!(card.files, files);
