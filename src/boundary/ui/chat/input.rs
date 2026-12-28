@@ -8,12 +8,13 @@ use super::agents::AgentsPart;
 use super::attach::attach_rect;
 use super::cards::Act;
 use super::composer::{Button, button_rect, monk_rect};
+use super::monk::Press;
 use super::new_chat::Target;
 use super::popup::Hit;
 use super::queue::RowPart;
 use super::spell_card::Hit as SpellHit;
 use crate::entity::chat::Conversation;
-use crate::entity::chat::monk::{MonkAction, NoteAct};
+use crate::entity::chat::monk::{ChoiceAct, MonkAction, NoteAct};
 use crate::entity::chat::options::Setting;
 use crate::entity::geom::Rect;
 
@@ -34,6 +35,8 @@ pub enum Part {
     MonkResults,
     /// Nota dell'analisi della prosa, per posizione, e che cosa se ne preme (#275).
     MonkNote(usize, NoteAct),
+    /// Scelta di «Pulisci» fra più candidati, per posizione, e che cosa se ne preme.
+    MonkChoice(usize, ChoiceAct),
     /// Scheda dell'ortografia (#277): forma proposta, «Ignora», «Aggiungi al dizionario».
     SpellCard(SpellHit),
     /// Tendina sotto il campo (#249).
@@ -104,10 +107,11 @@ impl View {
             }
         }
         if p.monk_results.h > 0.0 && p.monk_results.contains(x, y) {
-            if let Some((note, act, r)) = self.monk_results.hit(p.monk_results, self.monk.scroll(), x, y) {
-                return Some((Part::MonkNote(note, act), r));
-            }
-            return Some((Part::MonkResults, p.monk_results));
+            return Some(match self.monk_results.hit(p.monk_results, self.monk.scroll(), x, y) {
+                Some((Press::Note(note, act), r)) => (Part::MonkNote(note, act), r),
+                Some((Press::Choice(choice, act), r)) => (Part::MonkChoice(choice, act), r),
+                None => (Part::MonkResults, p.monk_results),
+            });
         }
         if p.composer.contains(x, y) {
             return Some((Part::Text, p.composer));
@@ -181,6 +185,10 @@ mod tests {
     use crate::boundary::platform::gfx::Renderer;
     use crate::entity::chat::UserMessage;
     use crate::entity::chat::monk::{MonkNote, NoteTone};
+    use crate::entity::i18n::Lang;
+    use crate::entity::prompt::choice::{Choice, Place, Report};
+    use crate::entity::prompt::clean::{self, Outcome};
+    use crate::entity::prompt::resolve::Candidate;
 
     #[test]
     fn parti_sotto_il_mouse() {
@@ -223,6 +231,19 @@ mod tests {
         let res = v.parts().monk_results;
         assert_eq!(at(&v, &conv, (res.x + 30.0, res.y + 12.0)), Some(Part::MonkNote(0, NoteAct::Go(0))));
         assert_eq!(at(&v, &conv, (res.x + res.w - 2.0, res.y + 12.0)), Some(Part::MonkResults), "la barra non è della nota");
+        // Una scelta fra due file: i candidati stanno sotto il suo titolo, uno per riga.
+        let cite = clean::cites("sistema keys.rs", &[]).remove(0);
+        let place = |p: &str| Place { candidate: Candidate::file(p), shown: p.into(), path: p.into() };
+        let ask = Outcome::Ask(Choice::new(cite.clone(), vec![place("a/keys.rs"), place("b/keys.rs")], None));
+        v.monk.set_notes(Vec::new());
+        v.monk.set_cleaned(Report::new(Lang::It, Default::default(), vec![(cite, ask)], |s| s.to_string()), None);
+        v.layout(&r, body, &conv, None);
+        let res = v.parts().monk_results;
+        let seen = |y: f32| at(&v, &conv, (res.x + 30.0, res.y + y));
+        assert_eq!(seen(16.0), Some(Part::MonkResults), "il titolo");
+        assert_eq!(seen(36.0), Some(Part::MonkChoice(0, ChoiceAct::Pick(0))));
+        assert_eq!(seen(58.0), Some(Part::MonkChoice(0, ChoiceAct::Pick(1))));
+        assert_eq!(seen(88.0), Some(Part::MonkChoice(0, ChoiceAct::Leave)));
         v.monk.close();
         v.layout(&r, body, &conv, None);
         assert_eq!(at(&v, &conv, (c.x + 20.0, 100.0)), None, "registro");

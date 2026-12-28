@@ -651,6 +651,8 @@ fn dedup_sorted(mut v: Vec<Candidate>) -> Vec<Candidate> {
     v.sort();
     v.dedup();
     v.sort_by(|a, b| a.label().cmp(&b.label()).then_with(|| a.name.cmp(&b.name)));
+    // Due definizioni sulla stessa riga danno lo stesso riferimento: sono un candidato solo.
+    v.dedup_by(|a, b| a.label() == b.label());
     v
 }
 

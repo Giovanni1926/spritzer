@@ -1,13 +1,16 @@
 //! SmallMonk nella conversazione (#270): stato puro del riquadro aperto dal monaco nel campo.
 //!
-//! Il riquadro si apre e si chiude dal monaco; tiene il riepilogo della pulizia, le note
-//! dell'analisi e la stima del costo, più lo scorrimento dell'area che li mostra. Chiuderlo o
+//! Il riquadro si apre e si chiude dal monaco; tiene il riepilogo della pulizia con le sue scelte,
+//! le note dell'analisi e la stima del costo, più lo scorrimento dell'area che li mostra. Chiuderlo o
 //! inviare un messaggio svuota il contenuto; il testo del campo non sta qui.
 //!
 //! I segni sul testo del campo ([`TextMark`]) sono intervalli in unità UTF-16 del testo: seguono
 //! le modifiche con [`remap_marks`], che li sposta quando il testo cambia prima o dopo e toglie
 //! quelli che la modifica attraversa.
 
+use crate::entity::i18n::lang;
+use crate::entity::prompt::choice::Report;
+use std::ops::Range;
 
 /// Tasto della riga in cima al riquadro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +34,27 @@ pub enum NoteAct {
     /// Apre il file di istruzioni alla riga della regola.
     Open,
     Ignore,
+}
+
+/// Che cosa si preme in una scelta di «Pulisci».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceAct {
+    /// Il candidato in questa posizione.
+    Pick(usize),
+    /// «Lascia com'è».
+    Leave,
+}
+
+/// Una scelta di «Pulisci» com'è scritta nel riquadro.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonkChoice {
+    /// Posizione fra le scelte della pulizia.
+    pub id: usize,
+    pub title: String,
+    /// Percorsi dei candidati, con la riga per le definizioni.
+    pub places: Vec<String>,
+    /// Che cosa manca nell'elenco.
+    pub more: Option<String>,
 }
 
 /// Peso di una nota: sceglie il colore del titolo.
@@ -95,6 +119,10 @@ pub struct Monk {
     summary: Vec<String>,
     /// Passo di annulla con cui «Pulisci» ha scritto il testo descritto dal riepilogo.
     clean_step: Option<u64>,
+    /// La pulizia descritta dal riepilogo.
+    report: Option<Report>,
+    /// Le sue scelte aperte.
+    choices: Vec<MonkChoice>,
     status: Option<String>,
     notes: Vec<MonkNote>,
     cost: Option<String>,
@@ -133,8 +161,7 @@ impl Monk {
 
     /// Svuota il contenuto dell'area e riporta lo scorrimento in cima.
     pub fn clear(&mut self) {
-        self.summary.clear();
-        self.clean_step = None;
+        self.drop_cleaned();
         self.status = None;
         self.notes.clear();
         self.cost = None;
@@ -146,8 +173,11 @@ impl Monk {
         &self.summary
     }
 
+    /// Un avviso al posto del riepilogo: le scelte di prima spariscono.
     pub fn set_summary(&mut self, lines: Vec<String>) {
         self.summary = lines;
+        self.report = None;
+        self.choices.clear();
     }
 
     /// Il passo di annulla dell'ultima pulizia, finché il riepilogo vi si riferisce.
@@ -155,15 +185,55 @@ impl Monk {
         self.clean_step
     }
 
-    /// Riepilogo di una pulizia applicata; `step` è il passo di annulla che ha scritto il testo.
-    pub fn set_cleaned(&mut self, lines: Vec<String>, step: Option<u64>) {
-        self.summary = lines;
+    /// Esito di una pulizia applicata; `step` è il passo di annulla che ha scritto il testo.
+    pub fn set_cleaned(&mut self, report: Report, step: Option<u64>) {
+        self.report = Some(report);
         self.clean_step = step;
+        self.show_report();
+        // Le scelte stanno in cima.
+        self.scroll = 0.0;
     }
 
-    /// La pulizia è stata annullata: il riepilogo non descrive più il testo.
+    pub fn report(&self) -> Option<&Report> {
+        self.report.as_ref()
+    }
+
+    /// Scelte aperte della pulizia, sotto il riepilogo.
+    pub fn choices(&self) -> &[MonkChoice] {
+        &self.choices
+    }
+
+    /// Il campo contiene `text`: le scelte e il riepilogo lo seguono. Vedi [`Report::follow`].
+    pub fn follow_text(&mut self, text: &str, loose: impl FnOnce() -> Vec<Range<usize>>, has_step: impl Fn(u64) -> bool) -> bool {
+        let changed = self.report.as_mut().is_some_and(|r| r.follow(text, loose, has_step));
+        if changed {
+            self.show_report();
+        }
+        changed
+    }
+
+    /// Cambia l'esito della pulizia (una scelta fatta o lasciata) e ciò che se ne legge.
+    pub fn edit_report(&mut self, edit: impl FnOnce(&mut Report)) {
+        if let Some(r) = &mut self.report {
+            edit(r);
+            self.show_report();
+        }
+    }
+
+    fn show_report(&mut self) {
+        let Some(r) = &self.report else { return };
+        let l = lang();
+        self.summary = r.summary(l);
+        let open = r.choices().iter().enumerate().filter(|(_, c)| c.is_open());
+        self.choices = open
+            .map(|(id, c)| MonkChoice { id, title: c.title(l), places: c.places().iter().map(|p| p.label()).collect(), more: c.more(l) })
+            .collect();
+    }
+
+    /// La pulizia è stata annullata: il riepilogo non descrive più il testo e non c'è niente da
+    /// scegliere.
     pub fn drop_cleaned(&mut self) {
-        self.summary.clear();
+        self.set_summary(Vec::new());
         self.clean_step = None;
     }
 

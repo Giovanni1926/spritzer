@@ -4,11 +4,13 @@
 //! Due passi. [`clean`] lavora sul materiale incollato con i passi di
 //! `pipeline`: ogni blocco resta al suo posto, nel suo tag; i segreti noti si oscurano
 //! ovunque. Poi [`cites`] elenca le menzioni della prosa, il control ne cerca i candidati e
-//! [`annotate`] scrive accanto a quelle certe il loro riferimento.
+//! [`annotate`] scrive accanto a quelle certe il loro riferimento. Fra più candidati non si sceglie
+//! mai: decide l'utente ([`super::choice`]).
 //!
 //! La prosa scritta a mano non si riscrive. Un testo già pulito non cambia: i blocchi nel loro tag
 //! ([`finished`]) e le menzioni con il riferimento accanto si riconoscono e si saltano.
 
+use super::choice::Choice;
 use super::compress::{ansi, secret};
 use super::emit;
 use super::known::{Known, KnownKind, segment_known};
@@ -124,7 +126,7 @@ impl Changes {
         self.0.get(&what).map_or(0, |c| c.1)
     }
 
-    fn lines(&self, l: Lang) -> Vec<String> {
+    pub(super) fn lines(&self, l: Lang) -> Vec<String> {
         self.0
             .iter()
             .map(|(what, &(count, saved))| {
@@ -454,9 +456,29 @@ pub enum Cited {
 pub struct Cite {
     pub what: Cited,
     /// Com'è scritta.
-    shown: String,
+    pub(super) shown: String,
     /// Byte in cui si scrive il riferimento.
-    at: usize,
+    pub(super) at: usize,
+}
+
+impl Cite {
+    /// Byte in cui si scrive il riferimento.
+    pub fn end(&self) -> usize {
+        self.at
+    }
+
+    /// Il nome cercato; `None` per «questo file» e simili.
+    pub(super) fn name(&self) -> Option<&str> {
+        match &self.what {
+            Cited::Path(m) | Cited::Symbol(m) => Some(&m.text),
+            Cited::ThisFile | Cited::Unclear => None,
+        }
+    }
+
+    /// La stessa menzione, anche se nel testo si è spostata.
+    pub(super) fn same(&self, other: &Cite) -> bool {
+        std::mem::discriminant(&self.what) == std::mem::discriminant(&other.what) && self.name() == other.name()
+    }
 }
 
 /// Perché una menzione resta com'era.
@@ -478,6 +500,8 @@ pub enum Why {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Find {
     One(Candidate),
+    /// Più candidati veri: sceglie l'utente.
+    Many(Vec<Candidate>),
     Left(Why),
 }
 
@@ -488,6 +512,8 @@ pub enum Outcome {
     Write(String),
     /// Dice già tutto.
     Already,
+    /// Lo sceglie l'utente.
+    Ask(Choice),
     Left(Why),
 }
 
@@ -613,20 +639,39 @@ fn is_plain_word(text: &str, m: &Mention) -> bool {
     word && NOT_CODE.contains(&last.as_str())
 }
 
-/// Il file nominato: certo se è scritto per intero dalla cartella dell'agente (`base`, `sub/` o
-/// vuota se è la radice) o se ce n'è uno solo con quel nome.
-pub fn find_path(m: &Mention, files: &[String], base: &str) -> Find {
-    let written = format!("{base}{}", m.text);
-    if m.text.contains('/')
-        && let Some(whole) = files.iter().find(|f| f.eq_ignore_ascii_case(&written))
-    {
-        return Find::One(Candidate::file(whole.as_str()));
+/// Il file nominato. È certo se è scritto per intero o se ce n'è uno solo con quel nome. Per intero
+/// vuol dire dalla cartella dell'agente (`base`, `sub/` o vuota se è la radice) o dalla radice del
+/// workspace: se le due letture portano a due file diversi non è certo.
+pub fn find_path(cite: &Cite, m: &Mention, files: &[String], base: &str) -> Find {
+    let from_here = format!("{base}{}", m.text);
+    // `./keys.rs` dice già la cartella, anche se la menzione normalizzata non ha più `/`.
+    let here = cite.shown.starts_with("./") || cite.shown.starts_with(".\\");
+    let mut whole: Vec<&String> = Vec::new();
+    if here || m.text.contains('/') {
+        whole.extend(written(files, &from_here));
+    }
+    if !here && m.text.contains('/') {
+        whole.extend(written(files, &m.text));
+    }
+    whole.sort_unstable();
+    whole.dedup();
+    if let [file] = whole.as_slice() {
+        return Find::One(Candidate::file(file.as_str()));
     }
     match resolve::resolve_file(m, files) {
         Resolved::One(file) => Find::One(file),
-        Resolved::Many(_) => Find::Left(Why::ManyFiles),
+        Resolved::Many(all) => Find::Many(all),
         Resolved::Near(file) => Find::Left(Why::Typo(file.file.unwrap_or(file.name))),
         Resolved::None => Find::Left(Why::Missing),
+    }
+}
+
+/// I file con quel percorso: quello scritto uguale, o tutti quelli che differiscono solo per le
+/// maiuscole.
+fn written<'a>(files: &'a [String], path: &str) -> Vec<&'a String> {
+    match files.iter().find(|f| *f == path) {
+        Some(file) => vec![file],
+        None => files.iter().filter(|f| f.eq_ignore_ascii_case(path)).collect(),
     }
 }
 
@@ -634,29 +679,38 @@ pub fn find_path(m: &Mention, files: &[String], base: &str) -> Find {
 /// `exact` sono le definizioni con quel nome, `near` quelle del nome più vicino.
 pub fn find_symbol(m: &Mention, exact: &[Candidate], near: &[Candidate], files: &[String]) -> Find {
     let stem = |f: &str| f.rsplit('/').next().and_then(|n| n.split('.').next()).unwrap_or_default().to_string();
-    let named = |skip: Option<&str>| -> Vec<&String> { files.iter().filter(|f| skip != Some(f.as_str()) && stem(f) == m.text).collect() };
-    let near = match resolve::resolve_candidates(m, exact, near) {
-        Resolved::One(one) => {
-            return match named(one.file.as_deref()).as_slice() {
-                [] => Find::One(one),
-                // La dichiarazione di un modulo porta al suo file.
-                [file] if one.kind == CandidateKind::Symbol(SymbolKind::Module) => Find::One(Candidate::file(file.as_str())),
-                _ => Find::Left(Why::ManyFiles),
-            };
-        }
-        Resolved::Many(candidates) => {
-            let same = candidates.windows(2).all(|w| w[0].file == w[1].file);
-            return Find::Left(if same { Why::ManyDefinitions } else { Why::ManyFiles });
-        }
-        Resolved::Near(c) => Some(c),
-        Resolved::None => None,
+    // La dichiarazione di un modulo porta al suo file.
+    let exact: Vec<Candidate> = exact.iter().map(|c| module_file(c, files).unwrap_or_else(|| c.clone())).collect();
+    let (mut all, near) = match resolve::resolve_candidates(m, &exact, near) {
+        Resolved::One(one) => (vec![one], None),
+        Resolved::Many(all) => (all, None),
+        Resolved::Near(c) => (Vec::new(), Some(c)),
+        Resolved::None => (Vec::new(), None),
     };
-    match (named(None).as_slice(), near) {
-        ([file], _) => Find::One(Candidate::file(file.as_str())),
-        ([_, ..], _) => Find::Left(Why::ManyFiles),
-        ([], Some(c)) => Find::Left(Why::Typo(c.name)),
-        ([], None) => Find::Left(Why::Missing),
+    // Anche un file con quel nome può essere quello che si intende.
+    let named = files.iter().filter(|f| stem(f) == m.text && !all.iter().any(|c| c.file.as_ref() == Some(*f)));
+    let named: Vec<Candidate> = named.map(Candidate::file).collect();
+    all.extend(named);
+    match (all.len(), near) {
+        (0, Some(c)) => Find::Left(Why::Typo(c.name)),
+        (0, None) => Find::Left(Why::Missing),
+        (1, _) => Find::One(all.remove(0)),
+        _ => Find::Many(all),
     }
+}
+
+/// Il file di un modulo Rust dichiarato con `mod nome;`, dove lo cerca il compilatore; `None` se la
+/// dichiarazione è di altro o il file non è lì.
+fn module_file(c: &Candidate, files: &[String]) -> Option<Candidate> {
+    let declared = c.file.as_deref().filter(|_| c.kind == CandidateKind::Symbol(SymbolKind::Module))?;
+    let stem = declared.strip_suffix(".rs")?;
+    let dir = match stem.rsplit_once('/') {
+        Some((dir, "mod" | "lib" | "main")) => format!("{dir}/"),
+        None if matches!(stem, "mod" | "lib" | "main") => String::new(),
+        _ => format!("{stem}/"),
+    };
+    let places = [format!("{dir}{}.rs", c.name), format!("{dir}{}/mod.rs", c.name)];
+    files.iter().find(|f| places.contains(f)).map(Candidate::file)
 }
 
 /// Per il riferimento serve il testo del file: la fine di una definizione o la sezione citata.
@@ -668,9 +722,18 @@ pub fn needs_file(text: &str, cite: &Cite, c: &Candidate) -> bool {
     }
 }
 
-/// Riferimento a `c`. `shown` è il percorso come lo vede l'agente, `file` il testo del file se si è
-/// potuto leggere: con lui si scrivono le righe della definizione o della sezione.
+/// Riferimento a `c`; `Already` se la menzione dice già lo stesso.
 pub fn target(text: &str, cite: &Cite, c: &Candidate, shown: &str, file: Option<&str>) -> Outcome {
+    let target = point(text, cite, c, shown, file);
+    match &cite.what {
+        Cited::Path(m) if m.text.eq_ignore_ascii_case(&target) => Outcome::Already,
+        _ => Outcome::Write(target),
+    }
+}
+
+/// Dove porta `c`. `shown` è il percorso come lo vede l'agente, `file` il testo del file se si è
+/// potuto leggere: con lui si scrivono le righe della definizione o della sezione.
+pub(super) fn point(text: &str, cite: &Cite, c: &Candidate, shown: &str, file: Option<&str>) -> String {
     let range = match (&cite.what, &c.kind, file) {
         (Cited::Symbol(_), CandidateKind::Symbol(kind), Some(src)) => c
             .line
@@ -680,15 +743,19 @@ pub fn target(text: &str, cite: &Cite, c: &Candidate, shown: &str, file: Option<
         }
         _ => None,
     };
-    let target = match (range, c.line) {
+    match (range, c.line) {
         (Some(range), _) => line_range::pointer(shown, range),
         (None, Some(line)) => format!("{shown}:{}", line.saturating_add(1)),
+        // Un file della cartella dell'agente senza un'estensione nota (`LICENSE`): con `./` la pulizia
+        // dopo lo riconosce come riferimento.
+        (None, None) if !shown.contains('/') && !resolve::looks_like_path(shown) => format!("./{shown}"),
         (None, None) => shown.to_string(),
-    };
-    match &cite.what {
-        Cited::Path(m) if m.text.eq_ignore_ascii_case(&target) => Outcome::Already,
-        _ => Outcome::Write(target),
     }
+}
+
+/// Il riferimento com'è scritto accanto alla menzione.
+pub fn note(target: &str) -> String {
+    format!(" (`{target}`)")
 }
 
 /// Scrive accanto alle menzioni i riferimenti trovati.
@@ -702,7 +769,7 @@ pub fn annotate(mut cleaned: Cleaned, outcomes: &[(Cite, Outcome)]) -> Cleaned {
         .collect();
     at.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     for (at, target) in &at {
-        let note = format!(" (`{target}`)");
+        let note = note(target);
         cleaned.text.insert_str(*at, &note);
         for r in cleaned.loose.iter_mut().filter(|r| r.start >= *at) {
             *r = r.start + note.len()..r.end + note.len();
@@ -712,13 +779,9 @@ pub fn annotate(mut cleaned: Cleaned, outcomes: &[(Cite, Outcome)]) -> Cleaned {
     cleaned
 }
 
-/// Riepilogo sotto il campo: le modifiche con il risparmio, poi le menzioni lasciate com'erano con
-/// il motivo. Una riga per voce.
-pub fn summary(l: Lang, changes: &Changes, outcomes: &[(Cite, Outcome)]) -> Vec<String> {
-    let mut out = changes.lines(l);
-    if out.is_empty() {
-        out.push(t(l, "Niente da pulire").to_string());
-    }
+/// Le menzioni lasciate com'erano con il motivo, una riga per voce. Quelle da scegliere non ci sono.
+pub(super) fn left_lines(l: Lang, outcomes: &[(Cite, Outcome)]) -> Vec<String> {
+    let mut out = Vec::new();
     for (cite, outcome) in outcomes {
         if let Outcome::Left(why) = outcome
             && let Some(line) = left_line(l, cite, why)
@@ -732,7 +795,7 @@ pub fn summary(l: Lang, changes: &Changes, outcomes: &[(Cite, Outcome)]) -> Vec<
 
 /// `None` per ciò che forse non è una menzione: una parola con la forma di un nome che nel
 /// workspace non c'è (`Node.js`, `JavaScript`) non è un problema da segnalare.
-fn left_line(l: Lang, cite: &Cite, why: &Why) -> Option<String> {
+pub(super) fn left_line(l: Lang, cite: &Cite, why: &Why) -> Option<String> {
     let sure = match &cite.what {
         Cited::Path(m) => m.quoted || m.text.contains('/'),
         Cited::Symbol(m) => m.quoted && m.kind != MentionKind::Table,
@@ -758,6 +821,7 @@ fn left_line(l: Lang, cite: &Cite, why: &Why) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::choice::Report;
     use super::*;
 
     const LOG: &str = include_str!("compress/testdata/cargo_test_sql.log");
@@ -807,6 +871,10 @@ mod tests {
 
     fn def(name: &str, file: &str, line: u32) -> Candidate {
         Candidate::symbol(name, file, line, 3, SymbolKind::Fn)
+    }
+
+    fn summary(l: Lang, changes: &Changes, outcomes: &[(Cite, Outcome)]) -> Vec<String> {
+        Report::new(l, changes.clone(), outcomes.to_vec(), |s| s.to_string()).summary(l)
     }
 
     #[test]
@@ -1023,14 +1091,22 @@ mod tests {
     #[test]
     fn file_certo_o_lasciato_com_era() {
         let files = files(&["src/control/keys.rs", "docs/config.md", "src/config.md", "Cargo.toml", "src/a.rs", "x/src/a.rs"]);
-        let find = |text: &str| find_path(mention(&cite(text)), &files, "");
+        let find_in = |text: &str, base: &str| {
+            let c = cite(text);
+            find_path(&c, mention(&c), &files, base)
+        };
+        let find = |text: &str| find_in(text, "");
         assert_eq!(find("apri keys.rs"), Find::One(Candidate::file("src/control/keys.rs")));
-        assert_eq!(find("apri config.md"), Find::Left(Why::ManyFiles));
+        let both = Find::Many(vec![Candidate::file("docs/config.md"), Candidate::file("src/config.md")]);
+        assert_eq!(find("apri config.md"), both);
         assert_eq!(find("apri src/a.rs"), Find::One(Candidate::file("src/a.rs")), "scritto per intero");
         assert_eq!(find("apri kyes.rs qui"), Find::Left(Why::Missing));
         assert!(matches!(find("apri control/kes.rs"), Find::Left(Why::Typo(n)) if n == "src/control/keys.rs"));
-        // Dalla cartella dell'agente il percorso è un altro file.
-        assert_eq!(find_path(mention(&cite("apri src/a.rs")), &files, "x/"), Find::One(Candidate::file("x/src/a.rs")));
+        // Dalla cartella dell'agente lo stesso percorso è un altro file: non si sa quale.
+        assert!(matches!(find_in("apri src/a.rs", "x/"), Find::Many(all) if all.len() == 2));
+        assert_eq!(find_in("apri ./src/a.rs", "x/"), Find::One(Candidate::file("x/src/a.rs")));
+        assert_eq!(find_in("apri src/config.md", "x/"), Find::One(Candidate::file("src/config.md")), "intero dalla radice");
+        assert_eq!(find("apri ./Cargo.toml"), Find::One(Candidate::file("Cargo.toml")));
         // Un nome che dice già tutto non si ripete.
         let c = cite("apri Cargo.toml");
         assert_eq!(target("apri Cargo.toml", &c, &Candidate::file("Cargo.toml"), "Cargo.toml", None), Outcome::Already);
@@ -1043,17 +1119,24 @@ mod tests {
         let one = def("paste_text", "src/keys.rs", 4);
         assert_eq!(find_symbol(m, std::slice::from_ref(&one), &[], &[]), Find::One(one.clone()));
         let two = [one.clone(), def("paste_text", "src/b.rs", 1)];
-        assert_eq!(find_symbol(m, &two, &[], &[]), Find::Left(Why::ManyFiles));
+        assert_eq!(find_symbol(m, &two, &[], &[]), Find::Many(vec![two[1].clone(), one.clone()]));
         let same = [one.clone(), def("paste_text", "src/keys.rs", 90)];
-        assert_eq!(find_symbol(m, &same, &[], &[]), Find::Left(Why::ManyDefinitions));
+        assert_eq!(find_symbol(m, &same, &[], &[]), Find::Many(same.to_vec()));
         assert_eq!(find_symbol(m, &[], &[def("paste_tex", "src/keys.rs", 4)], &[]), Find::Left(Why::Typo("paste_tex".into())));
         assert_eq!(find_symbol(m, &[], &[], &[]), Find::Left(Why::Missing));
         // Un altro file con lo stesso nome toglie la certezza; da solo la dà.
         let named = files(&["src/paste_text.rs"]);
-        assert_eq!(find_symbol(m, std::slice::from_ref(&one), &[], &named), Find::Left(Why::ManyFiles));
+        let file = Candidate::file("src/paste_text.rs");
+        assert_eq!(find_symbol(m, std::slice::from_ref(&one), &[], &named), Find::Many(vec![one.clone(), file.clone()]));
         assert_eq!(find_symbol(m, &[], &[], &named), Find::One(Candidate::file("src/paste_text.rs")));
         let module = Candidate::symbol("paste_text", "src/main.rs", 2, 4, SymbolKind::Module);
-        assert_eq!(find_symbol(m, &[module], &[], &named), Find::One(Candidate::file("src/paste_text.rs")));
+        assert_eq!(find_symbol(m, std::slice::from_ref(&module), &[], &named), Find::One(file.clone()));
+        // Il file di un altro modulo con quel nome non è quello dichiarato.
+        let other = files(&["src/x/paste_text.rs"]);
+        assert_eq!(find_symbol(m, std::slice::from_ref(&module), &[], &other), Find::Many(vec![module, Candidate::file(&other[0])]));
+        let nested = Candidate::symbol("paste_text", "src/x.rs", 2, 4, SymbolKind::Module);
+        let both = files(&["src/x/paste_text.rs", "src/x/paste_text/mod.rs", "src/paste_text.rs"]);
+        assert_eq!(find_symbol(m, &[nested], &[], &both), Find::Many(vec![Candidate::file(&both[0]), file]));
     }
 
     #[test]
@@ -1065,6 +1148,10 @@ mod tests {
         assert!(needs_file(text, &c, &d));
         assert_eq!(target(text, &c, &d, "src/keys.rs", Some(src)), Outcome::Write("src/keys.rs:3-6".into()));
         assert_eq!(target(text, &c, &d, "src/keys.rs", None), Outcome::Write("src/keys.rs:4".into()));
+        // Un file senza estensione nota nella cartella dell'agente si riconosce alla pulizia dopo.
+        let c = cite("leggi `LICENSE`");
+        assert_eq!(target("leggi `LICENSE`", &c, &Candidate::file("LICENSE"), "LICENSE", None), Outcome::Write("./LICENSE".into()));
+        assert!(cites(&format!("leggi `LICENSE`{}", note("./LICENSE")), &[]).is_empty());
 
         let doc = "# Guida\n\n## Misure\n\nuno\n\n## Altro\n";
         let file = Candidate::file("docs/x.md");
@@ -1094,7 +1181,7 @@ mod tests {
         for cite in cites(&c.text, &c.loose) {
             match &cite.what {
                 Cited::Path(m) => {
-                    let Find::One(found) = find_path(m, &files, "") else { panic!("{m:?}") };
+                    let Find::One(found) = find_path(&cite, m, &files, "") else { panic!("{m:?}") };
                     assert_eq!(target(&c.text, &cite, &found, "src/keys.rs", None), Outcome::Already);
                 }
                 _ => assert_eq!(cite.shown, "foo_bar"),

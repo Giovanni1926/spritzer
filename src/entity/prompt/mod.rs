@@ -6,6 +6,7 @@
 
 pub mod attachments;
 pub mod budget;
+pub mod choice;
 pub mod clean;
 pub mod compress;
 pub mod emit;
