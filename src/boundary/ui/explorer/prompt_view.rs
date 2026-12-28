@@ -665,11 +665,10 @@ impl PromptView {
             // Un pezzo copiato da un prompt resta un prompt, non codice da citare per riga.
             let from_prompt = |o: &Origin| matches!(o, Origin::Editor { path, .. } if crate::entity::prompt::file::is_prompt_path(std::path::Path::new(path)));
             if let Some(slice) = self.last_text.get(start..end)
-                && let Some(entry) = provenance::lookup(slice)
-                && !from_prompt(&entry.origin)
+                && let Some((text, origin)) = provenance::lookup_pasted(slice)
+                && !from_prompt(&origin)
             {
-                let text = slice.trim_matches(['\n', '\r']).to_string();
-                self.add_copy(text, entry.origin);
+                self.add_copy(text, origin);
             }
             self.pasted.push(start..end);
             self.pasted = merge_ranges(std::mem::take(&mut self.pasted));
@@ -678,11 +677,7 @@ impl PromptView {
 
     /// Ricorda l'origine di un testo incollato; lo stesso testo tiene l'ultima.
     fn add_copy(&mut self, text: String, origin: Origin) {
-        self.copies.retain(|(t, _)| *t != text);
-        self.copies.push((text, origin));
-        if self.copies.len() > provenance::MAX_ENTRIES {
-            self.copies.remove(0);
-        }
+        provenance::remember_copy(&mut self.copies, text, origin);
     }
 
     /// Termini proposti dal completamento; true se l'elenco è cambiato.

@@ -21,6 +21,7 @@ mod guard;
 pub mod items;
 pub mod monk;
 pub mod options;
+pub mod pasted;
 pub mod project_agents;
 mod permission;
 mod question;

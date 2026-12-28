@@ -19,13 +19,19 @@ use super::attach::{Attached, STRIP_H, attach_rect};
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
 use crate::boundary::ui::blink;
 use crate::boundary::ui::scrollbar::{self, Bar};
+use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::entity::chat::monk::{MarkStyle, TextMark, remap_marks};
+use crate::entity::chat::pasted::Pasted;
 use crate::entity::chat::{Conversation, Engine};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{fill, tr};
+use crate::entity::prompt::known::Known;
 use crate::entity::style::{ICON_M, MarkTone, SHADOW_POPUP, glyph, shadow_rects, tones};
 use crate::entity::text::buffer::{Buffer, Kind, Pos};
 use crate::entity::theme::{Theme, mix};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
 
 const FONT: f32 = 13.0;
 const PAD_X: f32 = 16.0;
@@ -140,6 +146,12 @@ pub struct Composer {
     pub(super) dragging: bool,
     /// Segni sul testo di SmallMonk (#270), in unità UTF-16 del testo del campo.
     marks: Vec<TextMark>,
+    /// Tratti incollati nel campo (#271), in byte del testo.
+    pasted: Pasted,
+    /// Tratti incollati per id del passo di annulla: annulla e ripeti li riportano come erano.
+    pasted_history: HashMap<u64, Pasted>,
+    /// Copie di Spritzer incollate qui, con la loro origine (#271).
+    copies: Vec<(String, Origin)>,
 }
 
 impl Default for Composer {
@@ -159,6 +171,9 @@ impl Default for Composer {
             reveal: true,
             dragging: false,
             marks: Vec::new(),
+            pasted: Pasted::default(),
+            pasted_history: HashMap::new(),
+            copies: Vec::new(),
         }
     }
 }
@@ -220,11 +235,14 @@ impl Composer {
     }
 
     /// Sostituisce tutto il testo in un solo passo di annulla (`Ctrl+Z` lo riporta com'era); il
-    /// cursore va in fondo e i segni sul testo si tolgono.
+    /// cursore va in fondo e i segni sul testo si tolgono. I tratti incollati si azzerano (un
+    /// annulla li riporta com'erano con il testo).
     pub fn set_text(&mut self, text: &str) {
         self.buf.select_all();
         self.buf.insert(&clean(text), Kind::Other);
         self.marks.clear();
+        self.pasted.clear();
+        self.remember_pasted();
         self.changed();
     }
 
@@ -241,10 +259,37 @@ impl Composer {
         self.marks.clear();
     }
 
-    /// Dopo una modifica del testo: i segni seguono il testo; chi li ha messi li aggiorna.
+    /// Tratti incollati nel campo (#271): intervalli in byte del testo attuale. Serve a «Pulisci»
+    /// per ridurre solo il materiale incollato.
+    pub fn pasted(&self) -> &[Range<usize>] {
+        self.pasted.spans()
+    }
+
+    /// Copie di Spritzer incollate nel campo (testo e origine), dalla più vecchia alla più
+    /// recente (#271).
+    pub fn pasted_copies(&self) -> &[(String, Origin)] {
+        &self.copies
+    }
+
+    /// Tratti incollati con la provenienza risolta, con le stesse regole del Prompt Cleaner:
+    /// copia identica a meno dei fine riga, su righe intere, ultime copie ricordate. `root` rende
+    /// relativi i percorsi dei file copiati dall'editor.
+    pub fn pasted_blocks(&self, root: &Path) -> Vec<Known> {
+        provenance::known_blocks(&self.text(), self.pasted.spans(), &self.copies, root)
+    }
+
+    /// Ricorda lo stato dei tratti incollati per il passo di annulla in cima allo storico.
+    fn remember_pasted(&mut self) {
+        self.pasted_history.insert(self.buf.edit_id(), self.pasted.clone());
+    }
+
+    /// Dopo una modifica del testo: i segni e i tratti incollati seguono il testo; chi ha messo i
+    /// segni li aggiorna.
     fn after_text(&mut self, old: &str) {
         let new = self.buf.text();
         remap_marks(&mut self.marks, old, &new);
+        self.pasted.remap(old, &new);
+        self.remember_pasted();
         self.changed();
     }
 
@@ -259,6 +304,36 @@ impl Composer {
         let kind = if text.chars().nth(1).is_none() && text != "\n" { Kind::Type } else { Kind::Other };
         self.buf.insert(&text, kind);
         self.after_text(&old);
+    }
+
+    /// Inserisce al cursore, al posto della selezione, testo incollato (`Ctrl+V`, `Maiusc+Ins`,
+    /// tasto destro): il tratto resta segnato come incollato e, se il testo coincide con una copia
+    /// fatta dentro Spritzer, se ne ricorda la provenienza (#271).
+    pub fn insert_pasted(&mut self, text: &str) {
+        let text = clean(text);
+        if text.is_empty() {
+            return;
+        }
+        let copy = provenance::lookup_pasted(&text);
+        let old = self.buf.text();
+        let at = self.sel_start_byte();
+        self.buf.insert(&text, Kind::Other);
+        let new = self.buf.text();
+        remap_marks(&mut self.marks, &old, &new);
+        self.pasted.remap(&old, &new);
+        let end = (at + text.len()).min(new.len());
+        self.pasted.add(at..end);
+        if let Some((copy_text, origin)) = copy {
+            provenance::remember_copy(&mut self.copies, copy_text, origin);
+        }
+        self.remember_pasted();
+        self.changed();
+    }
+
+    /// Byte dell'inizio della selezione (o del cursore) nel testo del campo.
+    fn sel_start_byte(&self) -> usize {
+        let p = self.buf.sel().0;
+        self.buf.lines[..p.line].iter().map(|l| l.len() + 1).sum::<usize>() + p.col
     }
 
     pub fn newline(&mut self) {
@@ -281,14 +356,22 @@ impl Composer {
 
     pub fn undo(&mut self) {
         let old = self.buf.text();
-        self.buf.undo();
-        self.after_text(&old);
+        if self.buf.undo() {
+            let new = self.buf.text();
+            remap_marks(&mut self.marks, &old, &new);
+            self.pasted = self.pasted_history.get(&self.buf.edit_id()).cloned().unwrap_or_default();
+            self.changed();
+        }
     }
 
     pub fn redo(&mut self) {
         let old = self.buf.text();
-        self.buf.redo();
-        self.after_text(&old);
+        if self.buf.redo() {
+            let new = self.buf.text();
+            remap_marks(&mut self.marks, &old, &new);
+            self.pasted = self.pasted_history.get(&self.buf.edit_id()).cloned().unwrap_or_default();
+            self.changed();
+        }
     }
 
     /// C'è qualcosa da mandare: testo o allegati.
@@ -405,6 +488,8 @@ impl Composer {
         self.recall = None;
         self.scroll = 0.0;
         self.marks.clear();
+        self.pasted.clear();
+        self.pasted_history.clear();
         self.changed();
     }
 
@@ -1038,5 +1123,91 @@ mod tests {
         rows.sort_unstable();
         rows.dedup();
         assert!(rows.len() >= 2, "il segno segue l'a capo del testo: {rows:?}");
+    }
+
+    #[test]
+    fn i_tratti_incollati_seguono_modifiche_annulla_e_ripeti() {
+        let mut c = Composer::default();
+        c.insert_pasted("riga uno\nriga due");
+        assert_eq!(c.pasted(), &[0..17]);
+        // Scrivere prima sposta il tratto, annullare lo riporta.
+        c.go(Move::Start, false, &[]);
+        c.insert("X");
+        assert_eq!(c.pasted(), &[1..18]);
+        c.undo();
+        assert_eq!(c.pasted(), &[0..17]);
+        c.redo();
+        assert_eq!(c.pasted(), &[1..18]);
+        // Scrivere dopo non lo tocca.
+        c.go(Move::End, false, &[]);
+        c.insert("!");
+        assert_eq!(c.pasted(), &[1..18]);
+        // Riscrivere dentro il tratto: smette di contare come incollato; annullare lo riporta.
+        c.go(Move::Start, false, &[]);
+        c.go(Move::Right, false, &[]);
+        c.go(Move::Right, false, &[]);
+        c.insert("Z");
+        assert!(c.pasted().is_empty());
+        c.undo();
+        assert_eq!(c.pasted(), &[1..18]);
+    }
+
+    #[test]
+    fn annullare_e_ripetere_un_incolla_ne_riporta_il_tratto() {
+        let mut c = Composer::default();
+        c.insert_pasted("log\ndi prova");
+        assert_eq!(c.pasted(), &[0..12]);
+        c.undo();
+        assert_eq!(c.text(), "");
+        assert!(c.pasted().is_empty());
+        c.redo();
+        assert_eq!(c.text(), "log\ndi prova");
+        assert_eq!(c.pasted(), &[0..12]);
+        // Sostituire tutto il testo azzera i tratti; annullare li riporta.
+        c.set_text("tutto scritto a mano");
+        assert!(c.pasted().is_empty());
+        c.undo();
+        assert_eq!(c.pasted(), &[0..12]);
+    }
+
+    #[test]
+    fn la_bozza_ripristinata_conta_come_scritta_a_mano() {
+        let mut c = Composer::default();
+        c.insert_pasted("incollato");
+        let draft = c.text();
+        let mut restored = Composer::default();
+        restored.insert(&draft);
+        assert_eq!(restored.text(), draft);
+        assert!(restored.pasted().is_empty());
+    }
+
+    #[test]
+    fn i_tratti_incollati_hanno_la_provenienza_delle_copie_di_spritzer() {
+        use crate::entity::prompt::known::KnownKind;
+        let mut c = Composer::default();
+        let origin = Origin::Editor { path: "C:\\ws\\src\\a.rs".into(), start_line: 10, end_line: 12 };
+        provenance::remember_copy(&mut c.copies, "fn a() {}\nfn b() {}".into(), origin.clone());
+        c.insert_pasted("fn a() {}\r\nfn b() {}");
+        let got = c.pasted_blocks(Path::new("C:\\ws"));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KnownKind::Code);
+        assert_eq!(got[0].reference.as_deref(), Some("src/a.rs:10-12"));
+        assert_eq!(got[0].range, 0..19);
+        // Su riga a metà la copia non è più una provenienza nota (righe intere).
+        let mut inline = Composer::default();
+        provenance::remember_copy(&mut inline.copies, "fn a() {}".into(), Origin::Terminal {
+            pane: "pwsh".into(),
+            command: Some("cargo test".into()),
+            exit_code: Some(0),
+        });
+        inline.insert("vedi ");
+        inline.insert_pasted("fn a() {}");
+        assert_eq!(inline.pasted(), &[5..13]);
+        assert!(inline.pasted_blocks(Path::new("C:\\ws")).is_empty());
+        // Testo cambiato: non coincide più con la copia.
+        let mut changed = Composer::default();
+        provenance::remember_copy(&mut changed.copies, "fn a() {}".into(), origin.clone());
+        changed.insert_pasted("fn a() {}!");
+        assert!(changed.pasted_blocks(Path::new("C:\\ws")).is_empty());
     }
 }
