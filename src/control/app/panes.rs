@@ -61,7 +61,7 @@ impl App {
         let only_waiting = ids.iter().any(waiting) && !ids.iter().any(working);
         let mut names: Vec<String> = ids
             .iter()
-            .filter(|id| self.panes.get(id).is_some_and(|p| p.chat().map_or(p.state.as_deref() == Some("working"), ChatPane::turn_open)))
+            .filter(|id| self.panes.get(id).is_some_and(|p| p.chat().map_or(p.state.as_deref() == Some("working"), ChatPane::at_work)))
             .map(|id| self.pane_name(*id))
             .collect();
         if names.is_empty() {

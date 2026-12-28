@@ -399,6 +399,7 @@ impl App {
         if changed && !text.is_empty() {
             self.chat_budget_record(id, cost.as_ref(), Some(&msg), &text);
         }
+        self.delegate_resume();
         Some(msg)
     }
 
@@ -432,6 +433,7 @@ impl App {
         }
         self.chat_budget_removed(id, msg);
         self.chat_act(id, |c, at| c.remove_queued(msg, at));
+        self.delegate_resume();
     }
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.

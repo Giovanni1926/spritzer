@@ -19,10 +19,16 @@
 //! `--timeout S` (predefinito 120). `--delegate` consegna alla sessione dell'agente il server MCP
 //! di delega (#261) e fa girare il ponte come nell'app: usa una fiducia e un libro di accettazione
 //! temporanei, dove gli agenti validi di `.spritzer/agents.json` sono già accettati (con `--trust`
-//! la cartella è fidata).
+//! la cartella è fidata). Le deleghe si seguono su stderr (stato e numero di passi di ognuna) e la
+//! prova finisce quando hanno finito tutte, anche se l'agente ha chiuso prima il suo turno;
+//! `--interrupt-after` le ferma insieme a lui. `--parallel N` (con `--delegate`) chiede che almeno N
+//! deleghe abbiano lavorato insieme e siano arrivate in fondo. Come nell'app, se l'agente ha chiuso
+//! il turno lasciando deleghe in corso riceve da Spritzer i resoconti che non ha letto (#289):
+//! `--wakes N` chiede che sia successo esattamente N volte.
 //!
 //! Codice di uscita: 0 se l'ultimo turno è finito, 1 se è fallito o interrotto, 2 per un uso
-//! sbagliato, 3 a tempo scaduto.
+//! sbagliato, 3 a tempo scaduto, 4 se le deleghe di `--parallel` non hanno lavorato insieme o non
+//! sono finite, 5 se i risvegli non sono quelli di `--wakes`.
 
 use spritzer::boundary::cli::mcp::delegate::{self as delegate_server, SlotInfo};
 use spritzer::boundary::platform::pty::Job;
@@ -30,18 +36,48 @@ use spritzer::boundary::system::agent_chat::{ChatInbox, StartOptions, fake, open
 use spritzer::boundary::system::{chat_models, project_agents, trust};
 use spritzer::control::app::{DelegateHub, ParentView};
 use spritzer::control::input::Waker;
-use spritzer::entity::chat::delegation::FLAG_DELEGATE;
+use spritzer::entity::chat::delegation::{DelegateStatus, FLAG_DELEGATE};
 use spritzer::entity::chat::{
     Activity, Answer, ChatError, ChatEvent, Conversation, Engine, EntryKind, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage,
 };
 use spritzer::entity::config::Config;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Deleghe viste durante la prova.
+#[derive(Default)]
+struct Delegates {
+    seen: BTreeMap<String, (DelegateStatus, usize)>,
+    /// Quante hanno lavorato insieme, al massimo.
+    together: usize,
+}
+
+impl Delegates {
+    /// Annota lo stato delle deleghe e scrive ciò che è cambiato.
+    fn watch(&mut self, hub: &DelegateHub) {
+        let cards = hub.cards_of(0);
+        self.together = self.together.max(cards.iter().filter(|c| c.is_active()).count());
+        for c in cards {
+            let state = (c.status, c.steps.len());
+            if self.seen.insert(c.id.clone(), state) != Some(state) {
+                eprintln!("delega {} «{}» ({}): {}, {} passi", c.id, c.agent, c.engine.name(), c.status.label(), c.steps.len());
+            }
+        }
+    }
+
+    fn working(&self) -> bool {
+        self.seen.values().any(|(s, _)| s.active())
+    }
+
+    fn finished(&self) -> usize {
+        self.seen.values().filter(|(s, _)| *s == DelegateStatus::Finished).count()
+    }
 }
 
 fn usage(why: &str) -> ! {
@@ -66,7 +102,8 @@ fn main() {
     let (mut messages, mut allow, mut always, mut allow_all, mut speed) = (Vec::new(), false, false, false, 1.0);
     let (mut list, mut delegate) = (false, false);
     let probe_engine = Engine::from_id(&agent);
-    let (mut interrupt_after, mut timeout) = (None, 120);
+    let (mut interrupt_after, mut timeout, mut parallel) = (None, 120, 0usize);
+    let (mut expected_wakes, mut wakes) = (None, 0usize);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
             messages.push(a);
@@ -110,6 +147,8 @@ fn main() {
             "--speed" => speed = number(),
             "--interrupt-after" => interrupt_after = Some(Duration::from_millis(number() as u64)),
             "--timeout" => timeout = number() as u64,
+            "--parallel" => parallel = number() as usize,
+            "--wakes" => expected_wakes = Some(number() as usize),
             _ => usage(&format!("opzione sconosciuta: {a}")),
         }
     }
@@ -215,14 +254,24 @@ fn main() {
         done(chat.send(UserMessage::text(m), now()));
     }
     let start = Instant::now();
-    while matches!(chat.activity(), Activity::Working | Activity::Waiting) || !chat.queue().iter().all(|q| q.held) {
+    let mut delegates = Delegates::default();
+    while matches!(chat.activity(), Activity::Working | Activity::Waiting)
+        || !chat.queue().iter().all(|q| q.held)
+        || delegates.working()
+    {
         if start.elapsed() > Duration::from_secs(timeout) {
             eprintln!("tempo scaduto");
+            if let Some(hub) = delegate_hub.as_mut() {
+                hub.close_all();
+            }
             session.stop();
             std::process::exit(3);
         }
         if interrupt_after.is_some_and(|d| start.elapsed() >= d) {
             interrupt_after = None;
+            if let Some(hub) = delegate_hub.as_mut() {
+                hub.interrupt(0);
+            }
             done(chat.interrupt());
         }
         let _ = wake.recv_timeout(Duration::from_millis(100));
@@ -235,14 +284,8 @@ fn main() {
             let config = Config::default();
             let (cwd, trust_file, book_file) = (options.cwd.clone(), trust_file.clone(), book_file.clone());
             let off = BTreeSet::new();
-            let existing_delegates: Vec<String> = chat
-                .entries()
-                .iter()
-                .filter_map(|e| match &e.kind {
-                    EntryKind::Delegate(card) => Some(card.id.clone()),
-                    _ => None,
-                })
-                .collect();
+            // Le schede non entrano nella conversazione di prova: gli id già dati li ricorda il hub.
+            let existing_delegates = Vec::new();
             let notices = hub.pump(&config, job.as_ref(), &mut |_| {
                 Some(ParentView {
                     caller: engine,
@@ -255,13 +298,20 @@ fn main() {
                     book_file: Some(book_file.clone()),
                     catalog: catalog.clone(),
                     existing_delegates: existing_delegates.clone(),
+                    past: Vec::new(),
                 })
             });
             for notice in notices {
                 done(chat.apply(ChatEvent::Error { error: notice.error }, now()));
             }
+            delegates.watch(hub);
             let mirrored = hub.mirrored_pending(0);
             chat.set_mirrored(spritzer::entity::chat::delegation::MIRROR_PREFIX, mirrored);
+            if let Some(message) = hub.wake_message(0, &chat) {
+                wakes += 1;
+                eprintln!("risveglio {wakes}: {} resoconti", message.reports);
+                done(chat.send(message, now()));
+            }
         }
         while let Some(p) = chat.pending().first().cloned() {
             let (reply, rule) = match &p {
@@ -301,7 +351,22 @@ fn main() {
         hub.close_all();
     }
     eprintln!("{:?}, sessione {:?}, titolo {:?}", chat.activity(), chat.session(), chat.title());
-    let code = if chat.activity() == Activity::Done { 0 } else { 1 };
+    let mut code = if chat.activity() == Activity::Done { 0 } else { 1 };
+    if delegate {
+        let finished = delegates.finished();
+        eprintln!("deleghe: {} avviate, {} insieme al massimo, {finished} finite", delegates.seen.len(), delegates.together);
+        if code == 0 && (delegates.together < parallel || finished < parallel) {
+            eprintln!("attese almeno {parallel} deleghe insieme e finite");
+            code = 4;
+        }
+        eprintln!("risvegli: {wakes}");
+        if code == 0
+            && let Some(n) = expected_wakes.filter(|n| *n != wakes)
+        {
+            eprintln!("attesi {n} risvegli");
+            code = 5;
+        }
+    }
     session.stop();
     std::process::exit(code);
 }

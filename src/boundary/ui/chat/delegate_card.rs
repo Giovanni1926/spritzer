@@ -1,12 +1,14 @@
 //! Scheda della delega nella conversazione delegante (#262): nome dell'agente, motore, compito,
-//! stato, durata, consumo, passi dal vivo e pulsanti «Apri» e «Ferma». A lavoro finito si richiude e
-//! mostra il resoconto (in breve richiusa, per intero aperta).
+//! stato, durata, consumo e pulsanti «Apri» e «Ferma». Nasce chiusa: al lavoro dice che cosa sta
+//! facendo, a lavoro finito il resoconto in breve; aperta mostra le ultime righe dei passi o il
+//! resoconto per intero.
 
 use super::block::{Action, Builder, Fold, Look};
 use super::steps;
+use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::system::usage::fmt_tokens;
-use crate::boundary::ui::rich::{Deco, Paint};
-use crate::entity::chat::delegation::{DelegateCard, DelegateStatus, DelegateStep};
+use crate::boundary::ui::rich::{Deco, Paint, UI_FONT};
+use crate::entity::chat::delegation::{DelegateCard, DelegateStatus, DelegateStep, peer_groups};
 use crate::entity::chat::items;
 use crate::entity::chat::{StepStatus, visible};
 use crate::entity::geom::Rect;
@@ -17,6 +19,10 @@ use crate::entity::text::markdown;
 const HEAD_H: f32 = 32.0;
 const PREVIEW_H: f32 = 24.0;
 const ROW_H: f32 = 24.0;
+/// Riga di ciò che il delegato sta facendo, a scheda chiusa.
+const LINE_H: f32 = 22.0;
+/// Righe visive dei passi mostrate a scheda aperta.
+const STEP_LINES: usize = 10;
 const BUTTON_H: f32 = 24.0;
 const PAD: f32 = 12.0;
 
@@ -66,8 +72,8 @@ fn step_result(step: &DelegateStep) -> (String, Paint) {
 
 /// Altezza stimata (senza la scala del testo) di una scheda mai impaginata.
 pub fn guess(card: &DelegateCard) -> f32 {
-    if card.opens() {
-        HEAD_H + 58.0 + card.steps.len().min(6) as f32 * ROW_H
+    if card.is_active() {
+        HEAD_H + LINE_H + 4.0 + BUTTON_H + 8.0
     } else {
         HEAD_H + PREVIEW_H
     }
@@ -121,7 +127,9 @@ pub fn card(b: &mut Builder, first: usize, card: &DelegateCard) {
 
     if open {
         body(b, card);
-    } else if !card.is_active() {
+    } else if card.is_active() {
+        working(b, card);
+    } else {
         preview(b, card);
     }
     if let Some((Deco::Outline { h, .. }, _)) = b.block.doc.decos.get_mut(border) {
@@ -133,6 +141,39 @@ fn separator(b: &mut Builder) {
     let w = b.cx.width;
     b.deco(Deco::Fill { x: 1.0, y: b.y, w: w - 2.0, h: 1.0, c: Paint::Border, r: 0.0 });
     b.y += b.z(6.0);
+}
+
+/// Scheda chiusa di chi lavora: che cosa sta facendo adesso e i pulsanti.
+fn working(b: &mut Builder, card: &DelegateCard) {
+    let x = b.z(PAD);
+    let inner = (b.cx.width - 2.0 * x).max(1.0);
+    let (text, ink) = activity(card);
+    let h = b.z(LINE_H);
+    b.label(&text, x, b.y, h, inner, false, ink, "\n");
+    b.y += h + b.z(4.0);
+    running_actions(b, card);
+    b.y += b.z(8.0);
+}
+
+fn activity(card: &DelegateCard) -> (String, Paint) {
+    if card.status == DelegateStatus::WaitingPermission {
+        return (tr("Aspetta un permesso dall'utente").to_string(), Paint::Warn);
+    }
+    let text = match card.steps.last() {
+        Some(step) => step_text(step),
+        None => tr("Comincia a lavorare…").to_string(),
+    };
+    (text, Paint::Muted)
+}
+
+fn running_actions(b: &mut Builder, card: &DelegateCard) {
+    actions(
+        b,
+        &[
+            (tr("Apri").to_string(), Action::DelegateOpen(card.id.clone()), Paint::Accent),
+            (tr("Ferma").to_string(), Action::DelegateStop(card.id.clone()), Paint::Err),
+        ],
+    );
 }
 
 fn body(b: &mut Builder, card: &DelegateCard) {
@@ -150,22 +191,14 @@ fn body(b: &mut Builder, card: &DelegateCard) {
             b.y += b.para(tr("Aspetta un permesso dall'utente"), x, inner, body, false, Paint::Warn);
             b.y += b.z(4.0);
         }
-        for step in &card.steps {
-            step_row(b, x, inner, step);
-        }
+        last_steps(b, x, inner, card);
         if !card.steps.is_empty() {
             b.y += b.z(4.0);
         }
-        conflicts(b, x, inner, &card.conflicts);
-        actions(
-            b,
-            &[
-                (tr("Apri").to_string(), Action::DelegateOpen(card.id.clone()), Paint::Accent),
-                (tr("Ferma").to_string(), Action::DelegateStop(card.id.clone()), Paint::Err),
-            ],
-        );
+        conflicts(b, x, inner, card);
+        running_actions(b, card);
     } else {
-        conflicts(b, x, inner, &card.conflicts);
+        conflicts(b, x, inner, card);
         if let Some(detail) = card.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
             let ink = if matches!(card.status, DelegateStatus::Error | DelegateStatus::Rejected) { Paint::Err } else { Paint::Muted };
             b.y += b.para(&visible(detail), x, inner, body, false, ink);
@@ -190,19 +223,28 @@ fn body(b: &mut Builder, card: &DelegateCard) {
     b.y += b.z(8.0);
 }
 
-/// Avviso dei file modificati anche dal delegante (#263): nome e link al diff, non blocca nessuno.
-fn conflicts(b: &mut Builder, x: f32, w: f32, files: &[String]) {
-    if files.is_empty() {
-        return;
+/// Avvisi dei file modificati anche dal delegante (#263) o da un altro delegato (#287): nome e
+/// link al diff, non bloccano nessuno.
+fn conflicts(b: &mut Builder, x: f32, w: f32, card: &DelegateCard) {
+    if !card.conflicts.is_empty() {
+        let paths = card.conflicts.iter().map(String::as_str);
+        conflict_list(b, x, w, tr("File modificato sia da te sia dal delegato:"), paths);
     }
-    b.y += b.para(tr("File modificato sia da te sia dal delegato:"), x, w, b.z(FONT_SMALL), false, Paint::Warn);
-    for path in files {
+    for (id, agent, paths) in peer_groups(&card.peer_conflicts) {
+        let title = fill("File modificato anche da «{}» ({}):", &[&visible(agent), id]);
+        conflict_list(b, x, w, &title, paths.into_iter());
+    }
+}
+
+fn conflict_list<'a>(b: &mut Builder, x: f32, w: f32, title: &str, paths: impl Iterator<Item = &'a str>) {
+    b.y += b.para(title, x, w, b.z(FONT_SMALL), false, Paint::Warn);
+    for path in paths {
         let y = b.y;
         let h = b.z(ROW_H);
         let text = format!("{} · {}", visible(path), tr("Apri diff"));
         let width = b.label(&text, x, y, h, w, false, Paint::Warn, " ");
         if width > 0.0 {
-            b.hot(Rect::new(x, y + b.z(2.0), width, h - b.z(4.0)), Action::Diff(path.clone()), Look::Underline);
+            b.hot(Rect::new(x, y + b.z(2.0), width, h - b.z(4.0)), Action::Diff(path.to_string()), Look::Underline);
         }
         b.y += h;
     }
@@ -237,28 +279,123 @@ fn preview(b: &mut Builder, card: &DelegateCard) {
     b.y += h;
 }
 
-fn step_row(b: &mut Builder, x: f32, w: f32, step: &DelegateStep) {
+fn step_text(step: &DelegateStep) -> String {
+    let title = if step.title.trim().is_empty() { "..." } else { step.title.trim() };
+    format!("{} {}", tr(items::verb(step.kind, false)), one_line(&visible(title), 120))
+}
+
+/// Una riga visiva di un passo.
+struct StepLine<'a> {
+    step: &'a DelegateStep,
+    /// La prima riga del passo: ha l'icona e l'esito.
+    first: bool,
+    text: String,
+    join: &'static str,
+}
+
+/// `text` mandato a capo dentro `room`, fra le parole (o dentro una parola che non ci sta da sola);
+/// con ogni riga il separatore che la unisce alla precedente quando si copia.
+fn wrap(r: &Renderer, text: &str, size: f32, room: f32) -> Vec<(String, &'static str)> {
+    let fits = |s: &str| r.text_layout(s, UI_FONT, size, false, 100_000.0, false, &[]).is_none_or(|(l, _)| l.widths().1 <= room);
+    if fits(text) {
+        return vec![(text.to_string(), "\n")];
+    }
+    let mut out = Vec::new();
+    let mut line = String::new();
+    let mut join = "\n";
+    for word in text.split(' ') {
+        let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if fits(&longer) {
+            line = longer;
+            continue;
+        }
+        if !line.is_empty() {
+            out.push((std::mem::take(&mut line), join));
+            join = " ";
+        }
+        let mut rest: Vec<char> = word.chars().collect();
+        while rest.len() > 1 && !fits(&rest.iter().collect::<String>()) {
+            // Il prefisso più lungo che ci sta, almeno un carattere.
+            let (mut low, mut high) = (1, rest.len() - 1);
+            while low < high {
+                let mid = (low + high).div_ceil(2);
+                if fits(&rest[..mid].iter().collect::<String>()) {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            out.push((rest.drain(..low).collect(), join));
+            join = "";
+        }
+        line = rest.into_iter().collect();
+    }
+    if !line.is_empty() {
+        out.push((line, join));
+    }
+    out
+}
+
+/// Le ultime [`STEP_LINES`] righe visive dei passi e, sopra, quante ne restano fuori.
+fn last_steps(b: &mut Builder, x: f32, w: f32, card: &DelegateCard) {
+    let size = b.z(b.style.body);
+    let mut lines = Vec::new();
+    for step in &card.steps {
+        let (result, _) = step_result(step);
+        // Il posto dell'esito resta libero su tutte le righe del passo.
+        let used = match b.cx.r.text_layout(&result, UI_FONT, size, false, 100_000.0, false, &[]) {
+            Some((l, _)) if !result.is_empty() => l.widths().1.min(b.z(140.0)) + b.z(8.0),
+            _ => 0.0,
+        };
+        let room = (w - b.z(20.0) - used).max(b.z(30.0));
+        for (i, (text, join)) in wrap(b.cx.r, &step_text(step), size, room).into_iter().enumerate() {
+            lines.push(StepLine { step, first: i == 0, text, join });
+        }
+    }
+    let hidden = lines.len().saturating_sub(STEP_LINES);
+    if hidden > 0 {
+        earlier(b, x, w, hidden, &card.id);
+        if let Some(line) = lines.get_mut(hidden) {
+            line.join = "\n";
+        }
+    }
+    for line in &lines[hidden..] {
+        step_line(b, x, w, line);
+    }
+}
+
+/// «… N righe prima · Apri».
+fn earlier(b: &mut Builder, x: f32, w: f32, hidden: usize, id: &str) {
+    let (y, h) = (b.y, b.z(ROW_H));
+    let text = if hidden == 1 { tr("… 1 riga prima ·").to_string() } else { fill("… {} righe prima ·", &[&hidden.to_string()]) };
+    let used = b.label(&text, x, y, h, w, false, Paint::Muted, "\n") + b.z(6.0);
+    let aw = b.label(tr("Apri"), x + used, y, h, w - used, false, Paint::Accent, " ");
+    if aw > 0.0 {
+        b.hot(Rect::new(x + used, y + b.z(2.0), aw, h - b.z(4.0)), Action::DelegateOpen(id.to_string()), Look::Underline);
+    }
+    b.y += h;
+}
+
+fn step_line(b: &mut Builder, x: f32, w: f32, line: &StepLine) {
     let y = b.y;
     let h = b.z(ROW_H);
-    let icon = steps::icon(step.kind);
-    b.deco(Deco::Glyph { code: icon, x, y, w: b.z(14.0), h, size: b.z(12.0), c: Paint::Muted });
     let tx = x + b.z(20.0);
     let right = x + w;
-    let (result, ink) = step_result(step);
     let from = b.block.doc.pieces.len();
-    let rw = if result.is_empty() {
-        0.0
-    } else {
-        b.label(&result, right, y, h, b.z(140.0), true, ink, " ")
-    };
+    let mut rw = 0.0;
+    if line.first {
+        let icon = steps::icon(line.step.kind);
+        b.deco(Deco::Glyph { code: icon, x, y, w: b.z(14.0), h, size: b.z(12.0), c: Paint::Muted });
+        let (result, ink) = step_result(line.step);
+        if !result.is_empty() {
+            rw = b.label(&result, right, y, h, b.z(140.0), true, ink, " ");
+        }
+    }
     let mut after = b.block.doc.pieces.split_off(from);
     after.reverse();
-    let title = if step.title.trim().is_empty() { "..." } else { step.title.trim() };
-    let verb = tr(items::verb(step.kind, false));
-    let text = format!("{verb} {}", one_line(&visible(title), 120));
-    let room = (right - rw - b.z(8.0) - tx).max(0.0);
+    let room = if rw > 0.0 { right - rw - b.z(8.0) - tx } else { right - tx };
     if room > 0.0 {
-        b.label(&text, tx, y, h, room, false, Paint::Fg, " ");
+        b.label(&line.text, tx, y, h, room, false, Paint::Fg, line.join);
     }
     b.block.doc.pieces.extend(after);
     b.y += h;
@@ -286,6 +423,7 @@ pub(super) fn actions(b: &mut Builder, list: &[(String, Action, Paint)]) {
 mod tests {
     use super::*;
     use crate::boundary::platform::gfx::Renderer;
+    use crate::entity::chat::delegation::PeerConflict;
     use crate::boundary::ui::chat::block::{self, Block, Ctx, Open};
     use crate::entity::chat::items::Items;
     use crate::entity::chat::{ChatEvent, Conversation};
@@ -321,14 +459,119 @@ mod tests {
             status: StepStatus::Done,
             summary: Some("64 righe".into()),
         });
-        assert!(card.opens(), "mentre lavora è aperta");
+        assert!(!card.opens(), "nasce chiusa anche mentre lavora");
         let (b, _h) = card_of(card);
+        assert!(!b.open);
         let t = texts(&b);
         assert!(t.contains("documentatore") && t.contains("GitHub Copilot") && t.contains("Commenta orders.ts"), "{t}");
         assert!(t.contains("al lavoro") && t.contains("42 s") && t.contains("2,1k token"), "{t}");
         assert!(t.contains("Letto orders.ts") && t.contains("Apri") && t.contains("Ferma"), "{t}");
         assert!(b.hots.iter().any(|h| h.action == Action::DelegateOpen("d1".into())));
         assert!(b.hots.iter().any(|h| h.action == Action::DelegateStop("d1".into())));
+    }
+
+    fn read(title: &str) -> DelegateStep {
+        DelegateStep { kind: crate::entity::chat::StepKind::Read, title: title.into(), status: StepStatus::Done, summary: None }
+    }
+
+    fn working_card(steps: Vec<DelegateStep>) -> DelegateCard {
+        let mut card = DelegateCard::new("d1", "documentatore", crate::entity::chat::Engine::Copilot, "Commenta", 0);
+        card.steps = steps;
+        card
+    }
+
+    /// La scheda con la scelta dell'utente `open`.
+    fn chosen(card: DelegateCard, width: f32, open: bool) -> Block {
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.apply(ChatEvent::Delegate { card }, 1);
+        let mut items = Items::default();
+        items.update(c.entries());
+        let mut choice = Open::default();
+        choice.set(Fold::Row(0), open);
+        let cx = Ctx { r: &r, entries: c.entries(), width, zoom: 1.0, open: &choice, media: None };
+        block::build(&cx, &items.list()[0], None).0
+    }
+
+    #[test]
+    fn chiusa_al_lavoro_dice_che_cosa_fa_con_i_pulsanti() {
+        let card = working_card(vec![read("a.rs"), read("b.rs")]);
+        let (b, _h) = card_of(card.clone());
+        let t = texts(&b);
+        assert!(t.ends_with("Letto b.rs|Apri|Ferma") && !t.contains("a.rs"), "{t}");
+        let (b, _h) = card_of(working_card(Vec::new()));
+        assert!(texts(&b).contains("Comincia a lavorare…|Apri|Ferma"), "{}", texts(&b));
+        let mut waiting = card;
+        waiting.status = DelegateStatus::WaitingPermission;
+        let (b, _h) = card_of(waiting);
+        let t = texts(&b);
+        assert!(t.contains("Aspetta un permesso dall'utente|Apri|Ferma") && !t.contains("b.rs"), "{t}");
+    }
+
+    #[test]
+    fn aperta_mostra_solo_le_ultime_dieci_righe() {
+        let card = working_card((1..=25).map(|i| read(&format!("passo{i}"))).collect());
+        let b = chosen(card, 620.0, true);
+        let t = texts(&b);
+        assert!(t.contains("… 15 righe prima ·|Apri|Letto passo16|"), "{t}");
+        assert!(t.contains("Letto passo25|Apri|Ferma") && !t.contains("passo15"), "{t}");
+        assert_eq!(b.doc.pieces.iter().filter(|p| p.text.starts_with("Letto ")).count(), 10);
+        let opens = b.hots.iter().filter(|h| h.action == Action::DelegateOpen("d1".into())).count();
+        assert_eq!(opens, 2, "il rimando e il pulsante");
+    }
+
+    #[test]
+    fn aperta_con_poche_righe_non_rimanda() {
+        let card = working_card((1..=10).map(|i| read(&format!("passo{i}"))).collect());
+        let t = texts(&chosen(card, 620.0, true));
+        assert!(t.contains("passo1|") && t.contains("passo10") && !t.contains("prima"), "{t}");
+    }
+
+    #[test]
+    fn un_passo_che_va_a_capo_conta_per_righe_visive() {
+        let long = format!("INIZIO {}FINE", "parola ".repeat(12));
+        let mut steps = vec![read(&long)];
+        steps.extend((1..=9).map(|i| read(&format!("passo{i}"))));
+        let b = chosen(working_card(steps), 360.0, true);
+        let t = texts(&b);
+        // Del passo lungo resta solo la coda: nove passi brevi e la sua ultima riga.
+        assert!(t.contains("righe prima") || t.contains("1 riga prima"), "{t}");
+        assert!(t.contains("FINE") && !t.contains("INIZIO"), "{t}");
+        assert!(t.contains("passo1|") && t.contains("passo9"), "{t}");
+        // Da solo va a capo senza tagli.
+        let b = chosen(working_card(vec![read(&long)]), 360.0, true);
+        let rows: Vec<_> = b.doc.pieces.iter().filter(|p| p.text.contains("parola")).collect();
+        assert!(rows.len() > 1 && rows.windows(2).all(|r| r[1].y > r[0].y), "{}", texts(&b));
+        let whole = rows.iter().map(|p| format!("{}{}", if p.join == " " { " " } else { "" }, p.text)).collect::<String>();
+        assert_eq!(whole, format!("Letto {long}"));
+    }
+
+    #[test]
+    fn una_parola_piu_larga_della_riga_si_spezza() {
+        let r = renderer();
+        let word = "x".repeat(200);
+        let lines = wrap(&r, &word, 13.0, 100.0);
+        assert!(lines.len() > 1 && lines.iter().skip(1).all(|(_, join)| join.is_empty()));
+        assert_eq!(lines.into_iter().map(|(t, _)| t).collect::<String>(), word);
+    }
+
+    #[test]
+    fn aperta_a_mano_resta_aperta_alla_fine() {
+        let mut card = working_card(vec![read("a.rs")]);
+        assert!(chosen(card.clone(), 620.0, true).open);
+        card.finish(crate::entity::chat::delegation::DelegateOutcome::Finished, Some("Tutto fatto.".into()), None, Vec::new(), 1);
+        let b = chosen(card, 620.0, true);
+        assert!(b.open && texts(&b).contains("Tutto fatto."), "{}", texts(&b));
+    }
+
+    #[test]
+    fn la_stima_segue_la_scheda_chiusa() {
+        let mut card = working_card((1..=25).map(|i| read(&format!("passo{i}"))).collect());
+        let (_, h) = card_of(card.clone());
+        assert!((guess(&card) - h).abs() <= 2.0, "{} / {h}", guess(&card));
+        card.finish(crate::entity::chat::delegation::DelegateOutcome::Finished, None, None, Vec::new(), 1);
+        let (_, h) = card_of(card.clone());
+        assert!((guess(&card) - h).abs() <= 2.0, "{} / {h}", guess(&card));
     }
 
     #[test]
@@ -361,6 +604,25 @@ mod tests {
         let (b2, _) = block::build(&cx, &row, None);
         let t2 = texts(&b2);
         assert!(t2.contains("Ho commentato createOrder e orderTotal."), "{t2}");
+    }
+
+    #[test]
+    fn i_file_in_comune_con_un_altro_delegato_dicono_chi_e_aprono_il_diff() {
+        let mut card = DelegateCard::new("d1", "revisore", crate::entity::chat::Engine::Codex, "Rivedi", now_ms());
+        card.peer_conflicts.push(PeerConflict { path: "src/cart.ts".into(), id: "d2".into(), agent: "documentatore".into() });
+        // Aperta dall'utente, qualunque sia lo stato in cui nasce.
+        let r = renderer();
+        let mut c = Conversation::default();
+        c.apply(ChatEvent::Delegate { card }, 1);
+        let mut items = Items::default();
+        items.update(c.entries());
+        let mut open = Open::default();
+        open.set(Fold::Row(0), true);
+        let cx = Ctx { r: &r, entries: c.entries(), width: 620.0, zoom: 1.0, open: &open, media: None };
+        let (b, _) = block::build(&cx, &items.list()[0], None);
+        let t = texts(&b);
+        assert!(t.contains("modificato anche da «documentatore» (d2)") && t.contains("src/cart.ts · Apri diff"), "{t}");
+        assert!(b.hots.iter().any(|h| h.action == Action::Diff("src/cart.ts".into())));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::control::input::Wake;
 use crate::entity::chat::Engine;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::PaneId;
-use crate::entity::prompt::budget::{BudgetCheck, SessionLedger};
+use crate::entity::prompt::budget::{BudgetAlert, BudgetLimits, SessionLedger};
 use crate::entity::prompt::estimate::{
     ApiRates, Cost, Currency, DEFAULT_CACHE_READ_RATIO, PromptLoad, QuotaSample, Tariff, estimate, opencode_currency,
 };
@@ -207,9 +207,7 @@ impl App {
     /// Agente, modello e contesto vengono dalla conversazione stessa, anche prima che l'agente abbia
     /// mandato dati di consumo.
     fn chat_estimate(&self, dest: PaneId, tokens: u64) -> Result<Cost, NoEstimate> {
-        let chat = self.panes.get(&dest).and_then(PaneState::chat).ok_or(NoEstimate::UsageNotRead)?;
-        let agent = usage_agent(chat.engine).ok_or(NoEstimate::UsageNotRead)?;
-        let snap = snapshot(&chat.conversation);
+        let (agent, snap) = conversation_usage(&self.panes, dest).ok_or(NoEstimate::UsageNotRead)?;
         let api = || {
             usage::claude_price(&snap.model)
                 .map(|p| Tariff::Api { rates: ApiRates::new(p.input, p.cache_read) })
@@ -261,9 +259,7 @@ impl App {
     /// Le righe dell'avviso, se il messaggio supera un limite del workspace.
     fn chat_budget_alert(&mut self, dest: PaneId, cost: Option<&Cost>, replacing: Option<&str>) -> Option<Vec<String>> {
         let limits = self.tabs.get(self.active).map(|t| t.settings.budget)?;
-        let budget = self.chat_cost.budgets.entry(dest).or_insert_with(|| SessionLedger::new(limits));
-        budget.set_limits(limits);
-        let BudgetCheck::Block(alert) = budget.check(cost.map(|c| c.amount), replacing) else { return None };
+        let alert = over_budget(&mut self.chat_cost.budgets, dest, limits, cost, replacing)?;
         let l = lang();
         let mut lines = vec![fill("Costo stimato: {}.", &[&cost.map(|c| cost_text(c, l)).unwrap_or_default()])];
         if let Some(max) = alert.prompt_limit {
@@ -307,6 +303,26 @@ impl App {
             b.reset_session();
         }
     }
+}
+
+/// Agente e consumo della conversazione nel pane `dest`: nel pane di un delegato sono quelli della
+/// sua delega, anche quando ne lavorano altre insieme.
+fn conversation_usage(panes: &HashMap<PaneId, PaneState>, dest: PaneId) -> Option<(usage::Agent, usage::Snapshot)> {
+    let chat = panes.get(&dest)?.chat()?;
+    Some((usage_agent(chat.engine)?, snapshot(&chat.conversation)))
+}
+
+/// Il limite superato da un messaggio di costo `cost`, sul contatore del solo pane `dest`.
+fn over_budget(
+    budgets: &mut HashMap<PaneId, SessionLedger>,
+    dest: PaneId,
+    limits: BudgetLimits,
+    cost: Option<&Cost>,
+    replacing: Option<&str>,
+) -> Option<BudgetAlert> {
+    let budget = budgets.entry(dest).or_insert_with(|| SessionLedger::new(limits));
+    budget.set_limits(limits);
+    budget.check(cost.map(|c| c.amount), replacing).alert()
 }
 
 /// Id del messaggio in coda in cui è finito `text`: quello riscritto, se è ancora lì, altrimenti
@@ -393,6 +409,43 @@ mod tests {
         assert_eq!(observe(&mut last, at(2, 5.0, 9000.0)), None, "altro pane");
         assert_eq!(observe(&mut last, at(2, 6.0, 100.0)), None, "sessione nuova");
         assert_eq!(observe(&mut last, at(2, 8.0, 1100.0)), Some(QuotaSample::new(1000.0, 2.0)));
+    }
+
+    /// Due deleghe della stessa conversazione al lavoro insieme: ogni pane ha il costo e il
+    /// contatore della sua, trovata per id.
+    #[test]
+    fn two_delegates_at_work_have_their_own_cost_and_limit() {
+        use super::super::chat_delegate_glue::find_delegate_pane;
+        use super::super::chat_glue::ChatPane;
+        use super::super::panes::PaneBody;
+        use crate::control::workspace::Program;
+        use crate::entity::chat::{ChatEvent, Conversation, PermissionMode, Usage};
+
+        let parent = PaneId(3);
+        let delegate = |run: &str, engine: Engine, model: &str, context: u64| {
+            let mut c = Conversation::new(PermissionMode::Ask);
+            c.apply(ChatEvent::Selected { model: Some(model.into()), effort: None, mode: None }, 1);
+            c.apply(ChatEvent::Usage { usage: Usage { context_used: Some(context), ..Usage::default() } }, 2);
+            let chat = ChatPane::open_delegate(engine, c, parent, run.into(), run.into(), "compito".into());
+            PaneState::new(PaneBody::Chat(Box::new(chat)), Program::Chat(engine), String::new(), None)
+        };
+        let panes = HashMap::from([
+            (PaneId(7), delegate("d1", Engine::Claude, "claude-haiku-4-5", 10_000)),
+            (PaneId(8), delegate("d2", Engine::Codex, "gpt-5", 150_000)),
+        ]);
+        let (first, last) = (find_delegate_pane(&panes, parent, "d1").unwrap(), find_delegate_pane(&panes, parent, "d2").unwrap());
+        let of = |id| conversation_usage(&panes, id).map(|(agent, s)| (agent, s.model, s.context_tokens));
+        assert_eq!(of(first), Some((usage::Agent::Claude, "claude-haiku-4-5".into(), 10_000)), "non l'ultima delega");
+        assert_eq!(of(last), Some((usage::Agent::Codex, "gpt-5".into(), 150_000)));
+
+        let limits = BudgetLimits { max_prompt: None, max_session: Some(3.0) };
+        let cost = Cost { currency: Currency::Usd, low: 2.0, high: 2.0, amount: 2.0 };
+        let mut budgets = HashMap::new();
+        assert_eq!(over_budget(&mut budgets, first, limits, Some(&cost), None), None);
+        budgets.get_mut(&first).unwrap().sent(Some(2.0), None, None);
+        // Il secondo messaggio supera il limite nel pane del primo delegato, non in quello del secondo.
+        assert_eq!(over_budget(&mut budgets, first, limits, Some(&cost), None).map(|a| a.spent), Some(2.0));
+        assert_eq!(over_budget(&mut budgets, last, limits, Some(&cost), None), None);
     }
 
     #[test]

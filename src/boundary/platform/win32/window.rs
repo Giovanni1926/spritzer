@@ -490,8 +490,6 @@ impl Window {
             // (attivazione, focus, dimensione) non rientrano nel gestore che sta creando la finestra.
             let _ = ShowWindow(hwnd, SW_SHOW);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler);
-            // File trascinati su una finestra del prompt staccata (allegati).
-            windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
             Ok(Window(hwnd))
         }
     }

@@ -6,7 +6,7 @@
 //! sinistra del blocco. Tutto il testo leggibile sta in `Doc::pieces`: ricerca, selezione e copia
 //! lavorano su quello.
 
-use super::{file_card, steps, subagent_card};
+use super::{file_card, reports_row, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::system::md_assets::Request;
 use crate::boundary::ui::rich::{Body, Deco, Doc, Paint, Piece, Place, Style, UI_FONT, details_open};
@@ -351,6 +351,7 @@ pub fn build(cx: &Ctx, item: &Item, old: Option<Block>) -> (Block, f32) {
     b.first = item.first;
     b.growing = matches!(entries[0].kind, EntryKind::Text { done: false, .. });
     match &entries[0].kind {
+        EntryKind::User(m) if m.reports > 0 => reports_row::row(&mut b, item.first, m),
         EntryKind::User(m) => user(&mut b, m),
         EntryKind::Text { text, .. } => b.markdown(&markdown::parse(text.trim()), 0.0, cx.width, Paint::Fg),
         EntryKind::Thinking { text, ended, .. } => {
@@ -396,6 +397,7 @@ pub fn guess(entries: &[Entry], item: &Item, width: f32, zoom: f32) -> f32 {
         t.lines().map(|l| (l.len() as f32 / per_line).ceil().max(1.0)).sum::<f32>()
     };
     let h = match &entries[item.first].kind {
+        EntryKind::User(m) if m.reports > 0 => reports_row::HEAD_H,
         EntryKind::User(m) => lines(&m.text) * 20.0 + 2.0 * BOX_Y,
         EntryKind::Text { text, .. } => lines(text) * 20.0,
         EntryKind::Plan { request, .. } => lines(&request.text) * 20.0 + 40.0,

@@ -1,4 +1,4 @@
-//! Controllo ortografico e grammaticale del testo della finestra del prompt (Prima).
+//! Controllo ortografico e grammaticale del testo scritto nel campo della conversazione.
 //!
 //! Regole pure, senza UI né motori: se una parola esiste e quali forme le somigliano lo dice un
 //! [`Lexicon`] dato da chi chiama (dizionari Hunspell italiano e

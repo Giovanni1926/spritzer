@@ -189,6 +189,12 @@ impl ChatPane {
         self.conversation.turn_started().is_some()
     }
 
+    /// Chiudere adesso farebbe perdere del lavoro: il turno è aperto, o l'agente l'ha chiuso
+    /// lasciando deleghe in corso (#286).
+    pub(super) fn at_work(&self) -> bool {
+        self.turn_open() || self.conversation.entries().iter().any(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.is_active()))
+    }
+
     /// L'agente è acceso, e tiene lui la sua sessione.
     pub(super) fn running(&self) -> bool {
         self.session.is_some()
@@ -319,10 +325,10 @@ pub(super) fn state_of(a: Activity) -> Option<&'static str> {
 /// memoria (centinaia di MB), non la conversazione.
 pub(super) const IDLE_TIMER: usize = 0x4346;
 const IDLE_CHECK_MS: u32 = 30_000;
-const IDLE: Duration = Duration::from_secs(5 * 60);
+pub(super) const IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// Niente in corso né in attesa, e la sessione si può riprendere (o non è ancora cominciata).
-fn can_rest(conv: &Conversation) -> bool {
+pub(super) fn can_rest(conv: &Conversation) -> bool {
     let running = |e: &crate::entity::chat::Entry| match &e.kind {
         EntryKind::Step(s) => s.status == StepStatus::Running,
         EntryKind::Delegate(c) => c.is_active(),
@@ -442,9 +448,9 @@ impl App {
         self.subagents_follow();
     }
 
-    /// Il timer del riposo gira solo se c'è un agente acceso.
-    fn chat_watch_idle(&mut self) {
-        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running));
+    /// Il timer del riposo gira solo se c'è un agente acceso, anche un delegato (#288).
+    pub(super) fn chat_watch_idle(&mut self) {
+        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running)) || self.delegate.awake();
         if on != self.chat_idle_on {
             self.chat_idle_on = on;
             if on {
@@ -463,6 +469,7 @@ impl App {
                 chat.rest(now);
             }
         }
+        self.delegate.rest(now);
         self.chat_watch_idle();
     }
 
@@ -956,6 +963,23 @@ mod tests {
         c.shut(3);
         assert!(!c.turn_open() && !c.running());
         assert_eq!(c.conversation.queue().iter().map(|q| q.message.text.as_str()).collect::<Vec<_>>(), ["due"]);
+    }
+
+    /// Il delegante ha chiuso il turno lasciando deleghe in corso (#286): chiudere la chat chiede
+    /// conferma lo stesso.
+    #[test]
+    fn una_delega_in_corso_conta_come_lavoro() {
+        use crate::entity::chat::delegation::{DelegateCard, DelegateOutcome};
+        let mut c = chat();
+        assert!(!c.at_work());
+        c.conversation.send(UserMessage::text("delega"), 1);
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta", 1);
+        event(&mut c, ChatEvent::Delegate { card: card.clone() });
+        event(&mut c, ChatEvent::TurnEnded { end: TurnEnd::Completed });
+        assert!(!c.turn_open() && c.at_work());
+        card.finish(DelegateOutcome::Finished, None, None, Vec::new(), 2);
+        event(&mut c, ChatEvent::Delegate { card });
+        assert!(!c.at_work());
     }
 
     #[test]

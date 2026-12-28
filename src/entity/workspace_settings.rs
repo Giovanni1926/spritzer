@@ -241,7 +241,7 @@ mod tests {
         let negative: WorkspaceSettings = serde_json::from_str("{\"budget\":{\"max_session\":-3}}").unwrap();
         assert_eq!(negative.prompt_max_cost_session(), None);
         assert!(!negative.is_empty());
-        // Roundtrip JSON con tutti i campi della finestra del prompt.
+        // Roundtrip JSON con tutti i campi.
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"budget\":{\"max_prompt\":0.5,\"max_session\":120.0}"), "{json}");
         let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();

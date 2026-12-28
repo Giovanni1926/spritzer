@@ -4,7 +4,7 @@
 //! Un segreto noto si sostituisce sempre, anche se debole, con il nome al posto del valore
 //! (`‹DB_PASSWORD›`, `‹prova›`). I valori stanno solo in memoria e solo durante l'analisi:
 //! `Debug` li nasconde e il risultato ([`Masked`]) riporta solo i nomi oscurati, mai i valori.
-//! La pipeline della finestra del prompt maschera il testo prima di ogni riduzione
+//! La pipeline maschera il testo prima di ogni riduzione
 //! ([`KnownSecrets::mask_pasted`]): un colore ANSI o un `\r` in mezzo al valore, o la forma
 //! con gli escape del JSON, non lo fanno passare.
 

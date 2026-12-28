@@ -29,6 +29,7 @@ pub mod picker;
 pub mod popup;
 mod plain;
 pub mod queue;
+mod reports_row;
 pub mod spell_card;
 mod spritz;
 mod status;

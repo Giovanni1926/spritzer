@@ -4,7 +4,7 @@
 //! subagent (`feed_sub`, file `agent-<id>.jsonl`) e mantiene l'elenco. La lettura dei file
 //! sta in `boundary::system::subagents`.
 
-use super::chat::delegation::DelegateStatus;
+use super::chat::agents::AgentState;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,15 +26,15 @@ pub enum SubStatus {
     Stopped,
 }
 
-/// Stato della riga in colonna Agenti per un delegato (#262).
-pub fn delegate_sub_status(status: DelegateStatus) -> SubStatus {
-    match status {
-        DelegateStatus::Running => SubStatus::Running,
-        DelegateStatus::WaitingPermission => SubStatus::Waiting,
-        DelegateStatus::Finished => SubStatus::Done,
-        DelegateStatus::Error => SubStatus::Failed,
-        DelegateStatus::Interrupted => SubStatus::Stopped,
-        DelegateStatus::Rejected => SubStatus::Stopped,
+/// Stato della riga in colonna Agenti per un agente di una conversazione (#291).
+pub fn agent_sub_status(state: AgentState) -> SubStatus {
+    match state {
+        AgentState::Working => SubStatus::Running,
+        AgentState::Waiting => SubStatus::Waiting,
+        AgentState::Finished => SubStatus::Done,
+        // Come nell'elenco nella chat: un rifiuto si vede come un errore.
+        AgentState::Failed | AgentState::Refused => SubStatus::Failed,
+        AgentState::Interrupted => SubStatus::Stopped,
     }
 }
 
@@ -397,14 +397,12 @@ mod tests {
     }
 
     #[test]
-    fn riga_del_delegato_in_colonna_agenti_per_stato() {
-        use crate::entity::chat::delegation::DelegateStatus;
-        assert_eq!(delegate_sub_status(DelegateStatus::Running), SubStatus::Running);
-        assert_eq!(delegate_sub_status(DelegateStatus::WaitingPermission), SubStatus::Waiting);
-        assert_eq!(delegate_sub_status(DelegateStatus::Finished), SubStatus::Done);
-        assert_eq!(delegate_sub_status(DelegateStatus::Error), SubStatus::Failed);
-        assert_eq!(delegate_sub_status(DelegateStatus::Interrupted), SubStatus::Stopped);
-        assert_eq!(delegate_sub_status(DelegateStatus::Rejected), SubStatus::Stopped);
-        assert_ne!(SubStatus::Waiting, SubStatus::Done, "il permesso non è un lavoro finito");
+    fn stato_della_riga_di_un_agente_della_chat() {
+        assert_eq!(agent_sub_status(AgentState::Working), SubStatus::Running);
+        assert_eq!(agent_sub_status(AgentState::Waiting), SubStatus::Waiting);
+        assert_eq!(agent_sub_status(AgentState::Finished), SubStatus::Done);
+        assert_eq!(agent_sub_status(AgentState::Failed), SubStatus::Failed);
+        assert_eq!(agent_sub_status(AgentState::Refused), SubStatus::Failed);
+        assert_eq!(agent_sub_status(AgentState::Interrupted), SubStatus::Stopped);
     }
 }

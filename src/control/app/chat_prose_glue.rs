@@ -703,14 +703,14 @@ mod tests {
 
     #[test]
     fn with_only_antigravity_installed_the_rules_say_why() {
-        let mut b = Bench::new("Non aggiungere dipendenze. Installa zod per la validazione. Raggruppa la query per cliente.");
+        let mut b = Bench::new(&format!("{GROUP} Non aggiungere dipendenze. Installa zod per la validazione."));
         b.press();
         // Come l'analista che non può partire (`smallmonk::unavailable`).
         let why = no_engine_reason(&[Engine::Antigravity]).expect("motivo");
         assert!(b.answer(Err(tr(why).to_string())));
         let expected = "Solo regole: nessun motore adatto: Antigravity non permette di escludere MCP, plugin e hook";
         assert_eq!(b.a.status().as_deref(), Some(expected));
-        assert!(!b.titles().is_empty(), "le note delle regole restano");
+        assert_eq!(b.titles(), ["Richieste in contrasto"], "le note delle regole restano");
     }
 
     #[test]

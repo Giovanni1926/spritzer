@@ -427,7 +427,7 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   volo** con quel motore, modello e ragionamento: non serve scriverlo in `.spritzer/agents.json` né
   accettarlo, esiste solo per quella delega. Nella scheda e nei messaggi compare il nome del modello
   (oppure «agente al volo» se il modello non è indicato) accanto al motore. Cartella fidata,
-  «Pianifica», una delega alla volta e le regole dei permessi valgono allo stesso modo.
+  «Pianifica» e le regole dei permessi valgono allo stesso modo.
 - Il modello viene risolto sull'elenco che il motore dichiara: si riconoscono l'identificativo, il
   nome mostrato, l'alias breve, le maiuscole e le varianti di punteggiatura (per esempio
   `claude-sonnet-5.5` diventa `claude-sonnet-5-5`). Se il modello non è disponibile per quel
@@ -435,15 +435,23 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   di avviare il processo con l'elenco dei valori validi; un modello che non dichiara livelli di
   ragionamento li omette. I modelli disponibili per ogni motore compaiono anche nella descrizione
   dello strumento di delega.
-- Si delega solo dalle conversazioni, non dai terminali. Si può avviare una delega alla volta per
-  conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
-  delega.
+- Si delega solo dalle conversazioni, non dai terminali; in modalità «Pianifica» non si delega.
+- Una conversazione può avere quante deleghe vuole al lavoro insieme, anche verso lo stesso agente.
+  Ognuna ha il suo processo, il suo identificativo (`d1`, `d2`…), la sua scheda e il suo resoconto.
+  Lavorano tutte nella stessa cartella: all'agente delegante viene detto di dividere i compiti in
+  modo che non tocchino gli stessi file.
+- L'agente delegante può aspettare il resoconto o farsi rispondere subito e proseguire, da solo o
+  avviando altre deleghe; i resoconti li raccoglie dopo, uno per identificativo. Se chiude il turno
+  prima, le deleghe continuano; chiudere la chat in quel momento chiede conferma. Con un
+  identificativo sbagliato riceve l'elenco di quelli validi.
 - Il delegato parte subito, senza una conferma in più dell'utente, e non può delegare a sua volta.
 - Le richieste di permesso del delegato compaiono come schede nella chat che ha delegato, con
   scritto chi chiede: per esempio «documentatore (GitHub Copilot) vuole eseguire un comando», oppure
   vuole modificare un file, scaricare una pagina o usare uno strumento. Se il pane del delegato è
   aperto la stessa richiesta si vede anche lì: rispondere in uno dei due posti chiude l'altra
-  scheda e non si risponde due volte.
+  scheda e non si risponde due volte. Le richieste di delegati diversi si mettono in fila nella
+  chat; se più deleghe hanno lo stesso agente, chi chiede ha anche l'identificativo, per esempio
+  «documentatore (GitHub Copilot, d2)».
 - Con «Accetta le modifiche» o «Automatica» nella chat principale le modifiche ai file ordinari
   dentro la cartella del progetto passano anche al delegato; i comandi, le pagine, gli strumenti e i
   file fuori dalla cartella (o nascosti e protetti) si chiedono sempre. In «Chiede sempre» e
@@ -451,7 +459,7 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - «Consenti sempre» sulla scheda del delegato vale solo per quel delegato e fino alla fine della
   delega: non si applica alla chat principale e non passa a una delega successiva. Le regole
   «Consenti sempre» della chat principale non valgono per il delegato. «Consenti tutto» nella chat
-  principale consente anche le richieste di permesso del delegato, comprese quelle già in attesa;
+  principale consente anche le richieste di permesso di tutti i delegati, comprese quelle già in attesa;
   nel pane del delegato vale solo per quel delegato e fino alla fine della delega. Domande e
   approvazioni di piani del delegato non si fermano ad aspettare l'utente: vengono rifiutate e il
   delegato prosegue con quello che ha.
@@ -459,6 +467,12 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   compare un avviso con il nome del file e **Apri diff** (apre la vista diff come gli altri file
   della chat), e lo stesso avviso arriva al delegante nel resoconto. Nessuno dei due viene fermato:
   l'avviso resta aggiornato man mano che i file in comune compaiono.
+- Lo stesso vale fra due delegati che hanno lavorato nello stesso periodo sullo stesso file: nelle
+  schede di entrambi compare «File modificato anche da «documentatore» (d2):» con **Apri diff**, e
+  l'avviso entra nei resoconti che il delegante non ha ancora ricevuto; un resoconto già arrivato
+  non cambia, si aggiorna solo la scheda. Due deleghe una dopo l'altra, senza sovrapporsi, non
+  danno avvisi. Di una delega continuata con un messaggio ogni ripresa conta per sé: contano i
+  file toccati mentre l'altro delegato era al lavoro. Non ferma nessuno e non chiede nulla.
 - Durante il lavoro arrivano notifiche di avanzamento. Se il compito dura più del tempo che il
   motore del delegante aspetta una risposta (per Claude Code due minuti), l'agente delegante
   riceve «ancora al lavoro» con un identificativo da usare per continuare ad attendere; con lo
@@ -467,9 +481,39 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - Alla fine il delegante riceve l'esito (finito, interrotto, errore o rifiutato), i file toccati e
   il resoconto del delegato. Il resoconto è presentato come un dato, non come un'istruzione da
   eseguire.
-- Interrompere la conversazione delegante ferma anche il delegato; chi vuole fermare solo il
-  delegato può chiederlo all'agente. Chiudere la conversazione chiude entrambi; anche uscire da
-  Spritzer ferma le deleghe in corso (non si riprendono alla riapertura).
+- Interrompere la conversazione delegante ferma anche tutti i suoi delegati, e così chiuderla,
+  passare al terminale o togliere la fiducia alla cartella: ogni scheda in corso diventa
+  **Interrotta**. Per fermarne uno solo c'è **Ferma** sulla sua scheda, o lo si chiede all'agente;
+  gli altri continuano. Anche uscire da Spritzer ferma le deleghe in corso (non si riprendono alla
+  riapertura).
+- Le deleghe finite restano a disposizione finché la chat è aperta: una nuova non le scarta.
+  L'agente delegante le rivede tutte con `delegate_list` (identificativo, agente, motore, inizio
+  del compito, stato, durata, esito, se il resoconto è già stato letto e se si possono continuare),
+  ne rilegge il resoconto intero per identificativo e può continuarne una qualunque, non solo
+  l'ultima, riprendendone la sessione. L'elenco non chiede permessi e funziona anche in
+  «Pianifica».
+- Un delegato finito e fermo da 5 minuti si spegne per liberare memoria, come una conversazione, e
+  riparte al messaggio successivo. Resta acceso se la sua sessione non si può riprendere. Se il
+  processo di una delega non c'è più (fermata o uscita) e la sessione non si può riprendere, la
+  delega non si continua: l'agente lo riceve come risposta, con l'invito ad avviarne una nuova.
+- Dopo la riapertura di Spritzer (o della chat) le deleghe passate compaiono ancora nell'elenco,
+  lette dalle schede salvate: il resoconto si legge ma non si possono continuare, e non si sa se
+  era già stato letto.
+- **Ripresa del delegante.** Se l'agente ha chiuso il suo turno lasciando deleghe in corso, quando
+  sono finite tutte Spritzer gli manda un solo messaggio con i resoconti che non ha ancora letto, e
+  lui riprende da solo; se intanto si era spento per inattività si riaccende.
+  - Nella chat il messaggio è una riga chiusa, «Resoconti di 3 deleghe» con scritto «Da Spritzer»;
+    un click la apre e mostra il testo ricevuto dall'agente.
+  - Se le deleghe finiscono mentre l'agente lavora, Spritzer guarda alla fine del suo turno: i
+    resoconti che ha già raccolto non si rimandano, e se li ha letti tutti non succede niente. Ogni
+    resoconto si manda una volta sola.
+  - Un messaggio dell'utente in coda parte prima. Ciò che c'è scritto nel campo resta com'è.
+  - Non riprende se l'utente ha interrotto l'agente o chiuso la chat: i resoconti avuti fin lì non si
+    mandano neanche dopo, ma l'agente può ancora chiederli. Dopo un turno finito con un errore
+    aspetta che l'utente scriva, e li riceve alla fine del turno successivo.
+  - Una delega fermata con **Ferma** entra nel messaggio insieme alle altre, ma da sola non fa
+    riprendere l'agente. Lo stesso vale per una delega già conclusa che l'utente fa ripartire
+    scrivendo nel suo pane.
 - Se il motore del delegato non è installato o manca l'accesso, l'errore leggibile arriva al
   delegante e compare come errore anche nella conversazione.
 - Spritzer non modifica le configurazioni degli agenti dell'utente: il collegamento alla
@@ -478,14 +522,19 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 
 ### La scheda della delega
 
-Nella chat che ha delegato compare una scheda con il nome dell'agente, il motore e il compito,
-lo stato, la durata e i token consumati. Mentre lavora è aperta e mostra i passi del delegato che
-arrivano dal vivo, con i pulsanti **Ferma** (ferma subito la delega) e **Apri**. Un click sul
-titolo la apre o la chiude.
+Nella chat che ha delegato compare una scheda per ogni delega, con il nome dell'agente, il motore
+e il compito, lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
+sul titolo la apre o la chiude e la scelta resta, anche a delega finita.
 
-- A lavoro finito la scheda si richiude da sola e mostra in breve il resoconto; un click la riapre
-  con il resoconto intero, i file toccati e l'eventuale errore. Esiti: al lavoro, chiede un
-  permesso, finito, interrotto, errore, rifiutato.
+- Chiusa e al lavoro: una riga dice che cosa sta facendo adesso il delegato (o «Aspetta un
+  permesso dall'utente»), con i pulsanti **Apri** e **Ferma** (ferma subito la delega).
+- Aperta e al lavoro: il compito, l'eventuale richiesta di permesso e solo le ultime 10 righe dei
+  passi, dal vivo. Un passo lungo va a capo e conta per le righe che occupa; se il taglio cade a
+  metà di un passo se ne vede la coda. Sopra, «… N righe prima · Apri» porta al pane del
+  delegato con la storia intera. Sotto restano gli avvisi sui file in comune e i pulsanti.
+- A lavoro finito la scheda chiusa mostra in breve il resoconto; aperta, il resoconto intero, i
+  file toccati e l'eventuale errore. Esiti: al lavoro, chiede un permesso, finito, interrotto,
+  errore, rifiutato.
 - **Apri** mette la conversazione del delegato in un pane accanto, senza interrompere chi ha
   delegato. In alto c'è il compito come «Compito da …» (il nome dell'agente delegante), poi i
   passi e le risposte del delegato; si può scrivere nel suo campo. Il messaggio scritto lì va al

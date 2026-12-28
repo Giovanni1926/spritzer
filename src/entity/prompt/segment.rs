@@ -1,4 +1,4 @@
-//! Segmentazione del testo della finestra del prompt in blocchi.
+//! Segmentazione del testo di un messaggio in blocchi.
 //!
 //! `segment` riceve il testo completo e gli intervalli (in byte) incollati dall'editor. Restituisce
 //! blocchi contigui che coprono tutto il testo: nei tratti scritti a mano separa i blocchi fra
