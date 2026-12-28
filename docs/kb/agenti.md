@@ -50,8 +50,8 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 ## SmallMonk (analista)
 
 L'analisi della prosa, dal riquadro di SmallMonk nella conversazione (vedi
-[conversazioni.md](conversazioni.md#analizza-la-prosa)), usa una CLI fra Claude Code, Codex, opencode,
-GitHub Copilot e Antigravity, scelta in Impostazioni › SmallMonk insieme a modello e ragionamento
+[conversazioni.md](conversazioni.md#analizza-la-prosa)), usa una CLI fra Claude Code, Codex, opencode
+e GitHub Copilot, scelta in Impostazioni › SmallMonk insieme a modello e ragionamento
 (predefiniti Claude Code e Haiku; gli elenchi vengono letti all'avvio in `chat-models.json`). I
 testi da analizzare vanno al fornitore dell'agente scelto.
 
@@ -59,6 +59,18 @@ testi da analizzare vanno al fornitore dell'agente scelto.
   l'app, in una cartella vuota di Spritzer (`%LOCALAPPDATA%\spritzer\smallmonk`): niente
   progetto, MCP né delega, nessuno strumento (ogni richiesta di permesso si rifiuta da sola). Il
   testo parte solo premendo «Analizza la prosa».
+- Che cosa la CLI carica comunque dell'utente dipende dal motore, sempre con i permessi rifiutati:
+  - Claude Code: niente CLAUDE.md, skill, plugin, hook, MCP né strumenti; restano le impostazioni
+    imposte dall'amministratore;
+  - Codex: niente hook, plugin, app, shell, ricerca web né i server MCP di `config.toml` (tranne
+    quelli con punti o spazi nel nome); restano le istruzioni e le skill personali;
+  - GitHub Copilot: niente server MCP, plugin e istruzioni personali; restano gli hook personali;
+  - opencode: niente server MCP, skill, strumenti e plugin dell'utente, salvo regole globali
+    dell'utente che dicano il contrario;
+- Antigravity non può fare da analista, perché non permette di escludere server MCP, plugin e
+  hook (nelle conversazioni e nelle deleghe resta). Un `smallmonk_engine` scritto così in
+  `config.toml` torna a Claude Code con Haiku; se è il solo agente installato l'analista non è
+  disponibile e il riquadro di SmallMonk ne dice il motivo («Solo regole: …»).
 - Le richieste vanno in coda, una alla volta, con risposta JSON e un tempo massimo. Ognuna parte
   da un contesto pulito, così il costo non cresce con l'uso.
 - Si spegne dopo 5 minuti senza richieste e alla chiusura di Spritzer; cambiare motore o modello

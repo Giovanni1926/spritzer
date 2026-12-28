@@ -109,6 +109,21 @@ fn content(user: Option<&str>) -> Result<String, ChatError> {
     Ok(config.to_string())
 }
 
+/// Analista di SmallMonk (#273): le regole del processo vietano server MCP, skill, strumenti e
+/// plugin che non siano quelli di opencode. Le regole globali dell'utente, se dicono il contrario,
+/// vincono.
+pub(super) fn isolate(env: &mut [(String, Option<String>)]) {
+    let Some(content) = env.iter_mut().find(|(k, _)| k == CONTENT).and_then(|(_, v)| v.as_mut()) else { return };
+    let Ok(mut config) = serde_json::from_str::<Value>(content) else { return };
+    let rule = |action: &str, resource: &str, effect: &str| json!({ "action": action, "resource": resource, "effect": effect });
+    let mut rules = config["policies"].as_array().cloned().unwrap_or_default();
+    rules.extend(["mcp.use", "skill.use", "tool.use", "plugin.use"].map(|a| rule(a, "*", "deny")));
+    // I fornitori dei modelli sono plugin interni: senza, non risponde nessuno.
+    rules.push(rule("plugin.use", "opencode.*", "allow"));
+    config["policies"] = Value::Array(rules);
+    *content = config.to_string();
+}
+
 /// File delle regole, uguale per tutte le conversazioni.
 fn write_rules() -> std::io::Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -183,6 +198,21 @@ mod tests {
         for bad in ["{", "[]", "// commento\n{}"] {
             assert_eq!(content(Some(bad)).unwrap_err().kind, ErrorKind::Other, "{bad}");
         }
+    }
+
+    #[test]
+    fn smallmonk_analyst_denies_mcp_skills_tools_and_user_plugins() {
+        let mut env = vec![(CONTENT.to_string(), Some(content(None).unwrap()))];
+        isolate(&mut env);
+        let c: Value = serde_json::from_str(env[0].1.as_deref().unwrap()).unwrap();
+        let rules = c["policies"].as_array().unwrap();
+        for action in ["mcp.use", "skill.use", "tool.use", "plugin.use"] {
+            assert!(rules.contains(&json!({ "action": action, "resource": "*", "effect": "deny" })), "{action}");
+        }
+        assert_eq!(rules.last().unwrap(), &json!({ "action": "plugin.use", "resource": "opencode.*", "effect": "allow" }));
+        assert!(asks(env[0].1.as_deref().unwrap(), "shell:npm test"), "i permessi restano");
+        // Le conversazioni normali non hanno queste regole.
+        assert!(!content(None).unwrap().contains("mcp.use"));
     }
 
     #[test]

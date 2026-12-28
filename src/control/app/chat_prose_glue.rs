@@ -523,9 +523,10 @@ mod tests {
     use super::*;
     use crate::boundary::ui::chat::composer::Composer;
     use crate::entity::chat::monk::NoteTone;
-    use crate::entity::chat::{ChatEvent, UserMessage};
+    use crate::entity::chat::{ChatEvent, Engine, UserMessage};
     use crate::entity::prompt::prose::ask::{Next, Questions};
     use crate::entity::prompt::spell::Verdict;
+    use crate::entity::smallmonk::no_engine_reason;
 
     const DEPS: &str = "Non aggiungere dipendenze. Rinomina il campo `total` in `amount`. Installa zod per la validazione.";
     const TWICE: &str = "Aggiungi i test del parser.\nRinomina `total` in `amount`.\nAggiungi i test del parser.";
@@ -698,6 +699,18 @@ mod tests {
         // Una risposta illeggibile vale come nessuna risposta.
         assert!(b.answer(Ok("Mi dispiace.".into())));
         assert_eq!(b.a.status().as_deref(), Some("Solo regole: La risposta di SmallMonk non si legge"));
+    }
+
+    #[test]
+    fn with_only_antigravity_installed_the_rules_say_why() {
+        let mut b = Bench::new("Non aggiungere dipendenze. Installa zod per la validazione. Raggruppa la query per cliente.");
+        b.press();
+        // Come l'analista che non può partire (`smallmonk::unavailable`).
+        let why = no_engine_reason(&[Engine::Antigravity]).expect("motivo");
+        assert!(b.answer(Err(tr(why).to_string())));
+        let expected = "Solo regole: nessun motore adatto: Antigravity non permette di escludere MCP, plugin e hook";
+        assert_eq!(b.a.status().as_deref(), Some(expected));
+        assert!(!b.titles().is_empty(), "le note delle regole restano");
     }
 
     #[test]

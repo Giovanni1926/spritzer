@@ -364,6 +364,7 @@ fn start_options(
         effort: options::start_effort(conv),
         mode: conv.mode(),
         mcp,
+        isolated: false,
     }
 }
 

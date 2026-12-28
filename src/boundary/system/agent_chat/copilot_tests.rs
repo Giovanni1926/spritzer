@@ -421,3 +421,17 @@ fn una_modifica_senza_permesso_ferma_la_conversazione() {
     // chiesta, a fermare la conversazione.
     assert_eq!(c.chat.entries().iter().filter(|e| matches!(&e.kind, EntryKind::Step(s) if s.status == StepStatus::Done)).count(), 2);
 }
+
+#[test]
+fn smallmonk_analyst_disables_mcp_plugins_instructions_and_tools() {
+    let args = super::isolation_args(r#"{"mcpServers":{"uno":{},"Due Parole":{}}}"#);
+    for want in ["--disable-builtin-mcps", "--no-custom-instructions", "--available-tools=", "uno", "Due Parole"] {
+        assert!(args.iter().any(|a| a == want), "{want}: {args:?}");
+    }
+    assert_eq!(args.iter().filter(|a| *a == "--disable-mcp-server").count(), 2);
+    let (normal, _) = acp::launch(&PROFILE, &options()).unwrap();
+    assert_eq!(normal.args, ["--acp", "--stdio"], "le conversazioni non cambiano");
+    let (alone, _) = acp::launch(&PROFILE, &StartOptions { isolated: true, ..options() }).unwrap();
+    assert!(alone.args.iter().any(|a| a == "--disable-builtin-mcps"));
+    assert!(alone.env.contains(&("COPILOT_PLUGIN_DIR_ONLY".to_string(), Some("true".to_string()))));
+}

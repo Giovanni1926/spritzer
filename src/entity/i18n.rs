@@ -2275,6 +2275,7 @@ static EN: &[(&str, &str)] = &[
     ("Nella moneta dell'agente; vuoto = nessun limite", "In the agent's currency; empty = no limit"),
     // Analisi della prosa: impostazioni.
     ("Scarica", "Download"),
+    ("nessun motore adatto: Antigravity non permette di escludere MCP, plugin e hook", "no suitable engine: Antigravity cannot exclude MCP, plugins and hooks"),
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),
     // Conversazioni: motivi dell'analisi della prosa (src/entity/prompt/prose/findings.rs).
     ("Prima chiedi {}, qui {}: quale vale?", "First you ask for {}, here {}: which one applies?"),

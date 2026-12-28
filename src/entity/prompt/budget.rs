@@ -10,6 +10,7 @@
 //! torna a zero quando inizia una nuova sessione.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// Tolleranza nei confronti fra somme di costi in dollari: evita che `0.1 + 0.2` risulti sopra
 /// `0.3` per l'arrotondamento in virgola mobile.
@@ -162,9 +163,84 @@ impl PromptBudget {
         }
     }
 
+    /// Toglie dal contatore un costo contato e poi non speso.
+    pub fn refund(&mut self, cost: f64) {
+        if let Some(c) = sanitize(Some(cost)) {
+            self.spent = (self.spent - c).max(0.0);
+        }
+    }
+
     /// Nuova sessione: il contatore torna a zero, i limiti restano.
     pub fn reset_session(&mut self) {
         self.spent = 0.0;
+    }
+}
+
+/// Contatore di una destinazione con i messaggi in coda già controllati. Un messaggio approvato
+/// (sotto i limiti o con «Invia comunque») è già contato: quando parte, da solo o con «Invia
+/// ora», non si richiede di nuovo; riscriverlo o toglierlo dalla coda restituisce il suo costo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionLedger {
+    budget: PromptBudget,
+    /// Per id del messaggio in coda: testo approvato e costo contato.
+    queued: HashMap<String, (String, f64)>,
+}
+
+impl SessionLedger {
+    pub fn new(limits: BudgetLimits) -> Self {
+        SessionLedger { budget: PromptBudget::new(limits), queued: HashMap::new() }
+    }
+
+    pub fn set_limits(&mut self, limits: BudgetLimits) {
+        self.budget.set_limits(limits);
+    }
+
+    pub fn spent(&self) -> f64 {
+        self.budget.spent()
+    }
+
+    /// Il messaggio in coda `id` è già stato approvato proprio con questo testo.
+    pub fn approved(&self, id: &str, text: &str) -> bool {
+        self.queued.get(id).is_some_and(|(t, _)| t == text)
+    }
+
+    /// Controllo di un messaggio di costo `estimate`; `replacing` è il messaggio in coda di cui
+    /// prende il posto, il cui costo non conta due volte.
+    pub fn check(&self, estimate: Option<f64>, replacing: Option<&str>) -> BudgetCheck {
+        let mut budget = self.budget.clone();
+        if let Some((_, amount)) = replacing.and_then(|id| self.queued.get(id)) {
+            budget.refund(*amount);
+        }
+        budget.check(estimate)
+    }
+
+    /// Messaggio partito o messo in coda (`queued`: id e testo, se è rimasto in coda).
+    /// Un messaggio già approvato con lo stesso testo resta com'è.
+    pub fn sent(&mut self, estimate: Option<f64>, replacing: Option<&str>, queued: Option<(&str, &str)>) {
+        if queued.is_some_and(|(id, text)| replacing == Some(id) && self.approved(id, text)) {
+            return;
+        }
+        if let Some(id) = replacing {
+            self.removed(id);
+        }
+        let Some(amount) = sanitize(estimate) else { return };
+        self.budget.record(amount);
+        if let Some((id, text)) = queued {
+            self.queued.insert(id.to_string(), (text.to_string(), amount));
+        }
+    }
+
+    /// Il messaggio in coda `id` non partirà più com'era.
+    pub fn removed(&mut self, id: &str) {
+        if let Some((_, amount)) = self.queued.remove(id) {
+            self.budget.refund(amount);
+        }
+    }
+
+    /// Nuova sessione: contatore e approvazioni si azzerano.
+    pub fn reset_session(&mut self) {
+        self.budget.reset_session();
+        self.queued.clear();
     }
 }
 
@@ -184,6 +260,43 @@ mod tests {
 
     fn limits(max_prompt: Option<f64>, max_session: Option<f64>) -> BudgetLimits {
         BudgetLimits { max_prompt, max_session }
+    }
+
+    #[test]
+    fn chat_queued_message_already_approved_is_not_asked_again() {
+        let mut l = SessionLedger::new(limits(Some(1.0), Some(3.0)));
+        // Oltre il limite per prompt, confermato con «Invia comunque» e messo in coda.
+        assert!(l.check(Some(2.0), None).is_blocked());
+        l.sent(Some(2.0), None, Some(("m1", "lungo")));
+        assert!(l.approved("m1", "lungo"), "parte o si manda ora senza altra domanda");
+        assert!(!l.approved("m1", "lungo e riscritto"));
+        assert!(!l.approved("m2", "lungo"), "un messaggio mai controllato si controlla");
+        // «Invia ora»: nessun costo nuovo, l'approvazione resta.
+        l.sent(None, Some("m1"), Some(("m1", "lungo")));
+        assert_eq!((l.spent(), l.approved("m1", "lungo")), (2.0, true));
+    }
+
+    #[test]
+    fn chat_rewritten_or_removed_queued_message_does_not_count_twice() {
+        let mut l = SessionLedger::new(limits(None, Some(3.0)));
+        l.sent(Some(2.0), None, Some(("m1", "uno")));
+        // Un altro messaggio della stessa misura supera la sessione, riscrivere il primo no.
+        assert!(l.check(Some(2.0), None).is_blocked());
+        assert_eq!(l.check(Some(2.5), Some("m1")), BudgetCheck::Allow);
+        let alert = l.check(Some(3.5), Some("m1")).alert().unwrap();
+        assert_eq!(alert.spent, 0.0);
+        assert_eq!(l.spent(), 2.0, "il controllo non tocca il contatore");
+        l.sent(Some(2.5), Some("m1"), Some(("m1", "uno bis")));
+        assert_eq!(l.spent(), 2.5);
+        l.removed("m1");
+        assert_eq!((l.spent(), l.approved("m1", "uno bis")), (0.0, false));
+        // Senza stima non si blocca, non si conta e non vale come conferma.
+        assert_eq!(l.check(None, None), BudgetCheck::Allow);
+        l.sent(None, None, Some(("m2", "due")));
+        assert_eq!((l.spent(), l.approved("m2", "due")), (0.0, false));
+        l.sent(Some(1.0), None, Some(("m3", "tre")));
+        l.reset_session();
+        assert_eq!((l.spent(), l.approved("m3", "tre")), (0.0, false));
     }
 
     #[test]

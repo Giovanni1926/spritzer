@@ -14,7 +14,7 @@
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
   - Agenti e consumo: barra del consumo, piani Claude e Codex;
-  - SmallMonk: motore dell'analista (Claude Code, Codex, opencode, GitHub Copilot, Antigravity,
+  - SmallMonk: motore dell'analista (Claude Code, Codex, opencode, GitHub Copilot,
     fra quelli installati), modello e ragionamento dagli elenchi letti all'avvio
     (`chat-models.json`; predefinito Claude Code con Haiku). I testi da analizzare vanno al
     fornitore dell'agente scelto. Le chiavi in `config.toml` sono `smallmonk_engine`,

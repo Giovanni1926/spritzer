@@ -302,7 +302,9 @@ impl App {
             }
             return;
         }
-        if let Some(edited) = self.chat_save_edit(id) {
+        if self.chat_mut(id).is_some_and(|c| c.view.composer.editing().is_some()) {
+            // Rinunciando al limite di costo il testo resta nel campo, ancora in modifica.
+            let Some(edited) = self.chat_save_edit(id) else { return };
             if now && self.chat_may_send(id) {
                 if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
                     self.delegate_interrupt_pane(id);
@@ -327,10 +329,8 @@ impl App {
         self.chat_apply_pending(id);
         // Limiti di costo del workspace (#278): valgono per ogni invio dalla chat, anche a
         // riquadro chiuso; senza stima non si blocca nulla.
-        let cost = self.chat_message_cost(id, self.chat_field_tokens(id));
-        if !self.chat_budget_allows(id, cost.as_ref()) {
-            return;
-        }
+        let typed = self.chat_mut(id).map(|c| c.view.composer.text().trim_end().to_string()).unwrap_or_default();
+        let Some(cost) = self.chat_budget_gate(id, &typed, None) else { return };
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
         let text = chat.view.composer.take();
@@ -338,8 +338,9 @@ impl App {
         if text.is_some() || !attachments.is_empty() {
             // Inviare richiude il riquadro di SmallMonk e ne toglie riepilogo e note (#270).
             chat.view.monk.close();
-            self.chat_send(id, message(text.unwrap_or_default(), attachments));
-            self.chat_budget_record(id, cost.as_ref());
+            let text = text.unwrap_or_default();
+            self.chat_send(id, message(text.clone(), attachments));
+            self.chat_budget_record(id, cost.as_ref(), None, &text);
             self.chat_remember(id);
             if busy && now {
                 self.delegate_interrupt_pane(id);
@@ -380,13 +381,24 @@ impl App {
         }
     }
 
-    /// Salva il messaggio in coda che si sta riscrivendo, se c'è, e ne restituisce l'id.
+    /// Salva il messaggio in coda che si sta riscrivendo e ne restituisce l'id. `None` se non
+    /// ce n'è uno o se l'utente rinuncia davanti al limite di costo: allora la modifica resta.
     fn chat_save_edit(&mut self, id: PaneId) -> Option<String> {
-        let (msg, text) = self.chat_mut(id)?.view.composer.end_edit()?;
-        if let Some(chat) = self.chat_mut(id) {
-            chat.view.monk.close();
+        let chat = self.panes.get(&id).and_then(PaneState::chat)?;
+        let msg = chat.view.composer.editing()?.to_string();
+        let text = chat.view.composer.text().trim_end().to_string();
+        let changed = chat.conversation.queue().iter().any(|q| q.message.id == msg && q.message.text != text);
+        let cost = if changed && !text.is_empty() { self.chat_budget_gate(id, &text, Some(&msg))? } else { None };
+        let chat = self.chat_mut(id)?;
+        chat.view.composer.end_edit()?;
+        chat.view.monk.close();
+        if text.is_empty() {
+            self.chat_budget_removed(id, &msg);
         }
         self.chat_act(id, |c, at| c.edit_queued(&msg, &text, at));
+        if changed && !text.is_empty() {
+            self.chat_budget_record(id, cost.as_ref(), Some(&msg), &text);
+        }
         Some(msg)
     }
 
@@ -398,6 +410,10 @@ impl App {
         }
         self.chat_save_edit(id);
         let Some(chat) = self.chat_mut(id) else { return };
+        // La modifica di prima è ancora lì (limite di costo): non si passa a un altro messaggio.
+        if chat.view.composer.editing().is_some() {
+            return;
+        }
         let text = chat.conversation.queue().iter().find(|q| q.message.id == msg).map(|q| q.message.text.clone());
         if let Some(text) = text
             && chat.conversation.start_edit(msg)
@@ -414,6 +430,7 @@ impl App {
         {
             chat.view.composer.end_edit();
         }
+        self.chat_budget_removed(id, msg);
         self.chat_act(id, |c, at| c.remove_queued(msg, at));
     }
 
@@ -422,8 +439,14 @@ impl App {
         if !self.chat_may_send(id) {
             return;
         }
-        if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) {
-            self.chat_save_edit(id);
+        if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) && self.chat_save_edit(id).is_none() {
+            return;
+        }
+        let queued = self.chat_mut(id).and_then(|c| c.conversation.queue().iter().find(|q| q.message.id == msg).map(|q| q.message.text.clone()));
+        if let Some(text) = queued {
+            let Some(cost) = self.chat_budget_gate(id, &text, Some(msg)) else { return };
+            // Prima di mandarlo: finché è in coda si ricorda che è approvato.
+            self.chat_budget_record(id, cost.as_ref(), Some(msg), &text);
         }
         if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
             self.delegate_interrupt_pane(id);

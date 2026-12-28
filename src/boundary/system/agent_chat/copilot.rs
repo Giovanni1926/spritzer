@@ -15,6 +15,7 @@
 
 use super::acp::{Profile, Special};
 use crate::entity::chat::{ChatError, Engine, PermissionMode};
+use std::path::PathBuf;
 
 /// Modalità «Agent» di Copilot: chiede i permessi in modalità Manual.
 const AGENT: &str = "https://agentclientprotocol.com/protocol/session-modes#agent";
@@ -115,6 +116,34 @@ fn env() -> Result<Vec<(String, Option<String>)>, ChatError> {
         ("COPILOT_ALLOW_ALL".to_string(), None),
         ("COPILOT_ASSISTED_APPROVAL".to_string(), None),
     ])
+}
+
+/// Analista di SmallMonk (#273): senza server MCP (integrati e dell'utente), plugin,
+/// istruzioni personali né strumenti. Copilot non ha un'opzione per escludere gli hook personali.
+pub(super) fn isolate(args: &mut Vec<String>, env: &mut Vec<(String, Option<String>)>) {
+    args.extend(isolation_args(&user_mcp_config()));
+    env.push(("COPILOT_PLUGIN_DIR_ONLY".to_string(), Some("true".to_string())));
+}
+
+/// `mcp-config.json` dell'utente (`COPILOT_HOME` o `~/.copilot`); vuoto se non c'è.
+fn user_mcp_config() -> String {
+    let home = std::env::var_os("COPILOT_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".copilot")));
+    home.and_then(|h| std::fs::read_to_string(h.join("mcp-config.json")).ok()).unwrap_or_default()
+}
+
+/// Opzioni dell'analista, con un `--disable-mcp-server` per ogni server scritto in `config`.
+fn isolation_args(config: &str) -> Vec<String> {
+    let mut args: Vec<String> =
+        ["--disable-builtin-mcps", "--no-custom-instructions", "--available-tools="].map(String::from).to_vec();
+    let config: serde_json::Value = serde_json::from_str(config).unwrap_or_default();
+    if let Some(servers) = config["mcpServers"].as_object() {
+        for name in servers.keys() {
+            args.extend(["--disable-mcp-server".to_string(), name.clone()]);
+        }
+    }
+    args
 }
 
 #[cfg(test)]

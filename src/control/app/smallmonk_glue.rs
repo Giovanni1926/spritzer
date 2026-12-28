@@ -20,7 +20,7 @@ use crate::entity::chat::Engine;
 use crate::entity::config::Config;
 use crate::entity::i18n::tr;
 use crate::entity::prompt::prose::ask::{CliJudge, Next};
-use crate::entity::smallmonk::{Settings, State};
+use crate::entity::smallmonk::{self, Settings, State};
 
 /// Stato dell'analista nella finestra: l'oggetto del boundary, le ultime scelte mandate e gli
 /// esiti pronti per chi li aspetta.
@@ -175,12 +175,10 @@ impl App {
     }
 }
 
-/// Motori fra quelli installati (rilevamento non ancora finito: tutti, come nel launcher).
+/// Motori che possono fare da analista fra quelli installati (rilevamento non ancora finito:
+/// tutti, come nel launcher).
 pub(super) fn installed_engines(det: Option<&programs::Detected>) -> Vec<Engine> {
-    match det {
-        Some(det) => Engine::ALL.into_iter().filter(|engine| det.of(*engine).ok()).collect(),
-        None => Engine::ALL.to_vec(),
-    }
+    smallmonk::ENGINES.into_iter().filter(|engine| det.is_none_or(|det| det.of(*engine).ok())).collect()
 }
 
 /// Scelte del campo «Motore» delle impostazioni.
@@ -319,7 +317,13 @@ mod tests {
 
     #[test]
     fn engine_choices_only_installed_and_all_until_detection() {
-        assert_eq!(installed_engines(None), Engine::ALL);
+        assert_eq!(installed_engines(None), [Engine::Claude, Engine::Codex, Engine::Opencode, Engine::Copilot]);
+        // Antigravity non si elenca anche se installato; da solo, l'analista non è disponibile.
+        assert_eq!(installed_engines(Some(&detected(false, false, false, false, true))), Vec::new());
+        assert_eq!(installed_engines(Some(&detected(false, true, false, false, true))), vec![Engine::Codex]);
+        assert!(smallmonk::no_engine_reason(&[Engine::Antigravity]).is_some_and(|w| w.contains("Antigravity")));
+        assert_eq!(smallmonk::no_engine_reason(&[Engine::Antigravity, Engine::Codex]), None);
+        assert_eq!(smallmonk::no_engine_reason(&[]), None);
         let det = detected(true, false, true, false, false);
         assert_eq!(installed_engines(Some(&det)), vec![Engine::Claude, Engine::Opencode]);
         assert_eq!(installed_engines(Some(&detected(false, false, false, false, false))), Vec::new());

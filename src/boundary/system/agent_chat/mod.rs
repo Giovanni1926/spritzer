@@ -131,6 +131,9 @@ pub struct StartOptions {
     pub trusted: bool,
     /// Server MCP di sessione (delega di Spritzer); `None` per i delegati (un solo livello).
     pub mcp: Option<SessionMcp>,
+    /// Sessione senza le personalizzazioni dell'utente (server MCP, plugin, hook) e, dove il
+    /// motore lo permette, senza strumenti: la usa solo l'analista di SmallMonk (#273).
+    pub isolated: bool,
 }
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
