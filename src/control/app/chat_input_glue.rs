@@ -321,6 +321,12 @@ impl App {
             return;
         }
         self.chat_apply_pending(id);
+        // Limiti di costo del workspace (#278): valgono per ogni invio dalla chat, anche a
+        // riquadro chiuso; senza stima non si blocca nulla.
+        let cost = self.chat_message_cost(id, self.prompt_chat_tokens(id));
+        if !self.prompt_budget_allows(id, cost.as_ref()) {
+            return;
+        }
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
         let text = chat.view.composer.take();
@@ -329,6 +335,7 @@ impl App {
             // Inviare richiude il riquadro di SmallMonk e ne toglie riepilogo e note (#270).
             chat.view.monk.close();
             self.chat_send(id, message(text.unwrap_or_default(), attachments));
+            self.prompt_budget_record(id, cost.as_ref());
             self.chat_remember(id);
             if busy && now {
                 self.delegate_interrupt_pane(id);
@@ -655,6 +662,7 @@ impl App {
             self.chat_input.draft_armed = true;
             self.win.set_timer(DRAFT_TIMER, DRAFT_DELAY_MS);
         }
+        self.chat_monk_cost_later();
     }
 
     /// Scrive i messaggi in attesa e le bozze di tutte le conversazioni aperte, se sono cambiate.

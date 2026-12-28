@@ -658,6 +658,7 @@ impl App {
             chat_input_glue::DRAFT_TIMER => self.chat_draft_flush(),
             chat_input_glue::CLOCK_TIMER => self.invalidate(),
             chat_spell_glue::SPELL_TIMER => self.chat_spell_tick(),
+            chat_monk_glue::MONK_COST_TIMER => self.chat_monk_cost_tick(),
             prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }

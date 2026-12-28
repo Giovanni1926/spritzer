@@ -326,7 +326,7 @@ impl View {
                 Some(input::Part::MonkAction(a)) => Some(a),
                 _ => None,
             };
-            monk::draw_header(d, t, p.monk_header, self.monk_buttons, over);
+            monk::draw_header(d, t, p.monk_header, self.monk_buttons, over, self.monk.cost());
         }
         if p.monk_results.h > 0.0 {
             monk::draw_results(d, t, &self.monk, p.monk_results);
