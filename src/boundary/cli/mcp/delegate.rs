@@ -453,6 +453,9 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
         Some("call") => {
             let name = req["name"].as_str().unwrap_or_default().to_string();
             let args = req.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            // Per `delegate_message`, `delegate_result` e `delegate_stop` l'id è già nella chiamata:
+            // va letto prima che gli argomenti passino all'app.
+            let asked_id = args["id"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
             let (ev_tx, ev_rx) = channel();
             if shared
                 .tx
@@ -470,7 +473,7 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
 
             let limit = slot.wait_limit.unwrap_or_else(|| delegation::wait_limit(slot.caller));
             let deadline = Instant::now() + limit;
-            let mut run_id: Option<String> = None;
+            let mut run_id = asked_id;
             let mut step = 0u64;
 
             loop {
@@ -497,15 +500,9 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
                             reply: snap_tx,
                         });
                         shared.waker.wake(Wake::Delegate);
-                        let (text, is_error) = snap_rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
-                            let id = run_id.as_deref().unwrap_or("d1");
-                            (
-                                format!(
-                                    "Delega {id}: ancora al lavoro. Chiama `delegate_result` con `id: \"{id}\"` per continuare ad attendere."
-                                ),
-                                false,
-                            )
-                        });
+                        let (text, is_error) = snap_rx
+                            .recv_timeout(Duration::from_secs(3))
+                            .unwrap_or_else(|_| (still_working_fallback(run_id.as_deref()), false));
                         let _ = writeln!(stream, "{}", json!({ "kind": "done", "text": text, "isError": is_error }));
                         let _ = stream.flush();
                         return;
@@ -525,6 +522,18 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
         _ => {
             let _ = writeln!(stream, "{}", json!({ "kind": "done", "text": "Azione sconosciuta.", "isError": true }));
         }
+    }
+}
+
+/// Testo «ancora al lavoro» di ripiego, quando l'app non risponde in tempo. Con più deleghe insieme
+/// un id tirato a indovinare potrebbe essere di un'altra: se non è noto non se ne nomina nessuno.
+fn still_working_fallback(id: Option<&str>) -> String {
+    match id {
+        Some(id) => format!(
+            "Delega {id}: ancora al lavoro. Chiama `delegate_result` con `id: \"{id}\"` per continuare ad attendere."
+        ),
+        None => "La delega è ancora al lavoro. Richiama `delegate_result` con l'id ricevuto per continuare ad attendere."
+            .to_string(),
     }
 }
 
@@ -989,5 +998,65 @@ mod tests {
             c.join().unwrap();
         }
         assert_eq!(session.reply()["result"]["isError"], true);
+    }
+
+    /// Chiamata che scade senza `Started` e con l'app che non risponde al `StillWorking` (il
+    /// mittente lasciato cadere fa scattare subito il ripiego): restituisce l'id passato all'app e
+    /// il testo arrivato all'agente.
+    fn expired_without_answer(name: &str, args: Value) -> (Option<String>, String) {
+        let server = DelegateServer::start(Waker::default()).unwrap();
+        server.upsert_slot(
+            "t",
+            SlotInfo {
+                caller: Engine::Claude,
+                cwd: PathBuf::new(),
+                off: BTreeSet::new(),
+                trust_file: None,
+                book_file: None,
+                catalog: Catalog::default(),
+                wait_limit: Some(Duration::from_millis(50)),
+            },
+        );
+        let addr = server.addr().to_string();
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": args }
+        })
+        .to_string();
+        let client = std::thread::spawn(move || serve_all(request, &addr, Some("t")));
+
+        let start = Instant::now();
+        // Tiene vivo il canale della chiamata: se cadesse, il ponte vedrebbe la chat chiusa.
+        let mut pending = Vec::new();
+        let asked = 'bridge: loop {
+            for cmd in server.drain() {
+                match cmd {
+                    BridgeCommand::Call { reply, .. } => pending.push(reply),
+                    BridgeCommand::StillWorking { id, .. } => break 'bridge id,
+                }
+            }
+            assert!(start.elapsed() < PATIENCE, "nessun StillWorking dal ponte");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let lines = client.join().unwrap();
+        assert_eq!(lines[0]["result"]["isError"], false);
+        (asked, text_of(&lines[0]).to_string())
+    }
+
+    #[test]
+    fn il_ripiego_ancora_al_lavoro_usa_lid_della_chiamata() {
+        let (asked, text) = expired_without_answer("delegate_result", json!({ "id": "d7" }));
+        assert_eq!(asked.as_deref(), Some("d7"));
+        assert!(text.contains("Delega d7: ancora al lavoro") && text.contains("id: \"d7\""), "{text}");
+    }
+
+    #[test]
+    fn il_ripiego_ancora_al_lavoro_non_inventa_un_id_sconosciuto() {
+        let (asked, text) = expired_without_answer("delegate", json!({ "task": "x" }));
+        assert_eq!(asked, None);
+        assert!(text.contains("ancora al lavoro") && text.contains("id ricevuto"), "{text}");
+        assert!(!text.contains("d1"), "{text}");
     }
 }
