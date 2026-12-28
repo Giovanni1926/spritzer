@@ -1,5 +1,5 @@
 //! Codici dei tasti usati da keymap, menu, launcher ed editor, e codifica per il terminale dei
-//! tasti che non sono caratteri (`special_key`, `win32_ctrl_seq`).
+//! caratteri (`char_input`) e dei tasti che non lo sono (`special_key`).
 //!
 //! La numerazione è quella dei virtual-key di Windows: è il formato in cui `config.toml`
 //! salva gli accordi e in cui la piattaforma consegna `Event::KeyDown`. Un port su un altro
@@ -24,17 +24,23 @@ pub const VK_F1: u16 = 0x70;
 pub const VK_F12: u16 = 0x7B;
 pub const VK_OEM_COMMA: u16 = 0xBC;
 
-/// Ctrl+S / Ctrl+X come sequenze win32-input-mode `CSI Vk;Sc;Uc;Kd;Cs;Rc _` (pressione e
-/// rilascio): Vk codice virtuale, Sc scan code, Uc carattere (il controllo C0), Cs stato dei
-/// modificatori (0x8 Ctrl sinistro, 0x10 Shift). `None` per gli altri tasti.
-pub fn win32_ctrl_seq(vk: u16, shift: bool) -> Option<Vec<u8>> {
-    let (sc, uc) = match vk {
-        0x53 => (0x1F, 0x13), // S
-        0x58 => (0x2D, 0x18), // X
-        _ => return None,
-    };
-    let cs = 0x8 | if shift { 0x10 } else { 0 };
-    Some(format!("\x1b[{vk};{sc};{uc};1;{cs};1_\x1b[{vk};{sc};{uc};0;{cs};1_").into_bytes())
+/// Byte VT di un carattere digitato, Esc e Ctrl+lettera compresi (`0x1B`, `0x13`); con `alt` lo
+/// precede `ESC`.
+///
+/// Mai sequenze win32-input-mode (`CSI Vk;Sc;Uc;Kd;Cs;Rc _`), nemmeno per un tasto solo: dalla
+/// prima che riceve, conhost non considera più finito un `ESC` nudo e lo trattiene finché non
+/// arriva altro, quindi Esc si perde e il tasto dopo diventa Alt+tasto, fino alla chiusura del
+/// pane. O si codificano così tutti i tasti o nessuno.
+pub fn char_input(c: char, alt: bool) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(5);
+    if alt {
+        bytes.push(0x1b);
+    }
+    match c {
+        '\u{8}' => bytes.push(0x7f), // Backspace
+        _ => bytes.extend_from_slice(c.encode_utf8(&mut [0u8; 4]).as_bytes()),
+    }
+    bytes
 }
 
 pub fn special_key(vk: u16, shift: bool) -> Option<libghostty_vt::key::Key> {
@@ -62,12 +68,16 @@ mod tests {
     use super::*;
     use libghostty_vt::key::Key;
 
-    /// Ctrl+S e Ctrl+X diventano pressione e rilascio in win32-input-mode; gli altri tasti no.
+    /// Esc e Ctrl+lettera sono il loro byte di controllo; Alt antepone ESC, Backspace è DEL.
     #[test]
-    fn ctrl_s_x_as_win32_input() {
-        assert_eq!(win32_ctrl_seq(0x53, false).unwrap(), b"\x1b[83;31;19;1;8;1_\x1b[83;31;19;0;8;1_");
-        assert_eq!(win32_ctrl_seq(0x58, true).unwrap(), b"\x1b[88;45;24;1;24;1_\x1b[88;45;24;0;24;1_");
-        assert!(win32_ctrl_seq(0x52, false).is_none());
+    fn chars_as_plain_vt() {
+        assert_eq!(char_input('\u{1b}', false), b"\x1b");
+        assert_eq!(char_input('\u{13}', false), b"\x13");
+        assert_eq!(char_input('\u{18}', false), b"\x18");
+        assert_eq!(char_input('\u{8}', false), b"\x7f");
+        assert_eq!(char_input('a', true), b"\x1ba");
+        assert_eq!(char_input('è', false), "è".as_bytes());
+        assert_eq!(char_input('😀', true), "\x1b😀".as_bytes());
     }
 
     /// Frecce, pagine, F1–F12 e Shift+Tab vanno all'encoder; Tab senza Shift e le lettere no.
