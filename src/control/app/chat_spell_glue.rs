@@ -5,9 +5,8 @@
 //! proposte, «Ignora» (nel workspace, `spell_ignored`) e «Aggiungi al dizionario» (in
 //! `config.toml`, `spell_dictionary`).
 //!
-//! Il controllo usa la chiave `spell_check` di `config.toml`; il materiale incollato si esenta
-//! tramite [`App::chat_spell_pasted`], che per ora restituisce nessun intervallo (lo riempirà
-//! #271).
+//! Il controllo usa la chiave `spell_check` di `config.toml`; il materiale incollato
+//! ([`Composer::pasted`], #271) è esente.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -15,6 +14,7 @@ use std::ops::Range;
 use super::panes::PaneState;
 use super::App;
 use crate::boundary::system::spell::Speller;
+use crate::boundary::ui::chat::composer::Composer;
 use crate::boundary::ui::chat::spell_card::Hit;
 use crate::control::input::Wake;
 use crate::entity::chat::monk::{MarkStyle, TextMark};
@@ -33,18 +33,39 @@ const SPELL_DELAY_MS: u32 = 400;
 pub(super) struct ChatSpell {
     /// Dizionari in comune fra tutti i pane e con l'analisi della prosa (#275): un thread solo.
     pub(super) speller: Speller,
-    /// Ultimo testo visto per ogni pane.
-    seen: HashMap<PaneId, String>,
+    /// Ciò che si è visto l'ultima volta in ogni pane.
+    seen: HashMap<PaneId, Seen>,
     /// Pane con testo cambiato in attesa della pausa.
     dirty: HashSet<PaneId>,
     /// Segnalazioni dell'ultimo controllo, intervalli in byte nel testo del campo.
     notes: HashMap<PaneId, Vec<Note>>,
-    /// Ultima fotografia di accensione, dizionario personale e parole ignorate.
-    settings: Option<(bool, Vec<String>, Vec<String>)>,
 }
 
-fn signature(config: &Config, ignored: &[String]) -> (bool, Vec<String>, Vec<String>) {
-    (config.spell_check, config.spell_dictionary.clone(), ignored.to_vec())
+/// Tutto ciò da cui dipendono le segnalazioni di un campo: se cambia, si ricontrolla.
+#[derive(PartialEq)]
+struct Seen {
+    text: String,
+    pasted: Vec<Range<usize>>,
+    epoch: u64,
+    enabled: bool,
+    dictionary: Vec<String>,
+    ignored: Vec<String>,
+}
+
+fn seen(config: &Config, ignored: &[String], composer: &Composer) -> Seen {
+    Seen {
+        text: composer.text(),
+        pasted: composer.pasted().to_vec(),
+        epoch: composer.spell_epoch(),
+        enabled: config.spell_check,
+        dictionary: config.spell_dictionary.clone(),
+        ignored: ignored.to_vec(),
+    }
+}
+
+/// Segnalazioni del campo: i tratti incollati (#271) sono esenti.
+fn field_notes(config: &Config, ignored: &[String], composer: &Composer, lexicon: &dyn Lexicon) -> Vec<Note> {
+    notes_for(config, ignored, &composer.text(), composer.pasted(), lexicon)
 }
 
 /// Segnalazioni per `text` con la chiave `spell_check`, il dizionario personale e le parole
@@ -96,11 +117,7 @@ impl App {
             .get(self.active)
             .map(|t| t.settings.spell_ignored.iter().cloned().collect())
             .unwrap_or_default();
-        let sig = signature(&self.config, &ignored);
-        let settings_changed = self.chat_spell.settings.as_ref() != Some(&sig);
-        if settings_changed {
-            self.chat_spell.settings = Some(sig);
-        }
+        let config = &self.config;
         let spell = &mut self.chat_spell;
         let panes = &mut self.panes;
         let mut arm = false;
@@ -109,14 +126,11 @@ impl App {
             if chat.view.read_only {
                 continue;
             }
-            let text = chat.view.composer.text();
-            let changed = spell.seen.get(&id) != Some(&text);
-            if changed || settings_changed {
-                if changed {
-                    spell.seen.insert(id, text);
-                    spell.notes.remove(&id);
-                    chat.view.spell_card.close();
-                }
+            let now = seen(config, &ignored, &chat.view.composer);
+            if spell.seen.get(&id) != Some(&now) {
+                spell.seen.insert(id, now);
+                spell.notes.remove(&id);
+                chat.view.spell_card.close();
                 spell.dirty.insert(id);
                 arm = true;
             }
@@ -173,30 +187,23 @@ impl App {
         }
     }
 
-    /// Intervalli del testo da esentare perché incollati (#271): punto d'innesto, per ora vuoto.
-    pub(super) fn chat_spell_pasted(&self, _id: PaneId) -> Vec<Range<usize>> {
-        Vec::new()
-    }
-
     fn chat_spell_refresh(&mut self, id: PaneId) {
         let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
         if chat.view.read_only {
             return;
         }
-        let text = chat.view.composer.text();
-        let skip = self.chat_spell_pasted(id);
         let ignored: Vec<String> = self
             .tabs
             .get(self.active)
             .map(|t| t.settings.spell_ignored.iter().cloned().collect())
             .unwrap_or_default();
-        let sig = signature(&self.config, &ignored);
-        let notes = notes_for(&self.config, &ignored, &text, &skip, &self.chat_spell.speller);
+        let composer = &chat.view.composer;
+        let notes = field_notes(&self.config, &ignored, composer, &self.chat_spell.speller);
+        let marks = marks_for(&composer.text(), &notes);
+        let now = seen(&self.config, &ignored, composer);
         let waker = self.win.waker();
         self.chat_spell.speller.flush(move || waker.wake(Wake::Spelling));
-        let marks = marks_for(&text, &notes);
-        self.chat_spell.settings = Some(sig);
-        self.chat_spell.seen.insert(id, text);
+        self.chat_spell.seen.insert(id, now);
         self.chat_spell.notes.insert(id, notes);
         if let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
             chat.view.composer.set_spell_marks(marks);
@@ -355,6 +362,30 @@ mod tests {
         let pasted = 18..text.len();
         let found = notes_for(&Config::default(), &ignored(), text, std::slice::from_ref(&pasted), &words());
         assert_eq!(found.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["carello"]);
+    }
+
+    #[test]
+    fn text_pasted_in_the_field_is_exempt_until_rewritten_by_hand() {
+        let config = Config::default();
+        let found = |c: &Composer| field_notes(&config, &ignored(), c, &words()).iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        let mut c = Composer::default();
+        c.insert("è il carello\n");
+        c.insert_pasted("mesage è caza , così");
+        assert_eq!(found(&c), ["carello"], "le unità sono byte anche con gli accenti");
+        let before = seen(&config, &ignored(), &c);
+        // Riscritto a mano: il tratto non conta più e le segnalazioni tornano.
+        c.backspace(false);
+        assert!(c.pasted().is_empty());
+        assert!(found(&c).iter().any(|w| w == "mesage"));
+        assert!(before != seen(&config, &ignored(), &c));
+        // Incollare sopra lo stesso testo non lo cambia, ma cambia i tratti: si ricontrolla.
+        let mut c = Composer::default();
+        c.insert("caza");
+        let typed = seen(&config, &ignored(), &c);
+        c.select_all();
+        c.insert_pasted("caza");
+        assert!(found(&c).is_empty());
+        assert!(typed != seen(&config, &ignored(), &c));
     }
 
     #[test]

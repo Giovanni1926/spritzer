@@ -113,6 +113,9 @@ impl Laid {
 struct Editing {
     id: String,
     stash: Buffer,
+    /// Tratti incollati del testo messo da parte, con la loro storia di annulla (#271).
+    pasted: Pasted,
+    pasted_history: HashMap<u64, Pasted>,
 }
 
 /// Messaggio già mandato richiamato con le frecce: quanti passi indietro, e la versione del testo
@@ -155,6 +158,9 @@ pub struct Composer {
     /// Onde dell'ortografia (#277), in unità UTF-16 del testo del campo: stanno a parte dai segni
     /// di SmallMonk perché convivono con quelli anche a riquadro chiuso.
     spell_marks: Vec<TextMark>,
+    /// Cambia quando le onde si buttano senza che il testo cambi per forza (testo sostituito,
+    /// altro messaggio nel campo): chi le calcola deve rifarlo.
+    spell_epoch: u64,
 }
 
 impl Default for Composer {
@@ -178,6 +184,7 @@ impl Default for Composer {
             pasted_history: HashMap::new(),
             copies: Vec::new(),
             spell_marks: Vec::new(),
+            spell_epoch: 0,
         }
     }
 }
@@ -252,7 +259,7 @@ impl Composer {
         self.marks.clear();
         self.pasted.clear();
         self.remember_pasted();
-        self.spell_marks.clear();
+        self.drop_spell_marks();
         self.changed();
     }
 
@@ -302,8 +309,14 @@ impl Composer {
         self.spell_marks = marks;
     }
 
-    pub fn clear_spell_marks(&mut self) {
+    /// Quante volte le onde sono state buttate da una sostituzione del testo.
+    pub fn spell_epoch(&self) -> u64 {
+        self.spell_epoch
+    }
+
+    fn drop_spell_marks(&mut self) {
         self.spell_marks.clear();
+        self.spell_epoch += 1;
     }
 
     /// Sostituisce il tratto di byte `range` con `text` in un solo passo di annulla. `false` se
@@ -404,6 +417,7 @@ impl Composer {
         self.buf.insert(&text, Kind::Other);
         let new = self.buf.text();
         remap_marks(&mut self.marks, &old, &new);
+        remap_marks(&mut self.spell_marks, &old, &new);
         self.pasted.remap(&old, &new);
         let end = (at + text.len()).min(new.len());
         self.pasted.add(at..end);
@@ -443,6 +457,7 @@ impl Composer {
         if self.buf.undo() {
             let new = self.buf.text();
             remap_marks(&mut self.marks, &old, &new);
+            remap_marks(&mut self.spell_marks, &old, &new);
             self.pasted = self.pasted_history.get(&self.buf.edit_id()).cloned().unwrap_or_default();
             self.changed();
         }
@@ -453,6 +468,7 @@ impl Composer {
         if self.buf.redo() {
             let new = self.buf.text();
             remap_marks(&mut self.marks, &old, &new);
+            remap_marks(&mut self.spell_marks, &old, &new);
             self.pasted = self.pasted_history.get(&self.buf.edit_id()).cloned().unwrap_or_default();
             self.changed();
         }
@@ -547,8 +563,11 @@ impl Composer {
         buf.anchor = buf.cursor;
         let now = std::mem::replace(&mut self.buf, buf);
         // Da un messaggio all'altro: sotto resta il testo dell'utente, non quello di prima.
-        let stash = self.editing.take().map_or(now, |e| e.stash);
-        self.editing = Some(Editing { id: id.to_string(), stash });
+        let (stash, pasted, pasted_history) = match self.editing.take() {
+            Some(e) => (e.stash, e.pasted, e.pasted_history),
+            None => (now, std::mem::take(&mut self.pasted), std::mem::take(&mut self.pasted_history)),
+        };
+        self.editing = Some(Editing { id: id.to_string(), stash, pasted, pasted_history });
         self.swapped();
     }
 
@@ -558,6 +577,8 @@ impl Composer {
         let e = self.editing.take()?;
         let text = std::mem::replace(&mut self.buf, e.stash).text();
         self.swapped();
+        self.pasted = e.pasted;
+        self.pasted_history = e.pasted_history;
         Some((e.id, text.trim_end().to_string()))
     }
 
@@ -574,7 +595,7 @@ impl Composer {
         self.marks.clear();
         self.pasted.clear();
         self.pasted_history.clear();
-        self.spell_marks.clear();
+        self.drop_spell_marks();
         self.changed();
     }
 
@@ -968,6 +989,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn le_onde_seguono_incolla_annulla_e_ripeti() {
+        let mut c = Composer::default();
+        c.insert("caza");
+        c.set_spell_marks(vec![TextMark::new(0, 4, MarkStyle::Wave)]);
+        c.go(Move::Start, false, &[]);
+        c.insert_pasted("log\n");
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (4, 8));
+        c.undo();
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (0, 4));
+        c.redo();
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (4, 8));
+        let epoch = c.spell_epoch();
+        c.set_text("log\ncaza");
+        assert!(c.spell_marks().is_empty() && c.spell_epoch() != epoch, "le onde vanno ricalcolate");
+    }
+
+    #[test]
+    fn riscrivere_un_messaggio_in_coda_non_perde_i_tratti_incollati() {
+        let mut c = Composer::default();
+        c.insert_pasted("log lungo");
+        c.start_edit("a", "in coda");
+        assert!(c.pasted().is_empty());
+        c.start_edit("b", "altro in coda");
+        c.end_edit();
+        assert_eq!(c.pasted(), std::slice::from_ref(&(0..9)));
+        c.insert("!");
+        c.undo();
+        assert_eq!(c.pasted(), std::slice::from_ref(&(0..9)));
+    }
+
+    #[test]
     fn attachments_count_as_content() {
         let mut c = Composer::default();
         assert!(c.is_empty() && !c.has_content());
@@ -1302,7 +1354,7 @@ mod tests {
         });
         inline.insert("vedi ");
         inline.insert_pasted("fn a() {}");
-        assert_eq!(inline.pasted(), &[5..13]);
+        assert_eq!(inline.pasted(), &[5..14]);
         assert!(inline.pasted_blocks(Path::new("C:\\ws")).is_empty());
         // Testo cambiato: non coincide più con la copia.
         let mut changed = Composer::default();
