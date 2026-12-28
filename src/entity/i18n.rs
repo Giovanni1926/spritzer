@@ -717,6 +717,8 @@ static EN: &[(&str, &str)] = &[
     ("nuovo", "new"),
     ("eliminato", "deleted"),
     ("Apri diff", "Open diff"),
+    ("File modificato sia da te sia dal delegato:", "File changed by both you and the delegate:"),
+    ("File modificato anche da «{}» ({}):", "File also changed by “{}” ({}):"),
     ("altre righe: {}", "more lines: {}"),
     ("Vai in fondo", "Go to the end"),
     ("Modalità copia", "Copy mode"),

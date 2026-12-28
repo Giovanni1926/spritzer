@@ -30,7 +30,7 @@ use crate::control::input::{Wake, Waker};
 use crate::control::workspace::Program;
 use crate::entity::chat::delegation::{
     self, CheckError, DelegateCard, DelegateDecision, DelegateOutcome, DelegateRow, DelegateStatus, CODEX_TOOL_TIMEOUT_SEC,
-    ENV_ADDR, ENV_TOKEN, FLAG_DELEGATE, KnownDelegate, MCP_SERVER,
+    ENV_ADDR, ENV_TOKEN, FLAG_DELEGATE, KnownDelegate, MCP_SERVER, PeerConflict, WorkPeriod,
 };
 use crate::entity::chat::options::Catalog;
 use crate::entity::chat::project_agents::{ProjectAgent, same_name};
@@ -230,6 +230,26 @@ impl Slot {
         self.runs.iter().map(|r| (r.id.as_str(), r.agent.name.as_str(), r.status_now())).collect()
     }
 
+    /// Ricalcola i file in comune fra le deleghe, anche di quelle finite (#287).
+    fn refresh_peers(&mut self) {
+        let found: Vec<Vec<PeerConflict>> = self
+            .runs
+            .iter()
+            .map(|me| {
+                let others: Vec<_> = self
+                    .runs
+                    .iter()
+                    .filter(|r| r.id != me.id)
+                    .map(|r| (r.id.as_str(), r.agent.name.as_str(), r.work.as_slice()))
+                    .collect();
+                delegation::peer_conflicts(&me.cwd, &me.work, &others)
+            })
+            .collect();
+        for (run, peers) in self.runs.iter_mut().zip(found) {
+            run.peers = peers;
+        }
+    }
+
     /// Prossimo id mai usato nella conversazione, nemmeno dalle schede salvate (`taken`).
     fn next_id(&mut self, taken: &[String]) -> String {
         loop {
@@ -276,11 +296,17 @@ struct DelegateRun {
     denials: Vec<String>,
     /// File modificati anche dal delegante durante questa delega (#263).
     conflicts: Vec<String>,
+    /// Periodi di lavoro, uno per turno: servono a sapere chi ha lavorato insieme a chi (#287).
+    work: Vec<WorkPeriod>,
+    /// File modificati anche da altri delegati (#287).
+    peers: Vec<PeerConflict>,
     /// Chiamate MCP che aspettano il resoconto. Chi ha smesso di aspettare resta qui finché un
     /// invio non fallisce.
     waiters: Vec<Sender<BridgeEvent>>,
     last_result: Option<String>,
-    /// Il delegante ha già ricevuto `last_result` (#289).
+    /// L'ultimo resoconto come l'ha chiuso [`finalize_run`], per riconoscerne uno nuovo.
+    closed_as: Option<String>,
+    /// `last_result` è già arrivato al delegante: da lì non cambia più.
     report_read: bool,
     /// Che cosa fa il resoconto se il delegante non l'ha letto (#289).
     wake: ReportWake,
@@ -321,6 +347,7 @@ impl DelegateRun {
         self.last_error = None;
         self.denials.clear();
         self.last_result = None;
+        self.closed_as = None;
         self.report_read = false;
         self.wake = ReportWake::Wakes;
         self.status = None;
@@ -330,6 +357,7 @@ impl DelegateRun {
         self.report = None;
         self.detail = None;
         self.conflicts.clear();
+        self.work.push(WorkPeriod { start: now, ..Default::default() });
         self.started_at = now;
         self.turn_from = self.conversation.entries().len();
         self.turn_started = Instant::now();
@@ -371,11 +399,37 @@ impl DelegateRun {
             past: false,
         }
     }
-}
 
-struct Finalized {
-    text: String,
-    notice: Option<ChatError>,
+    /// Aggiorna i file del periodo di lavoro corrente; `true` se sono cambiati.
+    fn record_work(&mut self) -> bool {
+        let entries = self.conversation.entries();
+        let files = delegation::work_files(&entries[self.turn_from.min(entries.len())..]);
+        match self.work.last_mut() {
+            Some(period) if period.files != files => {
+                period.files = files;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Consegna al delegante il resoconto dell'ultimo turno con `send`, che dice se è arrivato: è
+    /// l'unica strada, per chi aspettava, per gli strumenti e per il risveglio. Al primo arrivo il
+    /// testo riceve l'avviso sui file in comune con gli altri delegati noto in quel momento (#287),
+    /// non cambia più e risulta letto. `false` se non c'è un resoconto o non è arrivato.
+    fn deliver(&mut self, send: impl FnOnce(&str) -> bool) -> bool {
+        let Some(text) = &self.last_result else { return false };
+        if self.report_read {
+            return send(text);
+        }
+        let text = delegation::with_peer_warning(text, &self.peers);
+        let arrived = send(&text);
+        if arrived {
+            self.last_result = Some(text);
+            self.report_read = true;
+        }
+        arrived
+    }
 }
 
 /// Server MCP e sessioni di delega di tutte le conversazioni aperte.
@@ -414,12 +468,14 @@ fn reply_done(reply: Sender<BridgeEvent>, text: impl Into<String>, is_error: boo
     let _ = reply.send(BridgeEvent::Done { text: text.into(), is_error });
 }
 
-/// Consegna un resoconto al delegante. `false` se la chiamata non aspettava più.
-fn deliver(reply: &Sender<BridgeEvent>, text: &str) -> bool {
+/// Manda un resoconto a una chiamata. `false` se non aspettava più.
+fn send_report(reply: &Sender<BridgeEvent>, text: &str) -> bool {
     reply.send(BridgeEvent::Done { text: text.to_string(), is_error: false }).is_ok()
 }
 
-fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Finalized {
+/// Chiude il turno del delegato: resoconto, esito e consegna a chi aspettava. Restituisce l'errore da
+/// mostrare all'utente, se il turno è fallito.
+fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Option<ChatError> {
     let entries = run.conversation.entries();
     let from = run.turn_from.min(entries.len());
     let report = delegation::extract_report(&entries[from..]);
@@ -445,20 +501,26 @@ fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Fina
     let detail = (!details.is_empty()).then(|| details.join(" · "));
     let can_continue = run.continuable();
     let text = delegation::format_finished(&run.id, &run.agent.name, run.agent.engine, outcome, &files, detail.as_deref(), &report, can_continue);
-    // Il delegato può continuare da solo dopo la fine del turno: il resoconto nuovo è da leggere.
-    if run.last_result.as_ref() != Some(&text) {
+    // Senza l'avviso fra delegati, che si aggiunge alla consegna (#287). Il delegato può continuare
+    // da solo dopo la fine del turno: se dice altro il resoconto è di nuovo da leggere (#289).
+    if run.closed_as.as_ref() != Some(&text) {
+        run.closed_as = Some(text.clone());
+        run.last_result = Some(text.clone());
         run.report_read = false;
     }
-    run.last_result = Some(text.clone());
     run.status = None;
     run.state = DelegateStatus::from_outcome(outcome);
     run.ended_at = Some(now_ms().max(run.started_at));
     run.report = Some(report);
     run.detail = detail;
-    for w in run.waiters.drain(..) {
-        run.report_read |= deliver(&w, &text);
+    let ended = run.ended_at;
+    if let Some(period) = run.work.last_mut() {
+        period.end = period.end.or(ended);
     }
-    let notice = (outcome == DelegateOutcome::Error).then(|| match &run.last_error {
+    // Se nessuno riceve adesso, il resoconto resta da leggere e l'avviso si decide alla consegna.
+    let waiters = std::mem::take(&mut run.waiters);
+    run.deliver(|text| waiters.iter().fold(false, |arrived, w| send_report(w, text) || arrived));
+    (outcome == DelegateOutcome::Error).then(|| match &run.last_error {
         Some(e) => ChatError {
             kind: e.kind,
             message: format!("Delegato «{}» ({}): {}", run.agent.name, run.agent.engine.name(), e.message),
@@ -469,13 +531,12 @@ fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Fina
             message: format!("Delegato «{}» ({}): il turno è fallito", run.agent.name, run.agent.engine.name()),
             detail: note.map(str::to_string),
         },
-    });
-    Finalized { text, notice }
+    })
 }
 
 /// Interrompe subito il turno del delegato: comando di interruzione, processo fermato, turno
 /// chiuso come interrotto e resoconto finale inviato a chi aspettava.
-fn stop_run(run: &mut DelegateRun, keys: &mut Keys, note: &str) -> Finalized {
+fn stop_run(run: &mut DelegateRun, keys: &mut Keys, note: &str) {
     let commands = run.conversation.interrupt().commands;
     run.send(commands);
     shut_run(run, keys);
@@ -483,7 +544,7 @@ fn stop_run(run: &mut DelegateRun, keys: &mut Keys, note: &str) -> Finalized {
     if run.working() {
         let _ = run.conversation.apply(ChatEvent::TurnEnded { end: TurnEnd::Interrupted }, now);
     }
-    finalize_run(run, TurnEnd::Interrupted, Some(note))
+    let _ = finalize_run(run, TurnEnd::Interrupted, Some(note));
 }
 
 /// Ferma il processo del delegato; la delega resta, con ciò che ha prodotto.
@@ -507,6 +568,7 @@ fn run_card(run: &DelegateRun) -> DelegateCard {
     card.detail = run.detail.clone();
     card.files = delegation::touched_files(run.conversation.entries());
     card.conflicts = run.conflicts.clone();
+    card.peer_conflicts = run.peers.clone();
     card
 }
 
@@ -599,7 +661,7 @@ impl DelegateHub {
         }
         for mut run in slot.runs {
             if run.working() {
-                let _ = stop_run(&mut run, &mut self.keys, "la conversazione è stata chiusa");
+                stop_run(&mut run, &mut self.keys, "la conversazione è stata chiusa");
             } else {
                 shut_run(&mut run, &mut self.keys);
             }
@@ -622,7 +684,7 @@ impl DelegateHub {
         let Some(slot) = self.slots.get_mut(&pane) else { return };
         for run in &mut slot.runs {
             if run.working() {
-                let _ = stop_run(run, &mut self.keys, "interrotto perché il delegante è stato fermato");
+                stop_run(run, &mut self.keys, "interrotto perché il delegante è stato fermato");
             }
             run.wake = ReportWake::Silent;
         }
@@ -771,10 +833,16 @@ impl DelegateHub {
         }
         let files = delegation::touched_files(run.conversation.entries());
         run.conflicts = delegation::common_files(&run.cwd, parent_touched, run.started_at, &files);
+        // I file in comune fra delegati vanno saputi prima di chiudere il resoconto (#287).
+        let moved = run.record_work();
+        let Some(slot) = self.slots.get_mut(&pane) else { return };
+        if moved {
+            slot.refresh_peers();
+        }
+        let Some(run) = slot.run_mut(&id) else { return };
         // Se c'erano messaggi in coda il turno è ripartito subito: la delega non è ancora finita.
         if let Some(end) = turn_end.filter(|_| !run.working()) {
-            let fin = finalize_run(run, end, None);
-            if let Some(error) = fin.notice {
+            if let Some(error) = finalize_run(run, end, None) {
                 notices.push(Notice { pane, error });
             }
         } else if run.working() && run.state != DelegateStatus::WaitingPermission {
@@ -792,8 +860,7 @@ impl DelegateHub {
                 if run.last_error.is_none() {
                     run.last_error = Some(ChatError::new(ErrorKind::Process, detail));
                 }
-                let fin = finalize_run(run, TurnEnd::Failed, None);
-                if let Some(error) = fin.notice {
+                if let Some(error) = finalize_run(run, TurnEnd::Failed, None) {
                     notices.push(Notice { pane, error });
                 }
             }
@@ -933,8 +1000,11 @@ impl DelegateHub {
             last_error: None,
             denials: Vec::new(),
             conflicts: Vec::new(),
+            work: vec![WorkPeriod { start: started_at, ..Default::default() }],
+            peers: Vec::new(),
             waiters,
             last_result: None,
+            closed_as: None,
             report_read: false,
             wake: ReportWake::Wakes,
             quiet: None,
@@ -1033,8 +1103,8 @@ impl DelegateHub {
             return self.reply_past(pane, id, reply, parents);
         }
         let Some(run) = self.run_mut(pane, id) else { return };
-        if let Some(text) = &run.last_result {
-            run.report_read |= deliver(&reply, text);
+        if run.last_result.is_some() {
+            run.deliver(|text| send_report(&reply, text));
         } else if run.working() {
             let _ = reply.send(BridgeEvent::Started { id: run.id.clone() });
             run.waiters.push(reply);
@@ -1048,11 +1118,10 @@ impl DelegateHub {
             return self.reply_past(pane, id, reply, parents);
         }
         let Some(run) = self.slots.get_mut(&pane).and_then(|s| s.run_mut(id)) else { return };
-        let text = match &run.last_result {
-            Some(text) if !run.working() => text.clone(),
-            _ => stop_run(run, &mut self.keys, "fermato con `delegate_stop`").text,
-        };
-        run.report_read |= deliver(&reply, &text);
+        if run.working() || run.last_result.is_none() {
+            stop_run(run, &mut self.keys, "fermato con `delegate_stop`");
+        }
+        run.deliver(|text| send_report(&reply, text));
     }
 
     /// Schede delle deleghe della conversazione `pane`, in ordine di avvio.
@@ -1147,7 +1216,7 @@ impl DelegateHub {
     /// un turno in corso.
     pub fn stop_ui(&mut self, pane: u32, id: &str) -> bool {
         let Some(run) = self.slots.get_mut(&pane).and_then(|s| s.run_mut(id)).filter(|r| r.working()) else { return false };
-        let _ = stop_run(run, &mut self.keys, "fermato dall'utente");
+        stop_run(run, &mut self.keys, "fermato dall'utente");
         run.wake = ReportWake::Joins;
         true
     }
@@ -1198,8 +1267,15 @@ impl DelegateHub {
     /// `waiters` al primo invio fallito, senza toccare le altre in attesa della stessa delega.
     fn handle_still_working(&mut self, token: &str, id: Option<String>, reply: Sender<(String, bool)>) {
         let pane = self.pane_of_token(token);
+        // Il turno può essersi appena chiuso: ciò che parte da qui è il resoconto.
+        if let Some(run) = pane.zip(id.as_deref()).and_then(|(pane, id)| self.run_mut(pane, id))
+            && !run.working()
+            && run.last_result.is_some()
+        {
+            run.deliver(|text| reply.send((text.to_string(), false)).is_ok());
+            return;
+        }
         let slot = pane.and_then(|pane| self.slots.get(&pane));
-        let asked = id.clone();
         let answer = match (slot, id) {
             (None, _) => ("Token di delega non valido o conversazione chiusa.".to_string(), true),
             // La chiamata non ha fatto in tempo a sapere il suo id.
@@ -1213,21 +1289,10 @@ impl DelegateHub {
                     let files = delegation::touched_files(entries);
                     (delegation::format_still_working(&run.id, &run.agent.name, run.agent.engine, elapsed, &activity, &files), false)
                 }
-                Some(run) => match &run.last_result {
-                    Some(text) => (text.clone(), false),
-                    None => (format!("La delega {id} non è in corso."), true),
-                },
+                Some(_) => (format!("La delega {id} non è in corso."), true),
             },
         };
-        // La risposta di una delega appena conclusa è il suo resoconto.
-        if reply.send(answer).is_ok()
-            && let (Some(pane), Some(id)) = (pane, asked)
-            && let Some(run) = self.run_mut(pane, &id)
-            && !run.working()
-            && run.last_result.is_some()
-        {
-            run.report_read = true;
-        }
+        let _ = reply.send(answer);
     }
 
     /// Messaggio che risveglia il delegante `pane`, se è il momento (#289): da chiamare quando
@@ -1239,9 +1304,10 @@ impl DelegateHub {
             slot.runs.iter().map(|r| wake::RunState { working: r.working(), read: r.report_read, wake: r.wake }).collect();
         let mut reports = Vec::new();
         for i in wake::due(wake::is_free(delegator), &runs) {
-            let run = &mut slot.runs[i];
-            run.report_read = true;
-            reports.extend(run.last_result.clone());
+            slot.runs[i].deliver(|text| {
+                reports.push(text.to_string());
+                true
+            });
         }
         (!reports.is_empty()).then(|| wake::message(&reports))
     }
@@ -1686,7 +1752,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::{PermissionKind, PermissionRequest, Step, StepKind};
+    use crate::entity::chat::{ChangeKind, FileChange, PermissionKind, PermissionRequest, Step, StepKind};
     use serde_json::json;
     use std::sync::mpsc::{Receiver, channel};
 
@@ -1723,8 +1789,11 @@ mod tests {
             last_error: None,
             denials: Vec::new(),
             conflicts: Vec::new(),
+            work: Vec::new(),
+            peers: Vec::new(),
             waiters: Vec::new(),
             last_result: None,
+            closed_as: None,
             report_read: false,
             wake: ReportWake::Wakes,
             quiet: None,
@@ -2010,6 +2079,97 @@ mod tests {
 
     fn pairs(items: &[(&str, DelegateStatus)]) -> Vec<(String, DelegateStatus)> {
         items.iter().map(|(id, s)| (id.to_string(), *s)).collect()
+    }
+
+    // ---------- file in comune fra delegati (#287) ----------
+
+    fn edits(path: &str) -> ChatEvent {
+        ChatEvent::File { change: FileChange { id: "f1".into(), path: path.into(), kind: ChangeKind::Modify, ..Default::default() } }
+    }
+
+    /// I periodi si misurano in millisecondi: separa ciò che il test vuole in momenti diversi.
+    fn tick() {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    fn peers_of(bench: &Bench, id: &str) -> Vec<(String, String)> {
+        let card = bench.hub.cards_of(1).into_iter().find(|c| c.id == id).unwrap();
+        card.peer_conflicts.into_iter().map(|c| (c.path, c.id)).collect()
+    }
+
+    fn shared(path: &str, id: &str) -> Vec<(String, String)> {
+        vec![(path.to_string(), id.to_string())]
+    }
+
+    #[test]
+    fn stesso_file_da_due_delegati_insieme_avvisa_entrambi_e_entra_nel_resoconto_non_consegnato() {
+        let mut bench = Bench::new("comune");
+        let first = bench.delegate("m-uno");
+        let second = bench.call("delegate", json!({ "engine": "opencode", "model": "m-due", "task": "t", "wait": false }));
+        assert!(got(&second).done.is_some(), "con wait: false risponde subito");
+        tick();
+        bench.events(vec![("d1", edits("src/a.rs")), ("d2", edits("src/a.rs"))]);
+        assert_eq!(peers_of(&bench, "d1"), shared("src/a.rs", "d2"));
+        assert_eq!(peers_of(&bench, "d2"), shared("src/a.rs", "d1"));
+        bench.events(vec![("d1", END), ("d2", END)]);
+        let waited = got(&first).done.unwrap().0;
+        assert!(waited.contains("file modificati anche da «m-due» (d2): src/a.rs"), "{waited}");
+        let collected = got(&bench.call("delegate_result", json!({ "id": "d2" }))).done.unwrap().0;
+        assert!(collected.contains("file modificati anche da «m-uno» (d1): src/a.rs"), "{collected}");
+    }
+
+    #[test]
+    fn un_resoconto_gia_consegnato_non_cambia_e_si_aggiorna_solo_la_scheda() {
+        let mut bench = Bench::new("consegnato");
+        let first = bench.delegate("m-uno");
+        let _second = bench.delegate("m-due");
+        tick();
+        bench.events(vec![("d1", edits("a.rs")), ("d1", END)]);
+        let delivered = got(&first).done.unwrap().0;
+        assert!(!delivered.contains("anche da"), "{delivered}");
+        bench.events(vec![("d2", edits("a.rs"))]);
+        assert_eq!(peers_of(&bench, "d1"), shared("a.rs", "d2"));
+        let again = got(&bench.call("delegate_result", json!({ "id": "d1" }))).done.unwrap().0;
+        assert_eq!(again, delivered);
+    }
+
+    #[test]
+    fn un_resoconto_raccolto_dopo_dice_i_conflitti_nati_quando_la_delega_era_finita() {
+        let mut bench = Bench::new("dopo");
+        bench.call("delegate", json!({ "engine": "opencode", "model": "m-uno", "task": "t", "wait": false }));
+        bench.call("delegate", json!({ "engine": "opencode", "model": "m-due", "task": "t", "wait": false }));
+        tick();
+        bench.events(vec![("d1", edits("a.rs")), ("d1", END), ("d2", edits("a.rs"))]);
+        let late = got(&bench.call("delegate_result", json!({ "id": "d1" }))).done.unwrap().0;
+        assert!(late.contains("file modificati anche da «m-due» (d2): a.rs"), "{late}");
+    }
+
+    #[test]
+    fn deleghe_una_dopo_l_altra_non_danno_avvisi() {
+        let mut bench = Bench::new("sequenza");
+        let _first = bench.delegate("m-uno");
+        tick();
+        bench.events(vec![("d1", edits("a.rs")), ("d1", END)]);
+        tick();
+        let second = bench.delegate("m-due");
+        bench.events(vec![("d2", edits("a.rs")), ("d2", END)]);
+        assert!(peers_of(&bench, "d1").is_empty() && peers_of(&bench, "d2").is_empty());
+        let report = got(&second).done.unwrap().0;
+        assert!(!report.contains("anche da"), "{report}");
+    }
+
+    #[test]
+    fn file_in_comune_fra_il_delegante_e_due_delegati() {
+        let mut bench = Bench::new("tutti");
+        bench.parent.touched = vec![(u64::MAX, "a.rs".to_string())];
+        let _first = bench.delegate("m-uno");
+        let _second = bench.delegate("m-due");
+        tick();
+        bench.events(vec![("d1", edits("a.rs")), ("d2", edits("a.rs"))]);
+        for card in bench.hub.cards_of(1) {
+            assert_eq!(card.conflicts, vec!["a.rs".to_string()], "{}", card.id);
+            assert_eq!(card.peer_conflicts.len(), 1, "{}", card.id);
+        }
     }
 
     #[test]
@@ -2418,9 +2578,10 @@ mod tests {
         assert_eq!(card.status, DelegateStatus::Running);
         // Al turno chiuso l'esito è «rifiutato» e il dettaglio nomina il comando rifiutato.
         let run = hub.run_mut(1, "d1").unwrap();
-        let fin = finalize_run(run, TurnEnd::Completed, None);
+        let _ = finalize_run(run, TurnEnd::Completed, None);
+        let text = run.last_result.clone().unwrap();
         assert_eq!(run.state, DelegateStatus::Rejected);
-        assert!(fin.text.contains("Esito: rifiutato") && fin.text.contains("comando rifiutato"));
+        assert!(text.contains("Esito: rifiutato") && text.contains("comando rifiutato"));
         let _ = card;
     }
 

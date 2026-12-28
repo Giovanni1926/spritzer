@@ -903,6 +903,9 @@ pub struct DelegateCard {
     /// File modificati anche dal delegante durante la delega (#263), con il loro percorso.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
+    /// File modificati anche da un altro delegato che lavorava nello stesso periodo (#287).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_conflicts: Vec<PeerConflict>,
 }
 
 impl Default for DelegateCard {
@@ -921,6 +924,7 @@ impl Default for DelegateCard {
             detail: None,
             files: Vec::new(),
             conflicts: Vec::new(),
+            peer_conflicts: Vec::new(),
         }
     }
 }
@@ -1168,6 +1172,101 @@ pub fn common_files(cwd: &Path, delegator: &[(u64, String)], since: u64, delegat
 /// Testo dell'avviso sui file in comune da mettere nel resoconto del delegante (#263).
 pub fn conflicts_warning(files: &[String]) -> Option<String> {
     (!files.is_empty()).then(|| format!("file modificati anche dal delegante: {}", files.join(", ")))
+}
+
+// ---------- file in comune fra delegati (#287) ----------
+
+/// File modificato anche da un altro delegato: percorso come lo ha scritto il delegato a cui si
+/// riferisce l'avviso, e chi è l'altro.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PeerConflict {
+    pub path: String,
+    pub id: String,
+    pub agent: String,
+}
+
+/// Un periodo di lavoro di un delegato (un turno, con la sua coda di messaggi): una delega
+/// continuata ne ha più d'uno. `end` manca finché lavora.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkPeriod {
+    pub start: u64,
+    pub end: Option<u64>,
+    /// File toccati in questo periodo.
+    pub files: Vec<String>,
+}
+
+impl WorkPeriod {
+    /// I due periodi hanno un tratto in comune: finire e cominciare nello stesso istante non basta.
+    fn overlaps(&self, other: &Self) -> bool {
+        self.start < other.end.unwrap_or(u64::MAX) && other.start < self.end.unwrap_or(u64::MAX)
+    }
+}
+
+/// Percorsi toccati nei blocchi `entries` di un periodo, compresi i nomi nuovi dei rinominati.
+pub fn work_files(entries: &[Entry]) -> Vec<String> {
+    touched_files(entries)
+        .into_iter()
+        .flat_map(|f| {
+            let renamed = match f.kind {
+                TouchedKind::Renamed(to) => Some(to),
+                _ => None,
+            };
+            std::iter::once(f.path).chain(renamed)
+        })
+        .collect()
+}
+
+/// File di `mine` modificati anche da un altro delegato (`others`: id, agente, periodi) in un
+/// periodo sovrapposto a quello in cui li ha modificati lui (#287). Due lavori in sequenza non
+/// danno nulla.
+pub fn peer_conflicts(cwd: &Path, mine: &[WorkPeriod], others: &[(&str, &str, &[WorkPeriod])]) -> Vec<PeerConflict> {
+    let mut out: Vec<PeerConflict> = Vec::new();
+    for (id, agent, theirs) in others {
+        for period in mine {
+            let their_files: Vec<String> = theirs
+                .iter()
+                .filter(|p| p.overlaps(period))
+                .flat_map(|p| &p.files)
+                .map(|f| normalize_path(cwd, f))
+                .collect();
+            for path in &period.files {
+                let key = normalize_path(cwd, path);
+                if !key.is_empty()
+                    && their_files.contains(&key)
+                    && !out.iter().any(|c| c.id == *id && normalize_path(cwd, &c.path) == key)
+                {
+                    out.push(PeerConflict { path: path.clone(), id: id.to_string(), agent: agent.to_string() });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Gli avvisi raccolti per delegato: id, agente e i suoi file in comune.
+pub fn peer_groups(conflicts: &[PeerConflict]) -> Vec<(&str, &str, Vec<&str>)> {
+    let mut out: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    for c in conflicts {
+        match out.iter_mut().find(|(id, _, _)| *id == c.id) {
+            Some((_, _, paths)) => paths.push(&c.path),
+            None => out.push((&c.id, &c.agent, vec![&c.path])),
+        }
+    }
+    out
+}
+
+/// Il resoconto `report` con in coda, fuori dal recinto, l'avviso sui file in comune con gli altri
+/// delegati (#287).
+pub fn with_peer_warning(report: &str, conflicts: &[PeerConflict]) -> String {
+    let warnings: Vec<String> = peer_groups(conflicts)
+        .iter()
+        .map(|(id, agent, paths)| format!("file modificati anche da «{agent}» ({id}): {}", paths.join(", ")))
+        .collect();
+    if warnings.is_empty() {
+        return report.to_string();
+    }
+    format!("{report}\n\nAvviso di Spritzer: {}", warnings.join(" · "))
 }
 
 /// Estrae il testo di risposta del delegato nei blocchi `entries` del turno, impedendo la chiusura
@@ -1890,6 +1989,68 @@ mod tests {
         let out = format_finished("d1", "documentatore", Engine::Copilot, DelegateOutcome::Finished, &files, Some(&detail), &report, false);
         assert!(out.contains("file modificati anche dal delegante") && out.contains("src/cart.ts"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn period(start: u64, end: Option<u64>, files: &[&str]) -> WorkPeriod {
+        WorkPeriod { start, end, files: files.iter().map(|f| f.to_string()).collect() }
+    }
+
+    #[test]
+    fn file_in_comune_fra_delegati_solo_se_hanno_lavorato_insieme() {
+        let cwd = Path::new("C:\\p");
+        let a = vec![period(10, Some(30), &["src/a.rs", "src/solo.rs"])];
+        let b = vec![period(20, None, &["C:\\p\\src\\A.rs"])];
+        let seen = peer_conflicts(cwd, &a, &[("d2", "revisore", &b)]);
+        assert_eq!(seen, vec![PeerConflict { path: "src/a.rs".into(), id: "d2".into(), agent: "revisore".into() }]);
+        let other = peer_conflicts(cwd, &b, &[("d1", "documentatore", &a)]);
+        assert_eq!(other[0].path, "C:\\p\\src\\A.rs", "ognuno col suo percorso");
+        assert_eq!(other[0].id, "d1");
+        // In sequenza, anche se il secondo comincia nell'istante in cui finisce il primo.
+        let later = vec![period(30, None, &["src/a.rs"])];
+        assert!(peer_conflicts(cwd, &a, &[("d3", "x", &later)]).is_empty());
+        assert!(peer_conflicts(cwd, &later, &[("d1", "x", &a)]).is_empty());
+    }
+
+    #[test]
+    fn una_delega_continuata_conta_i_file_del_periodo_sovrapposto() {
+        let cwd = Path::new("C:\\p");
+        // La prima ha toccato a.rs da sola; continuata mentre lavora la seconda, ha toccato b.rs.
+        let a = vec![period(10, Some(20), &["a.rs"]), period(40, None, &["b.rs"])];
+        let b = vec![period(30, Some(60), &["a.rs", "b.rs"])];
+        let found: Vec<String> = peer_conflicts(cwd, &a, &[("d2", "x", &b)]).into_iter().map(|c| c.path).collect();
+        assert_eq!(found, vec!["b.rs".to_string()]);
+    }
+
+    #[test]
+    fn avviso_nel_resoconto_raccolto_per_delegato() {
+        let conflict = |path: &str, id: &str| PeerConflict { path: path.into(), id: id.into(), agent: "documentatore".into() };
+        let all = [conflict("a.rs", "d2"), conflict("b.rs", "d3"), conflict("c.rs", "d2")];
+        assert_eq!(peer_groups(&all), vec![("d2", "documentatore", vec!["a.rs", "c.rs"]), ("d3", "documentatore", vec!["b.rs"])]);
+        let out = with_peer_warning("resoconto", &all);
+        assert!(out.starts_with("resoconto\n\n"), "{out}");
+        assert!(out.contains("file modificati anche da «documentatore» (d2): a.rs, c.rs"), "{out}");
+        assert_eq!(with_peer_warning("resoconto", &[]), "resoconto");
+    }
+
+    #[test]
+    fn i_rinominati_contano_con_entrambi_i_nomi() {
+        let mut c = Conversation::default();
+        c.apply(
+            ChatEvent::File {
+                change: FileChange { id: "f1".into(), path: "a.rs".into(), kind: ChangeKind::Rename("b.rs".into()), ..Default::default() },
+            },
+            1,
+        );
+        assert_eq!(work_files(c.entries()), vec!["a.rs".to_string(), "b.rs".to_string()]);
+    }
+
+    #[test]
+    fn una_scheda_salvata_prima_dell_avviso_fra_delegati_si_legge() {
+        let old = r#"{"id":"d1","agent":"documentatore","engine":"copilot","task":"t","status":"finished","started_at":1,"conflicts":["a.rs"]}"#;
+        let card: DelegateCard = serde_json::from_str(old).unwrap();
+        assert_eq!(card.conflicts, vec!["a.rs".to_string()]);
+        assert!(card.peer_conflicts.is_empty());
+        assert!(!serde_json::to_string(&card).unwrap().contains("peer_conflicts"));
     }
 
     #[test]
