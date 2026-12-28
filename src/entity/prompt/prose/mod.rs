@@ -8,17 +8,19 @@
 //! 3. [`clause`] con [`lexicon`]: proposizioni con verbo, oggetto, negazione, condizioni e ambito;
 //! 4. [`props`]: pronomi risolti o senza riferimento;
 //! 5. [`cards`] con [`dev_lexicon`]: schede con classe d'azione, bersagli e fatti confrontabili;
-//! 6. [`pairs`]: quali coppie confrontare e con che verdetto, con l'aiuto del modello ([`Judge`]);
+//! 6. [`pairs`]: quali coppie confrontare e con che verdetto, con l'aiuto di un [`Judge`];
 //! 7. [`findings`]: risultati da mostrare.
 //!
-//! Li mette in fila [`analyze`].
+//! Li mette in fila [`analyze`]. Il giudice è l'analista di SmallMonk: [`ask`] scrive la richiesta e
+//! legge la risposta.
 //!
-//! Tutto è puro e non aspetta mai: dizionari e modello rispondono con quello che hanno già
+//! Tutto è puro e non aspetta mai: dizionari e analista rispondono con quello che hanno già
 //! ([`Answer::Pending`] altrimenti) e l'analisi si rifà quando arrivano le risposte.
 
 #![allow(dead_code)]
 
 pub mod analyze;
+pub mod ask;
 pub mod cards;
 pub mod clause;
 pub mod dev_lexicon;
@@ -28,6 +30,7 @@ pub mod lexicon;
 pub mod normalize;
 pub mod pairs;
 pub mod props;
+pub mod sentence;
 
 use std::ops::Range;
 
@@ -257,7 +260,7 @@ pub enum Answer<T> {
     Ready(T),
     /// Chiesta: arriva dopo.
     Pending,
-    /// Non c'è (modello non scaricato o non leggibile): si va avanti con le sole regole.
+    /// Non c'è (analista assente, o risposta non valida): si va avanti con le sole regole.
     Missing,
 }
 
@@ -270,22 +273,31 @@ impl<T> Answer<T> {
     }
 }
 
-/// Modello che confronta due frasi (MiniLMv2 o il suo successore). Non blocca mai. La cornice
-/// ([`crate::entity::nli::profile::Profile::frame`]) la mette chi implementa.
+/// Che rapporto c'è fra due frasi, secondo chi giudica.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opinion {
+    /// Non possono valere insieme.
+    Contrast,
+    /// Dicono la stessa cosa.
+    Repetition,
+    Nothing,
+}
+
+/// Chi giudica quello che le regole non sanno decidere. Non blocca mai.
 pub trait Judge {
-    /// Confronto nei due versi di due frasi già corrette e con i pronomi risolti.
-    fn compare(&self, a: &str, b: &str) -> Answer<crate::entity::nli::Judgement>;
-    /// Qualità di una frase sola, se il modello ha la seconda testa.
-    fn quality(&self, _text: &str) -> Answer<crate::entity::nli::Quality> {
+    /// Confronto di due frasi già corrette e con i pronomi risolti.
+    fn compare(&self, a: &str, b: &str) -> Answer<Opinion>;
+    /// Una frase con un verbo vago dice lo stesso cosa cambiare?
+    fn is_precise(&self, _text: &str) -> Answer<bool> {
         Answer::Missing
     }
 }
 
-/// Nessun modello: solo le regole.
+/// Nessun giudice: solo le regole.
 pub struct NoJudge;
 
 impl Judge for NoJudge {
-    fn compare(&self, _a: &str, _b: &str) -> Answer<crate::entity::nli::Judgement> {
+    fn compare(&self, _a: &str, _b: &str) -> Answer<Opinion> {
         Answer::Missing
     }
 }
@@ -313,8 +325,8 @@ pub struct Finding {
     pub range: Range<usize>,
     /// L'altra frase della coppia, quella che viene prima.
     pub other: Option<Range<usize>>,
-    /// Sicuro abbastanza per «Da decidere»: lo dicono le regole, o il modello se il suo livello lo
-    /// permette.
+    /// Sicuro abbastanza per «Da decidere»: lo dicono solo le regole. Quello che vede l'analista è un
+    /// consiglio.
     pub certain: bool,
     /// Perché, in una frase nella lingua dell'interfaccia.
     pub reason: String,
@@ -330,7 +342,7 @@ pub struct Analysis {
     pub sentences: Vec<Sentence>,
     pub clauses: Vec<Clause>,
     pub findings: Vec<Finding>,
-    /// Mancano ancora risposte dei dizionari o del modello: l'analisi va rifatta quando arrivano.
+    /// Mancano ancora risposte dei dizionari o dell'analista: l'analisi va rifatta quando arrivano.
     pub pending: bool,
 }
 

@@ -87,11 +87,14 @@ impl ChatPane {
         agent: String,
         task: String,
     ) -> Self {
+        let mut view = View::default();
+        // L'elenco degli agenti richiamati è della conversazione delegante (#290).
+        view.agents.hidden = true;
         Self {
             engine,
             conversation,
             session: None,
-            view: View::default(),
+            view,
             start: Default::default(),
             file: ChatFile::default(),
             link: ChatLink::Delegate { parent, run, agent, task },
@@ -184,6 +187,12 @@ impl ChatPane {
     /// Il turno è aperto: l'agente lavora o aspetta una risposta.
     pub(super) fn turn_open(&self) -> bool {
         self.conversation.turn_started().is_some()
+    }
+
+    /// Chiudere adesso farebbe perdere del lavoro: il turno è aperto, o l'agente l'ha chiuso
+    /// lasciando deleghe in corso (#286).
+    pub(super) fn at_work(&self) -> bool {
+        self.turn_open() || self.conversation.entries().iter().any(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.is_active()))
     }
 
     /// L'agente è acceso, e tiene lui la sua sessione.
@@ -316,10 +325,10 @@ pub(super) fn state_of(a: Activity) -> Option<&'static str> {
 /// memoria (centinaia di MB), non la conversazione.
 pub(super) const IDLE_TIMER: usize = 0x4346;
 const IDLE_CHECK_MS: u32 = 30_000;
-const IDLE: Duration = Duration::from_secs(5 * 60);
+pub(super) const IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// Niente in corso né in attesa, e la sessione si può riprendere (o non è ancora cominciata).
-fn can_rest(conv: &Conversation) -> bool {
+pub(super) fn can_rest(conv: &Conversation) -> bool {
     let running = |e: &crate::entity::chat::Entry| match &e.kind {
         EntryKind::Step(s) => s.status == StepStatus::Running,
         EntryKind::Delegate(c) => c.is_active(),
@@ -361,6 +370,7 @@ fn start_options(
         effort: options::start_effort(conv),
         mode: conv.mode(),
         mcp,
+        isolated: false,
     }
 }
 
@@ -438,9 +448,9 @@ impl App {
         self.subagents_follow();
     }
 
-    /// Il timer del riposo gira solo se c'è un agente acceso.
-    fn chat_watch_idle(&mut self) {
-        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running));
+    /// Il timer del riposo gira solo se c'è un agente acceso, anche un delegato (#288).
+    pub(super) fn chat_watch_idle(&mut self) {
+        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running)) || self.delegate.awake();
         if on != self.chat_idle_on {
             self.chat_idle_on = on;
             if on {
@@ -459,6 +469,7 @@ impl App {
                 chat.rest(now);
             }
         }
+        self.delegate.rest(now);
         self.chat_watch_idle();
     }
 
@@ -628,7 +639,7 @@ impl App {
         let Some(state) = self.panes.get(&id).and_then(PaneState::chat).map(ChatPane::state) else { return };
         self.set_state(id, state.map(str::to_string));
         self.chat_draft_later();
-        self.prompt_chat_changed(id);
+        self.chat_monk_cost_refresh(id);
         if self.tabs[self.active].layout.focus == id {
             self.update_title();
             self.chat_usage_changed();
@@ -642,7 +653,10 @@ impl App {
     pub(super) fn layout_chats(&mut self) {
         let covered = self.keys_elsewhere();
         let shown = self.shown().rects(self.pane_area(), GAP);
-        self.chat_cards_hidden(&shown.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+        let shown_ids: Vec<PaneId> = shown.iter().map(|(id, _)| *id).collect();
+        self.chat_cards_hidden(&shown_ids);
+        self.chat_spell_sync(&shown_ids);
+        self.chat_prose_sync();
         let focus = self.tabs[self.active].layout.focus;
         self.chat_sync_clock();
         let (dark, text) = (self.chat_theme.is_dark(), Some(self.config.chat_font_size).filter(|p| *p > 0.0));
@@ -949,6 +963,23 @@ mod tests {
         c.shut(3);
         assert!(!c.turn_open() && !c.running());
         assert_eq!(c.conversation.queue().iter().map(|q| q.message.text.as_str()).collect::<Vec<_>>(), ["due"]);
+    }
+
+    /// Il delegante ha chiuso il turno lasciando deleghe in corso (#286): chiudere la chat chiede
+    /// conferma lo stesso.
+    #[test]
+    fn una_delega_in_corso_conta_come_lavoro() {
+        use crate::entity::chat::delegation::{DelegateCard, DelegateOutcome};
+        let mut c = chat();
+        assert!(!c.at_work());
+        c.conversation.send(UserMessage::text("delega"), 1);
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta", 1);
+        event(&mut c, ChatEvent::Delegate { card: card.clone() });
+        event(&mut c, ChatEvent::TurnEnded { end: TurnEnd::Completed });
+        assert!(!c.turn_open() && c.at_work());
+        card.finish(DelegateOutcome::Finished, None, None, Vec::new(), 2);
+        event(&mut c, ChatEvent::Delegate { card });
+        assert!(!c.at_work());
     }
 
     #[test]

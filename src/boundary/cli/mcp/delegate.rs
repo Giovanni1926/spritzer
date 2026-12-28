@@ -8,7 +8,9 @@
 //!   ([`ENV_ADDR`], [`ENV_TOKEN`]) passate solo al processo dell'agente di quella chat;
 //! - inoltra in tempo reale le notifiche di avanzamento MCP (`notifications/progress`) e, prima
 //!   che scada il limite di attesa del motore chiamante, risponde «ancora al lavoro» con l'`id`
-//!   da passare a `delegate_result`.
+//!   da passare a `delegate_result`;
+//! - ogni `tools/call` gira in un thread suo (#285): il lettore di stdin continua a servire le
+//!   altre richieste, e le risposte, ognuna con il suo `id`, possono uscire in ordine diverso.
 
 use crate::boundary::system::project_agents;
 use crate::control::input::{Wake, Waker};
@@ -22,7 +24,8 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
@@ -32,44 +35,102 @@ const DEFAULT_PROTOCOL: &str = "2025-06-18";
 pub fn run_stdio() {
     let addr = std::env::var(ENV_ADDR).ok().filter(|s| !s.trim().is_empty());
     let token = std::env::var(ENV_TOKEN).ok().filter(|s| !s.trim().is_empty());
-    let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    serve_stdio(stdin.lock(), stdout.lock(), addr.as_deref(), token.as_deref());
+    let out = Arc::new(Mutex::new(std::io::stdout()));
+    serve_stdio(std::io::stdin().lock(), out.clone(), addr.as_deref(), token.as_deref());
+    // Le chiamate appese non si aspettano: finiscono con il processo. L'uscita resta occupata da
+    // qui in poi, così l'arresto non può troncare a metà una riga che uno di quei thread inizia ora.
+    std::mem::forget(out.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
 /// Ciclo JSON-RPC 2.0 su `input` / `out`, separato dalle variabili d'ambiente per i test.
-pub fn serve_stdio(input: impl BufRead, mut out: impl Write, addr: Option<&str>, token: Option<&str>) {
+///
+/// Ritorna alla chiusura di `input` senza aspettare le chiamate in corso: restituisce i thread
+/// ancora da raccogliere, che scrivono su `out` la loro risposta quando arriva.
+pub fn serve_stdio<W: Write + Send + 'static>(
+    input: impl BufRead,
+    out: Arc<Mutex<W>>,
+    addr: Option<&str>,
+    token: Option<&str>,
+) -> Vec<JoinHandle<()>> {
+    let mut calls: Vec<JoinHandle<()>> = Vec::new();
     for line in input.lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(Value::Array(batch)) => {
-                let mut replies = Vec::new();
-                for m in &batch {
-                    if let Some(r) = handle_rpc(m, addr, token, &mut out) {
-                        replies.push(r);
-                    }
+        let msg = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => msg,
+            Err(e) => {
+                let error = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32700, "message": format!("JSON non valido: {e}") }
+                });
+                if !send_line(&out, &error) {
+                    break;
                 }
-                (!replies.is_empty()).then_some(Value::Array(replies))
+                continue;
             }
-            Ok(msg) => handle_rpc(&msg, addr, token, &mut out),
-            Err(e) => Some(json!({
-                "jsonrpc": "2.0",
-                "id": null,
-                "error": { "code": -32700, "message": format!("JSON non valido: {e}") }
-            })),
         };
-        if let Some(r) = reply {
-            if writeln!(out, "{r}").and_then(|()| out.flush()).is_err() {
-                break;
-            }
+        let slow = match &msg {
+            Value::Array(batch) => batch.iter().any(is_tool_call),
+            single => is_tool_call(single),
+        };
+        if slow {
+            let out = out.clone();
+            let addr = addr.map(str::to_string);
+            let token = token.map(str::to_string);
+            calls.retain(|c| !c.is_finished());
+            calls.push(std::thread::spawn(move || {
+                if let Some(r) = handle_message(&msg, addr.as_deref(), token.as_deref(), &out) {
+                    send_line(&out, &r);
+                }
+            }));
+        } else if let Some(r) = handle_message(&msg, addr, token, &out)
+            && !send_line(&out, &r)
+        {
+            break;
         }
     }
+    calls
 }
 
-fn handle_rpc(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &mut impl Write) -> Option<Value> {
+/// Scrive un messaggio come riga intera: l'uscita è condivisa fra lettore e chiamate, e il lucchetto
+/// tenuto per tutta la riga impedisce che avanzamenti e risposte si mescolino.
+fn send_line(out: &Mutex<impl Write>, msg: &Value) -> bool {
+    let line = format!("{msg}\n");
+    let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+    out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
+}
+
+fn is_tool_call(msg: &Value) -> bool {
+    msg.get("id").is_some() && msg.get("method").and_then(Value::as_str) == Some("tools/call")
+}
+
+/// Risposta a un messaggio o a un batch. Le `tools/call` di un batch girano insieme e la risposta
+/// resta un solo array, nell'ordine delle richieste.
+fn handle_message(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mutex<impl Write + Send>) -> Option<Value> {
+    let Value::Array(batch) = msg else {
+        return handle_rpc(msg, addr, token, out);
+    };
+    let replies: Vec<Value> = std::thread::scope(|scope| {
+        // Prima si avviano tutte, poi si raccolgono.
+        let pending: Vec<_> = batch
+            .iter()
+            .map(|m| {
+                if is_tool_call(m) {
+                    Ok(scope.spawn(move || handle_rpc(m, addr, token, out)))
+                } else {
+                    Err(handle_rpc(m, addr, token, out))
+                }
+            })
+            .collect();
+        pending.into_iter().filter_map(|p| p.map_or_else(|ready| ready, |call| call.join().ok().flatten())).collect()
+    });
+    (!replies.is_empty()).then_some(Value::Array(replies))
+}
+
+fn handle_rpc(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mutex<impl Write>) -> Option<Value> {
     let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
     let id = msg.get("id").cloned()?;
     if method.starts_with("notifications/") {
@@ -153,7 +214,7 @@ fn call_remote(
     name: &str,
     args: &Value,
     progress_token: Option<&Value>,
-    mcp_out: &mut impl Write,
+    mcp_out: &Mutex<impl Write>,
 ) -> Value {
     let Some(token) = token.filter(|t| !t.trim().is_empty()) else {
         return tool_reply("Token della conversazione mancante: lo strumento di delega è riservato alle chat di Spritzer.", true);
@@ -190,8 +251,7 @@ fn call_remote(
                             "message": message,
                         }
                     });
-                    let _ = writeln!(mcp_out, "{note}");
-                    let _ = mcp_out.flush();
+                    send_line(mcp_out, &note);
                 }
             }
             Some("done") => {
@@ -393,6 +453,9 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
         Some("call") => {
             let name = req["name"].as_str().unwrap_or_default().to_string();
             let args = req.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            // Per `delegate_message`, `delegate_result` e `delegate_stop` l'id è già nella chiamata:
+            // va letto prima che gli argomenti passino all'app.
+            let asked_id = args["id"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
             let (ev_tx, ev_rx) = channel();
             if shared
                 .tx
@@ -410,7 +473,7 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
 
             let limit = slot.wait_limit.unwrap_or_else(|| delegation::wait_limit(slot.caller));
             let deadline = Instant::now() + limit;
-            let mut run_id: Option<String> = None;
+            let mut run_id = asked_id;
             let mut step = 0u64;
 
             loop {
@@ -437,15 +500,9 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
                             reply: snap_tx,
                         });
                         shared.waker.wake(Wake::Delegate);
-                        let (text, is_error) = snap_rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
-                            let id = run_id.as_deref().unwrap_or("d1");
-                            (
-                                format!(
-                                    "Delega {id}: ancora al lavoro. Chiama `delegate_result` con `id: \"{id}\"` per continuare ad attendere."
-                                ),
-                                false,
-                            )
-                        });
+                        let (text, is_error) = snap_rx
+                            .recv_timeout(Duration::from_secs(3))
+                            .unwrap_or_else(|_| (still_working_fallback(run_id.as_deref()), false));
                         let _ = writeln!(stream, "{}", json!({ "kind": "done", "text": text, "isError": is_error }));
                         let _ = stream.flush();
                         return;
@@ -468,13 +525,174 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
     }
 }
 
+/// Testo «ancora al lavoro» di ripiego, quando l'app non risponde in tempo. Con più deleghe insieme
+/// un id tirato a indovinare potrebbe essere di un'altra: se non è noto non se ne nomina nessuno.
+fn still_working_fallback(id: Option<&str>) -> String {
+    match id {
+        Some(id) => format!(
+            "Delega {id}: ancora al lavoro. Chiama `delegate_result` con `id: \"{id}\"` per continuare ad attendere."
+        ),
+        None => "La delega è ancora al lavoro. Richiama `delegate_result` con l'id ricevuto per continuare ad attendere."
+            .to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::boundary::system::{project_agents as disk, trust};
     use crate::entity::chat::{AgentOptions, ModelOption};
     use crate::entity::chat::project_agents::ProjectAgent;
-    use std::io::Cursor;
+    use std::io::{Cursor, Read};
+
+    /// Margine largo: serve solo a far fallire un test invece di bloccarlo su una macchina carica.
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    /// Serve tutte le richieste, aspetta le chiamate avviate e restituisce le righe uscite.
+    fn serve_all(requests: String, addr: &str, token: Option<&str>) -> Vec<Value> {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        for call in serve_stdio(Cursor::new(requests), out.clone(), Some(addr), token) {
+            call.join().unwrap();
+        }
+        let bytes = out.lock().unwrap().clone();
+        json_lines(bytes)
+    }
+
+    fn json_lines(bytes: Vec<u8>) -> Vec<Value> {
+        String::from_utf8(bytes).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    /// Ponte finto: consegna al test ogni richiesta con la sua connessione, così è il test a
+    /// decidere quando e che cosa rispondere.
+    fn fake_bridge() -> (String, Receiver<(Value, TcpStream)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+                if tx.send((serde_json::from_str(&line).unwrap(), stream)).is_err() {
+                    break;
+                }
+            }
+        });
+        (addr, rx)
+    }
+
+    fn progress(stream: &mut TcpStream, step: u64, message: &str) {
+        writeln!(stream, "{}", json!({ "kind": "progress", "step": step, "message": message })).unwrap();
+    }
+
+    fn done(stream: &mut TcpStream, text: &str) {
+        writeln!(stream, "{}", json!({ "kind": "done", "text": text, "isError": false })).unwrap();
+    }
+
+    fn call(id: u64, task: &str, progress_token: Value) -> Value {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {
+                "name": "delegate",
+                "arguments": { "task": task },
+                "_meta": { "progressToken": progress_token }
+            }
+        })
+    }
+
+    fn task_of(request: &Value) -> String {
+        request["arguments"]["task"].as_str().unwrap().to_string()
+    }
+
+    fn text_of(reply: &Value) -> &str {
+        reply["result"]["content"][0]["text"].as_str().unwrap()
+    }
+
+    /// Stdin tenuto aperto dal test: finisce quando il mittente viene chiuso.
+    struct Input {
+        rx: Receiver<Vec<u8>>,
+        rest: Vec<u8>,
+    }
+
+    impl Read for Input {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.rest.is_empty() {
+                match self.rx.recv() {
+                    Ok(bytes) => self.rest = bytes,
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = buf.len().min(self.rest.len());
+            buf[..n].copy_from_slice(&self.rest[..n]);
+            self.rest.drain(..n);
+            Ok(n)
+        }
+    }
+
+    /// Stdout che consegna al test ogni riga appena è completa.
+    struct Output {
+        tx: Sender<String>,
+        partial: Vec<u8>,
+    }
+
+    impl Write for Output {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            for &b in buf {
+                if b == b'\n' {
+                    let _ = self.tx.send(String::from_utf8(std::mem::take(&mut self.partial)).unwrap());
+                } else {
+                    self.partial.push(b);
+                }
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Processo MCP in un thread, con stdin aperto e un ponte finto.
+    struct Session {
+        stdin: Option<Sender<Vec<u8>>>,
+        stdout: Receiver<String>,
+        ended: Receiver<Vec<JoinHandle<()>>>,
+        bridge: Receiver<(Value, TcpStream)>,
+    }
+
+    impl Session {
+        fn start() -> Self {
+            let (addr, bridge) = fake_bridge();
+            let (stdin, rx) = channel();
+            let (tx, stdout) = channel();
+            let (end_tx, ended) = channel();
+            std::thread::spawn(move || {
+                let input = BufReader::new(Input { rx, rest: Vec::new() });
+                let out = Arc::new(Mutex::new(Output { tx, partial: Vec::new() }));
+                let _ = end_tx.send(serve_stdio(input, out, Some(&addr), Some("t")));
+            });
+            Self { stdin: Some(stdin), stdout, ended, bridge }
+        }
+
+        fn send(&self, msg: &Value) {
+            self.stdin.as_ref().unwrap().send(format!("{msg}\n").into_bytes()).unwrap();
+        }
+
+        fn reply(&self) -> Value {
+            serde_json::from_str(&self.stdout.recv_timeout(PATIENCE).expect("nessuna riga in uscita")).unwrap()
+        }
+
+        fn request(&self) -> (Value, TcpStream) {
+            self.bridge.recv_timeout(PATIENCE).expect("nessuna richiesta al ponte")
+        }
+
+        /// Due richieste arrivate al ponte, ordinate per compito.
+        fn two_requests(&self) -> (TcpStream, TcpStream) {
+            let (first, second) = (self.request(), self.request());
+            if task_of(&first.0) < task_of(&second.0) { (first.1, second.1) } else { (second.1, first.1) }
+        }
+    }
 
     fn setup_trusted_project(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!("spritzer-mcp-deleg-{}-{tag}", std::process::id()));
@@ -587,20 +805,15 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-            let mut out = Vec::new();
-            serve_stdio(Cursor::new(requests), &mut out, Some(&addr), Some(&token));
-            let lines: Vec<Value> = String::from_utf8(out)
-                .unwrap()
-                .lines()
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect();
+            let lines = serve_all(requests, &addr, Some(&token));
 
-            // 1: initialize, 2: tools/list, 3: notifications/progress, 4: call result, 5: still working
+            // 1: initialize, 2: tools/list; poi, in qualunque ordine fra le due chiamate,
+            // notifications/progress, call result e still working.
             assert_eq!(lines.len(), 5, "{lines:?}");
             assert_eq!(lines[0]["result"]["serverInfo"]["name"], MCP_SERVER);
             assert!(lines[0]["result"]["instructions"].as_str().unwrap().contains("revisore"));
             let tools = lines[1]["result"]["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 4);
+            assert_eq!(tools.len(), 5);
             assert!(tools[0]["description"].as_str().unwrap().contains("Revisiona il codice Rust"));
             assert!(tools[0]["description"].as_str().unwrap().contains("al volo"));
             assert!(tools[0]["description"].as_str().unwrap().contains("deepseek/deepseek-flash"));
@@ -609,17 +822,19 @@ mod tests {
             let instructions = lines[0]["result"]["instructions"].as_str().unwrap();
             assert!(instructions.contains("al volo") && instructions.contains("deepseek/deepseek-flash"));
 
-            assert_eq!(lines[2]["method"], "notifications/progress");
-            assert_eq!(lines[2]["params"]["progressToken"], "pt-42");
-            assert!(lines[2]["params"]["message"].as_str().unwrap().contains("Legge src/lib.rs"));
+            let position = |id: u64| lines.iter().position(|l| l["id"] == id).unwrap();
+            let note = lines.iter().position(|l| l["method"] == "notifications/progress").unwrap();
+            assert_eq!(lines[note]["params"]["progressToken"], "pt-42");
+            assert!(lines[note]["params"]["message"].as_str().unwrap().contains("Legge src/lib.rs"));
 
-            assert_eq!(lines[3]["id"], 3);
-            assert_eq!(lines[3]["result"]["content"][0]["text"], "Esito: finito");
-            assert_eq!(lines[3]["result"]["isError"], false);
+            let finished = &lines[position(3)];
+            assert!(note < position(3), "l'avanzamento precede la risposta della sua chiamata");
+            assert_eq!(text_of(finished), "Esito: finito");
+            assert_eq!(finished["result"]["isError"], false);
 
-            assert_eq!(lines[4]["id"], 4);
-            assert!(lines[4]["result"]["content"][0]["text"].as_str().unwrap().contains("ancora al lavoro"));
-            assert_eq!(lines[4]["result"]["isError"], false);
+            let waiting = &lines[position(4)];
+            assert!(text_of(waiting).contains("ancora al lavoro"));
+            assert_eq!(waiting["result"]["isError"], false);
         });
 
         let _ = std::fs::remove_dir_all(&base);
@@ -637,16 +852,211 @@ mod tests {
         })
         .to_string();
 
-        let mut out = Vec::new();
-        serve_stdio(Cursor::new(&call), &mut out, Some(&addr), None);
-        let r: Value = serde_json::from_slice(&out).unwrap();
+        let r = &serve_all(call.clone(), &addr, None)[0];
         assert_eq!(r["result"]["isError"], true);
-        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("Token"));
+        assert!(text_of(r).contains("Token"));
 
-        let mut out2 = Vec::new();
-        serve_stdio(Cursor::new(&call), &mut out2, Some(&addr), Some("token-sconosciuto"));
-        let r2: Value = serde_json::from_slice(&out2).unwrap();
+        let r2 = &serve_all(call, &addr, Some("token-sconosciuto"))[0];
         assert_eq!(r2["result"]["isError"], true);
-        assert!(r2["result"]["content"][0]["text"].as_str().unwrap().contains("non valido"));
+        assert!(text_of(r2).contains("non valido"));
+    }
+
+    #[test]
+    fn due_chiamate_insieme_girano_in_parallelo_e_rispondono_in_ordine_libero() {
+        let session = Session::start();
+        session.send(&call(1, "a", json!("pa")));
+        session.send(&call(2, "b", json!("pb")));
+        // Entrambe al ponte prima di qualunque risposta: in fila la seconda non arriverebbe.
+        let (mut a, mut b) = session.two_requests();
+
+        done(&mut b, "fatta b");
+        let first = session.reply();
+        assert_eq!((first["id"].as_u64(), text_of(&first)), (Some(2), "fatta b"));
+        done(&mut a, "fatta a");
+        let second = session.reply();
+        assert_eq!((second["id"].as_u64(), text_of(&second)), (Some(1), "fatta a"));
+    }
+
+    #[test]
+    fn ping_e_tools_list_rispondono_durante_una_chiamata() {
+        let session = Session::start();
+        session.send(&call(1, "lenta", json!(1)));
+        let (_, mut slow) = session.request();
+
+        session.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }));
+        assert_eq!(session.reply()["id"], 2);
+
+        session.send(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }));
+        let (describe, mut stream) = session.request();
+        assert_eq!(describe["action"], "describe");
+        writeln!(stream, "{}", json!({ "ok": true, "agents": [], "catalog": {} })).unwrap();
+        let list = session.reply();
+        assert_eq!(list["id"], 3);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), delegation::TOOLS.len());
+
+        done(&mut slow, "fine");
+        assert_eq!(session.reply()["id"], 1);
+    }
+
+    #[test]
+    fn progress_token_diversi_non_si_scambiano() {
+        let session = Session::start();
+        session.send(&call(1, "a", json!("pa")));
+        session.send(&call(2, "b", json!(7)));
+        let (mut a, mut b) = session.two_requests();
+
+        for step in 1..=3 {
+            for (stream, task, token) in [(&mut b, "b", json!(7)), (&mut a, "a", json!("pa"))] {
+                progress(stream, step, task);
+                let note = session.reply();
+                assert_eq!(note["method"], "notifications/progress");
+                assert_eq!(note["params"]["progressToken"], token);
+                assert_eq!(note["params"]["message"], task);
+                assert_eq!(note["params"]["progress"], step);
+            }
+        }
+        done(&mut a, "a");
+        assert_eq!(session.reply()["id"], 1);
+        done(&mut b, "b");
+        assert_eq!(session.reply()["id"], 2);
+    }
+
+    /// Scrive pochi byte per volta, cedendo il processore: senza il lucchetto tenuto per l'intera
+    /// riga, chiamate contemporanee si mescolerebbero.
+    struct Trickle(Vec<u8>);
+
+    impl Write for Trickle {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(7);
+            self.0.extend_from_slice(&buf[..n]);
+            std::thread::yield_now();
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn le_righe_restano_json_validi_con_piu_chiamate_insieme() {
+        const CALLS: u64 = 4;
+        const STEPS: u64 = 25;
+        let (addr, bridge) = fake_bridge();
+        let requests = (1..=CALLS).map(|i| call(i, "x", json!(i)).to_string()).collect::<Vec<_>>().join("\n");
+        let out = Arc::new(Mutex::new(Trickle(Vec::new())));
+        let calls = serve_stdio(Cursor::new(requests), out.clone(), Some(&addr), Some("t"));
+        let streams: Vec<TcpStream> = (0..CALLS).map(|_| bridge.recv_timeout(PATIENCE).unwrap().1).collect();
+        std::thread::scope(|scope| {
+            for mut stream in streams {
+                scope.spawn(move || {
+                    for step in 1..=STEPS {
+                        progress(&mut stream, step, "Legge un file dal nome piuttosto lungo: è così");
+                    }
+                    done(&mut stream, "fine");
+                });
+            }
+        });
+        for c in calls {
+            c.join().unwrap();
+        }
+
+        let lines = json_lines(out.lock().unwrap().0.clone());
+        assert_eq!(lines.len() as u64, CALLS * (STEPS + 1));
+        assert_eq!(lines.iter().filter(|l| l.get("result").is_some()).count() as u64, CALLS);
+    }
+
+    #[test]
+    fn le_chiamate_di_un_batch_girano_insieme_e_la_risposta_e_un_solo_array() {
+        let session = Session::start();
+        session.send(&json!([call(1, "a", json!("pa")), { "jsonrpc": "2.0", "id": 2, "method": "ping" }, call(3, "b", json!("pb"))]));
+        let (mut a, mut b) = session.two_requests();
+        done(&mut b, "fatta b");
+        done(&mut a, "fatta a");
+
+        let replies = session.reply();
+        let ids: Vec<u64> = replies.as_array().unwrap().iter().map(|r| r["id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(text_of(&replies[0]), "fatta a");
+        assert_eq!(text_of(&replies[2]), "fatta b");
+    }
+
+    #[test]
+    fn la_chiusura_di_stdin_non_aspetta_la_chiamata_in_corso() {
+        let mut session = Session::start();
+        session.send(&call(1, "appesa", json!(1)));
+        let (_, stream) = session.request();
+
+        session.stdin = None;
+        let calls = session.ended.recv_timeout(PATIENCE).expect("il ciclo aspetta la chiamata appesa");
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[0].is_finished());
+
+        // Chiuso il ponte, anche il thread rimasto finisce.
+        drop(stream);
+        for c in calls {
+            c.join().unwrap();
+        }
+        assert_eq!(session.reply()["result"]["isError"], true);
+    }
+
+    /// Chiamata che scade senza `Started` e con l'app che non risponde al `StillWorking` (il
+    /// mittente lasciato cadere fa scattare subito il ripiego): restituisce l'id passato all'app e
+    /// il testo arrivato all'agente.
+    fn expired_without_answer(name: &str, args: Value) -> (Option<String>, String) {
+        let server = DelegateServer::start(Waker::default()).unwrap();
+        server.upsert_slot(
+            "t",
+            SlotInfo {
+                caller: Engine::Claude,
+                cwd: PathBuf::new(),
+                off: BTreeSet::new(),
+                trust_file: None,
+                book_file: None,
+                catalog: Catalog::default(),
+                wait_limit: Some(Duration::from_millis(50)),
+            },
+        );
+        let addr = server.addr().to_string();
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": args }
+        })
+        .to_string();
+        let client = std::thread::spawn(move || serve_all(request, &addr, Some("t")));
+
+        let start = Instant::now();
+        // Tiene vivo il canale della chiamata: se cadesse, il ponte vedrebbe la chat chiusa.
+        let mut pending = Vec::new();
+        let asked = 'bridge: loop {
+            for cmd in server.drain() {
+                match cmd {
+                    BridgeCommand::Call { reply, .. } => pending.push(reply),
+                    BridgeCommand::StillWorking { id, .. } => break 'bridge id,
+                }
+            }
+            assert!(start.elapsed() < PATIENCE, "nessun StillWorking dal ponte");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let lines = client.join().unwrap();
+        assert_eq!(lines[0]["result"]["isError"], false);
+        (asked, text_of(&lines[0]).to_string())
+    }
+
+    #[test]
+    fn il_ripiego_ancora_al_lavoro_usa_lid_della_chiamata() {
+        let (asked, text) = expired_without_answer("delegate_result", json!({ "id": "d7" }));
+        assert_eq!(asked.as_deref(), Some("d7"));
+        assert!(text.contains("Delega d7: ancora al lavoro") && text.contains("id: \"d7\""), "{text}");
+    }
+
+    #[test]
+    fn il_ripiego_ancora_al_lavoro_non_inventa_un_id_sconosciuto() {
+        let (asked, text) = expired_without_answer("delegate", json!({ "task": "x" }));
+        assert_eq!(asked, None);
+        assert!(text.contains("ancora al lavoro") && text.contains("id ricevuto"), "{text}");
+        assert!(!text.contains("d1"), "{text}");
     }
 }

@@ -88,7 +88,7 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
   Spritzer, non nel progetto). Un messaggio scritto resta nel campo.
 - In una conversazione riaperta o ripresa la domanda compare sotto i messaggi, che restano
   leggibili, al primo gesto che ha bisogno dell'agente: un messaggio, `/`, un'immagine allegata o
-  una tendina. Vale anche per un prompt mandato da Prompt Cleaner, che resta nella sua finestra.
+  una tendina.
 - Dopo «No» non parte nulla; «Sì, mi fido» resta lì per cambiare idea.
 - La risposta vale solo per quella cartella: non per le sottocartelle né per quelle che la
   contengono. Collegamenti e giunzioni valgono per la cartella a cui portano.
@@ -158,8 +158,9 @@ sessione. Non si spegne se:
   animazione» di Windows spento il disegno resta fermo sullo spritz pronto. Mentre l'agente risponde
   o usa strumenti non c'è. Poi resta la riga «Ragionamento 12 s», che si apre se l'agente ne ha dato
   il testo.
-- Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce aperto
-  fino a 30 righe, chiuso oltre; mostra al massimo 1000 righe.
+- Ogni file modificato ha un riquadro con nome, righe aggiunte e tolte e differenze. Nasce
+  chiuso, qualunque sia il numero di righe: un click lo apre e resta come lo si è lasciato. Mostra
+  al massimo 1000 righe.
 - Un click sul nome di un file lo apre nell'editor (nel riquadro di una modifica, alla prima riga
   cambiata). «Apri diff» apre la vista diff del file rispetto a git; in un pane stretto non c'è.
   Da qui non si annullano le modifiche.
@@ -230,8 +231,7 @@ testo da approvare resta tutto visibile: niente diagrammi disegnati, immagini o 
   un permesso o un piano è un rifiuto con l'indicazione di che cosa fare. Il testo del permesso
   rifiutato resta fra i messaggi.
 - Una risposta non porta immagini: se nel campo ce ne sono, restano lì per il prossimo messaggio. Un
-  messaggio di sole immagini, un comando dell'agente (`/review`) e un prompt inviato da Prompt Cleaner
-  non sono risposte: vanno in coda.
+  messaggio di sole immagini e un comando dell'agente (`/review`) non sono risposte: vanno in coda.
 - I tasti valgono solo a campo vuoto, allegati compresi. Nel primo mezzo secondo la scheda non accetta
   né tasti né click, anche quando prende il posto di un'altra o quando si torna alla finestra. Tenere
   premuto un tasto risponde una volta sola.
@@ -427,7 +427,7 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   volo** con quel motore, modello e ragionamento: non serve scriverlo in `.spritzer/agents.json` né
   accettarlo, esiste solo per quella delega. Nella scheda e nei messaggi compare il nome del modello
   (oppure «agente al volo» se il modello non è indicato) accanto al motore. Cartella fidata,
-  «Pianifica», una delega alla volta e le regole dei permessi valgono allo stesso modo.
+  «Pianifica» e le regole dei permessi valgono allo stesso modo.
 - Il modello viene risolto sull'elenco che il motore dichiara: si riconoscono l'identificativo, il
   nome mostrato, l'alias breve, le maiuscole e le varianti di punteggiatura (per esempio
   `claude-sonnet-5.5` diventa `claude-sonnet-5-5`). Se il modello non è disponibile per quel
@@ -435,15 +435,23 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   di avviare il processo con l'elenco dei valori validi; un modello che non dichiara livelli di
   ragionamento li omette. I modelli disponibili per ogni motore compaiono anche nella descrizione
   dello strumento di delega.
-- Si delega solo dalle conversazioni, non dai terminali. Si può avviare una delega alla volta per
-  conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
-  delega.
+- Si delega solo dalle conversazioni, non dai terminali; in modalità «Pianifica» non si delega.
+- Una conversazione può avere quante deleghe vuole al lavoro insieme, anche verso lo stesso agente.
+  Ognuna ha il suo processo, il suo identificativo (`d1`, `d2`…), la sua scheda e il suo resoconto.
+  Lavorano tutte nella stessa cartella: all'agente delegante viene detto di dividere i compiti in
+  modo che non tocchino gli stessi file.
+- L'agente delegante può aspettare il resoconto o farsi rispondere subito e proseguire, da solo o
+  avviando altre deleghe; i resoconti li raccoglie dopo, uno per identificativo. Se chiude il turno
+  prima, le deleghe continuano; chiudere la chat in quel momento chiede conferma. Con un
+  identificativo sbagliato riceve l'elenco di quelli validi.
 - Il delegato parte subito, senza una conferma in più dell'utente, e non può delegare a sua volta.
 - Le richieste di permesso del delegato compaiono come schede nella chat che ha delegato, con
   scritto chi chiede: per esempio «documentatore (GitHub Copilot) vuole eseguire un comando», oppure
   vuole modificare un file, scaricare una pagina o usare uno strumento. Se il pane del delegato è
   aperto la stessa richiesta si vede anche lì: rispondere in uno dei due posti chiude l'altra
-  scheda e non si risponde due volte.
+  scheda e non si risponde due volte. Le richieste di delegati diversi si mettono in fila nella
+  chat; se più deleghe hanno lo stesso agente, chi chiede ha anche l'identificativo, per esempio
+  «documentatore (GitHub Copilot, d2)».
 - Con «Accetta le modifiche» o «Automatica» nella chat principale le modifiche ai file ordinari
   dentro la cartella del progetto passano anche al delegato; i comandi, le pagine, gli strumenti e i
   file fuori dalla cartella (o nascosti e protetti) si chiedono sempre. In «Chiede sempre» e
@@ -451,7 +459,7 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - «Consenti sempre» sulla scheda del delegato vale solo per quel delegato e fino alla fine della
   delega: non si applica alla chat principale e non passa a una delega successiva. Le regole
   «Consenti sempre» della chat principale non valgono per il delegato. «Consenti tutto» nella chat
-  principale consente anche le richieste di permesso del delegato, comprese quelle già in attesa;
+  principale consente anche le richieste di permesso di tutti i delegati, comprese quelle già in attesa;
   nel pane del delegato vale solo per quel delegato e fino alla fine della delega. Domande e
   approvazioni di piani del delegato non si fermano ad aspettare l'utente: vengono rifiutate e il
   delegato prosegue con quello che ha.
@@ -459,6 +467,12 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   compare un avviso con il nome del file e **Apri diff** (apre la vista diff come gli altri file
   della chat), e lo stesso avviso arriva al delegante nel resoconto. Nessuno dei due viene fermato:
   l'avviso resta aggiornato man mano che i file in comune compaiono.
+- Lo stesso vale fra due delegati che hanno lavorato nello stesso periodo sullo stesso file: nelle
+  schede di entrambi compare «File modificato anche da «documentatore» (d2):» con **Apri diff**, e
+  l'avviso entra nei resoconti che il delegante non ha ancora ricevuto; un resoconto già arrivato
+  non cambia, si aggiorna solo la scheda. Due deleghe una dopo l'altra, senza sovrapporsi, non
+  danno avvisi. Di una delega continuata con un messaggio ogni ripresa conta per sé: contano i
+  file toccati mentre l'altro delegato era al lavoro. Non ferma nessuno e non chiede nulla.
 - Durante il lavoro arrivano notifiche di avanzamento. Se il compito dura più del tempo che il
   motore del delegante aspetta una risposta (per Claude Code due minuti), l'agente delegante
   riceve «ancora al lavoro» con un identificativo da usare per continuare ad attendere; con lo
@@ -467,9 +481,39 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - Alla fine il delegante riceve l'esito (finito, interrotto, errore o rifiutato), i file toccati e
   il resoconto del delegato. Il resoconto è presentato come un dato, non come un'istruzione da
   eseguire.
-- Interrompere la conversazione delegante ferma anche il delegato; chi vuole fermare solo il
-  delegato può chiederlo all'agente. Chiudere la conversazione chiude entrambi; anche uscire da
-  Spritzer ferma le deleghe in corso (non si riprendono alla riapertura).
+- Interrompere la conversazione delegante ferma anche tutti i suoi delegati, e così chiuderla,
+  passare al terminale o togliere la fiducia alla cartella: ogni scheda in corso diventa
+  **Interrotta**. Per fermarne uno solo c'è **Ferma** sulla sua scheda, o lo si chiede all'agente;
+  gli altri continuano. Anche uscire da Spritzer ferma le deleghe in corso (non si riprendono alla
+  riapertura).
+- Le deleghe finite restano a disposizione finché la chat è aperta: una nuova non le scarta.
+  L'agente delegante le rivede tutte con `delegate_list` (identificativo, agente, motore, inizio
+  del compito, stato, durata, esito, se il resoconto è già stato letto e se si possono continuare),
+  ne rilegge il resoconto intero per identificativo e può continuarne una qualunque, non solo
+  l'ultima, riprendendone la sessione. L'elenco non chiede permessi e funziona anche in
+  «Pianifica».
+- Un delegato finito e fermo da 5 minuti si spegne per liberare memoria, come una conversazione, e
+  riparte al messaggio successivo. Resta acceso se la sua sessione non si può riprendere. Se il
+  processo di una delega non c'è più (fermata o uscita) e la sessione non si può riprendere, la
+  delega non si continua: l'agente lo riceve come risposta, con l'invito ad avviarne una nuova.
+- Dopo la riapertura di Spritzer (o della chat) le deleghe passate compaiono ancora nell'elenco,
+  lette dalle schede salvate: il resoconto si legge ma non si possono continuare, e non si sa se
+  era già stato letto.
+- **Ripresa del delegante.** Se l'agente ha chiuso il suo turno lasciando deleghe in corso, quando
+  sono finite tutte Spritzer gli manda un solo messaggio con i resoconti che non ha ancora letto, e
+  lui riprende da solo; se intanto si era spento per inattività si riaccende.
+  - Nella chat il messaggio è una riga chiusa, «Resoconti di 3 deleghe» con scritto «Da Spritzer»;
+    un click la apre e mostra il testo ricevuto dall'agente.
+  - Se le deleghe finiscono mentre l'agente lavora, Spritzer guarda alla fine del suo turno: i
+    resoconti che ha già raccolto non si rimandano, e se li ha letti tutti non succede niente. Ogni
+    resoconto si manda una volta sola.
+  - Un messaggio dell'utente in coda parte prima. Ciò che c'è scritto nel campo resta com'è.
+  - Non riprende se l'utente ha interrotto l'agente o chiuso la chat: i resoconti avuti fin lì non si
+    mandano neanche dopo, ma l'agente può ancora chiederli. Dopo un turno finito con un errore
+    aspetta che l'utente scriva, e li riceve alla fine del turno successivo.
+  - Una delega fermata con **Ferma** entra nel messaggio insieme alle altre, ma da sola non fa
+    riprendere l'agente. Lo stesso vale per una delega già conclusa che l'utente fa ripartire
+    scrivendo nel suo pane.
 - Se il motore del delegato non è installato o manca l'accesso, l'errore leggibile arriva al
   delegante e compare come errore anche nella conversazione.
 - Spritzer non modifica le configurazioni degli agenti dell'utente: il collegamento alla
@@ -478,14 +522,19 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 
 ### La scheda della delega
 
-Nella chat che ha delegato compare una scheda con il nome dell'agente, il motore e il compito,
-lo stato, la durata e i token consumati. Mentre lavora è aperta e mostra i passi del delegato che
-arrivano dal vivo, con i pulsanti **Ferma** (ferma subito la delega) e **Apri**. Un click sul
-titolo la apre o la chiude.
+Nella chat che ha delegato compare una scheda per ogni delega, con il nome dell'agente, il motore
+e il compito, lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
+sul titolo la apre o la chiude e la scelta resta, anche a delega finita.
 
-- A lavoro finito la scheda si richiude da sola e mostra in breve il resoconto; un click la riapre
-  con il resoconto intero, i file toccati e l'eventuale errore. Esiti: al lavoro, chiede un
-  permesso, finito, interrotto, errore, rifiutato.
+- Chiusa e al lavoro: una riga dice che cosa sta facendo adesso il delegato (o «Aspetta un
+  permesso dall'utente»), con i pulsanti **Apri** e **Ferma** (ferma subito la delega).
+- Aperta e al lavoro: il compito, l'eventuale richiesta di permesso e solo le ultime 10 righe dei
+  passi, dal vivo. Un passo lungo va a capo e conta per le righe che occupa; se il taglio cade a
+  metà di un passo se ne vede la coda. Sopra, «… N righe prima · Apri» porta al pane del
+  delegato con la storia intera. Sotto restano gli avvisi sui file in comune e i pulsanti.
+- A lavoro finito la scheda chiusa mostra in breve il resoconto; aperta, il resoconto intero, i
+  file toccati e l'eventuale errore. Esiti: al lavoro, chiede un permesso, finito, interrotto,
+  errore, rifiutato.
 - **Apri** mette la conversazione del delegato in un pane accanto, senza interrompere chi ha
   delegato. In alto c'è il compito come «Compito da …» (il nome dell'agente delegante), poi i
   passi e le risposte del delegato; si può scrivere nel suo campo. Il messaggio scritto lì va al
@@ -570,15 +619,123 @@ file o una cartella, o incollarli da Esplora file, scrive la stessa menzione.
   accanto alle miniature, e il messaggio non parte finché ci sono.
 - Gli allegati non ancora inviati non si salvano: chiudendo Spritzer si perdono.
 
-### Prompt Cleaner
+### SmallMonk
 
-La matita nella riga sotto il testo apre [Prompt Cleaner](finestra-prompt.md) con questa
-conversazione come destinazione, con ciò che è scritto nel campo e con le immagini allegate (nella
-finestra hanno la miniatura e si possono togliere). Il campo resta com'è finché non si invia: poi
-perde testo (`Ctrl+Z` lo riporta) e allegati, a meno che nel frattempo non sia stato cambiato.
-Chiudere Prompt Cleaner senza inviare non tocca niente. Se la finestra aveva già un altro testo,
-quello del campo lo sostituisce (`Ctrl+Z` nella finestra lo riporta); con un file `.prompt.md`
-collegato si aggiunge in fondo. La matita è spenta mentre si modifica un messaggio in coda.
+Nella riga sotto il testo, al posto della matita, c'è il monaco di SmallMonk, in pixel art.
+Un click allarga il riquadro: il campo passa da un terzo a metà del pane e i messaggi restano
+visibili sopra; in un pane basso il riquadro lascia almeno una riga di messaggi. In cima al
+riquadro ci sono i tasti **Pulisci** e **Analizza la prosa**; sotto il testo c'è un'area che
+scorre con la rotella per il riepilogo della pulizia e le note dell'analisi.
+
+Accanto ai tasti c'è la stima del messaggio scritto nel campo: i token del testo, il contesto
+della conversazione riletto dalla cache e il costo nella moneta dell'agente (percentuale del
+limite di 5 ore con l'abbonamento Claude Code o Codex, dollari con la chiave API, richieste
+premium con Copilot, dollari o token del provider con opencode), con l'agente e il modello della
+conversazione. Si aggiorna dopo una pausa nella scrittura e dopo **Pulisci**; se la stima non c'è
+compare il motivo. Quando un limite di costo del workspace è impostato accanto compare anche lo
+speso della sessione. I limiti si impostano da **Impostazioni del workspace › Limiti di costo**
+(vedi [consumo.md](consumo.md#budget-di-costo-del-prompt)): oltre il limite l'invio si ferma con
+l'avviso e «Invia comunque»; il contatore della sessione riparte con `/new`.
+
+Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo e note; il
+testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda.
+
+### Pulisci
+
+**Pulisci** ripulisce una volta il testo del campo e lo sostituisce; `Ctrl+Z` riporta tutto com'era
+in un passo. Le frasi scritte a mano non si riscrivono, e ripulire un testo già pulito non cambia
+niente.
+
+- Il **materiale incollato** resta al suo posto, nel tag del suo tipo con la provenienza quando si
+  conosce: `<log comando="cargo test" uscita="101">`, `<codice>`, `<stack>`, `<json>`, `<griglia>`,
+  `<diff>`, `<errore>`. Una pagina o un testo incollati restano senza tag; una parola o una frase
+  incollate valgono come scritte a mano, salvo i dati personali.
+- Dal materiale spariscono i colori del terminale, gli spazi a fine riga e le righe vuote ripetute;
+  il JSON va su una riga. Oltre 1.000 token per blocco (`prompt_reduce_min_tokens` in `config.toml`) il
+  log si raggruppa, il JSON si riduce alla forma, la griglia alle prime righe con le statistiche e lo
+  stack trace ai frame del progetto.
+- IBAN, carte e codici fiscali nel materiale diventano `[••••]`; le frasi che sembrano istruzioni per
+  l'agente si racchiudono come dato.
+- Il codice copiato dall'editor diventa `percorso:riga-riga`. Se sul disco quelle righe sono diverse
+  (file non salvato o cambiato) il codice resta, nel suo tag con l'origine.
+- I segreti che Spritzer conosce diventano il loro nome (`‹DB_PASSWORD›`) in tutto il testo.
+- Accanto a un nome si scrive il **riferimento** solo quando è certo: «`paste_text`
+  (`src/control/app/keys.rs:120-180`)». Vale per un file o un simbolo con un solo candidato nel
+  workspace, per la sezione citata di un file Markdown e per «questo file» se nell'editor c'è un file
+  a vista. Si scrive alla prima volta che il nome compare, con il percorso dalla cartella dell'agente.
+
+Sotto il testo compare il riepilogo: ogni modifica con i token risparmiati («log compattato −1.200
+token», «2 riferimenti», «1 segreto oscurato») e le menzioni lasciate com'erano con il motivo
+(«`config`: più file possibili»): più candidati, un nome con un refuso, «l'errore» e «ieri». Non ci
+sono scelte da fare. Se l'indice del workspace non è pronto, o l'agente lavora in una cartella fuori
+dal workspace attivo, i riferimenti restano tutti com'erano. Si cercano al massimo 20 simboli per
+volta.
+
+Annullando la pulizia con `Ctrl+Z` il riepilogo sparisce (ripetendola con `Ctrl+Y` non torna);
+continuare a scrivere non lo toglie.
+
+Mentre cerca i riferimenti il campo si può usare: se il testo cambia, la pulizia non si applica e il
+riepilogo lo dice. Chiudere il riquadro la annulla.
+
+### Analizza la prosa
+
+**Analizza la prosa**, nel riquadro di SmallMonk, legge le frasi scritte nel campo, in italiano e
+in inglese; restano fuori il materiale incollato (codice, log, dati), i blocchi di codice e quello
+che sta fra backtick. L'analisi parte solo dal tasto: mentre si scrive non parte niente e nessun
+testo va all'analista. Compaiono subito le note delle regole, poi quelle dell'analista (vedi
+[agenti.md](agenti.md#smallmonk-analista)); intanto si legge «SmallMonk sta leggendo…». Se
+l'analista non c'è o non risponde resta «Solo regole: <motivo>», e ripremere il tasto lo riprova.
+Senza note c'è scritto «Niente da segnalare».
+
+Le note segnalano:
+
+- due richieste in contrasto: tutte e due le frasi sono segnate nel testo, con la riga piena se il
+  contrasto è certo e a puntini se è un consiglio;
+- una richiesta ripetuta;
+- un riferimento non chiaro («sistemalo» senza niente prima); non compare se ci sono allegati o se
+  l'agente ha già risposto nella conversazione;
+- una frase fuori tema;
+- un verbo vago;
+- una richiesta contraria a una regola dei file di istruzioni attivi, con il collegamento alla riga
+  (`CLAUDE.md:12`) che si apre con un click.
+
+Ogni nota ha titolo, frasi citate, motivo e **Ignora**. Un click su una frase citata porta il
+cursore lì e la contorna. Dove c'è una correzione c'è anche il suo pulsante («Aggiungi «tranne …»»,
+«Togli questa frase», «Applica»), che si annulla con `Ctrl+Z`. I valori delle variabili segrete
+sono coperti sia nelle note sia in quello che va all'analista.
+
+- I refusi non impediscono di riconoscere una frase: la nota dice com'è stata letta («nn» è letto come
+  «non»), anche con il controllo ortografico spento.
+- Le regole riconoscono i contrasti su git e consegna, test, ambienti, versioni e numeri, scelte che
+  si escludono («Postgres» e «SQLite»), dipendenze, parti pubbliche da non cambiare, file e cartelle,
+  modo di lavorare, cose da fare e disfare. Due frasi che valgono in casi o momenti diversi non si
+  segnalano. Molti contrasti detti con altre parole li trova solo l'analista, sempre come consigli, e
+  un consiglio può essere sbagliato.
+- All'analista vanno, in una richiesta sola, fino a 40 coppie di frasi, prima le più sospette, e fino a
+  20 per i file di istruzioni. Le frasi arrivano al fornitore dell'agente scelto e consumano il suo
+  abbonamento o la sua API.
+- Si leggono i primi 24.000 caratteri circa e le prime 200 richieste. Un testo incollato di sola prosa
+  si legge come uno scritto a mano fino a circa 4.000 caratteri; oltre resta fuori.
+
+Se si modifica una frase la sua nota sparisce; le altre seguono il testo e restano finché non si
+ripreme il tasto o si invia. Scrivere mentre SmallMonk legge ferma l'analisi, e una riga invita a
+ripremere il tasto. L'invio non la aspetta. Le note ignorate tornano solo dopo aver chiuso e
+riaperto il riquadro.
+
+### Ortografia nel campo
+
+Nel campo della conversazione, con o senza il riquadro di SmallMonk aperto, le parole sconosciute,
+le doppie maiuscole, lo spazio prima della punteggiatura e l'apostrofo sbagliato hanno l'onda
+dell'ortografia. Valgono gli stessi dizionari italiano e inglese (frase per frase) e le stesse
+esenzioni: sigle, identificatori, codice fra backtick, percorsi, menzioni `@` e materiale
+incollato. L'accensione è la chiave `spell_check` di `config.toml`.
+
+I segni arrivano dopo una breve pausa dalla battitura, mai fra un tasto e l'altro. Un click su una
+parola con l'onda apre una scheda con le forme proposte: un click su una forma la sostituisce
+(`Ctrl+Z` annulla). La stessa scheda ha **Ignora**, che ricorda la parola in questo workspace
+(`spell_ignored` in `layout.json`), e **Aggiungi al dizionario**, che la aggiunge al dizionario
+personale per tutti i workspace (`spell_dictionary` in `config.toml`). `Esc` o un click fuori
+chiudono la scheda.
 
 ### Cose da fare
 
@@ -592,6 +749,23 @@ la voce in corso (o la prima da fare) e il suo posto nell'elenco.
 - A turno finito la riga resta solo se qualcosa è rimasto da fare. Un elenco tutto fatto non
   ricompare con il messaggio successivo.
 - In un pane molto basso la riga non c'è.
+
+### Agenti richiamati
+
+Se la conversazione ha richiamato degli agenti, deleghe o subagenti del motore, sopra il campo (sopra
+le cose da fare) compare «5 agenti · 2 al lavoro», o solo «5 agenti» se nessuno lavora.
+
+- Un click sulla riga apre l'elenco sopra di essa, un altro click o `Esc` lo chiude. Con l'elenco
+  aperto `Esc` chiude quello, senza fermare l'agente.
+- Ogni voce ha lo stato, il nome, «delega» con il motore o «subagente», l'inizio del compito, la
+  durata e i token, se l'agente li dichiara. Prima chi aspetta un permesso, poi chi lavora, poi i
+  finiti dal più recente. Se ne vedono al massimo otto, meno in un pane basso: le altre con la
+  rotella.
+- Un click su una voce apre la sua scheda fra i messaggi e la porta in vista. «Ferma» c'è solo sulle
+  deleghe al lavoro: i subagenti del motore non si fermano uno per uno.
+- I subagenti avviati da un altro subagente stanno nella scheda di quello e non sono voci a parte.
+- L'elenco viene dai messaggi salvati e torna alla riapertura di Spritzer. Nei pane dei delegati e
+  dei subagenti non c'è.
 
 ### Riga di stato
 

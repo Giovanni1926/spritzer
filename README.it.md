@@ -35,9 +35,10 @@ Una conversazione è una chat con un agente dentro un pane, al posto del termina
 <p align="center"><img src="site/assets/shots/it/chat-new.webp" alt="La schermata Nuova conversazione con gli agenti, il modello iniziale e gli agenti del progetto" width="800"></p>
 
 - Agenti Claude Code, Codex, GitHub Copilot CLI, opencode e Antigravity, con modello, ragionamento e permessi che si cambiano anche a metà conversazione.
-- Comandi e skill con `/`, file del workspace con `@`, immagini allegate, messaggi in coda, ricerca nella chat e Prompt Cleaner con la matita sotto il campo.
+- Comandi e skill con `/`, file del workspace con `@`, immagini allegate, messaggi in coda e ricerca nella chat.
+- SmallMonk, il monaco sotto il campo: ripulisce il materiale incollato, segnala nella prosa richieste in contrasto e riferimenti poco chiari, segna gli errori di ortografia e stima il costo, con limiti per messaggio e per sessione. L'analisi della prosa manda il testo al fornitore dell'agente scelto nelle impostazioni.
 - Schede di permesso, domande e piani sopra il campo, con `1`, `2`, `3` ed `Esc`; «Consenti sempre» vale solo per quella conversazione e «Consenti tutto» salta i permessi successivi della conversazione.
-- Agenti del progetto in `.spritzer/agents.json` (nome, motore, modello, ragionamento e obiettivo), con fiducia, interruttori e delega: scheda con i passi, pane del delegato, riga in colonna Agenti, permessi riportati nella chat e avviso se lo stesso file cambia in due posti.
+- Agenti del progetto in `.spritzer/agents.json` (nome, motore, modello, ragionamento e obiettivo), con fiducia, interruttori e deleghe anche in parallelo: scheda con i passi, pane del delegato, righe in colonna Agenti, elenco degli agenti richiamati, permessi riportati nella chat e avviso se lo stesso file cambia in due posti.
 - "Apri nel terminale" riprende la stessa sessione e "Torna alla conversazione" riporta indietro; la conversazione si riprende anche da Sessioni.
 - I messaggi stanno solo sul computer, in `%LOCALAPPDATA%\spritzer\chats`, e restano 30 giorni dalla chiusura del pane; le bozze non inviate in `chat-drafts.json`.
 
@@ -51,7 +52,7 @@ Spritzer legge cosa sta facendo ogni agente e lo mostra accanto ai terminali, e 
 
 - Lo stato di ogni agente (al lavoro, in attesa di input, finito, bloccato) come barretta colorata in cima al pane, pallino ed etichetta nell'intestazione e pallino nella tab, e la taskbar che lampeggia quando uno aspetta te.
 - Suoni per agente finito e in attesa, che si possono limitare a quando la finestra non ha il focus.
-- Una colonna con gli agenti dei terminali e delle conversazioni e, sotto ognuno, i suoi subagent letti dai transcript e la riga del delegato, con una vista di dettaglio.
+- Una colonna con gli agenti dei terminali e delle conversazioni e, sotto ognuno, i suoi subagent e le deleghe, con una vista di dettaglio.
 - Un elenco Sessioni per riprendere (anche in conversazione, per Claude Code), fare fork, rinominare e raggruppare le sessioni passate di Claude Code, Codex, opencode e GitHub Copilot CLI.
 - Un pannello consumo (`Ctrl+B u`) con i limiti delle 5 ore e settimanali di Claude Code e il consumo di Codex, opencode e Copilot CLI, una barra del consumo per il pane selezionato e la ripartizione del contesto.
 

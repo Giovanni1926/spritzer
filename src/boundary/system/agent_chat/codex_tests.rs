@@ -712,3 +712,19 @@ fn built_in_commands() {
     c.adapter.skills.push(("review".into(), "C:\\s\\SKILL.md".into()));
     assert!(c.adapter.built_in("/review").is_none(), "la skill dell'utente vince");
 }
+
+#[test]
+fn smallmonk_analyst_turns_off_hooks_plugins_tools_and_every_mcp_server() {
+    let config = "[mcp_servers.uno]\ncommand = 'x'\n[mcp_servers.due-2]\ncommand = 'y'\n[mcp_servers.\"con.punto\"]\ncommand = 'z'\n";
+    let args = super::isolation_args(config);
+    let set: Vec<&str> = args.chunks(2).map(|c| (c[0].as_str(), c[1].as_str())).map(|(f, v)| { assert_eq!(f, "-c"); v }).collect();
+    for want in ["features.hooks=false", "features.plugins=false", "features.apps=false", "features.shell_tool=false", "web_search='disabled'", "mcp_servers.uno.enabled=false", "mcp_servers.due-2.enabled=false"] {
+        assert!(set.contains(&want), "{want}: {set:?}");
+    }
+    assert!(!set.iter().any(|s| s.contains("punto")), "un nome che -c non sa indicare non si scrive a metà");
+    assert!(super::isolation_args("non è toml [").iter().any(|a| a == "features.hooks=false"));
+    let (normal, _) = launch(&options()).unwrap();
+    assert_eq!(normal.args, ["app-server"], "le conversazioni non cambiano");
+    let (alone, _) = launch(&StartOptions { isolated: true, ..options() }).unwrap();
+    assert!(alone.args.iter().any(|a| a == "features.hooks=false"));
+}

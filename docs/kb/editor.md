@@ -31,11 +31,8 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   spazi e caratteri Unicode nel percorso) è un prompt lungo: la sua tab parte in **Modifica** e ha
   un segno `>_` dedicato, sulla tab, nell'albero dei file, in Cerca file e in cerca nei file. Anteprima e vista
   affiancata restano disponibili.
-- Aprendolo dall'albero, con Cerca file o da un link si apre anche Prompt Cleaner collegato al file
-  (vedi [finestra-prompt.md](finestra-prompt.md)); la tab del file resta nella barra per modificarlo
-  come testo. I salti a una riga (cerca nei file, simboli) restano nell'editor.
-- Il file contiene solo il testo del prompt (il «Prima» di Prompt Cleaner): non ha intestazioni né
-  metadati di Spritzer. Il salvataggio tiene BOM e fine riga del file.
+- Si apre e si salva come ogni altro file di testo: contiene solo il testo del prompt, senza
+  intestazioni né metadati di Spritzer.
 
 ## Vista divisa e finestre staccate
 
@@ -69,9 +66,6 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
 - Incollando testo con fine riga di Windows e poi unendo due righe (Backspace a inizio della
   riga successiva o Canc a fine della precedente), l'intera riga unita resta visibile.
-- Se Prompt Cleaner cita un file con modifiche non salvate nell'editor, avvisa che l'agente
-  leggerà la versione su disco e offre «Salva e invia», che salva e poi invia; i file non citati
-  non danno avvisi.
 - Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: per testo,
   anteprima e diff cambia solo il testo dei file, non l'interfaccia né i terminali; salvato come
   «Testo dell'editor» (50–300%). Un'immagine o un PDF aperti hanno invece lo zoom proprio del

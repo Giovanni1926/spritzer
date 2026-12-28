@@ -361,4 +361,83 @@ mod tests {
         let text = String::from_utf8_lossy(&out);
         assert!(text.contains("spritzer-ok"), "{text:?}");
     }
+
+    /// Variabile che accende [`key_reader`] nel processo figlio.
+    const READER_ENV: &str = "SPRITZER_TEST_KEY_READER";
+
+    /// Non è una prova: è il programma avviato da [`esc_and_ctrl_letters_reach_the_program`]. Mette
+    /// la console in modalità grezza, come gli agenti (in quella a righe conhost usa Ctrl+S per
+    /// fermare l'output), e scrive `<tasto:carattere:modificatori>` per ogni pressione.
+    #[test]
+    #[ignore = "processo figlio di esc_and_ctrl_letters_reach_the_program"]
+    fn key_reader() {
+        use windows::Win32::System::Console::{ENABLE_WINDOW_INPUT, GetStdHandle, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, SetConsoleMode};
+        if std::env::var_os(READER_ENV).is_none() {
+            return;
+        }
+        // SAFETY: handle della console di questo processo; `rec` e `n` vivono per tutta la chiamata
+        // e il record si legge come tasto solo se è di quel tipo.
+        unsafe {
+            let input = GetStdHandle(STD_INPUT_HANDLE).unwrap();
+            SetConsoleMode(input, ENABLE_WINDOW_INPUT).unwrap();
+            println!("<pronto>");
+            let (mut rec, mut n) = ([INPUT_RECORD::default(); 1], 0u32);
+            while ReadConsoleInputW(input, &mut rec, &mut n).is_ok() {
+                let key = rec[0].Event.KeyEvent;
+                if u32::from(rec[0].EventType) == KEY_EVENT && key.bKeyDown.as_bool() {
+                    println!("<{:x}:{:x}:{:x}>", key.wVirtualKeyCode, key.uChar.UnicodeChar, key.dwControlKeyState);
+                }
+            }
+        }
+    }
+
+    /// I tasti che l'app manda come caratteri arrivano al programma attraverso conhost come tasti
+    /// veri: in particolare Esc si riconosce anche dopo Ctrl+S e Ctrl+X, e non si attacca al tasto
+    /// che segue (Alt+tasto).
+    #[test]
+    fn esc_and_ctrl_letters_reach_the_program() {
+        use crate::entity::keys::char_input;
+        let inbox = Arc::new(Inbox::new(crate::control::input::Waker::default()));
+        let cwd = std::env::temp_dir();
+        let exe = std::env::current_exe().unwrap();
+        let reader = module_path!().split_once("::").unwrap().1;
+        let command_line = format!("\"{}\" {reader}::key_reader --exact --ignored --nocapture", exe.display());
+        let env = [(READER_ENV, "1".to_string())];
+        let spec = Spawn { command_line: &command_line, cwd: &cwd.to_string_lossy(), cols: 80, rows: 24, env: &env };
+        let job = Job::new().ok();
+        let pty = Pty::spawn(&spec, job.as_ref(), inbox.clone(), 7).unwrap();
+        let mut out = Vec::new();
+        // Aspetta che `what` compaia `times` volte nell'output.
+        let mut wait_for = |what: &str, times: usize| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                for (_, ev) in inbox.drain() {
+                    if let Event::Output(b) = ev {
+                        out.extend(b);
+                    }
+                }
+                let text = String::from_utf8_lossy(&out);
+                if text.matches(what).count() >= times {
+                    return;
+                }
+                assert!(std::time::Instant::now() < deadline, "manca {what} ({times}): {text:?}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        wait_for("<pronto>", 1);
+        // Carattere mandato, pressione attesa (8 = Ctrl sinistro), quante volte finora.
+        let keys = [
+            ('\u{1b}', "<1b:1b:0>", 1),
+            ('\u{13}', "<53:13:8>", 1),
+            ('\u{1b}', "<1b:1b:0>", 2),
+            ('a', "<41:61:0>", 1),
+            ('\u{18}', "<58:18:8>", 1),
+            ('\u{1b}', "<1b:1b:0>", 3),
+            ('\u{3}', "<43:3:8>", 1),
+        ];
+        for (c, seen, times) in keys {
+            pty.write(&char_input(c, false)).unwrap();
+            wait_for(seen, times);
+        }
+    }
 }

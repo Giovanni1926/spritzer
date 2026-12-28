@@ -7,7 +7,7 @@
 //! ricalcolata dallo storico dei prompt. Niente vocabolario BPE: peserebbe megabyte
 //! contro il budget di ±50 KB e sbaglierebbe comunque di un fattore fra 1,6 e 1,9.
 //!
-//! La stessa stima serve al pannello del consumo (`usage.rs`) e alla finestra del prompt.
+//! La stessa stima serve al pannello del consumo (`usage.rs`) e al costo dei messaggi della conversazione.
 
 /// Tipo di testo da stimare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

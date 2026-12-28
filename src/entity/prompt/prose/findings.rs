@@ -5,14 +5,73 @@
 
 use std::ops::Range;
 
-pub use self::vague::{is_vague, vagues};
+pub use self::vague::{replacement, vagues};
 use super::cards::{canon, find_phrase, words, Card, Claim, Fact, Mode, Policy};
 use super::pairs::{Clash, Exception, Kind, Opposed, Verdict};
 use super::props::Prop;
 use super::{Action, ClauseKind, Finding, FindingKind, Sentence, WordFix};
 use crate::entity::i18n::{fill, Lang};
+use super::sentence::current_sentence;
 
 mod vague;
+
+/// Punto segnalato da una nota, con la frase in cui sta: la nota vale finché quella non cambia.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub range: Range<usize>,
+    sentence: String,
+}
+
+impl Place {
+    /// `None` se `range` è vuoto o fuori da `text`.
+    pub fn new(text: &str, range: Range<usize>) -> Option<Self> {
+        text.get(range.clone()).filter(|t| !t.is_empty())?;
+        Some(Self { sentence: sentence_at(text, &range).to_string(), range })
+    }
+
+    /// La frase in cui sta, senza punto finale.
+    pub fn sentence(&self) -> &str {
+        &self.sentence
+    }
+
+    /// Lo stesso punto dopo la modifica del testo da `old` a `new`; `None` se la sua frase è
+    /// cambiata o non c'è più.
+    pub fn follow(&self, old: &str, new: &str) -> Option<Self> {
+        let delta = new.len() as isize - old.len() as isize;
+        let head = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+        let moved = |by: isize| {
+            let range = self.range.start.checked_add_signed(by)?..self.range.end.checked_add_signed(by)?;
+            let same = new.get(range.clone())? == old.get(self.range.clone())? && sentence_at(new, &range) == self.sentence;
+            same.then(|| Self { range, sentence: self.sentence.clone() })
+        };
+        // Se la parola nuova comincia come quella che segue, l'inizio della modifica è incerto: conta
+        // dove la frase è rimasta uguale.
+        let (first, second) = if self.range.end <= head { (0, delta) } else { (delta, 0) };
+        moved(first).or_else(|| moved(second)).or_else(|| {
+            // Il testo è cambiato in più punti insieme: la frase si cerca dov'è finita. Se le copie
+            // non sono più le stesse non si sa quale sia rimasta.
+            let (was, is) = (self.copies(old), self.copies(new));
+            let nth = was.iter().rposition(|at| *at <= self.range.start)?;
+            if was.len() != is.len() {
+                return None;
+            }
+            moved(is[nth] as isize - was[nth] as isize)
+        })
+    }
+
+    /// Dove comincia ogni copia intera della frase in `text`.
+    fn copies(&self, text: &str) -> Vec<usize> {
+        let whole = |at: &usize| sentence_at(text, &(*at..at + self.sentence.len())) == self.sentence;
+        text.match_indices(self.sentence.as_str()).map(|(at, _)| at).filter(whole).collect()
+    }
+}
+
+/// Le frasi toccate da `range`, senza spazi e punto finale: finirle non è cambiarle.
+fn sentence_at<'a>(text: &'a str, range: &Range<usize>) -> &'a str {
+    let start = current_sentence(text, range.start).start;
+    let end = current_sentence(text, range.end.saturating_sub(1)).end;
+    text.get(start..end.max(start)).unwrap_or_default().trim().trim_end_matches('.').trim_end()
+}
 
 /// Un testo analizzato: frasi, proposizioni e schede.
 #[derive(Clone, Copy)]
@@ -44,7 +103,7 @@ impl Text<'_> {
         sentence.fixes.iter().filter(|f| parts.iter().any(|p| f.range.start < p.end && p.start < f.range.end)).cloned().collect()
     }
 
-    /// Tutte le correzioni della proposizione: il modello la legge intera.
+    /// Tutte le correzioni della proposizione: chi giudica la legge intera.
     fn all_fixes(&self, prop: usize) -> Vec<WordFix> {
         self.fixes(prop, std::slice::from_ref(&self.props[prop].clause.range), false)
     }
@@ -405,6 +464,75 @@ mod tests {
             assert_ne!(english, label, "manca la traduzione");
             assert_eq!(english.matches("{}").count(), label.matches("{}").count(), "{label}");
         }
+    }
+
+    fn place(text: &str, part: &str) -> Place {
+        let start = text.find(part).unwrap_or_else(|| panic!("«{part}» non è nel testo"));
+        Place::new(text, start..start + part.len()).expect("punto valido")
+    }
+
+    /// Dove finisce `part` di `old` nel testo nuovo.
+    fn followed<'a>(old: &str, part: &str, new: &'a str) -> Option<&'a str> {
+        place(old, part).follow(old, new).map(|p| &new[p.range])
+    }
+
+    #[test]
+    fn a_place_follows_its_sentence_and_ends_when_it_changes() {
+        let old = "Non aggiungere dipendenze. Installa zod";
+        let zod = "Installa zod";
+        for new in [
+            // Prima, dopo, in un'altra frase; anche finire la frase non la cambia.
+            "È urgente. Non aggiungere dipendenze. Installa zod",
+            "Non aggiungere librerie. Installa zod",
+            "Installa zod",
+            "Non aggiungere dipendenze. Installa zod.",
+            "Non aggiungere dipendenze. Installa zod. Poi scrivi i test",
+            "Non aggiungere dipendenze.\n\nInstalla zod\n",
+        ] {
+            assert_eq!(followed(old, zod, new), Some(zod), "{new}");
+        }
+        for new in [
+            "Non aggiungere dipendenze. Installa zod 3",
+            "Non aggiungere dipendenze. Installa zo",
+            "Non aggiungere dipendenze. Poi installa zod",
+            "Non aggiungere dipendenze. Installa subito zod",
+            "Non aggiungere dipendenze. ",
+            "",
+        ] {
+            assert_eq!(followed(old, zod, new), None, "{new}");
+        }
+        // Di una parola conta tutta la frase in cui sta.
+        assert_eq!(followed("Ottimizza la query. Fine.", "Ottimizza", "Ottimizza la query dei clienti. Fine."), None);
+        assert_eq!(followed("Ottimizza la query. Fine.", "Ottimizza", "Ottimizza la query. Fine dei lavori."), Some("Ottimizza"));
+    }
+
+    #[test]
+    fn a_place_survives_changes_in_many_points_at_once() {
+        // Ogni copia ritrova la sua, anche se cambiano insieme gli spazi e le altre frasi.
+        let old = "Aggiungi i test. Rinomina il campo. Aggiungi i test.";
+        let new = "Aggiungi i test.\n\nRinomina la colonna.\n\nAggiungi i test.\n";
+        let test = "Aggiungi i test";
+        let last = |text: &str| text.rfind(test).unwrap();
+        assert_eq!(place(old, test).follow(old, new).map(|p| p.range.start), Some(0));
+        let second = Place::new(old, last(old)..last(old) + test.len()).unwrap();
+        assert_eq!(second.follow(old, new).map(|p| p.range.start), Some(last(new)));
+        assert_eq!(followed(old, "Rinomina il campo", new), None, "questa è cambiata");
+        // Di una parola si ritrova la parola, non l'inizio della frase.
+        assert_eq!(followed("Fai. Poi sistemalo", "sistemalo", "Fai.\n\nPoi sistemalo\n"), Some("sistemalo"));
+        // Una copia in meno: non si sa quale sia rimasta.
+        assert!(second.follow(old, "Fai così:\n\nAggiungi i test.\nFine").is_none());
+    }
+
+    #[test]
+    fn a_new_sentence_that_starts_the_same_does_not_lose_the_old_one() {
+        let old = "Aggiungi il campo totale.";
+        let new = "Aggiungi il test. Aggiungi il campo totale.";
+        let p = place(old, "Aggiungi il campo totale").follow(old, new).expect("la frase c'è ancora");
+        assert_eq!((p.range.start, &new[p.range]), (18, "Aggiungi il campo totale"));
+        // Un altro passo riparte da qui.
+        let p = place(new, "Aggiungi il campo totale").follow(new, old).expect("tolta l'altra");
+        assert_eq!(p.range, 0..24);
+        assert!(Place::new(old, 4..4).is_none() && Place::new("è", 0..1).is_none() && Place::new(old, 9..99).is_none());
     }
 
     #[test]

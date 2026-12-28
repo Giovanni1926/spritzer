@@ -16,13 +16,10 @@
 //! normalmente (niente modalità finestra, `dock_route` non li rimanda).
 
 use super::App;
-use super::aim_glue::FloatAim;
-use super::menus::MenuCtx;
 use crate::boundary::platform::gfx::hex;
 use crate::boundary::platform::window::{self, Window};
 use crate::boundary::ui::explorer::FloatOp;
 use crate::boundary::ui::header::CursorKind;
-use crate::boundary::ui::menu::{Menu, MenuEvent, OpenMenu};
 use crate::control::input::{Event, MouseButton, Reply};
 use crate::entity::keymap::{Action, Chord};
 
@@ -41,10 +38,6 @@ pub(super) struct Dock {
     pending_tear: Option<Window>,
     /// Lo spostamento in corso è quello di uno strappo (Esc rimette la tab dov'era).
     tearing: bool,
-    /// Menu aperto in una finestra staccata (quelli della finestra del prompt).
-    menu: Option<(Window, OpenMenu, MenuCtx)>,
-    /// Freccia da «Invia» di una finestra staccata (src/control/app/aim_glue.rs).
-    pub(super) aim: FloatAim,
 }
 
 /// Opacità della finestra staccata trascinata sopra una zona di rilascio.
@@ -115,8 +108,6 @@ impl App {
             match op {
                 FloatOp::Destroy(w) => {
                     self.renderer.drop_window(w);
-                    self.dock.menu.take_if(|(at, ..)| *at == w);
-                    self.aim_float_close(w);
                     w.destroy();
                     self.relayout();
                     self.invalidate();
@@ -235,98 +226,22 @@ impl App {
         }
     }
 
-    /// Menu chiesto dalla finestra del prompt in (`x`, `y`): si apre dov'è lei, anche staccata.
-    pub(super) fn open_prompt_menu(&mut self, menu: Menu, ctx: MenuCtx, x: f32, y: f32) {
-        let Some(win) = self.explorer.prompt_floating_window() else {
-            self.open_menu(menu, ctx, x, y);
-            return;
-        };
-        let r = &self.renderer;
-        let open = OpenMenu::open(menu, x, y, r.client_dip(win), &|s| r.ui_text_width(s));
-        self.dock.menu = Some((win, open, ctx));
-        win.invalidate();
-    }
-
-    /// Evento della finestra staccata `win` con un menu aperto lì. Mouse e tastiera sono del menu;
-    /// `None` = l'evento prosegue (e il menu si chiude se la finestra perde il fuoco, si sposta, …).
-    fn float_menu_event(&mut self, win: Window, ev: &Event, dip: impl Fn(i32, i32) -> (f32, f32)) -> Option<Reply> {
-        let (_, menu, _) = self.dock.menu.as_mut().filter(|(at, ..)| *at == win)?;
-        let mut out = MenuEvent::None;
-        let reply = Reply::Handled;
-        match *ev {
-            Event::MouseDown { button: MouseButton::Left, x, y, .. } => {
-                let (x, y) = dip(x, y);
-                out = menu.click(x, y);
-            }
-            Event::MouseDown { .. } => out = MenuEvent::Close,
-            Event::MouseMove { x, y, .. } => {
-                let (x, y) = dip(x, y);
-                win.track_mouse_leave();
-                if !menu.mouse_move(x, y) {
-                    return Some(reply);
-                }
-            }
-            Event::Wheel { delta, x, y, .. } => {
-                let (x, y) = dip(x, y);
-                menu.wheel(x, y, delta);
-            }
-            Event::HWheel { .. } | Event::Char { .. } => return Some(reply),
-            Event::QueryCursor { .. } => return Some(Reply::Cursor(CursorKind::Arrow)),
-            // Alt+F4 e gli altri tasti di sistema chiudono il menu e proseguono.
-            Event::KeyDown { key, mods } if !mods.alt => {
-                out = menu.key(key);
-                win.discard_pending_chars();
-            }
-            Event::KeyDown { .. } | Event::Focus(false) | Event::Resize { .. } | Event::MoveStart | Event::Close => {
-                self.dock.menu = None;
-                win.invalidate();
-                return None;
-            }
-            _ => return None,
-        }
-        match out {
-            MenuEvent::None => {}
-            MenuEvent::Close => self.dock.menu = None,
-            MenuEvent::Chosen(id) => {
-                if let Some((.., ctx)) = self.dock.menu.take() {
-                    self.run_menu(ctx, id);
-                    self.invalidate();
-                }
-            }
-        }
-        win.invalidate();
-        Some(reply)
-    }
-
     /// Evento della finestra staccata `i` (`win`).
     fn floating_event(&mut self, i: usize, win: Window, ev: Event) -> Reply {
         let s = 96.0 / self.renderer.dpi;
         let dip = |x: i32, y: i32| (x as f32 * s, y as f32 * s);
-        if let Some(reply) = self.float_menu_event(win, &ev, dip) {
-            return reply;
-        }
         let mut repaint = true;
         let reply = match ev {
             Event::Paint => {
                 let t = self.theme;
                 let et = self.editor_theme;
                 let ex = &mut self.explorer;
-                let menu = self.dock.menu.as_ref().filter(|(at, ..)| *at == win).map(|(_, m, _)| m);
-                let mut aim = None;
                 let _ = self.renderer.frame(win, hex(t.bg), |d| {
-                    aim = ex
-                        .with_floating(i, |ex| {
-                            ex.set_caret_covered(menu.is_some());
-                            ex.draw(d, t, et);
-                            ex.prompt_send_aim()
-                        })
-                        .flatten();
-                    if let Some(m) = menu {
-                        m.draw(d, t);
-                    }
+                    ex.with_floating(i, |ex| {
+                        ex.set_caret_covered(false);
+                        ex.draw(d, t, et);
+                    });
                 });
-                let covered = menu.is_some();
-                self.aim_from_float(win, aim.filter(|_| !covered));
                 repaint = false;
                 Reply::Handled
             }
@@ -428,13 +343,6 @@ impl App {
                 repaint = false;
                 Reply::Handled
             }
-            Event::DropFiles { x, y, paths } => {
-                let (x, y) = dip(x, y);
-                if self.explorer.with_floating(i, |ex| ex.prompt_drop_zone(x, y)) == Some(true) {
-                    self.prompt_attach_paths(paths);
-                }
-                Reply::Handled
-            }
             // IME (l'editor ha il caret di sistema: composizione dell'IME), DPI (stesso DPI
             // della principale), caratteri con Alt: comportamento predefinito.
             _ => {
@@ -451,11 +359,6 @@ impl App {
     /// Tasto nella finestra staccata `i`: le scorciatoie delle tab dei documenti, poi l'editor.
     /// Gli altri tasti (Alt+F4, F10) vanno al sistema.
     fn floating_key(&mut self, i: usize, win: Window, vk: u16, chord: Chord) -> Reply {
-        // Finestra del prompt staccata: i suoi tasti valgono anche qui.
-        if self.explorer.with_floating(i, |ex| ex.prompt_focused()) == Some(true) && self.prompt_window_key(chord) {
-            win.discard_pending_chars();
-            return Reply::Handled;
-        }
         let action = self.keymap.direct(chord);
         let done = match action {
             Some(Action::CloseFileTab) => self.explorer.with_floating(i, |ex| ex.close_active_tab()).is_some(),

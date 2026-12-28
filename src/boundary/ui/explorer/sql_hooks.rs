@@ -3,7 +3,7 @@
 //! tutto ciò che tocca editor, menu e mouse dell'[`Explorer`], così `mod.rs` chiama solo un
 //! metodo per evento.
 
-use super::sql_complete::{Accept, Key, Popup};
+use super::sql_complete::{Key, Popup};
 use super::sql_schema::{Action, MENU_BASE, SchemaView, load_quiet, monitor_quiet};
 use super::sql_sessions_view::{self, Action as SessAction, MENU_BASE as SESS_MENU_BASE};
 use super::{Drag, Explorer};
@@ -126,15 +126,11 @@ impl Explorer {
     /// True se l'ha gestito.
     pub(super) fn sql_hooks_click(&mut self, x: f32, y: f32) -> bool {
         if self.complete.as_mut().is_some_and(|p| p.click(x, y)) {
-            let mut reopen = false;
             if let (Some(p), Some(e)) = (self.complete.take(), self.editor.as_mut()) {
-                reopen = p.accept(e) == Accept::Reopen;
+                p.accept(e);
             }
             self.complete_wait = None;
             self.focus = true;
-            if reopen {
-                self.refresh_completion();
-            }
             return true;
         }
         self.close_completion();
@@ -507,12 +503,8 @@ impl Explorer {
             Key::Accept => {
                 let p = self.complete.take()?;
                 self.complete_wait = None;
-                let mut reopen = false;
                 if let Some(e) = self.editor.as_mut() {
-                    reopen = p.accept(e) == Accept::Reopen;
-                }
-                if reopen {
-                    self.refresh_completion();
+                    p.accept(e);
                 }
                 Some(Some(true))
             }
@@ -573,12 +565,6 @@ impl Explorer {
     pub(super) fn refresh_completion(&mut self) {
         self.close_completion();
         let Some(e) = self.editor.as_ref() else { return };
-        // Nel «Prima» del Prompt Cleaner si completano i template (#221) e i termini della
-        // sessione (#171), con i template prima.
-        if e.prompt.is_some() {
-            self.complete = Popup::prompt(e);
-            return;
-        }
         let Some(panel) = e.sql.as_deref() else { return };
         if panel.grid_focus {
             return;

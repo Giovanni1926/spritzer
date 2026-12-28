@@ -90,9 +90,6 @@ impl RatioStore {
 /// Perché al posto della stima c'è un motivo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoEstimate {
-    UsageBarOff,
-    NotFocused,
-    UnknownAgent,
     UsageNotRead,
     LimitNotRead,
     WindowJustStarted,
@@ -107,9 +104,6 @@ impl NoEstimate {
     /// Testo italiano, chiave della traduzione.
     pub fn text(self) -> &'static str {
         match self {
-            NoEstimate::UsageBarOff => "costo: barra del consumo spenta",
-            NoEstimate::NotFocused => "costo: destinazione senza focus",
-            NoEstimate::UnknownAgent => "costo: agente non riconosciuto",
             NoEstimate::UsageNotRead => "costo: consumo non ancora letto",
             NoEstimate::LimitNotRead => "costo: limite di 5 ore non letto",
             NoEstimate::WindowJustStarted => "costo: finestra di 5 ore appena iniziata",
@@ -119,17 +113,6 @@ impl NoEstimate {
             NoEstimate::ApiKey => "costo: non stimato con chiave API",
             NoEstimate::UnknownPrice => "costo: prezzo del modello sconosciuto",
         }
-    }
-}
-
-/// Ciò che serve prima di stimare: barra accesa, focus sulla destinazione, agente e consumo letti.
-pub fn check_source(bar_on: bool, focused: bool, agent: bool, read: bool) -> Result<(), NoEstimate> {
-    match (bar_on, focused, agent, read) {
-        (false, ..) => Err(NoEstimate::UsageBarOff),
-        (_, false, ..) => Err(NoEstimate::NotFocused),
-        (_, _, false, _) => Err(NoEstimate::UnknownAgent),
-        (_, _, _, false) => Err(NoEstimate::UsageNotRead),
-        _ => Ok(()),
     }
 }
 
@@ -189,15 +172,6 @@ mod tests {
         }
         assert_eq!(s.codex.len(), MAX_LIVE_SAMPLES);
         assert_eq!(s.codex[0].tokens, 6.0);
-    }
-
-    #[test]
-    fn source_reasons() {
-        assert_eq!(check_source(false, false, false, false), Err(NoEstimate::UsageBarOff));
-        assert_eq!(check_source(true, false, true, true), Err(NoEstimate::NotFocused));
-        assert_eq!(check_source(true, true, false, true), Err(NoEstimate::UnknownAgent));
-        assert_eq!(check_source(true, true, true, false), Err(NoEstimate::UsageNotRead));
-        assert_eq!(check_source(true, true, true, true), Ok(()));
     }
 
     #[test]

@@ -538,7 +538,7 @@ fn agent_commands_are_not_answers() {
     assert!(matches!(w.say(1000), Taken::Decided(_)));
 }
 
-/// Un testo messo nel campo da Prompt Cleaner non risponde, e il tasto dopo neanche.
+/// Un testo messo nel campo da un'azione dell'app non risponde, e il tasto dopo neanche.
 #[test]
 fn pasted_text_answers_nothing_by_itself() {
     let mut w = Whole::new(command("a", "npm test"));

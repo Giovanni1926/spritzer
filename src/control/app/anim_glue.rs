@@ -67,8 +67,6 @@ pub(super) struct AppAnim {
     snap_indicator: bool,
     /// Colore di pallino e barretta per pane (transizione fra stati dell'agente).
     states: HashMap<PaneId, ColorTrack>,
-    /// Da quando si vede la freccia di «Invia» (il tratteggio scorre finché resta).
-    aim: Option<Instant>,
     /// Il timer dello spritz è acceso.
     spritz: bool,
     /// Ultimo istante a cui è stato fatto avanzare il tempo.
@@ -84,7 +82,6 @@ impl AppAnim {
             indicator: None,
             snap_indicator: false,
             states: HashMap::new(),
-            aim: None,
             spritz: false,
             last: None,
         }
@@ -118,17 +115,6 @@ impl AppAnim {
             || self.overlays.running()
             || self.indicator.as_ref().is_some_and(Slide::running)
             || self.states.values().any(ColorTrack::running)
-            || self.aim.is_some()
-    }
-
-    /// La freccia di «Invia» si vede (`on`) o no in questo fotogramma.
-    pub(super) fn sync_aim(&mut self, on: bool, now: Instant) {
-        self.aim = if on { self.aim.or(Some(now)) } else { None };
-    }
-
-    /// Secondi da quando si vede la freccia (0 con le animazioni spente: resta ferma).
-    pub(super) fn aim_secs(&self, now: Instant) -> f32 {
-        self.aim.filter(|_| self.enabled).map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32())
     }
 
     /// Riquadri sotto il mouse con la loro alfa attuale, per il disegno del frame.

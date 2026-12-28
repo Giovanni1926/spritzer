@@ -73,6 +73,7 @@ impl App {
             self.settings_page = SETTINGS_PAGE_GENERAL;
         }
         self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
+        self.smallmonk_align();
         self.settings_page_opened();
         self.invalidate();
     }

@@ -58,7 +58,7 @@ Per Claude Code come `/context`: system prompt, tool, MCP, memoria, messaggi e s
 La quota di memoria (CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md e MEMORY.md) e il primo
 messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown
 italiano, codice, output di comandi), vicini ai conteggi che mostra `/context`. La stima dei token
-dello stesso testo serve anche a Prompt Cleaner. Le voci stimate sono segnate con `~`.
+dello stesso testo serve anche al costo del messaggio nella conversazione. Le voci stimate sono segnate con `~`.
 
 ## Costo di un prompt
 
@@ -68,14 +68,24 @@ una chiave API, richieste premium con GitHub Copilot CLI, dollari o token del pr
 opencode secondo il provider configurato. Comprende la rilettura del contesto della sessione
 dalla cache, che con un contesto grande pesa più del testo del prompt. Il rapporto fra variazione
 della percentuale e token consumati si stima dallo storico, con un intervallo di previsione.
+Un importo maggiore di zero ma più piccolo di un millesimo si scrive «meno di 0,001», mai 0.
 ## Budget di costo del prompt
 
 - Limiti per workspace, nella moneta dell'agente, salvati in `layout.json` (`budget.max_prompt` e
   `budget.max_session` del workspace): costo massimo di un singolo prompt e di una sessione.
-- Prima dell'invio il costo stimato del prompt si confronta con i limiti (per la sessione si
-  somma a quanto già speso): sotto i limiti si invia, sopra si avvisa e si blocca salvo
-  «Invia comunque» confermato. Uguale al limite passa.
+- Si impostano da **Impostazioni del workspace › Limiti di costo** (ingranaggio sulla riga del
+  workspace): «Costo massimo per prompt» e «Costo massimo per sessione», vuoto = nessun limite.
+- Nella chat la stima compare accanto ai tasti del riquadro SmallMonk, con token del testo,
+  contesto riletto dalla cache, agente, modello e costo (vedi
+  [conversazioni.md](conversazioni.md#smallmonk)). Limiti e contatore valgono per ogni invio dalla
+  chat, anche a riquadro chiuso: invio, «Invia ora», messaggio in coda riscritto e testo scritto
+  nel pane di un delegato (con il costo della sua conversazione). Le risposte alle schede
+  dell'agente (permessi, domande) non sono messaggi e non si controllano.
+- Un messaggio in coda già controllato o confermato con «Invia comunque» non si richiede di
+  nuovo quando parte; riscriverlo o toglierlo dalla coda ne sostituisce o restituisce il costo.
+  Rinunciando mentre lo si riscrive, il testo resta in modifica.
+- Prima dell'invio il costo stimato si confronta con i limiti (per la sessione si somma a quanto
+  già speso): sotto i limiti si invia, sopra si avvisa e si blocca salvo «Invia comunque»
+  confermato. Uguale al limite passa.
 - Senza stima disponibile non si blocca nulla. Il contatore della sessione si aggiorna dopo ogni
-  invio riuscito e torna a zero con una nuova sessione.
-- Non c'è ancora un'impostazione nell'interfaccia per questi limiti: si modificano in
-  `layout.json`.
+  invio riuscito e torna a zero con una nuova sessione (`/new` nella chat).

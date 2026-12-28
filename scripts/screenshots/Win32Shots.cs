@@ -339,6 +339,23 @@ public static class Win32Shots
         SendInput(4, a, Marshal.SizeOf(typeof(INPUT)));
     }
 
+    /// Rettangolo dei pixel di colore `rgb` (scarto `tolerance` per canale) dalla riga `minY` in giu';
+    /// vuoto se non ce ne sono. Serve a trovare un elemento dal suo colore, senza coordinate fisse.
+    public static Rectangle FindColor(Bitmap b, int rgb, int tolerance, int minY)
+    {
+        Color want = Color.FromArgb(rgb);
+        int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+        for (int y = Math.Max(0, minY); y < b.Height; y++)
+            for (int x = 0; x < b.Width; x++)
+            {
+                Color c = b.GetPixel(x, y);
+                if (Math.Abs(c.R - want.R) > tolerance || Math.Abs(c.G - want.G) > tolerance || Math.Abs(c.B - want.B) > tolerance) continue;
+                left = Math.Min(left, x); top = Math.Min(top, y);
+                right = Math.Max(right, x); bottom = Math.Max(bottom, y);
+            }
+        return right < 0 ? Rectangle.Empty : new Rectangle(left, top, right - left + 1, bottom - top + 1);
+    }
+
     /// Frazione di pixel quasi neri (cattura vuota o finestra non ancora disegnata).
     public static double DarkFraction(Bitmap b)
     {

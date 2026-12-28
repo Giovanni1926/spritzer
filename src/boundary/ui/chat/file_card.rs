@@ -9,14 +9,13 @@ use crate::entity::style::{RADIUS_CONTROL, glyph};
 use crate::entity::text::buffer::TAB;
 use crate::entity::text::syntax::Tok;
 
-const HEAD_H: f32 = 28.0;
+/// Altezza dell'intestazione: un riquadro chiuso è alto così.
+pub(super) const HEAD_H: f32 = 28.0;
 const LINE_H: f32 = 18.0;
 /// Fine della colonna dei numeri di riga, segno e inizio del testo.
 const NUM_W: f32 = 28.0;
 const SIGN_X: f32 = 38.0;
 const TEXT_X: f32 = 54.0;
-/// Oltre queste righe la scheda nasce chiusa.
-const OPEN_LINES: usize = 30;
 /// Righe mostrate al massimo: il resto è in «Apri diff».
 pub(super) const MAX_LINES: usize = 1000;
 /// Colonne mostrate di una riga: i file minificati ne hanno milioni.
@@ -29,14 +28,6 @@ pub(super) fn lines(f: &FileChange) -> usize {
     f.diff.hunks.iter().map(|h| h.lines.len()).sum()
 }
 
-pub(super) fn opens(f: &FileChange) -> bool {
-    (1..=OPEN_LINES).contains(&lines(f))
-}
-
-pub fn guess(f: &FileChange) -> f32 {
-    HEAD_H + if opens(f) { lines(f) as f32 * LINE_H + 8.0 } else { 0.0 }
-}
-
 /// Nome mostrato e percorso da aprire.
 pub(super) fn title(f: &FileChange) -> (String, &str) {
     match &f.kind {
@@ -45,7 +36,7 @@ pub(super) fn title(f: &FileChange) -> (String, &str) {
     }
 }
 
-/// Modifica già fatta; `first` è il blocco da aprire e chiudere.
+/// Modifica già fatta, chiusa finché l'utente non la apre; `first` è il blocco da aprire e chiudere.
 pub fn card(b: &mut Builder, first: usize, f: &FileChange) {
     draw(b, Some(first), f);
 }
@@ -64,7 +55,7 @@ pub(super) fn is_cut(f: &FileChange) -> bool {
 fn draw(b: &mut Builder, first: Option<usize>, f: &FileChange) {
     let (w, h) = (b.cx.width, b.z(HEAD_H));
     let can_open = lines(f) > 0;
-    let open = can_open && first.is_none_or(|i| b.cx.is_open(i, opens(f)));
+    let open = can_open && first.is_none_or(|i| b.cx.is_open(i, false));
     b.block.open = open;
     let (name, path) = title(f);
     // Bordo intorno a tutto: l'altezza si sa alla fine.
@@ -216,15 +207,6 @@ fn diff_lines(b: &mut Builder, f: &FileChange, whole: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::chat::FileDiff;
-
-    #[test]
-    fn small_changes_start_open() {
-        let change = |n: usize| FileChange { path: "a.rs".into(), diff: FileDiff::from_texts("", &"x\n".repeat(n)), ..Default::default() };
-        assert!(opens(&change(3)) && opens(&change(30)));
-        assert!(!opens(&change(31)) && !opens(&change(0)));
-        assert_eq!(guess(&change(500)), HEAD_H);
-    }
 
     #[test]
     fn a_rename_opens_the_new_path() {

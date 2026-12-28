@@ -1,7 +1,7 @@
 //! Avvio di spritzer: `run` (finestra, configurazione, thread, ciclo dei messaggi), primo avvio dei
 //! pane, thread dell'host e cartelle della sandbox.
 
-use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, chat_input_glue, general_settings, git_glue, index_glue, prompt_queue_glue, session_facts_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
+use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, chat_input_glue, general_settings, git_glue, index_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
@@ -37,6 +37,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
     window::run("Spritzer", |win| {
         crate::entity::agent_env::register_cipher(crate::boundary::platform::dpapi::seal, crate::boundary::platform::dpapi::unseal);
         let mut config = Config::load();
+        crate::boundary::system::prose::forget_downloaded_model();
         config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         crate::entity::i18n::set_lang(crate::entity::i18n::Lang::from_id(&config.language));
         let (keymap, key_errs) = Keymap::from_config(&config.keys);
@@ -59,6 +60,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             delegate: super::chat_delegate_glue::DelegateHub::new(waker.clone()),
             chat_usage_shown: false,
             chat_input: chat_input_glue::ChatInput::load(),
+            chat_spell: Default::default(),
+            chat_prose: Default::default(),
             chat_catalog: chat_models::load_catalog(chat_models::path().as_deref()),
             chat_models: Default::default(),
             chat_known_commands: chat_models::load(chat_models::commands_path().as_deref()),
@@ -81,16 +84,14 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             title_hover: None,
             ws_picker_map: Vec::new(),
             panes: HashMap::new(),
-            prompt_queues: prompt_queue_glue::QueueState::default(),
             next_id: 1,
             prefix: false,
             mods: Mods::default(),
             encoder: key::Encoder::new().map_err(|e| format!("{e:?}"))?,
             status_msg: if key_errs.is_empty() { String::new() } else { format!("config.toml [keys]: {}", key_errs.join(" · ")) },
-            paste_proposal: None,
             explorer: crate::boundary::ui::explorer::Explorer::new(config.explorer, config.editor_width, theme),
-            prompt: Default::default(),
-            prose: Default::default(),
+            chat_cost: Default::default(),
+            smallmonk: Default::default(),
             divider_drag: None,
             held_key: Default::default(),
             chat_log_pressed: None,
@@ -136,7 +137,6 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             link_hover: None,
             ime: None,
             subs: subagent_glue::SubState::default(),
-            facts: session_facts_glue::FactsState::default(),
             tip: tooltip::Tip::default(),
             hint_open: None,
             hint_close_hover: false,
@@ -177,12 +177,6 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         crate::boundary::system::pane_processes::init(waker.clone());
         // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
         crate::boundary::system::subagents::init(waker.clone());
-        // Fatti della sessione di destinazione: thread che legge i transcript dei pane con un agente.
-        crate::boundary::system::session_facts::init(waker.clone());
-        // Indice momentaneo dei termini per l'hook UserPromptSubmit (#172).
-        app.prompt.terms.set_glossary_dir(crate::boundary::cli::hook::glossary_dir());
-        // Controlli per sessione dell'hook della finestra del prompt (#161).
-        app.prompt.controls.set_controls_dir(crate::boundary::cli::hook::controls_dir());
         // Controlli dello stato delle integrazioni (categoria «Integrazioni», #31).
         crate::boundary::system::integrations::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));

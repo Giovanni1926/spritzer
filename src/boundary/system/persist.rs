@@ -184,6 +184,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
+    /// Layout scritto quando c'era la finestra Prompt Cleaner, con le sue impostazioni e la sua tab
+    /// aperta: si riapre senza, e al salvataggio le chiavi vecchie non ci sono più.
+    #[test]
+    fn a_layout_saved_with_the_prompt_window_opens_without_it() {
+        let p = temp_file("prompt-window");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let layout = serde_json::to_string(&Layout::new(PaneId(3))).unwrap();
+        let old = format!(
+            r#"{{"v":1,"active":0,"prompt_window":{{"open":true}},"tabs":[{{
+                "name":"proj","cwd":"C:\\proj","layout":{layout},
+                "docs":{{"docs":[{{"path":"Prompt-1.txt","kind":"Console"}}],"active":0}},
+                "settings":{{"encoding":"windows-1250","prompt_lint_disabled":["verbi_vaghi"],
+                    "prompt_notes_ignored":[{{"rule":"enfasi","text":"SUBITO"}}],
+                    "budget":{{"max_prompt":2.5}},"spell_ignored":["munaciello"]}}
+            }}],"panes":{{"3":{{"cwd":"C:\\proj","program":"claude"}}}}}}"#
+        );
+        std::fs::write(&p, old).unwrap();
+        let s = load_from(&p).expect("il layout si legge");
+        let tab = &s.tabs[0];
+        assert_eq!((tab.name.as_str(), tab.layout.panes()), ("proj", vec![PaneId(3)]));
+        assert!(tab.docs.docs.is_empty(), "nessuna tab da riaprire");
+        assert_eq!(tab.settings.encoding.as_deref(), Some("windows-1250"));
+        assert_eq!(tab.settings.budget.max_prompt, Some(2.5));
+        assert!(tab.settings.spell_ignored.contains("munaciello"));
+        assert_eq!(s.panes["3"].program, Program::Claude);
+        save_to(&p, &s).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        for key in ["prompt_window", "prompt_lint_disabled", "prompt_notes_ignored", "docs"] {
+            assert!(!text.contains(key), "{key}");
+        }
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
     /// `SavedPane` e `Program` come nella 0.2.3.
     mod v023 {
         use serde::Deserialize;

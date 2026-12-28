@@ -55,6 +55,10 @@ const INHERITED: [&str; 13] = [
     "CLAUDE_PID",
 ];
 
+/// Analista di SmallMonk (#273): niente CLAUDE.md, skill, plugin, hook né server MCP
+/// dell'utente (restano quelli imposti dall'amministratore) e nessuno strumento.
+const ISOLATED_ARGS: [&str; 3] = ["--safe-mode", "--strict-mcp-config", "--tools="];
+
 /// Riga di avvio e adattatore per una conversazione con Claude Code.
 pub fn launch(options: &StartOptions) -> Result<(Launch, Box<dyn Adapter>), ChatError> {
     if !options.trusted {
@@ -95,6 +99,9 @@ pub fn launch(options: &StartOptions) -> Result<(Launch, Box<dyn Adapter>), Chat
         }
         None => None,
     };
+    if options.isolated {
+        args.extend(ISOLATED_ARGS.map(String::from));
+    }
     let command = if options.command.trim().is_empty() { "claude".to_string() } else { options.command.clone() };
     let env = INHERITED.iter().map(|k| (k.to_string(), None)).collect();
     let mut adapter = Claude::new(options);

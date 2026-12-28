@@ -18,6 +18,7 @@ use super::track::{PAD_TOP, Track};
 use super::{column, spritz};
 use crate::boundary::platform::gfx::{Draw, Renderer, hex};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
+use crate::entity::chat::agents::AgentId;
 use crate::entity::chat::items::Items;
 use crate::entity::chat::{Conversation, Engine, Entry, EntryKind};
 use crate::entity::geom::Rect;
@@ -271,9 +272,17 @@ impl Log {
 
     /// Apre la scheda della delega `id` e la porta in vista. `false` se non c'è nella conversazione.
     pub fn reveal_delegate(&mut self, conv: &Conversation, id: &str) -> bool {
-        let Some(index) = conv.entries().iter().position(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.id == id)) else {
-            return false;
-        };
+        self.reveal_agent(conv, &AgentId::Delegate(id.to_string()))
+    }
+
+    /// Come [`Self::reveal_delegate`], anche per la scheda di un subagente (#290).
+    pub fn reveal_agent(&mut self, conv: &Conversation, agent: &AgentId) -> bool {
+        let found = conv.entries().iter().position(|e| match (&e.kind, agent) {
+            (EntryKind::Delegate(c), AgentId::Delegate(id)) => &c.id == id,
+            (EntryKind::Step(s), AgentId::Step(id)) => &s.step.id == id,
+            _ => false,
+        });
+        let Some(index) = found else { return false };
         self.open.set(Fold::Row(index), true);
         self.recount(index);
         self.reveal = Some(index);
@@ -771,8 +780,8 @@ mod tests {
         assert!(t[0].starts_with("Collega i codici sconto"), "{t:#?}");
         assert_eq!(t[1], "Ragionamento|2,1 s");
         assert_eq!(t[3], "2 letture · 1 ricerca");
-        assert!(t[5].starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{}", t[5]);
-        assert!(t[6].starts_with("tests/cart.test.ts|Apri diff|+6|"), "{}", t[6]);
+        assert_eq!(t[5], "src/cart.ts|Apri diff|+4|−1");
+        assert_eq!(t[6], "tests/cart.test.ts|Apri diff|+6");
         assert_eq!(t[7], "Eseguito|npm test -- --reporter=dot|27 test passati · 5,7 s");
         assert!(t[8].contains("Codice|Carrello|Sconto|Totale|WELCOME10|48,00 €"), "{}", t[8]);
         assert_eq!(t.len(), 9);
@@ -802,11 +811,40 @@ mod tests {
         let at = spot(&log, &diff);
         log.mouse_down(at.cx(), at.cy());
         assert_eq!(log.mouse_up(at.cx() + 30.0, at.cy()), None);
-        // Una scheda aperta da sé si chiude al primo click.
+        // Un riquadro di file nasce chiuso: si apre con un click e con un altro si richiude.
         let card = log.track.slots()[5].item.first;
+        click(&mut log, &Action::Toggle(Fold::Row(card), true));
+        log.layout(&r, area, &c);
+        let t = &texts(&log)[5];
+        assert!(t.starts_with("src/cart.ts|Apri diff|+4|−1|import type"), "{t}");
         click(&mut log, &Action::Toggle(Fold::Row(card), false));
         log.layout(&r, area, &c);
         assert_eq!(texts(&log)[5], "src/cart.ts|Apri diff|+4|−1");
+    }
+
+    #[test]
+    fn file_cards_start_closed_whatever_their_size() {
+        use crate::entity::chat::{FileChange, FileDiff};
+        let r = renderer();
+        let mut c = Conversation::default();
+        for n in [1, 31, 500] {
+            let diff = FileDiff::from_texts("", &"x\n".repeat(n));
+            let change = FileChange { id: format!("f{n}"), path: format!("a{n}.rs"), diff, ..Default::default() };
+            c.apply(ChatEvent::File { change }, 1);
+        }
+        let mut log = Log::default();
+        log.layout(&r, AREA, &c);
+        let closed = ["a1.rs|Apri diff|+1", "a31.rs|Apri diff|+31", "a500.rs|Apri diff|+500"];
+        assert_eq!(texts(&log), closed);
+        // Anche l'altezza presunta di una riga mai impaginata è quella da chiusa.
+        for s in log.track.slots() {
+            assert_eq!(block::guess(c.entries(), &s.item, AREA.w, 1.0), super::super::file_card::HEAD_H);
+        }
+        // La scelta dell'utente resta anche quando il registro si reimpagina.
+        let first = log.track.slots()[0].item.first;
+        click(&mut log, &Action::Toggle(Fold::Row(first), true));
+        log.layout(&r, Rect { w: 500.0, ..AREA }, &c);
+        assert_eq!(texts(&log), ["a1.rs|Apri diff|+1|x", closed[1], closed[2]]);
     }
 
     /// Dentro una riga di passi ognuno si apre da solo, e una sezione `<details>` pure.
@@ -959,7 +997,14 @@ mod tests {
         let c = fixture();
         let mut log = Log::default();
         log.layout(&r, AREA, &c);
+        // Con le schede dei file chiuse il turno sta quasi tutto in vista: aperte, c'è da scorrere.
+        for row in [5, 6] {
+            let first = log.track.slots()[row].item.first;
+            log.toggle(Fold::Row(first), true);
+        }
+        log.layout(&r, AREA, &c);
         let (h, built) = (log.track.scroll.max, log.built);
+        assert!(h > 0.0, "il turno non entra in vista");
         log.layout(&r, Rect { w: 320.0, ..AREA }, &c);
         assert!(log.built > built && log.track.scroll.max > h, "più stretto, più lungo");
         let narrow = texts(&log);

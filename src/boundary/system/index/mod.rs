@@ -28,13 +28,11 @@
 //! `builder.rs` 2b; `overlay.rs` 2c.
 
 mod builder;
-mod describe;
 mod discover;
 mod overlay;
 mod search;
 mod store;
 
-pub use describe::{DescribeHandle, DescribeRequest};
 
 use crate::boundary::platform::os::{IoPriority, set_low_priority};
 use crate::boundary::system::fswatch::Changes;
@@ -42,18 +40,16 @@ use crate::control::input::{Wake, Waker};
 use crate::entity::config::IndexSpeed;
 use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
 use crate::entity::index::{
-    spx, symbols as index_symbols, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, ListChange,
-    ListTracker, OnDisk, Origin, SearchOpts, SymbolKind, UnsavedDoc, CTX_DEF, MAX_FILE_BYTES,
+    spx, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, ListChange,
+    ListTracker, OnDisk, SearchOpts, SymbolKind, UnsavedDoc,
 };
-use crate::entity::prompt::claims::{FileLines, Location};
 use crate::entity::prompt::resolve::Candidate;
-use crate::entity::text::syntax::Lang;
 use overlay::DirtyOverlay;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Fotografia pubblicata dell'indice di un workspace: si clona l'`Arc` e si legge senza lock.
@@ -69,27 +65,6 @@ pub struct Snapshot {
     /// File creati e cancellati dopo l'ultima scoperta, da applicare a `files`
     /// ([`workspace_files`]).
     pub change: Arc<ListChange>,
-}
-
-impl Snapshot {
-    /// Segno dell'elenco dei file com'è adesso, per accorgersi quando cambia.
-    pub fn files_mark(&self) -> FilesMark {
-        FilesMark { files: Arc::downgrade(&self.files), change: Arc::downgrade(&self.change) }
-    }
-}
-
-/// Vedi [`Snapshot::files_mark`]. Non tiene in memoria l'elenco; due segni sono uguali solo se
-/// l'elenco è rimasto lo stesso (anche una rinomina, che non cambia il numero di file, conta).
-#[derive(Clone, Debug)]
-pub struct FilesMark {
-    files: Weak<FileList>,
-    change: Weak<ListChange>,
-}
-
-impl PartialEq for FilesMark {
-    fn eq(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.files, &other.files) && Weak::ptr_eq(&self.change, &other.change)
-    }
 }
 
 /// Un indice come lo mostra la coda delle indicizzazioni ([`IndexRegistry::overview`]).
@@ -597,12 +572,6 @@ impl IndexRegistry {
         search::start_symbols(req, slot, self.waker.clone(), self.pool.as_ref(), self.speed)
     }
 
-    /// Avvia la ricerca descrittiva dalla descrizione a parole ai file probabili (#147).
-    pub fn describe(&self, req: DescribeRequest) -> DescribeHandle {
-        let slot = self.slot(&req.root).cloned();
-        describe::start(req, slot, self.waker.clone(), self.pool.as_ref(), self.speed)
-    }
-
     /// Uscita dall'app: annulla tutto senza aspettare i thread.
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -615,73 +584,10 @@ impl IndexRegistry {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Fatti per le affermazioni verificabili del prompt (I-30)
-// ---------------------------------------------------------------------------------------------
-
-/// Percorso relativo normalizzato con `/`, senza `./` iniziale.
-fn rel_file(p: &str) -> String {
-    let p = p.replace('\\', "/");
-    let p = p.strip_prefix("./").unwrap_or(&p);
-    p.trim_end_matches('/').to_string()
-}
-
-/// Percorsi relativi dei file noti allo snapshot dell'indice, per le affermazioni sull'esistenza.
+/// Percorsi relativi dei file noti allo snapshot dell'indice.
 pub fn workspace_files(snap: &Snapshot) -> Vec<String> {
     // I percorsi dell'elenco sono già relativi, con `/` e in ordine.
     snap.change.apply(&snap.files)
-}
-
-/// Posizioni dei risultati di una ricerca di simboli (`SymbolQuery::Definitions` o `Usages`).
-pub fn locations(found: &[Found]) -> Vec<Location> {
-    let mut out: Vec<Location> = found
-        .iter()
-        .map(|f| Location {
-            file: match &f.hit.origin {
-                Origin::Disk(rel) => rel_file(rel),
-                Origin::Unsaved(path) => rel_file(&path.to_string_lossy()),
-            },
-            line: f.hit.line,
-            col: f.hit.start,
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// Definizioni di tutti i simboli di un testo, per delimitare il corpo del chiamante nelle
-/// affermazioni sulle relazioni.
-pub fn definitions_of_text(file: &str, text: &str) -> Vec<Location> {
-    let lang = Lang::from_path(Path::new(file));
-    let mut out: Vec<Location> = index_symbols::extract(lang, text)
-        .into_iter()
-        .filter(|t| t.ctx & CTX_DEF != 0 && t.kind.is_some())
-        .map(|t| Location { file: rel_file(file), line: t.line, col: t.col })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// Definizioni di tutti i simboli di un file del workspace, lette dal disco.
-pub fn file_definitions(root: &Path, rel: &str) -> Option<Vec<Location>> {
-    let bytes = std::fs::read(root.join(rel)).ok()?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    Some(definitions_of_text(rel, &text))
-}
-
-/// Righe di un file del workspace (prima dei test e totali), per le affermazioni sulla quantità.
-pub fn file_lines(root: &Path, rel: &str) -> Option<FileLines> {
-    let bytes = std::fs::read(root.join(rel)).ok()?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    Some(FileLines::of_text(&text))
 }
 
 impl Drop for IndexRegistry {
@@ -1457,40 +1363,6 @@ mod tests {
     }
 
     /// Aspetta che la cartella sia pronta, senza lavori né caricamenti in corso.
-    /// Fatti per le affermazioni verificabili del prompt: definizioni nel testo, righe del file e
-    /// conversione dei risultati di ricerca in posizioni.
-    #[test]
-    fn fatti_per_affermazioni() {
-        let d = temp_dir("claims");
-        put(&d, "src/usage.rs", "fn a() {}\nfn b() {}\n#[cfg(test)]\nmod tests {}\n");
-        let text = std::fs::read_to_string(d.join("src/usage.rs")).unwrap();
-        let defs = definitions_of_text("src/usage.rs", &text);
-        assert_eq!(defs.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1, 3]);
-        assert_eq!(file_definitions(&d, "src/usage.rs").unwrap(), defs);
-        let lines = file_lines(&d, "src/usage.rs").unwrap();
-        assert_eq!((lines.before_tests, lines.total), (2, 4));
-        let snap = Snapshot {
-            files: Arc::new(FileList::from(vec![FileEntry { path: "src/usage.rs".into(), mtime: 0, size: 1, lang: Lang::Rust }])),
-            ..Snapshot::default()
-        };
-        assert_eq!(workspace_files(&snap), ["src/usage.rs"]);
-        let f = Found {
-            hit: Hit {
-                origin: Origin::Disk("src\\usage.rs".into()),
-                line: 0,
-                start: 3,
-                end: 4,
-                line_text: "fn a() {}".into(),
-                line_offset: 0,
-                block_end: None,
-            },
-            def: Some(SymbolKind::Fn),
-            cfg_test_line: None,
-        };
-        assert_eq!(locations(&[f]), vec![Location { file: "src/usage.rs".into(), line: 0, col: 3 }]);
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
     fn wait_settled(reg: &IndexRegistry, root: &Path) -> Arc<Published> {
         let t = Instant::now();
         loop {
@@ -1606,8 +1478,6 @@ mod tests {
         let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
         reg.sync(&[d.as_path()], Some(d.as_path()));
         let p = wait_settled(&reg, &d);
-        let mark = reg.snapshot(&d).unwrap().files_mark();
-        assert!(mark == reg.snapshot(&d).unwrap().files_mark());
 
         // Creato (e ignorato).
         put(&d, "src/nuovo.rs", "fn nuovo() {}\n");
@@ -1619,16 +1489,13 @@ mod tests {
             changed(&reg, &d, &["src/nuovo.rs"]);
         }
         wait_files(&reg, &d, &want);
-        let created = reg.snapshot(&d).unwrap().files_mark();
-        assert!(mark != created);
         assert!(Arc::ptr_eq(&p.snap.files, &reg.snapshot(&d).unwrap().files), "l'elenco non è stato rifatto");
 
-        // Rinominato: stesso numero di file, segno diverso.
+        // Rinominato: stesso numero di file.
         std::fs::rename(d.join("src/nuovo.rs"), d.join("src/altro.rs")).unwrap();
         changed(&reg, &d, &["src/nuovo.rs", "src/altro.rs"]);
         want = vec![".gitignore", "docs/note.md", "src/altro.rs", "src/main.rs", "src/util.rs"];
         wait_files(&reg, &d, &want);
-        assert!(created != reg.snapshot(&d).unwrap().files_mark());
 
         // Cancellati: uno dell'indice e uno nuovo.
         std::fs::remove_file(d.join("src/util.rs")).unwrap();

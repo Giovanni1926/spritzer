@@ -4,11 +4,11 @@
 //! cambia cosa mostra un blocco deve cambiare anche questo file.
 
 use super::block::{self, Fold, Media, Open, cols, cut_cols, file_name};
-use super::{file_card, steps, subagent_card};
+use super::{file_card, reports_row, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
 use crate::boundary::ui::rich::{Style, code_lines, details_open, flatten};
-use crate::entity::chat::items::{Item, clean_output, duration, result, step_result, tail_lines, verb};
+use crate::entity::chat::items::{Item, clean_output, duration, result, step_result, tail_lines};
 use crate::entity::chat::{ChangeKind, Entry, EntryKind, FileChange, Reply, StepKind, StepState, TurnEnd, visible};
 use crate::entity::chat::task::TaskView;
 use crate::entity::i18n::{fill, tr, tr_str};
@@ -38,6 +38,7 @@ pub fn folds(entries: &[Entry], item: &Item) -> bool {
         EntryKind::Step(head) => row.len() > 1 || head.step.kind == StepKind::Task || steps::has_detail(head),
         EntryKind::File(f) => file_card::lines(f) > 0,
         EntryKind::Delegate(_) => true,
+        EntryKind::User(u) => u.reports > 0,
         EntryKind::Text { text, .. } => text.contains("<details"),
         EntryKind::Plan { request, .. } => request.text.contains("<details"),
         _ => false,
@@ -50,6 +51,13 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Pa
     let mut out = Vec::new();
     let row = &entries[item.first..item.end];
     match &row[0].kind {
+        EntryKind::User(u) if u.reports > 0 => {
+            push(&mut out, reports_row::title(u), "\n");
+            push(&mut out, reports_row::sender(u), " ");
+            if row_open(false) {
+                push(&mut out, reports_row::body(u), "\n");
+            }
+        }
         EntryKind::User(u) => {
             if let Some(from) = &u.from {
                 push(&mut out, fill("Compito da {}", &[from]), "\n");
@@ -69,7 +77,7 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Pa
         }
         EntryKind::Step(s) if s.step.kind == StepKind::Task => task(m, entries, item, open, &mut out),
         EntryKind::Step(_) => group(m, item, row, open, &mut out),
-        EntryKind::File(f) => card(m, f, file_card::lines(f) > 0 && row_open(file_card::opens(f)), &mut out),
+        EntryKind::File(f) => card(m, f, file_card::lines(f) > 0 && row_open(false), &mut out),
         EntryKind::Plan { request, reply } => {
             push(&mut out, tr("Piano").to_string(), "\n");
             markdown_parts(m, item, request.text.trim(), false, open, &mut out);
@@ -107,29 +115,11 @@ pub fn parts(m: &Measure, entries: &[Entry], item: &Item, open: &Open) -> Vec<Pa
             let text = tr(if *end == TurnEnd::Interrupted { "Interrotto" } else { "Non completato" });
             push(&mut out, text.to_string(), "\n");
         }
-        EntryKind::Delegate(card) => {
-            push(&mut out, format!("{} · {}", card.agent, card.engine.name()), "\n");
-            push(&mut out, tr(card.status.label()).to_string(), " ");
-            if !card.task.trim().is_empty() {
-                push(&mut out, card.task.trim().to_string(), "\n");
-            }
-            let shown = row_open(card.opens());
-            if shown && card.is_active() {
-                for step in &card.steps {
-                    push(&mut out, format!("{} {}", tr(verb(step.kind, false)), step.title), "\n");
-                }
-                if !card.conflicts.is_empty() {
-                    push(&mut out, tr("File modificato sia da te sia dal delegato:").to_string(), "\n");
-                    for path in &card.conflicts {
-                        push(&mut out, format!("{} · {}", path, tr("Apri diff")), "\n");
-                    }
-                }
-            }
-            if let Some(report) = card.report.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-                if shown || !card.is_active() {
-                    markdown_parts(m, item, report, false, open, &mut out);
-                }
-            }
+        // Cosa mostra la scheda dipende da larghezza e scelte: i pezzi sono quelli del suo blocco.
+        EntryKind::Delegate(_) => {
+            let cx = block::Ctx { r: m.r, entries, width: m.width, zoom: m.zoom, open, media: m.media };
+            let (built, _) = block::build(&cx, item, None);
+            out.extend(built.doc.pieces.into_iter().map(|p| Part { text: p.text, join: p.join }));
         }
     }
     out
@@ -401,7 +391,7 @@ mod tests {
         c
     }
 
-    /// Ogni riga, aperta e chiusa: gli stessi pezzi del blocco impaginato, con gli stessi
+    /// Ogni riga, com'è nata, aperta e chiusa: gli stessi pezzi del blocco impaginato, con gli stessi
     /// separatori. A schermo un nome può essere accorciato con «…».
     fn same_as_the_blocks(c: &Conversation, width: f32) {
         let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
@@ -417,7 +407,8 @@ mod tests {
             let mut row = Open::default();
             row.set(Fold::Row(item.first), true);
             let whole = Open::default().with_whole(HashSet::from([item.first]));
-            for (open, how) in [(&closed, "no"), (&row, "sì"), (&whole, "tutta")] {
+            let untouched = Open::default();
+            for (open, how) in [(&untouched, "com'è"), (&closed, "no"), (&row, "sì"), (&whole, "tutta")] {
                 let cx = Ctx { r: &r, entries, width, zoom: 1.0, open, media };
                 let (built, _) = block::build(&cx, item, None);
                 let model = parts(&m, entries, item, open);
@@ -433,6 +424,19 @@ mod tests {
     }
 
     #[test]
+    fn a_delegation_card_reads_as_it_shows() {
+        use crate::entity::chat::delegation::{DelegateCard, DelegateStep};
+        use crate::entity::chat::{ChatEvent, Engine, StepStatus};
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta", 0);
+        card.steps = (1..=25)
+            .map(|i| DelegateStep { kind: StepKind::Read, title: format!("passo{i}"), status: StepStatus::Done, summary: None })
+            .collect();
+        let mut c = Conversation::default();
+        c.apply(ChatEvent::Delegate { card }, 1);
+        same_as_the_blocks(&c, 360.0);
+    }
+
+    #[test]
     fn the_text_of_a_row_is_the_one_of_its_block() {
         for file in [
             include_str!("../../../../tests/fixtures/chat/turno.jsonl"),
@@ -443,6 +447,17 @@ mod tests {
                 same_as_the_blocks(&c, width);
             }
         }
+    }
+
+    /// I resoconti mandati da Spritzer (#289): la ricerca li trova anche a riga chiusa.
+    #[test]
+    fn the_reports_row_matches_its_block() {
+        let mut c = Conversation::default();
+        c.send(crate::entity::chat::wake::message(&["Fatto uno.".into(), "Fatto due.".into()]), 1);
+        same_as_the_blocks(&c, 700.0);
+        let mut items = Items::default();
+        items.update(c.entries());
+        assert!(folds(c.entries(), &items.list()[0]));
     }
 
     #[test]

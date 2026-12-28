@@ -8,21 +8,30 @@
 //! Punti di innesto:
 //! - menu `/` e `@` (#248): [`Composer::before_cursor`] dice che cosa si sta scrivendo,
 //!   [`Composer::replace_before`] mette la voce scelta, [`Composer::caret`] è dove aprire il menu;
-//! - graffetta (#248), tendine (#249) e matita (#252): la riga degli strumenti a sinistra di
+//! - graffetta (#248), tendine (#249) e SmallMonk (#270): la riga degli strumenti a sinistra di
 //!   [`button_rect`]; ciò che si aggiunge lì è una voce in più di [`super::input::Part`];
-//! - testo da e verso Prompt Cleaner (#252): [`Composer::text`] e [`Composer::set_text`].
+//! - segni sul testo per SmallMonk (#270): [`Composer::set_marks`] e [`Composer::clear_marks`],
+//!   con [`TextMark`] in unità UTF-16; seguono le modifiche e vanno a capo col testo;
+//! - sostituzione dell'intero testo in un solo passo di annulla: [`Composer::set_text`].
 
 use super::UI_FONT;
 use super::attach::{Attached, STRIP_H, attach_rect};
 use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, TextRun, hex, range_rects};
 use crate::boundary::ui::blink;
 use crate::boundary::ui::scrollbar::{self, Bar};
+use crate::control::app::copy_provenance::{self as provenance, Origin};
+use crate::entity::chat::monk::{MarkStyle, TextMark, remap_marks};
+use crate::entity::chat::pasted::Pasted;
 use crate::entity::chat::{Conversation, Engine};
 use crate::entity::geom::Rect;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::style::{ICON_M, SHADOW_POPUP, glyph, shadow_rects, tones};
+use crate::entity::prompt::known::Known;
+use crate::entity::style::{ICON_M, MarkTone, SHADOW_POPUP, glyph, shadow_rects, tones};
 use crate::entity::text::buffer::{Buffer, Kind, Pos};
 use crate::entity::theme::{Theme, mix};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
 
 const FONT: f32 = 13.0;
 const PAD_X: f32 = 16.0;
@@ -87,6 +96,8 @@ struct Laid {
     /// Testo dell'IME e punto in cui è inserito.
     composing: String,
     at: u32,
+    /// Lunghezza del testo del campo in unità UTF-16, senza segnaposto finale.
+    text_len: u32,
     text: TextLayout,
     h: f32,
 }
@@ -102,6 +113,9 @@ impl Laid {
 struct Editing {
     id: String,
     stash: Buffer,
+    /// Tratti incollati del testo messo da parte, con la loro storia di annulla (#271).
+    pasted: Pasted,
+    pasted_history: HashMap<u64, Pasted>,
 }
 
 /// Messaggio già mandato richiamato con le frecce: quanti passi indietro, e la versione del testo
@@ -133,6 +147,20 @@ pub struct Composer {
     reveal: bool,
     /// Selezione con il mouse in corso.
     pub(super) dragging: bool,
+    /// Segni sul testo di SmallMonk (#270), in unità UTF-16 del testo del campo.
+    marks: Vec<TextMark>,
+    /// Tratti incollati nel campo (#271), in byte del testo.
+    pasted: Pasted,
+    /// Tratti incollati per id del passo di annulla: annulla e ripeti li riportano come erano.
+    pasted_history: HashMap<u64, Pasted>,
+    /// Copie di Spritzer incollate qui, con la loro origine (#271).
+    copies: Vec<(String, Origin)>,
+    /// Onde dell'ortografia (#277), in unità UTF-16 del testo del campo: stanno a parte dai segni
+    /// di SmallMonk perché convivono con quelli anche a riquadro chiuso.
+    spell_marks: Vec<TextMark>,
+    /// Cambia quando le onde si buttano senza che il testo cambi per forza (testo sostituito,
+    /// altro messaggio nel campo): chi le calcola deve rifarlo.
+    spell_epoch: u64,
 }
 
 impl Default for Composer {
@@ -151,6 +179,12 @@ impl Default for Composer {
             max_scroll: 0.0,
             reveal: true,
             dragging: false,
+            marks: Vec::new(),
+            pasted: Pasted::default(),
+            pasted_history: HashMap::new(),
+            copies: Vec::new(),
+            spell_marks: Vec::new(),
+            spell_epoch: 0,
         }
     }
 }
@@ -184,6 +218,11 @@ fn pos_of(lines: &[String], offset: u32) -> Pos {
     Pos::new(last, lines[last].len())
 }
 
+/// Offset UTF-16 del confine di byte `byte` in `text`; `None` se non è un confine valido.
+fn utf16_at_byte(text: &str, byte: usize) -> Option<u32> {
+    (byte <= text.len() && text.is_char_boundary(byte)).then(|| text[..byte].encode_utf16().count() as u32)
+}
+
 /// Testo scritto o incollato: a capo uniformati, senza caratteri di controllo.
 fn clean(text: &str) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -211,10 +250,143 @@ impl Composer {
         self.buf.lines.iter().any(|l| !l.trim().is_empty())
     }
 
-    /// Sostituisce tutto il testo (annullabile); il cursore va in fondo.
+    /// Sostituisce tutto il testo in un solo passo di annulla (`Ctrl+Z` lo riporta com'era); il
+    /// cursore va in fondo e i segni sul testo si tolgono. I tratti incollati si azzerano (un
+    /// annulla li riporta com'erano con il testo).
     pub fn set_text(&mut self, text: &str) {
         self.buf.select_all();
         self.buf.insert(&clean(text), Kind::Other);
+        self.marks.clear();
+        self.pasted.clear();
+        self.remember_pasted();
+        self.drop_spell_marks();
+        self.changed();
+    }
+
+    /// Segni sul testo del campo (SmallMonk, #270): intervalli in unità UTF-16 del testo attuale.
+    pub fn marks(&self) -> &[TextMark] {
+        &self.marks
+    }
+
+    pub fn set_marks(&mut self, marks: Vec<TextMark>) {
+        self.marks = marks;
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marks.clear();
+    }
+
+    /// Tratti incollati nel campo (#271): intervalli in byte del testo attuale. Serve a «Pulisci»
+    /// per ridurre solo il materiale incollato.
+    pub fn pasted(&self) -> &[Range<usize>] {
+        self.pasted.spans()
+    }
+
+    /// Copie di Spritzer incollate nel campo (testo e origine), dalla più vecchia alla più
+    /// recente (#271).
+    pub fn pasted_copies(&self) -> &[(String, Origin)] {
+        &self.copies
+    }
+
+    /// Tratti incollati con la provenienza risolta:
+    /// copia identica a meno dei fine riga, su righe intere, ultime copie ricordate. `root` rende
+    /// relativi i percorsi dei file copiati dall'editor.
+    pub fn pasted_blocks(&self, root: &Path) -> Vec<Known> {
+        provenance::known_blocks(&self.text(), self.pasted.spans(), &self.copies, root)
+    }
+
+    /// Ricorda lo stato dei tratti incollati per il passo di annulla in cima allo storico.
+    fn remember_pasted(&mut self) {
+        self.pasted_history.insert(self.buf.edit_id(), self.pasted.clone());
+    }
+
+    /// Onde dell'ortografia (#277), in unità UTF-16 del testo attuale.
+    pub fn spell_marks(&self) -> &[TextMark] {
+        &self.spell_marks
+    }
+
+    pub fn set_spell_marks(&mut self, marks: Vec<TextMark>) {
+        self.spell_marks = marks;
+    }
+
+    /// Quante volte le onde sono state buttate da una sostituzione del testo.
+    pub fn spell_epoch(&self) -> u64 {
+        self.spell_epoch
+    }
+
+    fn drop_spell_marks(&mut self) {
+        self.spell_marks.clear();
+        self.spell_epoch += 1;
+    }
+
+    /// Sostituisce il tratto di byte `range` con `text` in un solo passo di annulla. `false` se
+    /// il tratto non è valido o il testo non cambia.
+    pub fn replace_bytes(&mut self, range: std::ops::Range<usize>, text: &str) -> bool {
+        let old = self.buf.text();
+        let (Some(start), Some(end)) = (utf16_at_byte(&old, range.start), utf16_at_byte(&old, range.end)) else {
+            return false;
+        };
+        if start >= end && text.is_empty() {
+            return false;
+        }
+        let text = clean(text);
+        if old.get(range.clone()) == Some(text.as_str()) {
+            return false;
+        }
+        let from = pos_of(&self.buf.lines, start);
+        let to = pos_of(&self.buf.lines, end);
+        self.buf.edit(from, to, &text, Kind::Other);
+        self.after_text(&old);
+        true
+    }
+
+    /// Porta il cursore all'inizio del tratto che comincia al byte `at`, in vista e senza selezione.
+    pub fn go_to_byte(&mut self, at: usize) {
+        let Some(at) = utf16_at_byte(&self.buf.text(), at) else { return };
+        self.buf.move_to(pos_of(&self.buf.lines, at), false);
+        self.changed();
+    }
+
+    /// Offset UTF-16 del testo sotto il punto (DIP della finestra).
+    pub fn offset_at(&self, x: f32, y: f32) -> Option<u32> {
+        self.laid.as_ref()?;
+        Some(offset_of(&self.buf.lines, self.pos_at(x, y)))
+    }
+
+    /// Zona del tratto di byte `range` nella finestra, dell'ultima disposizione.
+    pub fn range_rect_bytes(&self, range: std::ops::Range<usize>) -> Option<Rect> {
+        let text = self.text();
+        let start = utf16_at_byte(&text, range.start)?;
+        let end = utf16_at_byte(&text, range.end)?;
+        if start >= end {
+            return None;
+        }
+        let laid = self.laid.as_ref()?;
+        let mut out: Option<Rect> = None;
+        for (x, y, w, h) in range_rects(&laid.text, start, end - start) {
+            let r = Rect::new(self.area.x + x, self.area.y - self.scroll + y, w, h);
+            out = Some(match out {
+                Some(prev) => {
+                    let x0 = prev.x.min(r.x);
+                    let y0 = prev.y.min(r.y);
+                    let x1 = (prev.x + prev.w).max(r.x + r.w);
+                    let y1 = (prev.y + prev.h).max(r.y + r.h);
+                    Rect::new(x0, y0, x1 - x0, y1 - y0)
+                }
+                None => r,
+            });
+        }
+        out
+    }
+
+    /// Dopo una modifica del testo: i segni e i tratti incollati seguono il testo; chi ha messo i
+    /// segni li aggiorna.
+    fn after_text(&mut self, old: &str) {
+        let new = self.buf.text();
+        remap_marks(&mut self.marks, old, &new);
+        remap_marks(&mut self.spell_marks, old, &new);
+        self.pasted.remap(old, &new);
+        self.remember_pasted();
         self.changed();
     }
 
@@ -224,35 +396,92 @@ impl Composer {
         if text.is_empty() {
             return;
         }
+        let old = self.buf.text();
         // I caratteri battuti di fila si annullano insieme; un testo incollato da solo.
         let kind = if text.chars().nth(1).is_none() && text != "\n" { Kind::Type } else { Kind::Other };
         self.buf.insert(&text, kind);
+        self.after_text(&old);
+    }
+
+    /// Inserisce al cursore, al posto della selezione, testo incollato (`Ctrl+V`, `Maiusc+Ins`,
+    /// tasto destro): il tratto resta segnato come incollato e, se il testo coincide con una copia
+    /// fatta dentro Spritzer, se ne ricorda la provenienza (#271).
+    pub fn insert_pasted(&mut self, text: &str) {
+        let text = clean(text);
+        if text.is_empty() {
+            return;
+        }
+        let copy = provenance::lookup_pasted(&text);
+        let old = self.buf.text();
+        let at = self.sel_start_byte();
+        self.buf.insert(&text, Kind::Other);
+        let new = self.buf.text();
+        remap_marks(&mut self.marks, &old, &new);
+        remap_marks(&mut self.spell_marks, &old, &new);
+        self.pasted.remap(&old, &new);
+        let end = (at + text.len()).min(new.len());
+        self.pasted.add(at..end);
+        if let Some((copy_text, origin)) = copy {
+            provenance::remember_copy(&mut self.copies, copy_text, origin);
+        }
+        self.remember_pasted();
         self.changed();
+    }
+
+    /// Byte dell'inizio della selezione (o del cursore) nel testo del campo.
+    fn sel_start_byte(&self) -> usize {
+        let p = self.buf.sel().0;
+        self.buf.lines[..p.line].iter().map(|l| l.len() + 1).sum::<usize>() + p.col
     }
 
     pub fn newline(&mut self) {
+        let old = self.buf.text();
         self.buf.newline();
-        self.changed();
+        self.after_text(&old);
     }
 
     pub fn backspace(&mut self, word: bool) {
+        let old = self.buf.text();
         self.buf.backspace(word);
-        self.changed();
+        self.after_text(&old);
     }
 
     pub fn delete(&mut self, word: bool) {
+        let old = self.buf.text();
         self.buf.delete(word);
-        self.changed();
+        self.after_text(&old);
+    }
+
+    /// Passo di annulla in cima allo storico.
+    pub fn step_id(&self) -> u64 {
+        self.buf.edit_id()
+    }
+
+    /// Il passo `id` di [`Self::step_id`] non è stato annullato.
+    pub fn has_step(&self, id: u64) -> bool {
+        self.buf.has_step(id)
     }
 
     pub fn undo(&mut self) {
-        self.buf.undo();
-        self.changed();
+        let old = self.buf.text();
+        if self.buf.undo() {
+            let new = self.buf.text();
+            remap_marks(&mut self.marks, &old, &new);
+            remap_marks(&mut self.spell_marks, &old, &new);
+            self.pasted = self.pasted_history.get(&self.buf.edit_id()).cloned().unwrap_or_default();
+            self.changed();
+        }
     }
 
     pub fn redo(&mut self) {
-        self.buf.redo();
-        self.changed();
+        let old = self.buf.text();
+        if self.buf.redo() {
+            let new = self.buf.text();
+            remap_marks(&mut self.marks, &old, &new);
+            remap_marks(&mut self.spell_marks, &old, &new);
+            self.pasted = self.pasted_history.get(&self.buf.edit_id()).cloned().unwrap_or_default();
+            self.changed();
+        }
     }
 
     /// C'è qualcosa da mandare: testo o allegati.
@@ -279,10 +508,11 @@ impl Composer {
 
     /// Mette `text` al posto degli ultimi `len` byte prima del cursore, sulla stessa riga.
     pub fn replace_before(&mut self, len: usize, text: &str) {
+        let old = self.buf.text();
         let to = self.buf.cursor;
         let from = self.buf.clamp(Pos::new(to.line, to.col.saturating_sub(len)));
         self.buf.edit(from, to, &clean(text), Kind::Other);
-        self.changed();
+        self.after_text(&old);
     }
 
     /// Prende il messaggio da mandare e svuota il campo (`Ctrl+Z` lo riporta); `None`, e il campo
@@ -323,8 +553,9 @@ impl Composer {
     /// Toglie dal testo la selezione e la restituisce.
     pub fn cut(&mut self) -> Option<String> {
         let text = self.selected()?;
+        let old = self.buf.text();
         self.buf.insert("", Kind::Other);
-        self.changed();
+        self.after_text(&old);
         Some(text)
     }
 
@@ -342,8 +573,11 @@ impl Composer {
         buf.anchor = buf.cursor;
         let now = std::mem::replace(&mut self.buf, buf);
         // Da un messaggio all'altro: sotto resta il testo dell'utente, non quello di prima.
-        let stash = self.editing.take().map_or(now, |e| e.stash);
-        self.editing = Some(Editing { id: id.to_string(), stash });
+        let (stash, pasted, pasted_history) = match self.editing.take() {
+            Some(e) => (e.stash, e.pasted, e.pasted_history),
+            None => (now, std::mem::take(&mut self.pasted), std::mem::take(&mut self.pasted_history)),
+        };
+        self.editing = Some(Editing { id: id.to_string(), stash, pasted, pasted_history });
         self.swapped();
     }
 
@@ -353,6 +587,8 @@ impl Composer {
         let e = self.editing.take()?;
         let text = std::mem::replace(&mut self.buf, e.stash).text();
         self.swapped();
+        self.pasted = e.pasted;
+        self.pasted_history = e.pasted_history;
         Some((e.id, text.trim_end().to_string()))
     }
 
@@ -366,6 +602,10 @@ impl Composer {
         self.laid = None;
         self.recall = None;
         self.scroll = 0.0;
+        self.marks.clear();
+        self.pasted.clear();
+        self.pasted_history.clear();
+        self.drop_spell_marks();
         self.changed();
     }
 
@@ -439,7 +679,7 @@ impl Composer {
         let Some(l) = self.laid.as_ref().filter(|l| l.version == self.buf.version) else {
             // Non ancora impaginato: righe del testo.
             let edge = if up { cur.line == 0 } else { cur.line + 1 == self.buf.lines.len() };
-            return (!edge).then(|| self.buf.vertical(cur, if up { -1 } else { 1 }, None));
+            return (!edge).then(|| self.buf.vertical(cur, if up { -1 } else { 1 }));
         };
         let (x, y, h) = l.caret(offset_of(&self.buf.lines, cur));
         let to = if up { y - h / 2.0 } else { y + h * 1.5 };
@@ -454,7 +694,7 @@ impl Composer {
     fn line_edge(&self, end: bool) -> Pos {
         let cur = self.buf.cursor;
         let Some(l) = self.laid.as_ref().filter(|l| l.version == self.buf.version) else {
-            return if end { self.buf.end(cur, None) } else { Pos::new(cur.line, 0) };
+            return if end { self.buf.end(cur) } else { Pos::new(cur.line, 0) };
         };
         let (_, y, h) = l.caret(offset_of(&self.buf.lines, cur));
         self.pos_on_row(if end { f32::MAX / 4.0 } else { -1.0 }, y + h / 2.0)
@@ -529,12 +769,13 @@ impl Composer {
                 shown.insert_str(byte, c.text);
                 self.reveal = true;
             }
+            let text_len = units(&shown);
             shown.push(TAIL);
             let run = TextRun { start: at, len: units(c.text), underline: true, ..TextRun::default() };
             let runs = if run.len > 0 { std::slice::from_ref(&run) } else { &[] };
             self.laid = r
                 .text_layout(&shown, UI_FONT, FONT * zoom, false, width, true, runs)
-                .map(|(text, h)| Laid { version: self.buf.version, width, zoom, composing: c.text.to_string(), at, text, h });
+                .map(|(text, h)| Laid { version: self.buf.version, width, zoom, composing: c.text.to_string(), at, text_len, text, h });
         }
         self.laid.as_ref().map_or(MIN_H, |l| (l.h + PAD_TOP + PAD_BOTTOM).max(MIN_H)) + self.strip_h()
     }
@@ -546,14 +787,15 @@ impl Composer {
         }
     }
 
-    /// Il campo è in `field`, con la riga degli strumenti alta `tools`: sistema lo scorrimento.
-    pub(super) fn place(&mut self, field: Rect, tools: f32) {
+    /// Il campo è in `field`, con `top` occupato in cima (la riga di SmallMonk) e `bottom` in fondo
+    /// (riga degli strumenti e area di riepilogo): sistema lo scorrimento.
+    pub(super) fn place(&mut self, field: Rect, top: f32, bottom: f32) {
         let strip = self.strip_h();
         self.area = Rect::new(
             field.x + PAD_X,
-            field.y + PAD_TOP + strip,
+            field.y + top + PAD_TOP + strip,
             (field.w - 2.0 * PAD_X).max(0.0),
-            (field.h - tools - strip - PAD_TOP - PAD_BOTTOM).max(0.0),
+            (field.h - top - bottom - strip - PAD_TOP - PAD_BOTTOM).max(0.0),
         );
         self.max_scroll = self.laid.as_ref().map_or(0.0, |l| (l.h - self.area.h).max(0.0));
         if std::mem::take(&mut self.reveal) {
@@ -636,6 +878,9 @@ impl Composer {
             } else {
                 d.layout(&l.text, a.x, y, hex(t.fg));
             }
+            if l.composing.is_empty() {
+                self.draw_marks(d, t, l, a, y);
+            }
         }
         if focused
             && blink::show(true)
@@ -650,18 +895,40 @@ impl Composer {
         }
     }
 
-    /// La matita che apre Prompt Cleaner.
-    pub(super) fn draw_cleaner(&self, d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
-        if r.w <= 0.0 || r.h <= 0.0 {
+    /// Segni sul testo (onda, riga piena, puntini, contorno): seguono il testo impaginato e vanno a
+    /// capo con lui, perché le zone vengono da `range_rects` sul layout DirectWrite.
+    fn draw_marks(&self, d: &mut Draw, t: &Theme, l: &Laid, a: Rect, y: f32) {
+        if self.marks.is_empty() && self.spell_marks.is_empty() {
             return;
         }
-        let o = tones(t);
-        let enabled = self.editing.is_none();
-        if let Some(bg) = glyph::button_fill(&o, t.fg, glyph::Zone::Raised, enabled && hover, enabled && hover && d.primary_down()) {
-            d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(bg));
+        let tone = MarkTone::of(t);
+        for m in self.marks.iter().chain(self.spell_marks.iter()) {
+            let s = m.start.min(l.text_len);
+            let e = m.end.min(l.text_len);
+            if s >= e {
+                continue;
+            }
+            let color = m.color.unwrap_or(match m.style {
+                MarkStyle::Wave => tone.spelling,
+                MarkStyle::Line => tone.decide,
+                MarkStyle::Dots => tone.advice,
+                MarkStyle::Outline => tone.outline,
+            });
+            for (rx, ry, rw, rh) in range_rects(&l.text, s, e - s) {
+                if rw <= 0.0 || rh <= 0.0 {
+                    continue;
+                }
+                let (x, top) = (a.x + rx, y + ry);
+                match m.style {
+                    MarkStyle::Wave => draw_wavy(d, x, top + rh - 2.0, rw, color),
+                    MarkStyle::Line => d.fill(x, top + rh - 2.0, rw, 2.0, hex(color)),
+                    MarkStyle::Dots => draw_dotted(d, x, top + rh - 2.5, rw, 1.5, 2.0, 2.0, color),
+                    MarkStyle::Outline => {
+                        d.outline_round(x - 1.5, top + 1.0, rw + 3.0, (rh - 2.0).max(4.0), 3.0, hex(color), 1.0);
+                    }
+                }
+            }
         }
-        let color = if !enabled { o.disabled } else if hover { t.fg } else { t.muted };
-        d.glyph(glyph::EDIT, r.x, r.y, r.w, r.h, ICON_M, hex(color));
     }
 
     /// Pulsante «manda», «interrompi» o «salva» nella riga degli strumenti.
@@ -686,13 +953,39 @@ impl Composer {
     }
 }
 
-/// Zona della matita nella riga degli strumenti: a destra della graffetta. Vuota se la riga non
-/// c'è o è troppo stretta.
-pub(super) fn cleaner_rect(tools: Rect) -> Rect {
+/// Zona del monaco di SmallMonk nella riga degli strumenti: a destra della graffetta. Vuota se la
+/// riga non c'è o è troppo stretta.
+pub(super) fn monk_rect(tools: Rect) -> Rect {
     let attach = attach_rect(tools);
     let x = attach.x + attach.w;
     let w = ICON_BUTTON_W.min((button_rect(tools).x - x).max(0.0));
     Rect::new(x, tools.y, w, BUTTON_H.min(tools.h))
+}
+
+/// Onda sotto il testo (ortografia).
+fn draw_wavy(d: &mut Draw, x: f32, y: f32, w: f32, color: u32) {
+    const STEP: f32 = 3.0;
+    const AMP: f32 = 1.2;
+    let n = ((w / STEP).ceil() as usize).max(2);
+    let pts: Vec<(f32, f32)> = (0..=n)
+        .map(|k| {
+            let px = x + (k as f32 * STEP).min(w);
+            let py = if k % 2 == 0 { y - AMP } else { y + AMP };
+            (px, py)
+        })
+        .collect();
+    d.polyline(&pts, hex(color), Some(1.0));
+}
+
+/// Puntini sotto il testo (consiglio).
+fn draw_dotted(d: &mut Draw, x: f32, y: f32, w: f32, thick: f32, dot: f32, gap: f32, color: u32) {
+    let period = dot + gap;
+    let mut at = 0.0;
+    while at < w {
+        let seg = dot.min(w - at).max(1.0);
+        d.fill(x + at, y, seg, thick, hex(color));
+        at += period;
+    }
 }
 
 /// Zona del pulsante nella riga degli strumenti `tools`; vuota se la riga non c'è.
@@ -704,6 +997,37 @@ pub(super) fn button_rect(tools: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_onde_seguono_incolla_annulla_e_ripeti() {
+        let mut c = Composer::default();
+        c.insert("caza");
+        c.set_spell_marks(vec![TextMark::new(0, 4, MarkStyle::Wave)]);
+        c.go(Move::Start, false, &[]);
+        c.insert_pasted("log\n");
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (4, 8));
+        c.undo();
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (0, 4));
+        c.redo();
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (4, 8));
+        let epoch = c.spell_epoch();
+        c.set_text("log\ncaza");
+        assert!(c.spell_marks().is_empty() && c.spell_epoch() != epoch, "le onde vanno ricalcolate");
+    }
+
+    #[test]
+    fn riscrivere_un_messaggio_in_coda_non_perde_i_tratti_incollati() {
+        let mut c = Composer::default();
+        c.insert_pasted("log lungo");
+        c.start_edit("a", "in coda");
+        assert!(c.pasted().is_empty());
+        c.start_edit("b", "altro in coda");
+        c.end_edit();
+        assert_eq!(c.pasted(), std::slice::from_ref(&(0..9)));
+        c.insert("!");
+        c.undo();
+        assert_eq!(c.pasted(), std::slice::from_ref(&(0..9)));
+    }
 
     #[test]
     fn attachments_count_as_content() {
@@ -866,7 +1190,7 @@ mod tests {
         let h = c.layout(&r, 150.0, 1.0, None);
         assert!(h > MIN_H + 20.0, "va a capo: {h}");
         let field = Rect::new(10.0, 20.0, 150.0, 60.0);
-        c.place(field, 0.0);
+        c.place(field, 0.0, 0.0);
         assert!(c.max_scroll > 0.0 && c.scroll == c.max_scroll, "si vede il cursore, in fondo");
         c.go(Move::LineStart, false, &[]);
         let start = c.before_cursor().len();
@@ -886,7 +1210,7 @@ mod tests {
             rows += 1;
         }
         assert!(rows >= 2);
-        c.place(field, 0.0);
+        c.place(field, 0.0, 0.0);
         assert_eq!(c.scroll, 0.0);
         c.press(11.0, 31.0, 1, false);
         assert_eq!(c.before_cursor(), "");
@@ -909,5 +1233,185 @@ mod tests {
         c.insert("日");
         c.layout(&r, 300.0, 1.0, None);
         assert_eq!(c.text(), "a日b");
+    }
+
+    #[test]
+    fn sostituire_il_testo_e_un_solo_passo_di_annulla() {
+        let mut c = typed("prima bozza");
+        c.insert("\ncon riga");
+        c.set_marks(vec![TextMark::new(0, 5, MarkStyle::Wave)]);
+        c.set_text("pulito\ntutto");
+        assert_eq!(c.text(), "pulito\ntutto");
+        assert!(c.marks().is_empty(), "il testo nuovo non si porta i segni del vecchio");
+        c.undo();
+        assert_eq!(c.text(), "prima bozza\ncon riga", "un solo Ctrl+Z riporta tutto il testo di prima");
+        c.redo();
+        assert_eq!(c.text(), "pulito\ntutto");
+    }
+
+    #[test]
+    fn andare_a_una_frase_sposta_il_cursore_senza_selezionare() {
+        let mut c = typed("È già qui.");
+        c.insert("\nInstalla zod");
+        c.select_all();
+        c.go_to_byte("È già qui.\n".len());
+        assert_eq!((c.before_cursor(), c.selected()), ("", None));
+        c.insert("X");
+        assert_eq!(c.text(), "È già qui.\nXInstalla zod");
+        // Fuori dal testo, o a metà di un carattere, resta dov'era.
+        c.go_to_byte(1);
+        c.go_to_byte(900);
+        assert_eq!(c.before_cursor(), "X");
+    }
+
+    #[test]
+    fn i_segni_seguono_le_modifiche_e_vanno_a_capo() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut c = typed("uno due tre");
+        c.set_marks(vec![TextMark::new(8, 11, MarkStyle::Wave)]);
+        c.go(Move::Start, false, &[]);
+        c.insert("X ");
+        assert_eq!((c.marks()[0].start, c.marks()[0].end), (10, 13), "inserire prima sposta il segno");
+        c.go(Move::End, false, &[]);
+        c.insert("!");
+        assert_eq!((c.marks()[0].start, c.marks()[0].end), (10, 13), "inserire dopo non lo tocca");
+        // Un segno che attraversa più righe di schermo si divide su quelle righe.
+        let mut c = typed("parole che non stanno tutte su una riga sola del campo");
+        let len = c.text().encode_utf16().count() as u32;
+        c.set_marks(vec![TextMark::new(0, len, MarkStyle::Outline)]);
+        c.layout(&r, 150.0, 1.0, None);
+        let l = c.laid.as_ref().unwrap();
+        let mut rows: Vec<i32> = range_rects(&l.text, 0, l.text_len).iter().map(|(_, y, _, _)| y.round() as i32).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        assert!(rows.len() >= 2, "il segno segue l'a capo del testo: {rows:?}");
+    }
+
+    #[test]
+    fn i_tratti_incollati_seguono_modifiche_annulla_e_ripeti() {
+        let mut c = Composer::default();
+        c.insert_pasted("riga uno\nriga due");
+        assert_eq!(c.pasted(), &[0..17]);
+        // Scrivere prima sposta il tratto, annullare lo riporta.
+        c.go(Move::Start, false, &[]);
+        c.insert("X");
+        assert_eq!(c.pasted(), &[1..18]);
+        c.undo();
+        assert_eq!(c.pasted(), &[0..17]);
+        c.redo();
+        assert_eq!(c.pasted(), &[1..18]);
+        // Scrivere dopo non lo tocca.
+        c.go(Move::End, false, &[]);
+        c.insert("!");
+        assert_eq!(c.pasted(), &[1..18]);
+        // Riscrivere dentro il tratto: smette di contare come incollato; annullare lo riporta.
+        c.go(Move::Start, false, &[]);
+        c.go(Move::Right, false, &[]);
+        c.go(Move::Right, false, &[]);
+        c.insert("Z");
+        assert!(c.pasted().is_empty());
+        c.undo();
+        assert_eq!(c.pasted(), &[1..18]);
+    }
+
+    #[test]
+    fn annullare_e_ripetere_un_incolla_ne_riporta_il_tratto() {
+        let mut c = Composer::default();
+        c.insert_pasted("log\ndi prova");
+        assert_eq!(c.pasted(), &[0..12]);
+        c.undo();
+        assert_eq!(c.text(), "");
+        assert!(c.pasted().is_empty());
+        c.redo();
+        assert_eq!(c.text(), "log\ndi prova");
+        assert_eq!(c.pasted(), &[0..12]);
+        // Sostituire tutto il testo azzera i tratti; annullare li riporta.
+        c.set_text("tutto scritto a mano");
+        assert!(c.pasted().is_empty());
+        c.undo();
+        assert_eq!(c.pasted(), &[0..12]);
+    }
+
+    #[test]
+    fn la_bozza_ripristinata_conta_come_scritta_a_mano() {
+        let mut c = Composer::default();
+        c.insert_pasted("incollato");
+        let draft = c.text();
+        let mut restored = Composer::default();
+        restored.insert(&draft);
+        assert_eq!(restored.text(), draft);
+        assert!(restored.pasted().is_empty());
+    }
+
+    #[test]
+    fn i_tratti_incollati_hanno_la_provenienza_delle_copie_di_spritzer() {
+        use crate::entity::prompt::known::KnownKind;
+        let mut c = Composer::default();
+        let origin = Origin::Editor { path: "C:\\ws\\src\\a.rs".into(), start_line: 10, end_line: 12 };
+        provenance::remember_copy(&mut c.copies, "fn a() {}\nfn b() {}".into(), origin.clone());
+        c.insert_pasted("fn a() {}\r\nfn b() {}");
+        let got = c.pasted_blocks(Path::new("C:\\ws"));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KnownKind::Code);
+        assert_eq!(got[0].reference.as_deref(), Some("src/a.rs:10-12"));
+        assert_eq!(got[0].range, 0..19);
+        // Su riga a metà la copia non è più una provenienza nota (righe intere).
+        let mut inline = Composer::default();
+        provenance::remember_copy(&mut inline.copies, "fn a() {}".into(), Origin::Terminal {
+            pane: "pwsh".into(),
+            command: Some("cargo test".into()),
+            exit_code: Some(0),
+        });
+        inline.insert("vedi ");
+        inline.insert_pasted("fn a() {}");
+        assert_eq!(inline.pasted(), &[5..14]);
+        assert!(inline.pasted_blocks(Path::new("C:\\ws")).is_empty());
+        // Testo cambiato: non coincide più con la copia.
+        let mut changed = Composer::default();
+        provenance::remember_copy(&mut changed.copies, "fn a() {}".into(), origin.clone());
+        changed.insert_pasted("fn a() {}!");
+        assert!(changed.pasted_blocks(Path::new("C:\\ws")).is_empty());
+    }
+
+    #[test]
+    fn onde_ortografia_separate_dai_segni_del_monaco_e_rimappate() {
+        let mut c = typed("ciao carello");
+        c.set_marks(vec![TextMark::new(0, 4, MarkStyle::Outline)]);
+        c.set_spell_marks(vec![TextMark::new(5, 12, MarkStyle::Wave)]);
+        c.go(Move::Start, false, &[]);
+        c.insert("X ");
+        assert_eq!((c.marks()[0].start, c.marks()[0].end), (2, 6));
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (7, 14));
+        c.clear_marks();
+        assert!(c.marks().is_empty());
+        assert_eq!((c.spell_marks()[0].start, c.spell_marks()[0].end), (7, 14), "togliere i segni del monaco non tocca l'ortografia");
+        c.set_text("nuovo");
+        assert!(c.marks().is_empty() && c.spell_marks().is_empty());
+    }
+
+    #[test]
+    fn sostituire_un_tratto_di_byte_e_un_solo_annulla() {
+        let mut c = typed("Città: carello e caza");
+        c.insert("\nriga");
+        assert!(c.replace_bytes(8..15, "carrello"));
+        assert_eq!(c.text(), "Città: carrello e caza\nriga");
+        assert!(!c.replace_bytes(8..16, "carrello"), "stesso testo: niente passo");
+        c.undo();
+        assert_eq!(c.text(), "Città: carello e caza\nriga", "un Ctrl+Z riporta com'era");
+        c.redo();
+        assert_eq!(c.text(), "Città: carrello e caza\nriga");
+        assert!(!c.replace_bytes(5..6, "x"), "confine UTF-8 non valido");
+    }
+
+    #[test]
+    fn offset_e_rettangolo_del_tratto() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut c = typed("Città carello");
+        c.layout(&r, 400.0, 1.0, None);
+        c.place(Rect::new(10.0, 20.0, 400.0, 100.0), 0.0, 0.0);
+        let rect = c.range_rect_bytes(7..14).expect("zona della parola");
+        assert!(rect.w > 0.0 && rect.h > 0.0);
+        assert!(c.offset_at(rect.x + 1.0, rect.y + 1.0).is_some_and(|o| (6..13).contains(&o)));
+        assert!(c.range_rect_bytes(4..5).is_none(), "fine dentro una lettera accentata");
     }
 }

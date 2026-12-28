@@ -5,16 +5,19 @@
 //! (`keys.rs`), che quindi valgono anche con il cursore nel campo; il mouse da `selection.rs`,
 //! come per la selezione nei terminali.
 //!
-//! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248).
+//! Menu `/` e `@`, allegati e loro mouse sono in `chat_menu_glue.rs` (#248). Il monaco di
+//! SmallMonk e i tasti del suo riquadro sono in `chat_monk_glue.rs` (#270).
 //!
-//! Punti di innesto: le azioni degli strumenti del campo (#249, #252) e delle schede (#250, in
+//! Punti di innesto: le azioni degli strumenti del campo (#249, #270) e delle schede (#250, in
 //! `chat_cards_glue.rs`) sono voci in più in [`App::chat_press`] e [`App::chat_tooltip`].
 
+use super::chat_clean_glue::Cleaning;
 use super::chat_glue::{ChatPane, now_ms};
 use super::chat_menu_glue::ChatMenu;
 use super::panes::PaneState;
 use super::{App, GAP};
 use crate::boundary::platform::clipboard;
+use crate::boundary::ui::chat::agents::AgentsPart;
 use crate::boundary::ui::chat::new_chat::{ProjectTarget, Target};
 use crate::boundary::system::chat_drafts;
 use crate::boundary::ui::blink;
@@ -22,12 +25,14 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
+use crate::entity::chat::monk::{MonkAction, NoteAct};
 use crate::entity::chat::options::Setting;
 use crate::entity::chat::{Attachment, Draft, Drafts, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
 use crate::entity::layout::{PaneId, Rect};
+use std::collections::HashMap;
 use std::time::Instant;
 
 const VK_BACK: u16 = 0x08;
@@ -58,6 +63,8 @@ pub(super) struct ChatInput {
     clock_on: bool,
     /// Menu `/` e `@` (#248).
     pub(super) menu: ChatMenu,
+    /// Pulizie di SmallMonk che cercano ancora i riferimenti (#272).
+    pub(super) cleaning: HashMap<PaneId, Cleaning>,
 }
 
 impl ChatInput {
@@ -217,7 +224,7 @@ impl App {
             Key::NewLine => c.newline(),
             Key::Backspace { word } => c.backspace(word),
             Key::Delete { word } => c.delete(word),
-            Key::Undo => c.undo(),
+            Key::Undo => super::chat_clean_glue::undo_in_field(c, &mut chat.view.monk),
             Key::Redo => c.redo(),
             Key::SelectAll => {
                 chat.view.log.clear_selection();
@@ -263,6 +270,26 @@ impl App {
         self.invalidate();
     }
 
+    /// Incolla testo dagli appunti nel campo della conversazione `id` (`Ctrl+V`, `Maiusc+Ins`,
+    /// tasto destro): il tratto si segna come incollato con la sua provenienza se è una copia
+    /// fatta dentro Spritzer (#271).
+    pub(super) fn chat_insert_pasted(&mut self, id: PaneId, text: &str) {
+        if self.agent_form_insert(id, text) {
+            return;
+        }
+        let Some(chat) = self.chat_mut(id) else { return };
+        if chat.view.read_only {
+            self.status_msg = tr("Il pane di un subagente si legge soltanto").to_string();
+            self.invalidate();
+            return;
+        }
+        chat.view.composer.insert_pasted(text);
+        self.chat_menu_sync(id);
+        blink::input();
+        self.chat_draft_later();
+        self.invalidate();
+    }
+
     // ---------- invio, coda e interruzione ----------
 
     /// Manda ciò che è scritto nel campo, o salva il messaggio in coda che si sta riscrivendo. Con
@@ -275,7 +302,9 @@ impl App {
             }
             return;
         }
-        if let Some(edited) = self.chat_save_edit(id) {
+        if self.chat_mut(id).is_some_and(|c| c.view.composer.editing().is_some()) {
+            // Rinunciando al limite di costo il testo resta nel campo, ancora in modifica.
+            let Some(edited) = self.chat_save_edit(id) else { return };
             if now && self.chat_may_send(id) {
                 if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
                     self.delegate_interrupt_pane(id);
@@ -298,12 +327,20 @@ impl App {
             return;
         }
         self.chat_apply_pending(id);
+        // Limiti di costo del workspace (#278): valgono per ogni invio dalla chat, anche a
+        // riquadro chiuso; senza stima non si blocca nulla.
+        let typed = self.chat_mut(id).map(|c| c.view.composer.text().trim_end().to_string()).unwrap_or_default();
+        let Some(cost) = self.chat_budget_gate(id, &typed, None) else { return };
         let Some(chat) = self.chat_mut(id) else { return };
         let busy = chat.conversation.turn_started().is_some();
         let text = chat.view.composer.take();
         let attachments = chat.view.composer.attached.take();
         if text.is_some() || !attachments.is_empty() {
-            self.chat_send(id, message(text.unwrap_or_default(), attachments));
+            // Inviare richiude il riquadro di SmallMonk e ne toglie riepilogo e note (#270).
+            chat.view.monk.close();
+            let text = text.unwrap_or_default();
+            self.chat_send(id, message(text.clone(), attachments));
+            self.chat_budget_record(id, cost.as_ref(), None, &text);
             self.chat_remember(id);
             if busy && now {
                 self.delegate_interrupt_pane(id);
@@ -323,14 +360,18 @@ impl App {
     }
 
     /// `Esc`: lascia com'era il messaggio in coda che si sta riscrivendo, altrimenti risponde alla
-    /// scheda aperta, altrimenti interrompe il turno, altrimenti chiude le cose da fare o toglie la
-    /// selezione.
+    /// scheda aperta, altrimenti chiude l'elenco degli agenti, altrimenti interrompe il turno, altrimenti chiude le cose da
+    /// fare o toglie la selezione.
     fn chat_escape(&mut self, id: PaneId) {
         let Some(chat) = self.chat_mut(id) else { return };
         if chat.view.composer.end_edit().is_some() {
             self.chat_act(id, |c, at| c.cancel_edit(at));
+        } else if chat.view.spell_card.is_open() {
+            chat.view.spell_card.close();
         } else if self.chat_card_escape(id) {
             // La scheda ha già risposto, o non accetta ancora tasti.
+        } else if self.chat_agents_close(id) {
+            // Un elenco aperto si chiude prima che `Esc` fermi l'agente.
         } else if !self.chat_interrupt(id)
             && let Some(chat) = self.chat_mut(id)
             && !chat.view.close_todos()
@@ -340,10 +381,25 @@ impl App {
         }
     }
 
-    /// Salva il messaggio in coda che si sta riscrivendo, se c'è, e ne restituisce l'id.
+    /// Salva il messaggio in coda che si sta riscrivendo e ne restituisce l'id. `None` se non
+    /// ce n'è uno o se l'utente rinuncia davanti al limite di costo: allora la modifica resta.
     fn chat_save_edit(&mut self, id: PaneId) -> Option<String> {
-        let (msg, text) = self.chat_mut(id)?.view.composer.end_edit()?;
+        let chat = self.panes.get(&id).and_then(PaneState::chat)?;
+        let msg = chat.view.composer.editing()?.to_string();
+        let text = chat.view.composer.text().trim_end().to_string();
+        let changed = chat.conversation.queue().iter().any(|q| q.message.id == msg && q.message.text != text);
+        let cost = if changed && !text.is_empty() { self.chat_budget_gate(id, &text, Some(&msg))? } else { None };
+        let chat = self.chat_mut(id)?;
+        chat.view.composer.end_edit()?;
+        chat.view.monk.close();
+        if text.is_empty() {
+            self.chat_budget_removed(id, &msg);
+        }
         self.chat_act(id, |c, at| c.edit_queued(&msg, &text, at));
+        if changed && !text.is_empty() {
+            self.chat_budget_record(id, cost.as_ref(), Some(&msg), &text);
+        }
+        self.delegate_resume();
         Some(msg)
     }
 
@@ -355,11 +411,17 @@ impl App {
         }
         self.chat_save_edit(id);
         let Some(chat) = self.chat_mut(id) else { return };
+        // La modifica di prima è ancora lì (limite di costo): non si passa a un altro messaggio.
+        if chat.view.composer.editing().is_some() {
+            return;
+        }
         let text = chat.conversation.queue().iter().find(|q| q.message.id == msg).map(|q| q.message.text.clone());
         if let Some(text) = text
             && chat.conversation.start_edit(msg)
         {
             chat.view.composer.start_edit(msg, &text);
+            // Mentre si modifica un messaggio in coda il monaco è spento: il riquadro si chiude.
+            chat.view.monk.close();
         }
     }
 
@@ -369,7 +431,9 @@ impl App {
         {
             chat.view.composer.end_edit();
         }
+        self.chat_budget_removed(id, msg);
         self.chat_act(id, |c, at| c.remove_queued(msg, at));
+        self.delegate_resume();
     }
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.
@@ -377,8 +441,14 @@ impl App {
         if !self.chat_may_send(id) {
             return;
         }
-        if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) {
-            self.chat_save_edit(id);
+        if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) && self.chat_save_edit(id).is_none() {
+            return;
+        }
+        let queued = self.chat_mut(id).and_then(|c| c.conversation.queue().iter().find(|q| q.message.id == msg).map(|q| q.message.text.clone()));
+        if let Some(text) = queued {
+            let Some(cost) = self.chat_budget_gate(id, &text, Some(msg)) else { return };
+            // Prima di mandarlo: finché è in coda si ricorda che è approvato.
+            self.chat_budget_record(id, cost.as_ref(), Some(msg), &text);
         }
         if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
             self.delegate_interrupt_pane(id);
@@ -409,6 +479,11 @@ impl App {
         self.note_input();
         blink::input();
         self.invalidate();
+        if !matches!(part, Part::SpellCard(_)) {
+            if let Some(chat) = self.chat_mut(id) {
+                chat.view.spell_card.close();
+            }
+        }
         if part == Part::Text {
             let extend = self.mods.shift;
             let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
@@ -417,6 +492,11 @@ impl App {
             }
             chat.view.composer.sync(&self.renderer);
             chat.view.log.clear_selection();
+            if count == 1 && !extend && self.chat_spell_click(id, x, y) {
+                self.chat_menu_sync(id);
+                return Some(None);
+            }
+            let chat = self.panes.get_mut(&id).and_then(PaneState::chat_mut)?;
             chat.view.press_text(x, y, count, extend);
             self.chat_menu_sync(id);
             return Some(Some(id));
@@ -430,7 +510,11 @@ impl App {
                 self.chat_interrupt(id);
             }
             Part::Button(Button::Send | Button::Save) => self.chat_submit(id, false),
-            Part::Cleaner => self.chat_prompt_cleaner(id),
+            Part::Monk => self.chat_monk_toggle(id),
+            Part::MonkAction(action) => self.chat_monk_action(id, action),
+            Part::MonkResults => {}
+            Part::MonkNote(note, act) => self.chat_prose_press(id, note, act),
+            Part::SpellCard(hit) => self.chat_spell_card_hit(id, hit),
             Part::Option(setting) => {
                 if let Some(chat) = self.chat_mut(id) {
                     chat.view.start.set_anchor(None);
@@ -454,6 +538,7 @@ impl App {
             }
             // I click sul menu li prende prima `chat_popup_click`.
             Part::Text | Part::Menu(_) => {}
+            Part::Agents(part) => self.chat_agents_press(id, part),
             Part::Todos => {
                 if let Some(chat) = self.chat_mut(id) {
                     chat.view.toggle_todos(&chat.conversation);
@@ -522,7 +607,11 @@ impl App {
 
     pub(super) fn chat_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
         let (_, part, _) = self.chat_part_at(x, y).filter(|_| self.settings.is_none())?;
-        Some(if part == Part::Text { CursorKind::IBeam } else { CursorKind::Hand })
+        Some(match part {
+            Part::Text => CursorKind::IBeam,
+            Part::MonkResults => CursorKind::Arrow,
+            _ => CursorKind::Hand,
+        })
     }
 
     pub(super) fn chat_tooltip(&self, x: f32, y: f32) -> Option<(Rect, String)> {
@@ -531,7 +620,11 @@ impl App {
             Part::Button(Button::Send) => "Invia (Invio)",
             Part::Button(Button::Stop) => "Interrompi l'agente (Esc)",
             Part::Button(Button::Save) => "Salva il messaggio in coda (Invio)",
-            Part::Cleaner => "Apri in Prompt Cleaner",
+            Part::Monk => "SmallMonk",
+            Part::MonkAction(MonkAction::Clean) => "Pulisci",
+            Part::MonkAction(MonkAction::Analyze) => "Analizza la prosa",
+            Part::MonkNote(_, NoteAct::Go(_)) => "Vai alla frase",
+            Part::MonkResults | Part::MonkNote(..) => return None,
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",
@@ -541,8 +634,11 @@ impl App {
             Part::Option(Setting::Effort) => "Livello di ragionamento",
             Part::Attach => "Allega un file",
             Part::Unattach(_) => "Togli l'allegato",
-            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) => return None,
+            Part::Text | Part::Menu(_) | Part::Queue(_, RowPart::Text) | Part::Start(_) | Part::SpellCard(_) => return None,
             Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
+            Part::Agents(AgentsPart::Header) => "Agenti richiamati in questa conversazione",
+            Part::Agents(AgentsPart::Row(_)) => "Vai alla sua scheda",
+            Part::Agents(AgentsPart::Stop(_)) => "Ferma la delega",
         };
         Some((r, tr(text).to_string()))
     }
@@ -597,6 +693,7 @@ impl App {
             self.chat_input.draft_armed = true;
             self.win.set_timer(DRAFT_TIMER, DRAFT_DELAY_MS);
         }
+        self.chat_monk_cost_later();
     }
 
     /// Scrive i messaggi in attesa e le bozze di tutte le conversazioni aperte, se sono cambiate.

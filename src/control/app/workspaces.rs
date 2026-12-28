@@ -332,11 +332,7 @@ impl App {
         if !ok || (t == self.active && !self.explorer.confirm_all()) {
             return;
         }
-        // Un avviso solo per le code dei prompt di tutti i terminali.
-        self.prompt_queue_on_panes_closed(&ids);
-        self.prompt_microplan_on_panes_closed(&ids);
         for id in ids {
-            self.prompt_controls_forget(id);
             crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
             self.chat_closed(id);
             self.chat_back_closed(id);

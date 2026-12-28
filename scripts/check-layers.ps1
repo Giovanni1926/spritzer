@@ -1,6 +1,6 @@
 # Controlla le regole di dipendenza del progetto (docs/ARCHITETTURA.md, «Regole di dipendenza»).
-# Le regole stanno in .spritzer/constraints.json, versionato nel repository e letto anche da
-# Spritzer: qui lo script le applica senza tenerne nessuna scritta dentro.
+# Le regole stanno in scripts/layers.json: qui lo script le applica senza tenerne nessuna
+# scritta dentro.
 # Uso: .\scripts\check-layers.ps1     (codice di uscita 1 se una regola è violata)
 #
 # 1. forbidden_imports: nella cartella `folder` (tranne le sottocartelle in `except`) nessuna
@@ -11,12 +11,12 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $src = Join-Path $root 'src'
-$constraintsPath = Join-Path $root '.spritzer\constraints.json'
-if (-not (Test-Path -LiteralPath $constraintsPath)) {
-    "File dei vincoli non trovato: $constraintsPath"
+$rulesPath = Join-Path $PSScriptRoot 'layers.json'
+if (-not (Test-Path -LiteralPath $rulesPath)) {
+    "File delle regole non trovato: $rulesPath"
     exit 1
 }
-$cfg = Get-Content -Raw -Encoding UTF8 -LiteralPath $constraintsPath | ConvertFrom-Json
+$cfg = Get-Content -Raw -Encoding UTF8 -LiteralPath $rulesPath | ConvertFrom-Json
 
 $bad = 0
 foreach ($r in @($cfg.forbidden_imports)) {
@@ -25,7 +25,7 @@ foreach ($r in @($cfg.forbidden_imports)) {
     $dir = [string]$r.folder
     $pattern = [string]$r.pattern
     if (-not $dir -or -not $pattern) {
-        throw "Regola di importazione senza folder o pattern in $constraintsPath"
+        throw "Regola di importazione senza folder o pattern in $rulesPath"
     }
     $dirPath = Join-Path $root $dir
     if (-not (Test-Path -LiteralPath $dirPath)) { continue }

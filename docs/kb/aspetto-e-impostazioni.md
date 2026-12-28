@@ -4,7 +4,7 @@
 
 - `Ctrl+,`, `Ctrl+B ,` o l'ingranaggio. Schede «Generali», «Linux sandbox», «SSH», «SQL»
   (click o `PgSu`/`PgGiù`); ✕ per chiudere.
-- «Generali» ha nove categorie a sinistra e le righe a destra; la ricerca filtra per nome
+- «Generali» ha dieci categorie a sinistra e le righe a destra; la ricerca filtra per nome
   della categoria e dell'impostazione e guarda anche la descrizione della categoria e il testo di
   aiuto delle impostazioni (es. «scorrimento» trova Scrollback), evidenziando le parole trovate
   nel nome e nell'aiuto:
@@ -14,6 +14,12 @@
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
   - Agenti e consumo: barra del consumo, piani Claude e Codex;
+  - SmallMonk: motore dell'analista (Claude Code, Codex, opencode, GitHub Copilot,
+    fra quelli installati), modello e ragionamento dagli elenchi letti all'avvio
+    (`chat-models.json`; predefinito Claude Code con Haiku). I testi da analizzare vanno al
+    fornitore dell'agente scelto. Le chiavi in `config.toml` sono `smallmonk_engine`,
+    `smallmonk_model` e `smallmonk_effort`; cambiare motore o modello riavvia l'analista (vedi
+    [agenti.md](agenti.md#smallmonk-analista));
   - Integrazioni: la checklist del collegamento con gli agenti (sotto);
   - Terminali e finestre: quanti terminali affiancati nella pagina, marcature dei comandi
     (OSC 133, Sì/No; vedi [terminali.md](terminali.md#marcature-dei-comandi)); in fondo la
@@ -49,48 +55,15 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)); il
   pannello del workspace ha il titolo per esteso, senza lo spazio riservato alle schede.
-- Prompt Cleaner ha un pannello impostazioni dedicato, aperto dall'ingranaggio nell'intestazione
-  del «Prima»: raccoglie le soglie e gli interruttori della finestra in sezioni, con la rotella o
-  `Tab`/frecce per scorrere, `Invio` o `Spazio` per attivare un interruttore e `Invio` per
-  modificare un numero. Si chiude con Esc, con la «✕» o cliccando fuori dal pannello. Le chiavi
-  globali stanno in `config.toml`, quelle del singolo workspace in `layout.json`:
-  - `prompt_new_session_tokens` (predefinito 100.000): contesto minimo in token perché compaia il
-    suggerimento di una sessione nuova; minimo 1;
-  - `prompt_reduce_min_tokens` (predefinito 1.000): fino a questa dimensione, per blocco, log, JSON
-    e griglie incollati restano interi; 0 riduce sempre;
-  - `prompt_cache_timer` (predefinito attivo): mostra quanto manca alla scadenza della cache
-    della destinazione;
-  - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):
-    proposta di aprire in Prompt Cleaner un incolla lungo in un pane agente;
-  - `prompt_max_attachments` (predefinito 10, fra 1 e 50): allegati massimi nella finestra;
-  - `prompt_spell_check` e `spell_check` (predefiniti attivi): controllo ortografico nel campo
-    «Prima» (basta uno dei due spento); `spell_dictionary` elenca le parole aggiunte al
-    dizionario personale;
-  - `prompt_templates` (predefinito attivo): template del Prompt Cleaner richiamati per nome nel
-    campo «Prima»; da spenti restano solo i termini della sessione e il completamento SQL;
-  - `prompt_prose` (predefinito spento; sezione «Analisi della prosa»): segnala nel testo le
-    frasi che si contraddicono, i pronomi senza riferimento e le ripetizioni. La prima
-    accensione, se il modello non c'è, chiede conferma: «Scarica» (modello SmallMonk, 90 MB, da
-    GitHub, solo per uso non commerciale; circa 105 MB di memoria mentre lavora, liberata dopo un
-    minuto; i testi restano sul computer), «Solo regole» (accende senza scaricare) o «Annulla» (resta spento). Da acceso,
-    sotto l'interruttore compare lo stato del modello: non scaricato («Scarica (90 MB)»), in
-    scaricamento (MB scaricati e «Annulla»), pronto («Elimina modello»), pronto ma di una versione
-    precedente di Spritzer («Aggiorna (90 MB)»: quello di prima resta in uso fino alla fine del
-    download, poi si elimina), non disponibile (motivo e «Riprova») o locale. La chiave `prompt_nli_dir` in `config.toml` (nessuna riga nel pannello)
-    indica la cartella di un modello locale da provare; «Ripristina predefiniti» non la tocca.
-    «Elimina modello» chiede conferma. Un errore nel download resta scritto accanto a «Riprova».
-    Da acceso ci sono anche gli interruttori dei quattro tipi di nota (richieste in contrasto,
-    richiesta ripetuta, riferimento non chiaro, frase fuori tema), uno per workspace come le altre
-    regole. Cosa segnala è in [finestra-prompt.md](finestra-prompt.md#analisi-della-prosa);
-  - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente: nel pannello
-    gli interruttori sono accesi per le regole attive), `budget.max_prompt` e `budget.max_session`
-    (limiti di costo nella moneta dell'agente; assenti = nessun limite), `spell_ignored` (parole
-    ignorate dall'ortografia; nel pannello compaiono come interruttori accesi da spegnere).
-  Ogni modifica si applica subito all'anteprima; «Ripristina predefiniti» rimette tutte le
-  impostazioni della finestra ai valori di partenza, senza toccare tema, lingua, codifica e le
-  altre impostazioni. Un `config.toml` o `layout.json` senza queste chiavi usa i predefiniti; una
-  chiave fuori intervallo viene riportata nell'intervallo effettivo (un limite di costo negativo,
-  nullo o non finito equivale a nessun limite).
+- Chiavi di SmallMonk e dell'ortografia che si cambiano solo nel file (vedi
+  [conversazioni.md](conversazioni.md#smallmonk)):
+  - `prompt_reduce_min_tokens` in `config.toml` (predefinito 1.000): fino a questa dimensione, per
+    blocco, «Pulisci» lascia interi log, JSON e griglie incollati; 0 riduce sempre;
+  - `spell_check` in `config.toml` (predefinito attivo): controllo ortografico nel campo della
+    conversazione; `spell_dictionary` elenca le parole aggiunte al dizionario personale;
+  - `spell_ignored` in `layout.json`: parole ignorate dall'ortografia nel workspace.
+- Le chiavi della finestra Prompt Cleaner, che non c'è più (`prompt_prose`, `prompt_spell_check`,
+  `prompt_templates`, `paste_proposal` e le altre), si ignorano senza errori.
 - In tutte le schede del pannello (Generali, Linux sandbox, SSH, SQL e impostazioni del workspace)
   i controlli cliccabili si evidenziano sotto il mouse e mostrano il cursore a manina: schede a
   pillola, «✕», «?» Guida, pulsanti, interruttori, campi e elenchi a discesa, righe degli elenchi.
@@ -201,7 +174,7 @@ spazio fra i pane hanno lo stesso sfondo del tema, senza fasce più scure. Le zo
 
 Colonne, barre, intestazioni e tab non hanno fili di separazione: bastano lo spazio e i titoli di
 sezione. Restano solo i divisori che si trascinano (fra i due gruppi dell'editor, risultati ed
-explorer del database, pannelli del Prompt Cleaner) e le righe delle tabelle.
+explorer del database) e le righe delle tabelle.
 
 Tipografia e spaziature della struttura:
 
@@ -334,7 +307,3 @@ Prefisso `Ctrl+B`, stile tmux:
 
 Senza prefisso: `Ctrl+Shift+F` cerca nel terminale, doppio `Shift` cerca file, `Ctrl+Alt+F` cerca
 nei file, `Ctrl+Shift+L` formatta, `Ctrl+W`/`Ctrl+Tab` per le tab dei file, `Ctrl+\` apri a lato.
-Prompt Cleaner non ha una scorciatoia globale di default: si sceglie con l'azione
-`prompt-window` (per esempio `"Ctrl+Alt+P" = "prompt-window"`); i conflitti con tasti già presi
-sono segnalati. I tasti che valgono solo dentro la finestra (`Ctrl+Invio`, `Alt+Su`/`Giù` e gli
-altri) sono in [finestra-prompt.md](finestra-prompt.md).

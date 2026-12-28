@@ -237,12 +237,6 @@ impl Explorer {
         self.floats.iter().position(|f| f.win == Some(win))
     }
 
-    /// Finestra staccata in cui si vede la finestra del prompt.
-    pub fn prompt_floating_window(&self) -> Option<Window> {
-        let shows = |g: &Group| g.editor.as_ref().is_some_and(|e| e.prompt.is_some());
-        self.floats.iter().find(|f| shows(&f.group) || f.other.as_deref().is_some_and(shows)).and_then(|f| f.win)
-    }
-
     /// Finestre staccate aperte.
     pub fn floating_windows(&self) -> Vec<Window> {
         self.floats.iter().filter_map(|f| f.win).collect()
@@ -269,7 +263,6 @@ impl Explorer {
     /// ricrea finché non torna il focus.
     pub fn window_focus_lost(&mut self) {
         self.window_focus = false;
-        self.prompt_card_leave();
         if self.caret {
             if let Some(w) = self.win {
                 self.caret = w.set_caret(None, true);

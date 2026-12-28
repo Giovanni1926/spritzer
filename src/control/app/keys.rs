@@ -1,8 +1,7 @@
 //! Tastiera: tasti e caratteri smistati a chi ha il focus (popup, impostazioni, editor, prefisso
 //! `Ctrl+B`, terminale), azioni della keymap, input e incolla verso il pane con il focus.
 
-use super::paste_glue::{Choice, PendingPaste};
-use super::{App, MenuCtx, PaneIo, search};
+use super::{App, MenuCtx, search};
 use super::copy_provenance::{self, Origin};
 use crate::boundary::platform::{browser, clipboard};
 use crate::boundary::ui::header::RenameKey;
@@ -75,9 +74,6 @@ impl App {
             return true;
         }
         if self.key_drags(vk) {
-            return true;
-        }
-        if self.key_paste_proposal(vk) {
             return true;
         }
         let Mods { ctrl, alt, shift, meta } = self.mods;
@@ -289,13 +285,6 @@ impl App {
     /// Editor attivo (src/boundary/ui/explorer): formattazione, tab dei documenti e tasti del
     /// file, tranne il prefix e le scorciatoie dell'app.
     fn key_editor(&mut self, vk: u16, chord: Chord) -> bool {
-        // Tasti della finestra del prompt (src/control/app/prompt_keys_glue.rs), solo con la
-        // tastiera lì: prima dell'editor e delle scorciatoie con gli stessi tasti.
-        if !self.prefix && !self.keymap.is_prefix(chord) && self.explorer.prompt_focused() && self.prompt_window_key(chord) {
-            self.eat_char();
-            self.invalidate();
-            return true;
-        }
         // Formattazione del documento nell'editor (`format-document`, Ctrl+Shift+L di default):
         // prima dell'editor, che altrimenti scarterebbe la scorciatoia tra i Ctrl sconosciuti.
         if !self.prefix
@@ -307,13 +296,10 @@ impl App {
             self.invalidate();
             return true;
         }
-        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata) e finestra del
-        // prompt (scorciatoia globale configurabile): anche con l'editor attivo, che altrimenti
-        // scarterebbe i tasti non suoi (l'F1 tra questi).
-        if !self.prefix
-            && let Some(a @ (Action::ShowShortcuts | Action::PromptWindow)) = self.keymap.direct(chord)
-        {
-            self.run_action(a);
+        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata): anche con l'editor
+        // attivo, che altrimenti scarterebbe i tasti non suoi (l'F1 tra questi).
+        if !self.prefix && self.keymap.direct(chord) == Some(Action::ShowShortcuts) {
+            self.run_action(Action::ShowShortcuts);
             self.eat_char();
             self.invalidate();
             return true;
@@ -402,8 +388,8 @@ impl App {
         sel
     }
 
-    /// Tasti per il terminale con il focus: `Shift+Invio`, Ctrl+S/Ctrl+X in win32-input-mode e
-    /// tasti speciali codificati da libghostty-vt.
+    /// Tasti per il terminale con il focus: `Shift+Invio` e tasti speciali codificati da
+    /// libghostty-vt. Esc e Ctrl+lettera arrivano come caratteri a `on_char`.
     fn key_terminal(&mut self, vk: u16, chord: Chord) -> bool {
         // Conversazione: i tasti sono del suo campo (src/control/app/chat_input_glue.rs).
         if let Some(eaten) = self.chat_key(chord) {
@@ -419,16 +405,6 @@ impl App {
             let kitty = p.vt.terminal().kitty_keyboard_flags().is_ok_and(|f| !f.is_empty());
             if let ShiftEnterSeq::Bytes(b) = self.config.shift_enter.sequence(kitty) {
                 self.send_input(b);
-                self.eat_char();
-                return true;
-            }
-        }
-        // Ctrl+S e Ctrl+X in una ConPTY: da 0x13/0x18 nudi conhost non ricostruisce il tasto
-        // (Claude Code li ignora), quindi si manda l'evento completo in win32-input-mode
-        // (pressione e rilascio), come Windows Terminal. La sandbox Linux non è ConPTY.
-        if ctrl && !alt && let Some(seq) = keys::win32_ctrl_seq(vk, shift) {
-            if self.focused_term().is_some_and(|p| matches!(p.pty, PaneIo::Pty(_))) {
-                self.send_input(&seq);
                 self.eat_char();
                 return true;
             }
@@ -506,16 +482,7 @@ impl App {
             | A::FindFile
             | A::FindInFiles
             | A::OpenToSide
-            | A::ShowShortcuts
-            | A::PromptWindow
-            | A::PromptSend
-            | A::PromptPasteAndSend
-            | A::PromptCopy
-            | A::PromptCapture
-            | A::PromptUndo
-            | A::PromptPrevNote
-            | A::PromptNextNote
-            | A::PromptApplyNote => self.window_action(a),
+            | A::ShowShortcuts => self.window_action(a),
         }
     }
 
@@ -734,15 +701,6 @@ impl App {
                 self.relayout();
             }
             Action::ShowShortcuts => self.open_shortcuts(),
-            Action::PromptWindow
-            | Action::PromptSend
-            | Action::PromptPasteAndSend
-            | Action::PromptCopy
-            | Action::PromptCapture
-            | Action::PromptUndo
-            | Action::PromptPrevNote
-            | Action::PromptNextNote
-            | Action::PromptApplyNote => self.prompt_action(a),
             _ => {}
         }
     }
@@ -855,18 +813,7 @@ impl App {
             }
             return;
         }
-        let mut bytes = Vec::with_capacity(4);
-        if sys {
-            bytes.push(0x1b); // Alt+tasto
-        }
-        match c {
-            '\u{8}' => bytes.push(0x7f), // Backspace
-            _ => {
-                let mut buf = [0u8; 4];
-                bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            }
-        }
-        self.send_input(&bytes);
+        self.send_input(&keys::char_input(c, sys));
     }
 
     pub(super) fn paste(&mut self) {
@@ -879,15 +826,7 @@ impl App {
     }
 
     /// Incolla `text` nel pane con focus, con bracketed paste se il programma lo richiede.
-    /// In un pane agente e con un numero di righe sufficiente, prima propone in un
-    /// popup sul pane di aprire il blocco in Prompt Cleaner (I-07, #139).
     pub(super) fn paste_text(&mut self, text: &str) {
-        if self.config.proposes_paste(self.focused().is_some_and(|p| p.term().is_some() && p.app().is_some()), text) {
-            let pane = self.tabs[self.active].layout.focus;
-            self.paste_proposal = Some(PendingPaste { pane, text: text.to_string() });
-            self.invalidate();
-            return;
-        }
         let pane = self.tabs[self.active].layout.focus;
         self.paste_to(pane, text, false);
     }
@@ -899,7 +838,7 @@ impl App {
         self.note_input();
         let Some(p) = self.panes.get_mut(&pane) else { return };
         let Some(term) = p.term_mut() else {
-            self.chat_insert(pane, text);
+            self.chat_insert_pasted(pane, text);
             return;
         };
         let bracketed = term.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);
@@ -911,36 +850,6 @@ impl App {
         if p.state.as_deref() == Some("blocked") {
             p.infer.on_user_input();
         }
-    }
-
-    /// Proposta all'incolla lungo: tasti modifica da soli (Ctrl, Shift, Alt, Win, Bloc Maiusc) non
-    /// decidono; Esc incolla com'è e consuma il tasto; qualunque altro tasto incolla com'è e poi
-    /// prosegue normalmente.
-    fn key_paste_proposal(&mut self, vk: u16) -> bool {
-        if self.paste_proposal.is_none() || is_modifier(vk) {
-            return false;
-        }
-        // Il pane non è più a vista (altra tab, zoom, chiuso): la proposta decade senza incollare.
-        if self.paste_proposal_view().is_none() {
-            self.paste_proposal = None;
-            return false;
-        }
-        self.resolve_paste_proposal(Choice::PasteAsIs);
-        if vk == crate::entity::keys::VK_ESCAPE {
-            self.eat_char();
-            return true;
-        }
-        false
-    }
-
-    /// Esegue la scelta della proposta all'incolla lungo.
-    pub(super) fn resolve_paste_proposal(&mut self, choice: Choice) {
-        let Some(pending) = self.paste_proposal.take() else { return };
-        match choice {
-            Choice::PasteAsIs => self.paste_to(pending.pane, &pending.text, false),
-            Choice::OpenInWindow => self.open_prompt_window_with_text(&pending.text, Some(pending.pane)),
-        }
-        self.invalidate();
     }
 
     /// Inoltra le note del browser di debug all'agente della shell attiva.
@@ -1020,10 +929,6 @@ impl App {
             p.vt.refresh();
         }
     }
-}
-
-fn is_modifier(vk: u16) -> bool {
-    matches!(vk, 0x10 | 0x11 | 0x12 | 0x14 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5)
 }
 
 /// Byte di un incolla per il terminale: righe normalizzate a CR, ESC tolti e, con bracketed

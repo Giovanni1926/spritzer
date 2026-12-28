@@ -122,26 +122,17 @@ impl App {
             Wake::Index => {
                 let badge = self.index_wake();
                 let list = self.ff_index_changed();
-                let claims = self.prompt_claims_index_news();
-                if !badge && !list && !claims {
+                if !badge && !list {
                     return;
-                }
-                if claims {
-                    self.prompt_analyze_data();
                 }
             }
             Wake::Search => {
                 self.ff_list_wake();
                 self.chat_menu_wake();
+                self.chat_clean_wake();
                 self.ff_search_wake();
                 self.tf_search_wake();
                 self.sym_search_wake();
-                let refs = self.prompt_refs_arrived();
-                let claims = self.prompt_claims_arrived();
-                let impact = self.prompt_impact_poll();
-                if refs || claims || impact {
-                    self.prompt_analyze_data();
-                }
             }
             _ => return,
         }

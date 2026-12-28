@@ -12,8 +12,59 @@ use super::super::{Action, Answer, Clause, ClauseKind, Finding, FindingKind, Jud
 use super::Text;
 use crate::entity::i18n::{Lang, fill};
 
-/// Verbi che da soli non dicono cosa fare. Comprende quelli della regola «Verbi vaghi» del lint.
-pub fn is_vague(verb: &str) -> bool {
+/// Verbo preciso al posto di quello vago scritto in `said`, con le stesse maiuscole; `None` se non
+/// ce n'è uno sicuro.
+pub fn replacement(said: &str) -> Option<String> {
+    let lower = said.to_lowercase().replace(['’', '‘'], "'");
+    let key = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    precise_verb(&key).map(|verb| match_case(said, verb))
+}
+
+fn precise_verb(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "sistema" => "correggi",
+        "sistemare" => "correggere",
+        "sistemi" => "correggi",
+        "sistemiamo" => "correggiamo",
+        "migliora" => "rifinisci",
+        "migliorare" => "rifinire",
+        "migliori" => "rifinisci",
+        "miglioriamo" => "rifiniamo",
+        "ottimizza" => "rendi più efficiente",
+        "ottimizzare" => "rendere più efficiente",
+        "ottimizzi" => "rendi più efficiente",
+        "dai un'occhiata" => "esamina",
+        "date un'occhiata" => "esaminate",
+        "fix" => "correct",
+        "improve" => "refine",
+        "optimize" | "optimise" => "tune",
+        "look at" => "examine",
+        "sort out" => "resolve",
+        _ => return None,
+    })
+}
+
+fn match_case(original: &str, replacement: &str) -> String {
+    let letters: Vec<char> = original.chars().filter(|c| c.is_alphabetic()).collect();
+    if !letters.is_empty() && letters.iter().all(|c| c.is_uppercase()) {
+        replacement.chars().flat_map(char::to_uppercase).collect()
+    } else if original.chars().next().is_some_and(char::is_uppercase) {
+        capitalize_first(replacement)
+    } else {
+        replacement.to_string()
+    }
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Verbi che da soli non dicono cosa fare.
+fn is_vague(verb: &str) -> bool {
     kind_of(verb).is_some()
 }
 
@@ -192,8 +243,8 @@ fn vague_part(prop: &Prop, card: &Card, tokens: &[Word]) -> Option<(Kind, Range<
     kind_of(verb).map(|kind| (kind, at))
 }
 
-/// Richieste vaghe. Se il modello sa giudicare la frase ([`Judge::quality`]) la nota aspetta la sua
-/// conferma; il secondo valore dice se manca ancora.
+/// Richieste vaghe. La nota sparisce se chi giudica dice che la frase è precisa
+/// ([`Judge::is_precise`]); il secondo valore dice se la sua risposta manca ancora.
 pub fn vagues(text: &Text, material: bool, judge: &dyn Judge) -> (Vec<Finding>, bool) {
     let (mut out, mut pending) = (Vec::new(), false);
     for (at, (prop, card)) in text.props.iter().zip(text.cards).enumerate() {
@@ -220,13 +271,10 @@ pub fn vagues(text: &Text, material: bool, judge: &dyn Judge) -> (Vec<Finding>, 
         if request.is_clear(kind, material) {
             continue;
         }
-        match judge.quality(&prop.resolved) {
-            Answer::Pending => {
-                pending = true;
-                continue;
-            }
-            Answer::Ready(q) if q.specific_aspect >= 0.5 || q.verifiable_condition >= 0.5 => continue,
-            _ => {}
+        match judge.is_precise(&prop.resolved) {
+            Answer::Ready(true) => continue,
+            Answer::Pending => pending = true,
+            Answer::Ready(false) | Answer::Missing => {}
         }
         let range = clause.range.start + part.start..clause.range.start + part.end;
         let shown = sentence.text.get(range.clone()).unwrap_or(&clause.text).to_lowercase();
@@ -439,4 +487,26 @@ impl Request<'_> {
 
 fn italian_noun(word: &str) -> bool {
     lexicon::noun_agreement(word) != Default::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vague_verbs_have_a_precise_one_with_the_same_case() {
+        for (said, precise) in [
+            ("sistema", "correggi"),
+            ("Migliora", "Rifinisci"),
+            ("OTTIMIZZA", "RENDI PIÙ EFFICIENTE"),
+            ("Dai  un’occhiata", "Esamina"),
+            ("optimise", "tune"),
+            ("Look at", "Examine"),
+        ] {
+            assert_eq!(replacement(said).as_deref(), Some(precise), "{said}");
+        }
+        for said in ["", "pulisci", "rinomina"] {
+            assert_eq!(replacement(said), None, "{said}");
+        }
+    }
 }

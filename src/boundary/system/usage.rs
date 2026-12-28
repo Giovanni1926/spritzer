@@ -83,9 +83,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::control::input::{Wake, Waker};
 
-pub use super::session_facts::transcript::encode_project_dir;
-pub(crate) use super::session_facts::tail::Tail;
-pub(crate) use super::session_facts::transcript::{
+pub use super::session_files::transcript::encode_project_dir;
+pub(crate) use super::session_files::tail::Tail;
+pub(crate) use super::session_files::transcript::{
     PaneSession, claude_home, claude_projects_dir, claude_transcript, codex_sessions_dir, copilot_home, copilot_sessions_dir, mtime,
     opencode_db_path, same_dir, session_transcript, session_transcript_in, subdirs_desc,
 };
@@ -735,31 +735,6 @@ fn configured_autocompact() -> Option<u64> {
     v["autoCompactWindow"].as_u64()
 }
 
-/// Finestra del contesto di Claude Code (modello): dalla statusLine della sessione, altrimenti
-/// dal listino del modello. `None` se il modello non è noto.
-pub(crate) fn claude_context_window(model: &str, session_id: &str) -> Option<u64> {
-    let from_statusline = || {
-        let dir = crate::boundary::cli::statusline::cc_dir()?;
-        let bytes = std::fs::read(crate::boundary::cli::statusline::session_file(&dir, session_id)).ok()?;
-        StatusLine::parse(&serde_json::from_slice::<Value>(&bytes).ok()?).ctx_size
-    };
-    from_statusline().or_else(|| claude_price(model).map(|p| p.context))
-}
-
-/// Finestra di autocompact della sessione `session_id`: dalla statusLine, dalle impostazioni
-/// dell'utente, altrimenti la finestra del modello (400k per quelli da 1M).
-pub(crate) fn claude_autocompact_window(model: &str, session_id: &str) -> Option<u64> {
-    let from_statusline = || {
-        let dir = crate::boundary::cli::statusline::cc_dir()?;
-        let bytes = std::fs::read(crate::boundary::cli::statusline::session_file(&dir, session_id)).ok()?;
-        StatusLine::parse(&serde_json::from_slice::<Value>(&bytes).ok()?).autocompact_window()
-    };
-    from_statusline().or_else(configured_autocompact).or_else(|| {
-        let window = claude_price(model).map_or(200_000, |p| p.context);
-        Some(if window >= 1_000_000 { 400_000 } else { window })
-    })
-}
-
 /// File di memoria che Claude Code carica per `cwd`: CLAUDE.md utente, CLAUDE.md /
 /// CLAUDE.local.md / .claude/CLAUDE.md del cwd e delle cartelle superiori, MEMORY.md
 /// dell'auto-memory del progetto.
@@ -1054,7 +1029,7 @@ impl OpencodeTracker {
     fn poll(&mut self, cwd: &str, pid: Option<u32>, processes: &[ProcessInfo]) -> Option<Snapshot> {
         let db = opencode_db_path()?;
         let wal = db.with_file_name("opencode.db-wal");
-        let hint = super::session_facts::opencode::session_hint(pid, processes);
+        let hint = super::session_files::opencode::session_hint(pid, processes);
         let key = (cwd.to_string(), pid, hint.clone(), mtime(&db), mtime(&wal));
         if self.key.as_ref() != Some(&key) {
             self.key = Some(key);
@@ -1200,7 +1175,7 @@ fn opencode_snapshot(_cwd: &str, _db: &Path, _hint: Option<&str>, _models: &mut 
 
 impl CodexTracker {
     fn find(&mut self, cwd: &str) -> Option<PathBuf> {
-        super::session_facts::transcript::find_codex_rollout(cwd, &mut self.cwd_cache)
+        super::session_files::transcript::find_codex_rollout(cwd, &mut self.cwd_cache)
     }
 
     fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
@@ -1480,7 +1455,7 @@ struct CopilotTracker {
 
 impl CopilotTracker {
     fn find_in(&mut self, root: &Path, cwd: &str) -> Option<PathBuf> {
-        super::session_facts::transcript::find_copilot_events_in(root, cwd, &mut self.cwd_cache)
+        super::session_files::transcript::find_copilot_events_in(root, cwd, &mut self.cwd_cache)
     }
 
     fn poll(&mut self, cwd: &str) -> Option<Snapshot> {

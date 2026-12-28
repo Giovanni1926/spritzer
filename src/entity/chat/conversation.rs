@@ -1246,7 +1246,7 @@ mod tests {
         assert!(c.pending().iter().any(|p| p.id() == "delegate-d1-p1"), "lo smista la delega");
     }
 
-    /// Un messaggio mandato altrove che dal campo (Prompt Cleaner) non risponde a niente.
+    /// Un messaggio mandato altrove che dal campo non risponde a niente.
     #[test]
     fn a_message_sent_while_a_request_waits_goes_in_the_queue() {
         let mut c = chat();

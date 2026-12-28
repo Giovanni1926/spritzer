@@ -301,7 +301,6 @@ impl Explorer {
         if !d.active {
             if let Some(p) = &d.open {
                 self.open(p);
-                self.request_prompt_window(p);
             }
             return d.open.is_some();
         }

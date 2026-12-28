@@ -11,6 +11,7 @@
 //! segnerebbe da sé la cartella come fidata nel `config.toml` dell'utente. Le richieste che non si
 //! conoscono ricevono un errore, che per Codex è un rifiuto.
 
+use std::path::PathBuf;
 use super::claude::{add_terminal, pretty, relative_path, scalar, selected, session_lost, text};
 use super::{Adapter, Io, Launch, SessionMcp, StartOptions};
 use crate::entity::chat::delegation;
@@ -64,6 +65,9 @@ pub fn launch(options: &StartOptions) -> Result<(Launch, Box<dyn Adapter>), Chat
     if let Some(m) = &options.mcp {
         args.extend(mcp_config_args(m));
     }
+    if options.isolated {
+        args.extend(isolation_args(&user_config()));
+    }
     let launch = Launch { command, args, cwd: options.cwd.clone(), env };
     Ok((launch, Box::new(Codex::new(options))))
 }
@@ -94,6 +98,43 @@ fn mcp_config_args(m: &SessionMcp) -> Vec<String> {
         out.extend(["-c".into(), format!("{p}.tool_timeout_sec={}", m.tool_timeout_sec)]);
     }
     out
+}
+
+/// Funzioni di Codex che l'analista di SmallMonk non deve avere.
+const ISOLATED_FEATURES: [&str; 10] = [
+    "hooks",
+    "plugins",
+    "remote_plugin",
+    "apps",
+    "shell_tool",
+    "unified_exec",
+    "browser_use",
+    "computer_use",
+    "image_generation",
+    "multi_agent",
+];
+
+/// `config.toml` dell'utente (`CODEX_HOME` o `~/.codex`); vuoto se non c'è.
+fn user_config() -> String {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".codex")));
+    home.and_then(|h| std::fs::read_to_string(h.join("config.toml")).ok()).unwrap_or_default()
+}
+
+/// Argomenti che tolgono all'analista hook, plugin, app, strumenti e ogni server MCP scritto in
+/// `config`. Un server si spegne solo per nome: quelli con un nome che `-c` non sa indicare
+/// (punti, spazi, virgolette) restano.
+fn isolation_args(config: &str) -> Vec<String> {
+    let mut settings: Vec<String> = ISOLATED_FEATURES.iter().map(|f| format!("features.{f}=false")).collect();
+    settings.push("web_search='disabled'".into());
+    if let Ok(table) = config.parse::<toml::Table>()
+        && let Some(servers) = table.get("mcp_servers").and_then(toml::Value::as_table)
+    {
+        let plain = |n: &&String| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        settings.extend(servers.keys().filter(plain).map(|n| format!("mcp_servers.{n}.enabled=false")));
+    }
+    settings.into_iter().flat_map(|s| ["-c".to_string(), s]).collect()
 }
 
 fn toml_literal(s: &str) -> String {

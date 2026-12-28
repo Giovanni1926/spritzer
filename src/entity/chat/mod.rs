@@ -9,6 +9,7 @@
 //! risposte) è un evento. Per questo la stessa lista di [`Recorded`], una riga JSON ciascuno, serve
 //! a salvare una chat, a riaprirla ([`Conversation::restore`]) e all'agente finto dei test.
 
+pub mod agents;
 pub mod commands;
 mod conversation;
 pub mod delegation;
@@ -18,7 +19,9 @@ mod event;
 mod history;
 mod guard;
 pub mod items;
+pub mod monk;
 pub mod options;
+pub mod pasted;
 pub mod project_agents;
 mod permission;
 mod question;
@@ -27,6 +30,7 @@ pub mod spritz;
 pub mod start;
 pub mod task;
 mod visible;
+pub mod wake;
 
 pub use conversation::{Activity, Conversation, Entry, EntryKind, Outcome, Pending, StepState};
 pub use diff::{DiffLine, FileDiff, Hunk, LineKind};

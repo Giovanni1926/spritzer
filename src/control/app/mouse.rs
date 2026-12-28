@@ -254,7 +254,6 @@ impl App {
         } else if self.subs.panel.is_open() {
             self.sub_panel_click(x, y);
             self.invalidate();
-        } else if self.settings.is_none() && self.paste_proposal_click(x, y) {
         } else if self.settings.is_none() && self.chat_popup_click(x, y) {
         } else {
             return false;
@@ -932,9 +931,6 @@ impl App {
         }
         if let Some(d) = self.divider_drag.clone().or_else(|| self.divider_at(x, y)) {
             return if d.axis == Axis::Vertical { CursorKind::SizeWE } else { CursorKind::SizeNS };
-        }
-        if self.settings.is_none() && self.paste_proposal_view().is_some_and(|v| v.rect.contains(x, y)) {
-            return if self.paste_proposal_hit(x, y) { CursorKind::Hand } else { CursorKind::Arrow };
         }
         // Manina sul link sotto il puntatore.
         if let Some(h) = self.link_hover.as_ref()

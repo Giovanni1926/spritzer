@@ -13,12 +13,11 @@ use super::links::LinkHover;
 use super::panes::PaneBody;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, anim_glue, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, paste_glue, search, selection, ssh_upload, titlebar, update_glue};
+use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, anim_glue, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, titlebar, update_glue};
 use super::anim_glue::Overlay;
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
-use crate::boundary::ui::aim;
 use crate::boundary::ui::chat::usage::UsageBar;
 use crate::boundary::ui::env_popover;
 use crate::boundary::ui::header::{self, HeaderBtn};
@@ -244,7 +243,6 @@ impl App {
         let left = self.left_column_view();
         let agents = self.agents_view(self.pane_slot(), client_w);
         let status = self.status_line();
-        let paste = self.paste_proposal_view();
         let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
         // Il browser di debug mostra dove andrà il testo di "Invia all'agente".
         browser::set_agent_target(&self.pane_name(self.tabs[self.active].layout.focus));
@@ -304,10 +302,6 @@ impl App {
         // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse.
         let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| (self.pane_name(d.id), d.pos.0, d.pos.1));
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
-        let aim_float = self.aim_float_on();
-        let aim_targets = if covered || !(aim_float || self.explorer.prompt_shown()) { Vec::new() } else { self.prompt_aim_targets() };
-        let aim_secs = self.anim.aim_secs(now);
-        let mut aim_from = None;
         let panes = &self.panes;
         let welcome = &self.welcome;
         let t = self.theme;
@@ -324,21 +318,9 @@ impl App {
             draw_empty_hint(d, t, &panes_view, welcome);
             // Explorer a destra ed editor (sopra l'area dei pane).
             explorer.draw(d, t, et);
-            // Con il mouse su «Invia» la freccia indica dove arriverà il prompt.
-            aim_from = explorer.prompt_send_aim().filter(|_| explorer.dragging().is_none());
-            if aim_from.is_some() || aim_float {
-                aim::light(d, t, &aim_targets);
-            }
-            if let Some(b) = aim_from {
-                let routes: Vec<_> = aim_targets.iter().map(|g| aim::Route::new(b, *g, 4.0)).collect();
-                aim::arrows(d, t, &routes, (0.0, 0.0), aim_secs);
-            }
             // Bordo della colonna di sinistra sotto il mouse o trascinato.
             if let Some(r) = left_edge_hi {
                 d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));
-            }
-            if let Some(p) = &paste {
-                paste_glue::draw(d, t, p);
             }
             draw_status_bar(d, t, &status, explorer.dragging());
             titlebar::draw_title_bar(d, t, &title, panes);
@@ -355,9 +337,6 @@ impl App {
         });
         let seen = self.renderer.take_hover_seen();
         self.anim.sync_hover(&seen);
-        // Dalla finestra staccata la freccia passa sopra le due finestre.
-        let across = self.aim_float_draw(&aim_targets, aim_secs);
-        self.anim.sync_aim(across || (aim_from.is_some() && !aim_targets.is_empty()), now);
         self.win.validate();
     }
 
@@ -386,10 +365,6 @@ impl App {
         self.sync_chat_usage();
         // Subagent: pane con Claude Code da osservare (src/control/app/subagent_glue.rs).
         self.sync_subagents();
-        // Fatti della sessione di destinazione: pane con un agente da osservare (src/control/app/session_facts_glue.rs).
-        self.sync_session_facts();
-        // Finestra del prompt: etichetta della destinazione (src/control/app/prompt_glue.rs).
-        self.prompt_sync_view();
         settings_view
     }
 

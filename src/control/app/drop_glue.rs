@@ -35,11 +35,6 @@ impl App {
             self.invalidate();
             return;
         }
-        // Sul «Prima» della finestra del prompt i file diventano allegati (#182).
-        if self.explorer.prompt_drop_zone(x, y) {
-            self.prompt_attach_paths(paths);
-            return;
-        }
         let target = self
             .drop_pane(x, y)
             .or_else(|| self.panes.contains_key(&self.tabs[self.active].layout.focus).then_some(self.tabs[self.active].layout.focus));
@@ -63,17 +58,11 @@ impl App {
         self.drop_pane(x, y)
     }
 
-    /// Voce dell'albero rilasciata: su un terminale vale come un file trascinato da Windows, sul
-    /// «Prima» della finestra del prompt diventa un allegato. Falso se il rilascio riguarda
-    /// l'explorer.
+    /// Voce dell'albero rilasciata: su un terminale vale come un file trascinato da Windows.
+    /// Falso se il rilascio riguarda l'explorer.
     pub(super) fn tree_drop(&mut self, x: f32, y: f32) -> bool {
         if self.explorer.dragging().is_none() {
             return false;
-        }
-        if self.explorer.prompt_drop_zone(x, y) {
-            let Some(paths) = self.explorer.take_dragged() else { return false };
-            self.prompt_attach_paths(paths);
-            return true;
         }
         let Some(id) = self.drop_pane(x, y) else { return false };
         let Some(paths) = self.explorer.take_dragged() else { return false };

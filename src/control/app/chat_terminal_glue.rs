@@ -195,11 +195,6 @@ impl App {
         let pids = self.panes.get(&id).and_then(PaneState::pid).map(os::process_tree).unwrap_or_default();
         let Some(back) = self.panes.remove(&id).and_then(|p| p.back) else { return };
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
-        self.prompt_queue_stop(id);
-        self.prompt_terms_forget(id);
-        self.prompt_controls_forget(id);
-        self.prompt_verify_forget_pane(id);
-        self.prompt_microplan_pane_gone(id);
         // Gli eventi già in coda del terminale chiuso si scartano.
         self.drain_inbox();
         let gone = wait_exit(&pids);
@@ -288,7 +283,7 @@ impl App {
         self.relayout();
         self.update_title();
         self.save();
-        self.prompt_chat_changed(id);
+        self.chat_monk_cost_refresh(id);
         self.invalidate();
     }
 

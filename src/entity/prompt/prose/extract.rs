@@ -1,9 +1,8 @@
 //! Frasi della prosa del prompt, con gli intervalli in byte nel testo di partenza.
 //!
-//! Come [`crate::entity::prompt::impact::request_spans`] divide righe, elenchi e frasi, ma qui
-//! servono anche i titoli, le righe a capo automatico e la lingua: la divisione in richieste
-//! (`trova la causa e correggila`) la fa [`super::clause`]. Materiale incollato, blocchi di codice,
-//! citazioni, tabelle e righe di codice o di log restano fuori.
+//! Divide righe, elenchi e frasi, con i titoli, le righe a capo automatico e la lingua; la divisione
+//! in richieste (`trova la causa e correggila`) la fa [`super::clause`]. Materiale incollato, blocchi
+//! di codice, citazioni, tabelle e righe di codice o di log restano fuori.
 
 use std::ops::Range;
 

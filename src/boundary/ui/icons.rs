@@ -45,8 +45,6 @@ pub enum Icon {
     Sql(Engine),
     /// Conversazione con un agente: fumetto bianco su accento.
     Chat,
-    /// Munaciello: Prompt Cleaner ([`munaciello`]).
-    Munaciello,
 }
 
 /// Colore di fondo dell'icona di un motore SQL (richiami ai colori di marca, tutti diversi).
@@ -236,7 +234,6 @@ impl Icon {
                 d.fill_round(x + s * 0.2, y + s * 0.24, s * 0.6, s * 0.4, s * 0.1, ink);
                 d.polyline(&[(x + s * 0.32, y + s * 0.6), (x + s * 0.32, y + s * 0.8), (x + s * 0.54, y + s * 0.6)], ink, None);
             }
-            Icon::Munaciello => munaciello(d, x, y, s, alpha),
             Icon::Sql(e) => {
                 let bg = c(engine_color(*e));
                 d.fill_round(x, y, s, s, r, bg);
@@ -320,53 +317,6 @@ impl Icon {
     }
 }
 
-/// Munaciello in pixel art 16×16: cappuccio a punta calato sugli occhi e cornicello rosso.
-/// `.` trasparente, `h` orlo, `b` saio, `k` ombra, `s` viso, `a` oro, `r` cornicello.
-const MUNACIELLO: [&str; 16] = [
-    ".......hh.......",
-    "......hbbh......",
-    ".....hbbbbh.....",
-    "....hbbbbbbh....",
-    "...hbbbbbbbbh...",
-    "..hbbbbbbbbbbh..",
-    "..hbkkkkkkkkbh..",
-    "..hkkkkkkkkkkh..",
-    "..hbksssssskbh..",
-    "...hbksssskbh...",
-    "....hbbkkbbh....",
-    "..hbbbbaabbbbh..",
-    ".hbbbbbrrbbbbbh.",
-    ".hbbbbbbrrbbbbh.",
-    ".hbbbbbbbrbbbbh.",
-    ".hbbbbbbrbbbbbh.",
-];
-
-/// Munaciello, il monachello dispettoso delle case di Napoli, segno di Prompt Cleaner
-/// ([`MUNACIELLO`]). Colori propri, nel quadrato (x, y, s): i bordi di ogni cella cadono sui
-/// pixel fisici, così i pixel restano netti e senza fessure.
-pub fn munaciello(d: &mut Draw, x: f32, y: f32, s: f32, alpha: f32) {
-    let k = d.r.dpi / 96.0;
-    let edge = |o: f32, i: usize| ((o + s * i as f32 / 16.0) * k).round() / k;
-    for (row, line) in MUNACIELLO.iter().enumerate() {
-        let (y0, y1) = (edge(y, row), edge(y, row + 1));
-        for (col, cell) in line.chars().enumerate() {
-            let c = match cell {
-                'h' => 0x9A765A,
-                'b' => 0x56392A,
-                'k' => 0x24170F,
-                's' => 0xF2C4A0,
-                'a' => 0xF0B429,
-                'r' => 0xE0261C,
-                _ => continue,
-            };
-            let (x0, x1) = (edge(x, col), edge(x, col + 1));
-            if x1 > x0 && y1 > y0 {
-                d.fill(x0, y0, x1 - x0, y1 - y0, hex(c).with_alpha(alpha));
-            }
-        }
-    }
-}
-
 /// Icona dell'esplora file (pulsante nella barra delle tab): due documenti con l'angolo piegato,
 /// uno davanti all'altro, come l'Explorer di VS Code. Disegnata a tratto nel quadrato (x, y, s)
 /// con il colore `c`; `bg` è lo sfondo sotto l'icona, che stacca il documento davanti da quello
@@ -425,8 +375,6 @@ pub enum DocGlyph {
     Console,
     /// Prompt `.prompt.md` del workspace.
     Prompt,
-    /// Prompt Cleaner: il munaciello, con i suoi colori.
-    Cleaner,
 }
 
 /// Colore del segno di un tipo di documento, dal tema.
@@ -439,7 +387,7 @@ pub fn doc_glyph_color(g: DocGlyph, t: &Theme) -> u32 {
         DocGlyph::Pdf => t.err,
         DocGlyph::Diff => t.err,
         DocGlyph::Console => t.accent,
-        DocGlyph::Prompt | DocGlyph::Cleaner => t.accent,
+        DocGlyph::Prompt => t.accent,
     }
 }
 
@@ -451,7 +399,6 @@ pub fn doc_glyph(d: &mut Draw, g: DocGlyph, x: f32, y: f32, s: f32, c: Color) {
     let w = (s * 0.09).max(1.1);
     let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
     match g {
-        DocGlyph::Cleaner => munaciello(d, x, y, s, 1.0),
         DocGlyph::Image => {
             d.outline(x + s * 0.06, y + s * 0.14, s * 0.88, s * 0.72, c, w);
             d.polyline(&[p(0.14, 0.78), p(0.4, 0.46), p(0.58, 0.64), p(0.7, 0.52), p(0.86, 0.78)], c, Some(w));
