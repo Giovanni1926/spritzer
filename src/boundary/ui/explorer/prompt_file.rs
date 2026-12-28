@@ -3,34 +3,12 @@
 //! L'orchestrazione è in `src/control/app/prompt_file_glue.rs`.
 
 use super::editor::Editor;
-use super::prompt_view::{FileTag, PromptOut};
+use super::prompt_view::FileTag;
 use super::{Doc, Explorer, rules_same};
 use crate::entity::console::Console;
-use crate::entity::prompt::file::is_prompt_path;
-use crate::entity::prompt::instructions::is_instruction_path;
 use std::path::Path;
 
 impl Explorer {
-    /// L'utente ha aperto `path`: se è un `.prompt.md` ora a vista nell'editor, il control apre
-    /// anche Prompt Cleaner su quel file.
-    pub fn request_prompt_window(&mut self, path: &Path) {
-        let shown = self.shown_file().is_some_and(|p| rules_same(p, path));
-        if shown && is_prompt_path(path) {
-            self.prompt_out.push(PromptOut::OpenPromptFile(path.to_path_buf()));
-        }
-    }
-
-    /// Menu «Controlla in Prompt Cleaner» su un file di istruzioni (#158): il control lo collega
-    /// alla finestra come un `.prompt.md`.
-    pub(super) fn check_instructions(&mut self, path: std::path::PathBuf) {
-        self.prompt_out.push(PromptOut::OpenPromptFile(path));
-    }
-
-    /// La tab `i` mostra un file di istruzioni.
-    pub(super) fn tab_is_instructions(&self, i: usize) -> bool {
-        self.tabs.items().get(i).is_some_and(|k| !k.diff && is_instruction_path(&k.path))
-    }
-
     /// Testo e «modificato» dell'editor che ha aperto `path`, in qualunque collocazione.
     pub fn prompt_file_editor(&mut self, path: &Path) -> Option<(String, bool)> {
         let mut found: Option<(String, bool)> = None;
@@ -121,41 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn solo_un_prompt_md_chiede_la_finestra() {
-        let dir = temp("apri");
-        let (prompt, md) = (dir.join("mio prompt.prompt.md"), dir.join("note.md"));
-        std::fs::write(&prompt, "ciao").unwrap();
-        std::fs::write(&md, "ciao").unwrap();
-        let mut ex = explorer();
-        ex.open_file(&md);
-        assert!(ex.take_prompt_out().is_empty());
-        ex.open_file(&prompt);
-        assert_eq!(ex.take_prompt_out(), [PromptOut::OpenPromptFile(prompt.clone())]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn un_file_di_istruzioni_si_controlla_dai_menu() {
-        let dir = temp("istruzioni");
-        let (claude, readme) = (dir.join("CLAUDE.md"), dir.join("README.md"));
-        std::fs::write(&claude, "ciao").unwrap();
-        std::fs::write(&readme, "ciao").unwrap();
-        let has_item = |path: &Path| {
-            let row = crate::boundary::ui::explorer::ContextTarget::Row { path: path.to_path_buf(), dir: false };
-            crate::boundary::ui::explorer::context_menu(&row).items.iter().any(|i| i.id == 11)
-        };
-        assert!(has_item(&claude) && !has_item(&readme));
-        let mut ex = explorer();
-        ex.open_file(&claude);
-        assert!(ex.take_prompt_out().is_empty(), "aprirlo non apre Prompt Cleaner");
-        assert!(ex.tab_is_instructions(0));
-        let row = crate::boundary::ui::explorer::ContextTarget::Row { path: claude.clone(), dir: false };
-        ex.menu_action(&row, 11, crate::entity::theme::by_name("Dracula"));
-        assert_eq!(ex.take_prompt_out(), [PromptOut::OpenPromptFile(claude.clone())]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn l_editor_del_file_segue_il_salvataggio_senza_coprire_le_modifiche() {
         let dir = temp("editor");
         let p = dir.join("a.prompt.md");
@@ -179,6 +122,6 @@ mod tests {
         let mut ex = explorer();
         ex.open_console(ConsoleKind::Prompt);
         ex.save();
-        assert_eq!(ex.take_prompt_out(), [PromptOut::SaveFile]);
+        assert_eq!(ex.take_prompt_out(), [crate::boundary::ui::explorer::prompt_view::PromptOut::SaveFile]);
     }
 }

@@ -35,8 +35,7 @@ impl App {
         let tab = &self.tabs[self.active];
         let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let page = page_names(tab, |p| self.pane_name(p));
-        let prompt_ok = self.is_prompt_target(pane);
-        let mut menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
+        let mut menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed);
         if self.chat_folder_trusted(pane) {
             menu.items.push(MenuItem::separator());
             menu.items.push(MenuItem::new(ID_UNTRUST, "Non fidarti più di questa cartella"));
@@ -90,7 +89,6 @@ impl App {
                 Some(MenuCmd::Background) => self.background_pane(self.tabs[self.active].layout.focus),
                 Some(MenuCmd::ShowDeck) => self.open_deck(),
                 Some(MenuCmd::Close) => self.close_focused(),
-                Some(MenuCmd::PromptWindow) => self.open_prompt_window(super::prompt_glue::PromptOpen::Pane(pane)),
                 None => {}
             },
             MenuCtx::TabItem(pane) => {
@@ -316,7 +314,7 @@ mod tests {
     fn swap_choice_moves_chosen_pane_in_the_menu_pane_spot() {
         let tab = three_pane_tab();
         let page = page_names(&tab, |p| format!("term{}", p.0));
-        let menu = header::menu(true, PaneId(2), &page, tab.layout.zoomed, false);
+        let menu = header::menu(true, PaneId(2), &page, tab.layout.zoomed);
         let sub = menu.items.iter().find(|i| !i.submenu.is_empty()).unwrap();
         assert_eq!(sub.submenu.len(), 2, "se stesso e i terminali in background esclusi");
         let chosen = sub.submenu.iter().find(|i| i.label.contains("term3")).unwrap().id;

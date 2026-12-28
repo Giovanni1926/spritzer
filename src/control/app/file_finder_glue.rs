@@ -544,7 +544,6 @@ impl App {
                         self.toggle_explorer();
                     }
                     self.explorer.open_doc(&path);
-                    self.explorer.request_prompt_window(&path);
                     self.relayout();
                 }
                 self.invalidate();

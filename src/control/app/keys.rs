@@ -1,7 +1,6 @@
 //! Tastiera: tasti e caratteri smistati a chi ha il focus (popup, impostazioni, editor, prefisso
 //! `Ctrl+B`, terminale), azioni della keymap, input e incolla verso il pane con il focus.
 
-use super::paste_glue::{Choice, PendingPaste};
 use super::{App, MenuCtx, PaneIo, search};
 use super::copy_provenance::{self, Origin};
 use crate::boundary::platform::{browser, clipboard};
@@ -75,9 +74,6 @@ impl App {
             return true;
         }
         if self.key_drags(vk) {
-            return true;
-        }
-        if self.key_paste_proposal(vk) {
             return true;
         }
         let Mods { ctrl, alt, shift, meta } = self.mods;
@@ -879,15 +875,7 @@ impl App {
     }
 
     /// Incolla `text` nel pane con focus, con bracketed paste se il programma lo richiede.
-    /// In un pane agente e con un numero di righe sufficiente, prima propone in un
-    /// popup sul pane di aprire il blocco in Prompt Cleaner (I-07, #139).
     pub(super) fn paste_text(&mut self, text: &str) {
-        if self.config.proposes_paste(self.focused().is_some_and(|p| p.term().is_some() && p.app().is_some()), text) {
-            let pane = self.tabs[self.active].layout.focus;
-            self.paste_proposal = Some(PendingPaste { pane, text: text.to_string() });
-            self.invalidate();
-            return;
-        }
         let pane = self.tabs[self.active].layout.focus;
         self.paste_to(pane, text, false);
     }
@@ -911,36 +899,6 @@ impl App {
         if p.state.as_deref() == Some("blocked") {
             p.infer.on_user_input();
         }
-    }
-
-    /// Proposta all'incolla lungo: tasti modifica da soli (Ctrl, Shift, Alt, Win, Bloc Maiusc) non
-    /// decidono; Esc incolla com'è e consuma il tasto; qualunque altro tasto incolla com'è e poi
-    /// prosegue normalmente.
-    fn key_paste_proposal(&mut self, vk: u16) -> bool {
-        if self.paste_proposal.is_none() || is_modifier(vk) {
-            return false;
-        }
-        // Il pane non è più a vista (altra tab, zoom, chiuso): la proposta decade senza incollare.
-        if self.paste_proposal_view().is_none() {
-            self.paste_proposal = None;
-            return false;
-        }
-        self.resolve_paste_proposal(Choice::PasteAsIs);
-        if vk == crate::entity::keys::VK_ESCAPE {
-            self.eat_char();
-            return true;
-        }
-        false
-    }
-
-    /// Esegue la scelta della proposta all'incolla lungo.
-    pub(super) fn resolve_paste_proposal(&mut self, choice: Choice) {
-        let Some(pending) = self.paste_proposal.take() else { return };
-        match choice {
-            Choice::PasteAsIs => self.paste_to(pending.pane, &pending.text, false),
-            Choice::OpenInWindow => self.open_prompt_window_with_text(&pending.text, Some(pending.pane)),
-        }
-        self.invalidate();
     }
 
     /// Inoltra le note del browser di debug all'agente della shell attiva.
@@ -1020,10 +978,6 @@ impl App {
             p.vt.refresh();
         }
     }
-}
-
-fn is_modifier(vk: u16) -> bool {
-    matches!(vk, 0x10 | 0x11 | 0x12 | 0x14 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5)
 }
 
 /// Byte di un incolla per il terminale: righe normalizzate a CR, ESC tolti e, con bracketed

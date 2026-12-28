@@ -1480,12 +1480,6 @@ impl Default for PromptView {
 
 // ---------- logica pura (con test) ----------
 
-/// Righe che compongono l'elenco della scheda «Revisione»: le trasformazioni stanno nella
-/// scheda «Dopo» (#207).
-pub(crate) fn row_count(notes: usize) -> usize {
-    notes
-}
-
 pub(crate) use crate::entity::i18n::format_count;
 
 /// Inizio in byte di ogni riga del testo (l'ultima voce può essere `text.len()` se finisce con

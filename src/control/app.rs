@@ -117,7 +117,6 @@ mod ws_settings;
 mod prompt_lint_glue;
 // Parti di `App` divise per argomento (mappa in docs/ARCHITETTURA.md).
 mod startup;
-mod paste_glue;
 mod paint;
 mod prompt_glue;
 mod keys;
@@ -271,8 +270,6 @@ struct App {
     mods: Mods,
     encoder: key::Encoder<'static>,
     status_msg: String,
-    /// Testo in attesa di scelta per la proposta all'incolla lungo (#139).
-    paste_proposal: Option<paste_glue::PendingPaste>,
     config: Config,
     keymap: Keymap,
     /// Tema dell'app (interfaccia).

@@ -301,12 +301,6 @@ impl App {
         self.dock_invalidate();
     }
 
-    /// Aggancio per l'incollato lungo (#139): apre la finestra con `text` nel «Prima», segnato
-    /// come incollato, e destinazione `pane` (o il pane agente con il focus).
-    pub(super) fn open_prompt_window_with_text(&mut self, text: &str, pane: Option<PaneId>) {
-        self.open_prompt_window(PromptOpen::Text { text: text.to_string(), pane });
-    }
-
     /// Terminale in cui gira un agente: un posto dove si può incollare un prompt. Le conversazioni
     /// sono destinazioni a parte ([`App::is_prompt_target`]).
     pub(super) fn is_agent_pane(&self, id: PaneId) -> bool {
