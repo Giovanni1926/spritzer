@@ -1,15 +1,16 @@
 //! Subagent di Claude Code nella colonna AGENTI (lettura in `src/boundary/system/subagents.rs`,
 //! dati in `src/entity/subagent.rs`): quali pane osservare, ultimo elenco per pane, righe
-//! piegabili sotto l'agente e pannello di dettaglio (`src/boundary/ui/subagent_panel.rs`).
+//! piegabili sotto l'agente e pannello di dettaglio (`src/boundary/ui/subagent_panel.rs`). Sotto le
+//! conversazioni le righe vengono invece dall'elenco degli agenti richiamati (`entity::chat::agents`).
 
 use super::App;
+use super::chat_glue::ChatLink;
 use crate::boundary::system::{subagents, usage};
 use crate::boundary::ui::subagent_panel::{self, Click};
-use crate::control::workspace::{AgentShape, SubRow};
-use crate::entity::chat::delegation::DelegateCard;
-use crate::entity::chat::EntryKind;
+use crate::control::workspace::{self, AgentShape, SubRow};
+use crate::entity::chat::agents::AgentId;
 use crate::entity::layout::PaneId;
-use crate::entity::subagent::{SubStatus, Subagent, delegate_sub_status};
+use crate::entity::subagent::Subagent;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -80,73 +81,64 @@ impl App {
         self.subs.lists.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// Ultima delega della conversazione scritta in questo pane, se ce n'è una.
-    fn latest_delegate(&self, id: PaneId) -> Option<DelegateCard> {
-        let chat = self.panes.get(&id)?.chat()?;
-        chat.conversation.entries().iter().rev().find_map(|e| match &e.kind {
-            EntryKind::Delegate(card) => Some(card.clone()),
-            _ => None,
-        })
-    }
-
-    /// Riga in colonna Agenti per un delegato: nome dell'agente, motore e stato (#262).
-    fn delegate_row(card: &DelegateCard) -> SubRow {
-        SubRow {
-            status: delegate_sub_status(card.status),
-            title: card.agent.clone(),
-            activity: card.engine.name().to_string(),
-            delegate: Some(card.id.clone()),
-        }
-    }
-
-    /// Righe sotto l'agente `id`: i subagent di Claude Code e la delega della conversazione.
+    /// Righe sotto l'agente `id`: per una conversazione tutte le deleghe e i subagenti che ha
+    /// richiamato (#291), per un terminale i subagent di Claude Code. I pane dei delegati e dei
+    /// subagenti non ne hanno.
     fn agent_sub_rows(&self, id: PaneId) -> Vec<SubRow> {
-        let mut rows: Vec<SubRow> = self.sub_list(id).iter().map(SubRow::from_subagent).collect();
-        if let Some(card) = self.latest_delegate(id) {
-            rows.push(Self::delegate_row(&card));
+        match self.panes.get(&id).and_then(|p| p.chat()) {
+            Some(chat) if chat.link == ChatLink::Normal => SubRow::from_conversation(&chat.conversation),
+            Some(_) => Vec::new(),
+            None => self.sub_list(id).iter().map(SubRow::from_subagent).collect(),
         }
-        rows
     }
 
-    /// Righe dei subagent (e del delegato) dell'agente `id` aperte (▾)?
-    fn subs_open(&self, id: PaneId) -> bool {
-        let rows = self.agent_sub_rows(id);
-        // Il delegato resta visibile sotto chi ha delegato, anche finito, finché l'utente non piega.
-        if let Some(choice) = self.subs.fold.get(&id) {
-            return *choice;
-        }
-        rows.iter().any(|r| matches!(r.status, SubStatus::Running | SubStatus::Waiting) || r.delegate.is_some())
+    /// Righe aperte (▾)? Senza una scelta dell'utente lo sono finché un agente lavora o aspetta.
+    fn subs_open(&self, id: PaneId, rows: &[SubRow]) -> bool {
+        workspace::subs_open(self.subs.fold.get(&id).copied(), rows.iter().map(|r| r.status))
     }
 
     /// Righe e stato ▸/▾ per [`workspace::AgentRow`].
     pub(super) fn sub_rows(&self, id: PaneId) -> (Vec<SubRow>, bool) {
-        (self.agent_sub_rows(id), self.subs_open(id))
+        let rows = self.agent_sub_rows(id);
+        let open = self.subs_open(id, &rows);
+        (rows, open)
     }
 
     /// Geometria degli agenti (per il hit test della colonna), nell'ordine di `entries`.
     pub(super) fn agent_shapes(&self, entries: &[(usize, PaneId)]) -> Vec<AgentShape> {
         entries
             .iter()
-            .map(|(_, id)| AgentShape { subs: self.agent_sub_rows(*id).len(), open: self.subs_open(*id) })
+            .map(|(_, id)| {
+                let (rows, open) = self.sub_rows(*id);
+                AgentShape { subs: rows.len(), open }
+            })
             .collect()
     }
 
     /// ▸/▾ sulla riga dell'agente.
     pub(super) fn toggle_subs(&mut self, id: PaneId) {
-        let open = self.subs_open(id);
+        let (_, open) = self.sub_rows(id);
         self.subs.fold.insert(id, !open);
     }
 
-    /// Click sulla riga `j` dell'agente `id`: per un subagent il pannello di dettaglio, per un
-    /// delegato la sua scheda nella chat (#262).
+    /// Click sulla riga `j` dell'agente `id`: per un agente di una conversazione la sua scheda
+    /// nella chat (#291), per un subagent di un terminale il pannello di dettaglio.
     pub(super) fn open_sub_panel(&mut self, id: PaneId, j: usize) {
-        if let Some(del) = self.agent_sub_rows(id).get(j).and_then(|r| r.delegate.clone()) {
-            self.open_delegate_card(id, &del);
-            return;
-        }
-        if let Some(s) = self.sub_list(id).get(j) {
-            let tu = s.tool_use_id.clone();
-            self.subs.panel.open(key(id), tu);
+        match self.agent_sub_rows(id).get(j).and_then(|r| r.agent.clone()) {
+            Some(AgentId::Delegate(run)) => self.open_delegate_card(id, &run),
+            Some(agent @ AgentId::Step(_)) => {
+                let found = self.chat_mut(id).is_some_and(|chat| chat.view.log.reveal_agent(&chat.conversation, &agent));
+                if found {
+                    self.reveal(id);
+                    self.invalidate();
+                }
+            }
+            None => {
+                if let Some(s) = self.sub_list(id).get(j) {
+                    let tu = s.tool_use_id.clone();
+                    self.subs.panel.open(key(id), tu);
+                }
+            }
         }
     }
 
@@ -187,26 +179,5 @@ impl App {
         }
         self.explorer.open_file(&path);
         self.relayout();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::entity::chat::delegation::DelegateStatus;
-
-    #[test]
-    fn il_delegato_e_una_riga_sotto_chi_ha_delegato() {
-        let mut card = DelegateCard::new("d1", "documentatore", crate::entity::chat::Engine::Copilot, "Commenta", 1_000);
-        card.status = DelegateStatus::Running;
-        let row = App::delegate_row(&card);
-        assert_eq!((row.status, row.title.as_str(), row.activity.as_str()), (SubStatus::Running, "documentatore", "GitHub Copilot"));
-        assert_eq!(row.delegate.as_deref(), Some("d1"));
-        card.status = DelegateStatus::WaitingPermission;
-        let row = App::delegate_row(&card);
-        assert_eq!(row.status, SubStatus::Waiting, "il permesso chiede attenzione");
-        card.status = DelegateStatus::Finished;
-        let row = App::delegate_row(&card);
-        assert_eq!(row.status, SubStatus::Done);
     }
 }
