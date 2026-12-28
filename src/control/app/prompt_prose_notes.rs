@@ -1,6 +1,6 @@
 //! Note dell'analisi della prosa nel Prompt Cleaner: dai risultati di `entity::prompt::prose` alle
 //! note della finestra, senza doppioni con quelle del lint. Tutto puro: lo stato e i thread stanno
-//! in `prompt_prose_glue.rs`.
+//! in `prompt_prose_glue.rs`. Le usa anche la conversazione (`chat_prose_glue.rs`).
 
 use crate::entity::prompt::known::{Known, segment_known};
 use crate::entity::prompt::segment::{BlockKind, Origin};
@@ -71,7 +71,7 @@ fn one_line(s: &str) -> String {
 }
 
 /// Testo su una riga, tagliato a `max` caratteri su una parola intera.
-fn short(text: &str, max: usize) -> String {
+pub(super) fn short(text: &str, max: usize) -> String {
     let line = one_line(text);
     if line.chars().count() <= max {
         return line;

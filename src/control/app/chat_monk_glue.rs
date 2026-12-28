@@ -3,8 +3,7 @@
 //! `entity::chat::monk`, il disegno in `boundary/ui/chat/monk.rs`, il campo in
 //! `chat_input_glue.rs`.
 //!
-//! «Pulisci» è in `chat_clean_glue.rs` (#272). «Analizza la prosa» per ora non ha azione: la
-//! riempie [`App::chat_monk_analyze`], che riceve l'id del pane.
+//! «Pulisci» è in `chat_clean_glue.rs` (#272), «Analizza la prosa» in `chat_prose_glue.rs` (#275).
 
 use super::App;
 use super::panes::PaneState;
@@ -99,7 +98,4 @@ impl App {
             self.chat_monk_cost_refresh(id);
         }
     }
-
-    /// «Analizza la prosa» (#275): riempie note e segni sul testo del campo.
-    fn chat_monk_analyze(&mut self, _id: PaneId) {}
 }

@@ -38,6 +38,7 @@ mod chat_log_glue;
 mod chat_menu_glue;
 mod chat_monk_glue;
 mod chat_options_glue;
+mod chat_prose_glue;
 mod chat_spell_glue;
 mod chat_store_glue;
 mod chat_terminal_glue;
@@ -226,6 +227,8 @@ struct App {
     chat_input: chat_input_glue::ChatInput,
     /// Ortografia nel campo delle conversazioni (#277, src/control/app/chat_spell_glue.rs).
     chat_spell: chat_spell_glue::ChatSpell,
+    /// «Analizza la prosa» nel riquadro di SmallMonk (#275, src/control/app/chat_prose_glue.rs).
+    chat_prose: chat_prose_glue::ChatProse,
     /// Ultimi elenchi di modelli e modalità dichiarati dagli agenti (#249).
     chat_catalog: crate::entity::chat::options::Catalog,
     /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
@@ -544,6 +547,7 @@ impl App {
             Wake::Prose => {
                 self.smallmonk_arrived();
                 self.prompt_prose_arrived();
+                self.chat_prose_arrived();
             }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),

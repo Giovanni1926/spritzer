@@ -134,7 +134,9 @@ pub fn parts(body: Rect, wanted: Wanted) -> Parts {
     let field = desired.max(min_box).min(limit);
     let header = if open { header_h.min(field) } else { 0.0 };
     let after_tools = (field - header - tools).max(0.0);
-    let results_h = if open { results_want.min((after_tools - composer::MIN_H).max(0.0)) } else { 0.0 };
+    // Un elenco lungo di note non copre il testo, dove stanno i loro segni: gli lascia fino a metà.
+    let text_min = wanted.composer.min(after_tools / 2.0).max(composer::MIN_H);
+    let results_h = if open { results_want.min((after_tools - text_min).max(0.0)) } else { 0.0 };
     let above = room - field;
     // L'agente è fermo finché l'utente non risponde: la scheda viene prima di tutto il resto, e prende
     // il posto della riga di stato.
@@ -203,6 +205,8 @@ pub struct View {
     pub spell_card: spell_card::SpellCard,
     /// Zone dei tasti «Pulisci» e «Analizza la prosa» dell'ultima disposizione.
     monk_buttons: [Rect; 2],
+    /// Riepilogo e note di SmallMonk impaginati.
+    monk_results: monk::Results,
     parts: Parts,
     /// Parte sotto il mouse, da evidenziare.
     hover: Option<input::Part>,
@@ -224,7 +228,7 @@ impl View {
             card: self.cards.layout(r, width, zoom, conv),
             todos: self.todos.wanted(conv),
             monk_open,
-            monk_results: if monk_open { monk::wanted_height(&self.monk) } else { 0.0 },
+            monk_results: if monk_open { self.monk_results.layout(r, &self.monk, width) } else { 0.0 },
             agents: self.agents.wanted(),
         };
         self.parts = if self.read_only { reading(body) } else { parts(body, wanted) };
@@ -232,7 +236,7 @@ impl View {
         self.composer.place(self.parts.composer, self.parts.monk_header.h, self.parts.tools.h + self.parts.monk_results.h);
         self.spell_card.layout(r, body, &self.composer);
         self.monk_buttons = if self.parts.monk_header.h > 0.0 { monk::button_rects(r, self.parts.monk_header) } else { [Rect::default(); 2] };
-        let scroll_max = if self.parts.monk_results.h > 0.0 { monk::max_scroll(&self.monk, self.parts.monk_results.h) } else { 0.0 };
+        let scroll_max = if self.parts.monk_results.h > 0.0 { self.monk_results.max_scroll(self.parts.monk_results.h) } else { 0.0 };
         self.monk.clamp_scroll(scroll_max);
         let x = self.composer.caret().map_or(self.parts.composer.x, |c| c.x);
         self.menu.layout(body, self.parts.composer, x);
@@ -329,7 +333,11 @@ impl View {
             monk::draw_header(d, t, p.monk_header, self.monk_buttons, over, self.monk.cost());
         }
         if p.monk_results.h > 0.0 {
-            monk::draw_results(d, t, &self.monk, p.monk_results);
+            let over = match self.hover {
+                Some(input::Part::MonkNote(note, act)) => Some((note, act)),
+                _ => None,
+            };
+            monk::draw_results(d, t, &self.monk_results, p.monk_results, self.monk.scroll(), over);
         }
         self.options.draw(d, t, option);
         if self.composer.strip_h() > 0.0 {
@@ -429,6 +437,12 @@ mod tests {
         assert_eq!(p.monk_header.y, p.composer.y);
         assert_eq!(p.monk_results.y + p.monk_results.h, p.tools.y, "l'area sta sotto il testo e sopra la riga degli strumenti");
         assert_eq!(p.tools.y + p.tools.h, p.composer.y + p.composer.h);
+        // Tante note scorrono e lasciano al testo la sua metà; un testo corto dà loro il resto.
+        let p = parts(body, open(5000.0, 5000.0));
+        let text = p.composer.h - p.monk_header.h - p.tools.h - p.monk_results.h;
+        assert!((text - p.monk_results.h).abs() < 0.01, "{p:?}");
+        let short = parts(body, open(composer::MIN_H, 5000.0));
+        assert!(short.monk_results.h > p.monk_results.h);
         // In un pane basso il riquadro lascia almeno una riga di messaggi.
         for h in [220.0, 180.0, 160.0, 120.0] {
             let low = Rect::new(0.0, 0.0, 600.0, h);

@@ -31,8 +31,8 @@ const SPELL_DELAY_MS: u32 = 400;
 /// Stato dell'ortografia dei campi delle conversazioni.
 #[derive(Default)]
 pub(super) struct ChatSpell {
-    /// Dizionari in comune fra tutti i pane: un thread solo.
-    speller: Speller,
+    /// Dizionari in comune fra tutti i pane e con l'analisi della prosa (#275): un thread solo.
+    pub(super) speller: Speller,
     /// Ultimo testo visto per ogni pane.
     seen: HashMap<PaneId, String>,
     /// Pane con testo cambiato in attesa della pausa.
@@ -62,7 +62,7 @@ fn notes_for(config: &Config, ignored: &[String], text: &str, skip: &[Range<usiz
     spell.check(text, skip, lexicon)
 }
 
-fn utf16_at(text: &str, byte: usize) -> Option<u32> {
+pub(super) fn utf16_at(text: &str, byte: usize) -> Option<u32> {
     (byte <= text.len() && text.is_char_boundary(byte)).then(|| text[..byte].encode_utf16().count() as u32)
 }
 
@@ -148,6 +148,7 @@ impl App {
         if !self.chat_spell.speller.take_news() {
             return;
         }
+        self.chat_prose_words_arrived();
         let ids: Vec<PaneId> = self
             .chat_spell
             .seen

@@ -2929,6 +2929,15 @@ static EN: &[(&str, &str)] = &[
     // SmallMonk nella conversazione (#270).
     ("Pulisci", "Clean"),
     ("Analizza la prosa", "Analyze prose"),
+    // Note dell'analisi della prosa nel riquadro (#275).
+    ("SmallMonk sta leggendo…", "SmallMonk is reading…"),
+    ("Solo regole: {}", "Rules only: {}"),
+    (
+        "Analisi interrotta: ripremi «Analizza la prosa» per le altre note",
+        "Analysis interrupted: press “Analyze prose” again for the other notes",
+    ),
+    ("Niente da segnalare", "Nothing to report"),
+    ("Vai alla frase", "Go to the sentence"),
     // SmallMonk: analista CLI in background e sue impostazioni (#273).
     (
         "Analista della prosa: motore, modello e ragionamento. I testi da analizzare vanno al fornitore dell'agente scelto",

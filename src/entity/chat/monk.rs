@@ -22,6 +22,40 @@ impl MonkAction {
     pub const ALL: [Self; 2] = [Self::Clean, Self::Analyze];
 }
 
+/// Che cosa si preme in una nota dell'analisi della prosa (#275).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteAct {
+    /// Porta il testo alla frase citata in questa posizione.
+    Go(usize),
+    /// Il pulsante della correzione.
+    Fix,
+    /// Apre il file di istruzioni alla riga della regola.
+    Open,
+    Ignore,
+}
+
+/// Peso di una nota: sceglie il colore del titolo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteTone {
+    Decide,
+    Advice,
+    Info,
+}
+
+/// Una nota dell'analisi della prosa com'è scritta nel riquadro.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonkNote {
+    pub title: String,
+    pub tone: NoteTone,
+    /// Frasi del campo di cui parla, nell'ordine del testo.
+    pub quotes: Vec<String>,
+    pub message: String,
+    /// Scritta del pulsante che sistema il testo.
+    pub fix: Option<String>,
+    /// Riga di un file di istruzioni, `CLAUDE.md:12`.
+    pub link: Option<String>,
+}
+
 /// Stile di un segno sul testo del campo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkStyle {
@@ -73,7 +107,8 @@ impl TextMark {
 pub struct Monk {
     open: bool,
     summary: Vec<String>,
-    notes: Vec<String>,
+    status: Option<String>,
+    notes: Vec<MonkNote>,
     cost: Option<String>,
     scroll: f32,
 }
@@ -111,6 +146,7 @@ impl Monk {
     /// Svuota il contenuto dell'area e riporta lo scorrimento in cima.
     pub fn clear(&mut self) {
         self.summary.clear();
+        self.status = None;
         self.notes.clear();
         self.cost = None;
         self.scroll = 0.0;
@@ -125,13 +161,22 @@ impl Monk {
         self.summary = lines;
     }
 
-    /// Note dell'analisi della prosa: una riga per voce.
-    pub fn notes(&self) -> &[String] {
+    /// A che punto è l'analisi della prosa («SmallMonk sta leggendo…»), sopra le sue note.
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+
+    pub fn set_status(&mut self, status: Option<String>) {
+        self.status = status;
+    }
+
+    /// Note dell'analisi della prosa.
+    pub fn notes(&self) -> &[MonkNote] {
         &self.notes
     }
 
-    pub fn set_notes(&mut self, lines: Vec<String>) {
-        self.notes = lines;
+    pub fn set_notes(&mut self, notes: Vec<MonkNote>) {
+        self.notes = notes;
     }
 
     /// Stima del costo del messaggio, se c'è.
@@ -143,9 +188,9 @@ impl Monk {
         self.cost = cost;
     }
 
-    /// Non c'è niente nell'area (né riepilogo, né note, né costo).
+    /// Non c'è niente nell'area (né riepilogo, né stato, né note, né costo).
     pub fn is_empty(&self) -> bool {
-        self.summary.is_empty() && self.notes.is_empty() && self.cost.is_none()
+        self.summary.is_empty() && self.status.is_none() && self.notes.is_empty() && self.cost.is_none()
     }
 
     pub fn scroll(&self) -> f32 {
@@ -231,6 +276,17 @@ pub fn remap_marks(marks: &mut Vec<TextMark>, old: &str, new: &str) {
 mod tests {
     use super::*;
 
+    fn note() -> MonkNote {
+        MonkNote {
+            title: "Richieste in contrasto".into(),
+            tone: NoteTone::Decide,
+            quotes: vec!["Non aggiungere dipendenze".into(), "Installa zod".into()],
+            message: "il motivo".into(),
+            fix: None,
+            link: None,
+        }
+    }
+
     #[test]
     fn riquadro_si_apre_e_si_chiude_svuotando() {
         let mut m = Monk::default();
@@ -238,7 +294,8 @@ mod tests {
         assert!(m.toggle());
         assert!(m.is_open());
         m.set_summary(vec!["log compattato −1.200 token".into()]);
-        m.set_notes(vec!["richiesta in contrasto".into()]);
+        m.set_notes(vec![note()]);
+        m.set_status(Some("SmallMonk sta leggendo…".into()));
         m.set_cost(Some("1.200 token ≈ 0,01 $".into()));
         assert!(!m.is_empty());
         assert_eq!((m.summary().len(), m.notes().len(), m.cost()), (1, 1, Some("1.200 token ≈ 0,01 $")));
@@ -246,6 +303,7 @@ mod tests {
         assert!(!m.is_open());
         assert!(m.is_empty());
         assert_eq!((m.summary(), m.notes(), m.cost(), m.scroll()), (&[][..], &[][..], None, 0.0));
+        assert_eq!(m.status(), None);
         assert!(!m.close(), "già chiuso");
     }
 

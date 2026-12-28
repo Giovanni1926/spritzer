@@ -99,7 +99,7 @@ impl Names {
 }
 
 /// Le parole dei percorsi, in minuscolo: `prompt`, `glue`, `prompt_glue` da `src/prompt_glue.rs`.
-fn names_of(files: &[String]) -> HashSet<String> {
+pub(super) fn names_of(files: &[String]) -> HashSet<String> {
     let mut out = HashSet::new();
     for part in files.iter().take(MAX_NAMED_FILES).flat_map(|f| f.split('/')) {
         let stem = part.split('.').find(|s| !s.is_empty()).unwrap_or(part);
@@ -134,7 +134,7 @@ fn reading_end(text: &str, material: &[Range<usize>], max: usize) -> usize {
 }
 
 /// Frasi e proposizioni di un prompt, entro i limiti di lunghezza.
-fn read_prompt(
+pub(super) fn read_prompt(
     text: &str,
     material: &[Range<usize>],
     lang: Lang,
