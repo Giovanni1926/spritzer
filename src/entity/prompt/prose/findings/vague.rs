@@ -196,6 +196,9 @@ const CHECKS: &[&str] = &[
     "json schema", "halving",
 ];
 
+/// I test come oggetto del lavoro.
+const TESTS: &[&str] = &["test", "tests"];
+
 /// Uno scopo: «così che regga 1000 utenti», «so that it fits on mobile».
 const PURPOSES: &[&str] = &[
     "in modo che", "in modo da", "così che", "affinché", "fino a", "finché", "invece di", "al posto di", "so that",
@@ -437,11 +440,22 @@ impl Request<'_> {
     }
 
     fn near_is_precise(&self) -> bool {
-        self.near().any(|i| self.is_precise(&words(&self.text.props[i].clause.text), &self.text.cards[i]))
+        self.near().any(|i| self.is_precise(&self.proof_words(i), &self.text.cards[i]))
     }
 
     fn near_is_checked(&self) -> bool {
-        self.near().any(|i| self.is_checked(&words(&self.text.props[i].clause.text), &self.text.cards[i]))
+        self.near().any(|i| self.is_checked(&self.proof_words(i), &self.text.cards[i]))
+    }
+
+    /// Le parole di una proposizione vicina che possono fare da prova. «Aggiungi i test al parser»
+    /// è un altro lavoro: lì i test sono quello da fare, non il modo di vedere che è riuscito.
+    fn proof_words(&self, i: usize) -> Vec<Word> {
+        let (prop, card) = (&self.text.props[i], &self.text.cards[i]);
+        let mut tokens = words(&prop.clause.text);
+        if card.request && card.action == Action::Add && card.direct().any(|t| TESTS.contains(&t.key.as_str())) {
+            tokens.retain(|w| !TESTS.contains(&w.text.as_str()));
+        }
+        tokens
     }
 
     /// Dice un aspetto, una soglia, un invariante o una prova.
