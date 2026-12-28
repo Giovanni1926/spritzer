@@ -14,7 +14,10 @@ use crate::boundary::ui::{structure, widgets};
 use crate::entity::geom::Color;
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style;
-use crate::entity::subagent::{SubStatus, Subagent};
+use crate::entity::chat::agents::{self, AgentId, AgentItem, AgentKind};
+use crate::entity::chat::{Conversation, items, visible};
+use crate::entity::i18n::tr;
+use crate::entity::subagent::{SubStatus, Subagent, agent_sub_status};
 
 /// Chiave effimera di un workspace per legare i pane ai comandi dei terminali (#163).
 fn new_tab_key() -> String {
@@ -862,20 +865,38 @@ impl AgentRow {
     }
 }
 
-/// Riga di un subagent o di un delegato: stato, descrizione e cosa sta facendo. Per un delegato
-/// `delegate` è l'id della sua scheda nella conversazione delegante (#262).
+/// Riga di un subagent o di un delegato: stato, descrizione e cosa sta facendo. Per le righe di
+/// una conversazione `agent` è l'id con cui si trova la sua scheda (#291); i subagent dei terminali
+/// non ne hanno.
 pub struct SubRow {
     pub status: SubStatus,
     pub title: String,
     pub activity: String,
-    pub delegate: Option<String>,
+    pub agent: Option<AgentId>,
 }
 
 impl SubRow {
     pub fn from_subagent(s: &Subagent) -> Self {
         let title = if s.description.is_empty() { s.kind.clone() } else { s.description.clone() };
         let activity = if s.last_tool.is_empty() { s.kind.clone() } else { s.last_tool.clone() };
-        SubRow { status: s.status, title, activity, delegate: None }
+        SubRow { status: s.status, title, activity, agent: None }
+    }
+
+    /// Delega o subagente di una conversazione: per la delega il motore, per il subagente ciò che
+    /// sta facendo.
+    pub fn from_agent(a: &AgentItem) -> Self {
+        let title = if a.name.is_empty() { tr("Subagente").to_string() } else { visible(&a.name) };
+        let activity = match (a.kind, &a.activity) {
+            (AgentKind::Delegate(engine), _) => engine.name().to_string(),
+            (AgentKind::Subagent, Some(now)) => visible(format!("{} {}", items::verb(now.kind, false), now.what).trim_end()),
+            (AgentKind::Subagent, None) => tr("subagente").to_string(),
+        };
+        SubRow { status: agent_sub_status(a.state), title, activity, agent: Some(a.id.clone()) }
+    }
+
+    /// Una riga per ogni agente richiamato nella conversazione, con l'ordine dell'elenco nella chat.
+    pub fn from_conversation(conv: &Conversation) -> Vec<Self> {
+        agents::list(conv).iter().map(Self::from_agent).collect()
     }
 }
 
@@ -1322,6 +1343,8 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::chat::delegation::{DelegateCard, DelegateStatus};
+    use crate::entity::chat::{ChatEvent, Engine, Step, StepKind, StepStatus, UserMessage};
     use crate::entity::layout::PaneId;
 
     #[test]
@@ -1816,6 +1839,76 @@ mod tests {
         assert!(subs_open(None, [SubStatus::Waiting]), "un permesso in attesa tiene aperte le righe");
         assert!(!subs_open(None, [SubStatus::Stopped]));
         assert!(!subs_open(None, []));
+    }
+
+    /// Conversazione con queste deleghe (id e stato) e questi subagenti al lavoro.
+    fn chat_con_agenti(deleghe: &[(&str, DelegateStatus)], subagenti: &[&str]) -> Conversation {
+        let mut c = Conversation::default();
+        c.send(UserMessage::text("vai"), 1);
+        for (i, (id, status)) in deleghe.iter().enumerate() {
+            let mut card = DelegateCard::new(id, "documentatore", Engine::Copilot, "Commenta", 100 + i as u64);
+            card.status = *status;
+            card.ended_at = (!matches!(status, DelegateStatus::Running | DelegateStatus::WaitingPermission)).then(|| 200 + i as u64);
+            c.apply(ChatEvent::Delegate { card }, 2);
+        }
+        for id in subagenti {
+            let step = Step { id: (*id).into(), kind: StepKind::Task, title: format!("cerca {id}"), ..Default::default() };
+            c.apply(ChatEvent::Step { step }, 3);
+        }
+        c
+    }
+
+    fn row_ids(rows: &[SubRow]) -> Vec<&str> {
+        rows.iter()
+            .filter_map(|r| r.agent.as_ref())
+            .map(|a| match a {
+                AgentId::Delegate(id) | AgentId::Step(id) => id.as_str(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tutte_le_deleghe_e_i_subagenti_della_chat() {
+        let mut c = chat_con_agenti(
+            &[("d1", DelegateStatus::Finished), ("d2", DelegateStatus::Running), ("d3", DelegateStatus::WaitingPermission), ("d4", DelegateStatus::Rejected)],
+            &["t1", "t2"],
+        );
+        let step = Step { id: "r".into(), kind: StepKind::Read, title: "a.rs".into(), parent: Some("t2".into()), ..Default::default() };
+        c.apply(ChatEvent::Step { step }, 4);
+        let rows = SubRow::from_conversation(&c);
+        assert_eq!(row_ids(&rows), ["d3", "d2", "t1", "t2", "d4", "d1"], "lo stesso ordine dell'elenco nella chat");
+        let status: Vec<SubStatus> = rows.iter().map(|r| r.status).collect();
+        use SubStatus::{Done, Failed, Running, Waiting};
+        assert_eq!(status, [Waiting, Running, Running, Running, Failed, Done]);
+        assert_eq!((rows[1].title.as_str(), rows[1].activity.as_str()), ("documentatore", "GitHub Copilot"));
+        assert_eq!((rows[2].title.as_str(), rows[2].activity.as_str()), ("cerca t1", "subagente"), "nessun passo ancora");
+        assert_eq!(rows[3].activity, "Letto a.rs", "che cosa sta facendo");
+    }
+
+    #[test]
+    fn le_righe_della_chat_si_richiudono_quando_hanno_finito_tutti() {
+        let open = |choice, c: &Conversation| subs_open(choice, SubRow::from_conversation(c).iter().map(|r| r.status));
+        let mut c = chat_con_agenti(&[("d1", DelegateStatus::Finished)], &["t1"]);
+        assert!(open(None, &c), "il subagente lavora");
+        assert!(!open(Some(false), &c), "▸ dell'utente");
+        c.apply(ChatEvent::StepDone { id: "t1".into(), status: StepStatus::Done, summary: None, output: None, exit_code: None }, 9);
+        assert!(!open(None, &c), "anche la delega finita si richiude");
+        assert!(open(Some(true), &c), "▾ dell'utente");
+        assert!(open(None, &chat_con_agenti(&[("d1", DelegateStatus::WaitingPermission)], &[])));
+    }
+
+    #[test]
+    fn il_click_sulla_riga_porta_al_suo_agente() {
+        let c = chat_con_agenti(&[("d1", DelegateStatus::Running), ("d2", DelegateStatus::Running)], &["t1"]);
+        let rows = SubRow::from_conversation(&c);
+        let shapes = [AgentShape::default(), AgentShape { subs: rows.len(), open: true }];
+        let st = SidebarState::default();
+        for (j, id) in [AgentId::Delegate("d1".into()), AgentId::Delegate("d2".into()), AgentId::Step("t1".into())].iter().enumerate() {
+            let hit = SidebarHit::Sub(1, j);
+            let zone = agent_items(st, &shapes).into_iter().find(|i| i.hit == hit).unwrap();
+            assert_eq!(agents_hit(st, 50.0, zone.y + zone.h / 2.0, &shapes), Some(hit));
+            assert_eq!(rows[j].agent.as_ref(), Some(id), "due deleghe allo stesso agente restano distinte");
+        }
     }
 
     #[test]

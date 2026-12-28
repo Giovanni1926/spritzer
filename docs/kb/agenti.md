@@ -101,17 +101,23 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 - Ogni agente ha un pallino tondo di stato, il titolo e sotto, in testo più piccolo, programma,
   workspace e cartella. L'agente del pane attivo è in un riquadro arrotondato, insieme ai suoi
   subagent aperti.
-- Sotto ogni agente i suoi subagent, letti dai transcript: stato (● al lavoro, ✓, ✗),
-  descrizione e attività corrente; piegabili ▸/▾ (aperti mentre uno lavora), contatore nella
-  striscia ridotta.
-- Sotto la conversazione che ha delegato, se c'è una delega a un agente del progetto, compare una
-  riga con il nome del delegato, il motore e lo stato (al lavoro, chiede un permesso, finito,
-  interrotto, errore); resta visibile anche finita finché non si piega la riga dell'agente. Un
-  click porta alla scheda della delega nella conversazione. Le deleghe non suonano a fine lavoro:
-  avvisano (taskbar e suono di attesa) solo quando chiedono un permesso; la richiesta compare come
-  scheda nella conversazione che ha delegato e, se aperto, nel pane del delegato.
-- Click su un subagent: dettaglio con tipo, stato, durata, strumenti, inizio del prompt, ultima
-  attività e «Apri transcript» (Invio apre, Esc o click fuori chiude).
+- Sotto l'agente di un terminale ci sono i suoi subagent di Claude Code, letti dai transcript:
+  stato (● al lavoro, ✓, ✗), descrizione e attività corrente. Click su uno: dettaglio con tipo,
+  stato, durata, strumenti, inizio del prompt, ultima attività e «Apri transcript» (Invio apre,
+  Esc o click fuori chiude).
+- Sotto una conversazione ci sono tutte le deleghe e tutti i subagenti che ha richiamato, anche
+  dopo la riapertura di Spritzer, con lo stesso ordine dell'elenco nella chat: prima chi aspetta
+  un permesso, poi chi lavora, poi i finiti dal più recente. Ogni riga ha lo stato (● al lavoro,
+  ⚠ chiede un permesso, ✓ finito, ✗ fallito o rifiutato, pallino grigio interrotto), il nome e,
+  per una delega, il motore; per un subagente al lavoro, l'ultimo passo (per esempio «Letto
+  a.rs»). I subagenti avviati da un altro subagente non hanno una riga loro. Un click porta alla
+  scheda nella conversazione. Nei pane dei delegati e dei subagenti non ci sono righe.
+- Le righe si piegano con ▸/▾ e il numero accanto dice quante sono. Senza una tua scelta sono
+  aperte finché uno lavora o aspetta un permesso e si richiudono quando hanno finito tutti. Nella
+  striscia ridotta resta un contatore (oltre nove, «+»).
+- Le deleghe non suonano a fine lavoro: avvisano (taskbar e suono di attesa) solo quando chiedono
+  un permesso; la richiesta compare come scheda nella conversazione che ha delegato e, se aperto,
+  nel pane del delegato.
 
 ## Fatti della sessione
 
