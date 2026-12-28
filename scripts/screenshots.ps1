@@ -35,14 +35,12 @@ param(
     [switch]$KeepTemp
 )
 
-# Scene di SmallMonk da aggiungere (#280), con la conversazione demo (New-ChatBaseEvents) e i testi
-# di Get-DemoPromptProse e Get-DemoPromptMaterial: 'chat-monk' (riquadro aperto dal monaco,
-# materiale incollato, «Pulisci»: riepilogo e stima del costo) e 'chat-spell' (testo scritto con
-# Type-Lines, click su una parola con l'onda: scheda con le forme proposte).
-
 # Elenco delle scene, in ordine. I nomi sono fissi: il sito e le guide li usano.
 $AllScenes = @(
     'window',           # finestra intera: explorer, editor, pane divisi con agenti
+    'chat-monk',        # SmallMonk: riquadro aperto, materiale incollato, «Pulisci» e stima del costo
+    'chat-monk-prose',  # SmallMonk: «Analizza la prosa» con due frasi in contrasto e la nota
+    'chat-spell',       # ortografia nel campo: onde e scheda delle proposte
     'agents',           # pane con agenti in stati diversi (bordi colorati)
     'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
     'usage',            # pannello consumo
@@ -1124,6 +1122,44 @@ function Save-Shot([string]$lang, [string]$scene) {
     $report.Add("$lang/$scene ($kb KB)")
 }
 
+# ---------- SmallMonk (#280) ----------
+
+# Centro del monaco sotto il campo, in DIP dello screenshot: si trova dal giallo della sua cintura
+# (0xF0B429), 2,5 pixel sotto il centro del disegno. La colonna del campo comincia 50 DIP a
+# sinistra del centro e il fondo del campo sta 22 DIP sotto.
+function Find-Monk {
+    $bmp = [Win32Shots]::Capture($script:hwnd)
+    try { $r = [Win32Shots]::FindColor($bmp, 0xF0B429, 4, [int]($bmp.Height / 2)) } finally { $bmp.Dispose() }
+    if ($r.IsEmpty) { throw 'monaco di SmallMonk non trovato (serve un eseguibile con #270)' }
+    @{ X = ($r.X + $r.Width / 2) / $script:scale; Y = ($r.Y + $r.Height / 2) / $script:scale - 2.5 }
+}
+
+# Conversazione demo con un turno finito, senza agente vero: l'analista di SmallMonk e Antigravity
+# puntano a comandi che non esistono, quindi non parte niente e non si consuma quota.
+$monkConfig = @"
+smallmonk_engine = "copilot"
+antigravity_command = "antigravity-demo-missing"
+"@
+function Use-MonkChat([string]$id) {
+    $script:chatFake = $null
+    Use-Workspace (Leaf 1) @{ 1 = @{ chat = 'claude'; file = $id } }
+    Write-ChatTrust
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $start = $now - 60000
+    if ($script:lang -eq 'it') {
+        $ask = 'Come si calcola il totale del carrello?'
+        $answer = 'Il totale somma le righe di `src/cart.ts`; lo sconto di `src/discounts.ts` non è ancora collegato.'
+    } else {
+        $ask = 'How is the cart total computed?'
+        $answer = 'The total adds up the lines in `src/cart.ts`; the discount in `src/discounts.ts` is not wired in yet.'
+    }
+    $all = @(); $all += New-ChatBaseEvents $script:lang $start
+    $all += Ev ($start + 100) @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }
+    $all += Ev ($start + 2000) @{ type = 'text_done'; item = 'm1'; text = $answer }
+    $all += Ev ($start + 2100) @{ type = 'turn_ended'; end = 'completed' }
+    Write-ChatFile $id $all
+}
+
 # ---------- scene ----------
 
 # Ogni scena prepara il layout (prima dell'avvio) e poi porta la finestra nello stato giusto.
@@ -1350,6 +1386,56 @@ $SceneDefs = [ordered]@{
             $script:askText = $ask
         }
         Act     = { Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4 }
+    }
+    'chat-monk' = @{
+        Config  = $monkConfig
+        Prepare = { Use-MonkChat 'c0ffee01-00000004' }
+        Act     = {
+            Start-Sleep -Seconds 4
+            Text $(if ($script:lang -eq 'it') { 'Correggi il totale del carrello in cart.ts: log e risposta sono qui sotto.' } else { 'Fix the cart total in cart.ts: the log and the response are below.' })
+            Key 'Shift+Enter'
+            Set-ClipboardText ((Get-DemoPromptMaterial) + "`n")
+            Key 'Ctrl+V'
+            Start-Sleep -Seconds 2
+            $m = Find-Monk
+            Until-Changed { Click-Shot $m.X $m.Y }
+            # Con tanto testo il riquadro è alto metà del corpo del pane, che comincia a circa 68
+            # DIP (barra del titolo e intestazione) e finisce 12 DIP sotto il campo.
+            $half = ($m.Y + 34 - 68) / 2
+            $header = $m.Y + 22 - $half + 17
+            Until-Changed { Click-Shot ($m.X - 10) $header }
+            Start-Sleep -Seconds 3
+        }
+    }
+    'chat-monk-prose' = @{
+        Config  = $monkConfig
+        Prepare = { Use-MonkChat 'c0ffee01-00000005' }
+        Act     = {
+            Start-Sleep -Seconds 4
+            # Contrasti che le sole regole riconoscono, su una riga.
+            Text $(if ($script:lang -eq 'it') { 'Rispondi in italiano. Rispondi in inglese.' } else { 'Do not add new dependencies. Rename the field. Install the zod library.' })
+            $m = Find-Monk
+            Until-Changed { Click-Shot $m.X $m.Y }
+            # Campo di una riga e area vuota: 164 DIP, i tasti 17 DIP sotto il bordo alto.
+            Until-Changed { Click-Shot ($m.X + 65) ($m.Y + 22 - 164 + 17) } 0.003
+            Start-Sleep -Seconds 4
+        }
+    }
+    'chat-spell' = @{
+        Config  = $monkConfig
+        Prepare = { Use-MonkChat 'c0ffee01-00000006' }
+        Act     = {
+            Start-Sleep -Seconds 4
+            # La parola da premere è all'inizio della riga, dopo l'articolo.
+            if ($script:lang -eq 'it') { $text = "il carello non torna: controla lo sconto."; $dx = -4 }
+            else { $text = 'the totl is wrong: chek the discount.'; $dx = -2 }
+            Text $text
+            Start-Sleep -Seconds 3
+            $m = Find-Monk
+            # Riquadro chiuso, una riga: testo a circa 33 DIP sopra il centro del monaco.
+            Until-Changed { Click-Shot ($m.X + $dx) ($m.Y - 33) } 0.003
+            Start-Sleep -Seconds 1
+        }
     }
 }
 
