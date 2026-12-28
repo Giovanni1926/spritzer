@@ -108,7 +108,8 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 ## Tastiera
 
 - I tasti speciali sono codificati come in Ghostty; il protocollo tastiera kitty è rispettato.
-- `Ctrl+S` e `Ctrl+X` arrivano ai programmi (Claude Code compreso).
+- `Esc`, `Ctrl+S` e `Ctrl+X` arrivano ai programmi (Claude Code compreso), in qualunque ordine si
+  premano.
 - `Shift+Invio` va a capo senza inviare: `CSI 13;2u` se il programma ha attivato il protocollo
   kitty, altrimenti `ESC`+`CR`. Configurabile con `shift_enter` in `config.toml` (`auto`,
   `esc-cr`, `lf`, `cr`).

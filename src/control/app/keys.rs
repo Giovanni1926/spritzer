@@ -2,7 +2,7 @@
 //! `Ctrl+B`, terminale), azioni della keymap, input e incolla verso il pane con il focus.
 
 use super::paste_glue::{Choice, PendingPaste};
-use super::{App, MenuCtx, PaneIo, search};
+use super::{App, MenuCtx, search};
 use super::copy_provenance::{self, Origin};
 use crate::boundary::platform::{browser, clipboard};
 use crate::boundary::ui::header::RenameKey;
@@ -402,8 +402,8 @@ impl App {
         sel
     }
 
-    /// Tasti per il terminale con il focus: `Shift+Invio`, Ctrl+S/Ctrl+X in win32-input-mode e
-    /// tasti speciali codificati da libghostty-vt.
+    /// Tasti per il terminale con il focus: `Shift+Invio` e tasti speciali codificati da
+    /// libghostty-vt. Esc e Ctrl+lettera arrivano come caratteri a `on_char`.
     fn key_terminal(&mut self, vk: u16, chord: Chord) -> bool {
         // Conversazione: i tasti sono del suo campo (src/control/app/chat_input_glue.rs).
         if let Some(eaten) = self.chat_key(chord) {
@@ -419,16 +419,6 @@ impl App {
             let kitty = p.vt.terminal().kitty_keyboard_flags().is_ok_and(|f| !f.is_empty());
             if let ShiftEnterSeq::Bytes(b) = self.config.shift_enter.sequence(kitty) {
                 self.send_input(b);
-                self.eat_char();
-                return true;
-            }
-        }
-        // Ctrl+S e Ctrl+X in una ConPTY: da 0x13/0x18 nudi conhost non ricostruisce il tasto
-        // (Claude Code li ignora), quindi si manda l'evento completo in win32-input-mode
-        // (pressione e rilascio), come Windows Terminal. La sandbox Linux non è ConPTY.
-        if ctrl && !alt && let Some(seq) = keys::win32_ctrl_seq(vk, shift) {
-            if self.focused_term().is_some_and(|p| matches!(p.pty, PaneIo::Pty(_))) {
-                self.send_input(&seq);
                 self.eat_char();
                 return true;
             }
@@ -855,18 +845,7 @@ impl App {
             }
             return;
         }
-        let mut bytes = Vec::with_capacity(4);
-        if sys {
-            bytes.push(0x1b); // Alt+tasto
-        }
-        match c {
-            '\u{8}' => bytes.push(0x7f), // Backspace
-            _ => {
-                let mut buf = [0u8; 4];
-                bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            }
-        }
-        self.send_input(&bytes);
+        self.send_input(&keys::char_input(c, sys));
     }
 
     pub(super) fn paste(&mut self) {
