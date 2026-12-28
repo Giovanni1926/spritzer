@@ -428,7 +428,7 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   volo** con quel motore, modello e ragionamento: non serve scriverlo in `.spritzer/agents.json` né
   accettarlo, esiste solo per quella delega. Nella scheda e nei messaggi compare il nome del modello
   (oppure «agente al volo» se il modello non è indicato) accanto al motore. Cartella fidata,
-  «Pianifica», una delega alla volta e le regole dei permessi valgono allo stesso modo.
+  «Pianifica» e le regole dei permessi valgono allo stesso modo.
 - Il modello viene risolto sull'elenco che il motore dichiara: si riconoscono l'identificativo, il
   nome mostrato, l'alias breve, le maiuscole e le varianti di punteggiatura (per esempio
   `claude-sonnet-5.5` diventa `claude-sonnet-5-5`). Se il modello non è disponibile per quel
@@ -436,15 +436,23 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   di avviare il processo con l'elenco dei valori validi; un modello che non dichiara livelli di
   ragionamento li omette. I modelli disponibili per ogni motore compaiono anche nella descrizione
   dello strumento di delega.
-- Si delega solo dalle conversazioni, non dai terminali. Si può avviare una delega alla volta per
-  conversazione: una seconda richiesta riceve una spiegazione; in modalità «Pianifica» non si
-  delega.
+- Si delega solo dalle conversazioni, non dai terminali; in modalità «Pianifica» non si delega.
+- Una conversazione può avere quante deleghe vuole al lavoro insieme, anche verso lo stesso agente.
+  Ognuna ha il suo processo, il suo identificativo (`d1`, `d2`…), la sua scheda e il suo resoconto.
+  Lavorano tutte nella stessa cartella: all'agente delegante viene detto di dividere i compiti in
+  modo che non tocchino gli stessi file.
+- L'agente delegante può aspettare il resoconto o farsi rispondere subito e proseguire, da solo o
+  avviando altre deleghe; i resoconti li raccoglie dopo, uno per identificativo. Se chiude il turno
+  prima, le deleghe continuano; chiudere la chat in quel momento chiede conferma. Con un
+  identificativo sbagliato riceve l'elenco di quelli validi.
 - Il delegato parte subito, senza una conferma in più dell'utente, e non può delegare a sua volta.
 - Le richieste di permesso del delegato compaiono come schede nella chat che ha delegato, con
   scritto chi chiede: per esempio «documentatore (GitHub Copilot) vuole eseguire un comando», oppure
   vuole modificare un file, scaricare una pagina o usare uno strumento. Se il pane del delegato è
   aperto la stessa richiesta si vede anche lì: rispondere in uno dei due posti chiude l'altra
-  scheda e non si risponde due volte.
+  scheda e non si risponde due volte. Le richieste di delegati diversi si mettono in fila nella
+  chat; se più deleghe hanno lo stesso agente, chi chiede ha anche l'identificativo, per esempio
+  «documentatore (GitHub Copilot, d2)».
 - Con «Accetta le modifiche» o «Automatica» nella chat principale le modifiche ai file ordinari
   dentro la cartella del progetto passano anche al delegato; i comandi, le pagine, gli strumenti e i
   file fuori dalla cartella (o nascosti e protetti) si chiedono sempre. In «Chiede sempre» e
@@ -452,7 +460,7 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - «Consenti sempre» sulla scheda del delegato vale solo per quel delegato e fino alla fine della
   delega: non si applica alla chat principale e non passa a una delega successiva. Le regole
   «Consenti sempre» della chat principale non valgono per il delegato. «Consenti tutto» nella chat
-  principale consente anche le richieste di permesso del delegato, comprese quelle già in attesa;
+  principale consente anche le richieste di permesso di tutti i delegati, comprese quelle già in attesa;
   nel pane del delegato vale solo per quel delegato e fino alla fine della delega. Domande e
   approvazioni di piani del delegato non si fermano ad aspettare l'utente: vengono rifiutate e il
   delegato prosegue con quello che ha.
@@ -468,9 +476,12 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - Alla fine il delegante riceve l'esito (finito, interrotto, errore o rifiutato), i file toccati e
   il resoconto del delegato. Il resoconto è presentato come un dato, non come un'istruzione da
   eseguire.
-- Interrompere la conversazione delegante ferma anche il delegato; chi vuole fermare solo il
-  delegato può chiederlo all'agente. Chiudere la conversazione chiude entrambi; anche uscire da
-  Spritzer ferma le deleghe in corso (non si riprendono alla riapertura).
+- Interrompere la conversazione delegante ferma anche tutti i suoi delegati, e così chiuderla,
+  passare al terminale o togliere la fiducia alla cartella: ogni scheda in corso diventa
+  **Interrotta**. Per fermarne uno solo c'è **Ferma** sulla sua scheda, o lo si chiede all'agente;
+  gli altri continuano. Anche uscire da Spritzer ferma le deleghe in corso (non si riprendono alla
+  riapertura).
+- Le deleghe finite restano a disposizione finché la chat è aperta: una nuova non le scarta.
 - Se il motore del delegato non è installato o manca l'accesso, l'errore leggibile arriva al
   delegante e compare come errore anche nella conversazione.
 - Spritzer non modifica le configurazioni degli agenti dell'utente: il collegamento alla
@@ -479,8 +490,8 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 
 ### La scheda della delega
 
-Nella chat che ha delegato compare una scheda con il nome dell'agente, il motore e il compito,
-lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
+Nella chat che ha delegato compare una scheda per ogni delega, con il nome dell'agente, il motore
+e il compito, lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
 sul titolo la apre o la chiude e la scelta resta, anche a delega finita.
 
 - Chiusa e al lavoro: una riga dice che cosa sta facendo adesso il delegato (o «Aspetta un
