@@ -1413,7 +1413,7 @@ $SceneDefs = [ordered]@{
         Act     = {
             Start-Sleep -Seconds 4
             # Contrasti che le sole regole riconoscono, su una riga.
-            Text $(if ($script:lang -eq 'it') { 'Rispondi in italiano. Rispondi in inglese.' } else { 'Do not add new dependencies. Rename the field. Install the zod library.' })
+            Text $(if ($script:lang -eq 'it') { 'Rispondi in italiano. Rispondi in inglese.' } else { 'Do not commit anything. Commit after every step.' })
             $m = Find-Monk
             Until-Changed { Click-Shot $m.X $m.Y }
             # Campo di una riga e area vuota: 164 DIP, i tasti 17 DIP sotto il bordo alto.
