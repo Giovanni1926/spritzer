@@ -85,6 +85,7 @@
             <li><a href="#il-pannello-consumo">Il pannello consumo</a></li>
             <li><a href="#la-barra-del-consumo">La barra del consumo</a></li>
             <li><a href="#piani-e-ripartizione-del-contesto">Piani e ripartizione del contesto</a></li>
+            <li><a href="#stima-e-limiti-nella-chat">Stima e limiti nella chat</a></li>
             <li><a href="#vedi-anche">Vedi anche</a></li>
           </ul>
         </details>
@@ -98,7 +99,10 @@
 <p>La barra in basso nella finestra, sopra la barra di stato, mostra il consumo dell'agente nel pane selezionato: cambia quando selezioni un altro pane e si nasconde se il pane non esegue un agente. Per ogni agente (Claude Code, Codex, opencode, GitHub Copilot CLI) mostra il contesto della sessione attuale, usato rispetto alla finestra con la percentuale quando la finestra è nota, altrimenti solo i token usati; per Claude Code e Codex aggiunge il costo e i limiti con la percentuale e il tempo al reset, per opencode il costo e i token totali della sessione senza la cache, che è mostrata a parte, e per GitHub Copilot CLI il modello e i token. Con più sessioni di Claude Code nella stessa cartella la barra segue quella del pane, che Spritzer trova dal processo del pane (anche quando l'agente è avviato dentro una shell) e poi da hook e statusLine. Si mostra o si nasconde dalle impostazioni, categoria «Agenti e consumo», voce «Barra consumo agenti».</p>
 <h2 id="piani-e-ripartizione-del-contesto">Piani e ripartizione del contesto</h2>
 <p>Per dare un senso alle percentuali Spritzer deve sapere che abbonamento hai. Nelle stesse impostazioni, «Piano Claude» offre Automatico (piano rilevato), Pro, Max 5x, Max 20x, Ultra, Team, Enterprise e API (pay-as-you-go); «Piano Codex» offre Free, Go, Plus, Pro, Business, Enterprise / Edu e API key. Con un piano API i limiti non esistono e il pannello lo dice, perché si paga a consumo. Dove l'agente non manda i limiti reali alcune soglie sono stime basate su valori della comunità, e sono marcate come tali.</p>
-<p>La ripartizione del contesto funziona come <code>/context</code> di Claude Code: divide la finestra in sistema più tool più MCP, memoria (<code>CLAUDE.md</code>), messaggi e spazio libero. I valori con ~ sono stime, e il pannello nota che l'MCP è compreso in sistema e tool perché dai file locali non si separa. La quota di memoria e il primo messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown italiano, codice, output di comandi): la stessa stima dei token serve anche a Prompt Cleaner (SmallMonk) per il peso del «Prima» e del «Dopo» (<a href="prompt.html#note-e-peso-in-token">guida</a>).</p>
+<p>La ripartizione del contesto funziona come <code>/context</code> di Claude Code: divide la finestra in sistema più tool più MCP, memoria (<code>CLAUDE.md</code>), messaggi e spazio libero. I valori con ~ sono stime, e il pannello nota che l'MCP è compreso in sistema e tool perché dai file locali non si separa. La quota di memoria e il primo messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown italiano, codice, output di comandi): la stessa stima dei token serve anche a <a href="conversations.html#costo-e-limiti">SmallMonk</a>.</p>
+<h2 id="stima-e-limiti-nella-chat">Stima e limiti nella chat</h2>
+<p>Prima dell'invio, nelle <a href="conversations.html">conversazioni</a>, il riquadro di SmallMonk stima il costo del messaggio nella moneta dell'agente. Nelle impostazioni del workspace si possono fissare un costo massimo per messaggio e uno per sessione: oltre il limite l'invio si ferma e chiede conferma. Come si legge la stima e come si impostano i limiti è nella <a href="conversations.html#costo-e-limiti">guida alle conversazioni</a>.</p>
+
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="agents.html">Agenti e colonna Agenti</a></li>

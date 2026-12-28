@@ -35,7 +35,8 @@ A conversation is a chat with an agent inside a pane, in place of the terminal (
 <p align="center"><img src="site/assets/shots/en/chat-new.webp" alt="The New conversation screen with the agents, the initial model and the project agents" width="800"></p>
 
 - Agents Claude Code, Codex, GitHub Copilot CLI, opencode and Antigravity, with model, reasoning and permissions that can be changed halfway through a conversation too.
-- Commands and skills with `/`, workspace files with `@`, image attachments, queued messages, search in the chat and Prompt Cleaner from the pencil under the field.
+- Commands and skills with `/`, workspace files with `@`, image attachments, queued messages and search in the chat.
+- SmallMonk, the monk under the field: cleans up pasted material, flags conflicting requests and unclear references in your prose, marks spelling mistakes and estimates the cost, with limits per message and per session. Prose analysis sends the text to the provider of the agent chosen in the settings.
 - Permission, question and plan cards above the field, with `1`, `2`, `3` and `Esc`; "Always allow" applies only to that conversation and "Allow all" skips later permissions in that conversation.
 - Project agents in `.spritzer/agents.json` (name, engine, model, reasoning and goal), with trust, switches and delegation, also in parallel: a card with live steps, the delegate's pane, rows in the Agents column, a list of the called agents, permissions reported in the chat and a warning when the same file changes in two places.
 - "Open in terminal" resumes the same session and "Back to the conversation" goes back; a conversation can also be resumed from Sessions.
