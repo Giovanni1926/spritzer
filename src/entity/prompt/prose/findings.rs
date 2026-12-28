@@ -47,7 +47,22 @@ impl Place {
         // Se la parola nuova comincia come quella che segue, l'inizio della modifica è incerto: conta
         // dove la frase è rimasta uguale.
         let (first, second) = if self.range.end <= head { (0, delta) } else { (delta, 0) };
-        moved(first).or_else(|| moved(second))
+        moved(first).or_else(|| moved(second)).or_else(|| {
+            // Il testo è cambiato in più punti insieme: la frase si cerca dov'è finita. Se le copie
+            // non sono più le stesse non si sa quale sia rimasta.
+            let (was, is) = (self.copies(old), self.copies(new));
+            let nth = was.iter().rposition(|at| *at <= self.range.start)?;
+            if was.len() != is.len() {
+                return None;
+            }
+            moved(is[nth] as isize - was[nth] as isize)
+        })
+    }
+
+    /// Dove comincia ogni copia intera della frase in `text`.
+    fn copies(&self, text: &str) -> Vec<usize> {
+        let whole = |at: &usize| sentence_at(text, &(*at..at + self.sentence.len())) == self.sentence;
+        text.match_indices(self.sentence.as_str()).map(|(at, _)| at).filter(whole).collect()
     }
 }
 
@@ -489,6 +504,23 @@ mod tests {
         // Di una parola conta tutta la frase in cui sta.
         assert_eq!(followed("Ottimizza la query. Fine.", "Ottimizza", "Ottimizza la query dei clienti. Fine."), None);
         assert_eq!(followed("Ottimizza la query. Fine.", "Ottimizza", "Ottimizza la query. Fine dei lavori."), Some("Ottimizza"));
+    }
+
+    #[test]
+    fn a_place_survives_changes_in_many_points_at_once() {
+        // Ogni copia ritrova la sua, anche se cambiano insieme gli spazi e le altre frasi.
+        let old = "Aggiungi i test. Rinomina il campo. Aggiungi i test.";
+        let new = "Aggiungi i test.\n\nRinomina la colonna.\n\nAggiungi i test.\n";
+        let test = "Aggiungi i test";
+        let last = |text: &str| text.rfind(test).unwrap();
+        assert_eq!(place(old, test).follow(old, new).map(|p| p.range.start), Some(0));
+        let second = Place::new(old, last(old)..last(old) + test.len()).unwrap();
+        assert_eq!(second.follow(old, new).map(|p| p.range.start), Some(last(new)));
+        assert_eq!(followed(old, "Rinomina il campo", new), None, "questa è cambiata");
+        // Di una parola si ritrova la parola, non l'inizio della frase.
+        assert_eq!(followed("Fai. Poi sistemalo", "sistemalo", "Fai.\n\nPoi sistemalo\n"), Some("sistemalo"));
+        // Una copia in meno: non si sa quale sia rimasta.
+        assert!(second.follow(old, "Fai così:\n\nAggiungi i test.\nFine").is_none());
     }
 
     #[test]
