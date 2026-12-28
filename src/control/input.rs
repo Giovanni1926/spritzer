@@ -84,7 +84,7 @@ pub enum Wake {
     Integrations,
     /// Risposte nuove dei dizionari del controllo ortografico (src/boundary/system/spell.rs).
     Spelling,
-    /// Risposte o stato nuovi del modello dell'analisi della prosa (src/boundary/system/prose).
+    /// Risposta dell'analista di SmallMonk o regole dei file lette, per l'analisi della prosa.
     Prose,
     /// Eventi nuovi da una conversazione con un agente (src/boundary/system/agent_chat).
     Chat,

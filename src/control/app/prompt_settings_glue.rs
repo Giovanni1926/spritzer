@@ -7,7 +7,7 @@
 //! toccare il resto di `config.toml` né tema, lingua e codifica del workspace.
 
 use super::App;
-use crate::boundary::ui::explorer::{ProseAction, PromptSetting, SettingsOp};
+use crate::boundary::ui::explorer::{PromptSetting, SettingsOp};
 use crate::entity::config::Config;
 use crate::entity::i18n::fill;
 use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
@@ -56,7 +56,6 @@ pub(super) fn apply_prompt_setting(
         PromptSetting::SpellCheck => (config.set_prompt_spell_check(value == "1"), false),
         PromptSetting::Templates => (config.set_prompt_templates(value == "1"), false),
         PromptSetting::Prose => (config.set_prompt_prose(value == "1"), false),
-        PromptSetting::ProseModel => (false, false),
         PromptSetting::LintRule(rule) => {
             (false, workspace.set_prompt_lint_rule_disabled(rule.id(), value != "1"))
         }
@@ -87,8 +86,7 @@ impl App {
         self.prompt_prose_align();
         let default = WorkspaceSettings::default();
         let ws = self.tabs.get(self.active).map(|t| &t.settings).unwrap_or(&default);
-        let mut snapshot: PromptWindowSettings = self.config.prompt_window_settings(ws);
-        snapshot.prose_model = self.prompt_prose_model_state();
+        let snapshot: PromptWindowSettings = self.config.prompt_window_settings(ws);
         self.explorer.set_prompt_settings(snapshot)
     }
 
@@ -104,11 +102,6 @@ impl App {
                     apply_prompt_setting(&mut self.config, &mut tab.settings, &key, &value);
                 self.prompt_settings_saved(config_changed, ws_changed);
             }
-            SettingsOp::Prose(action) => match action {
-                ProseAction::Download => self.prompt_prose_download(),
-                ProseAction::Cancel => self.prompt_prose_cancel(),
-                ProseAction::Delete => self.prompt_prose_delete(),
-            },
             SettingsOp::Reset => {
                 let Some(tab) = self.tabs.get_mut(self.active) else { return };
                 let (config_changed, ws_changed) = reset_prompt_settings(&mut self.config, &mut tab.settings);
@@ -184,7 +177,6 @@ mod tests {
         assert_eq!(set(&mut c, &mut w, PromptSetting::Prose, "1"), (true, false));
         assert!(c.prompt_prose);
         assert_eq!(set(&mut c, &mut w, PromptSetting::Prose, "1"), (false, false));
-        assert_eq!(set(&mut c, &mut w, PromptSetting::ProseModel, "1"), (false, false));
         assert_eq!(set(&mut c, &mut w, PromptSetting::MaxAttachments, "999"), (true, false));
         assert_eq!(c.effective_prompt_max_attachments(), 50);
 

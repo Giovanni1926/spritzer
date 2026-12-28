@@ -11,14 +11,12 @@ use super::editor::{Editor, KeyOut};
 use super::prompt_view::{PromptOut, PromptView};
 use super::Explorer;
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::system::prose::models::{FILES, megabytes, total};
 use crate::boundary::ui::form::{EditKey, LineEdit, wrap};
 use crate::boundary::ui::widgets::{self, FieldLook, Style};
 use crate::entity::chrome;
 use crate::entity::config::{Config, PROMPT_MAX_ATTACHMENTS_LIMIT};
-use crate::entity::i18n::{fill, lang, tr, tr_str};
+use crate::entity::i18n::{lang, tr};
 use crate::entity::layout::Rect;
-use crate::entity::nli::ModelState;
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
@@ -32,8 +30,6 @@ const TOGGLE_H: f32 = 32.0;
 const TEXT_H: f32 = 52.0;
 const NOTE_H: f32 = 24.0;
 const HELP_H: f32 = 40.0;
-const STATUS_H: f32 = 44.0;
-const STATUS_BTN_W: f32 = 150.0;
 const LINE_H: f32 = 18.0;
 const INPUT_H: f32 = 28.0;
 const RESET_W: f32 = 180.0;
@@ -70,21 +66,8 @@ pub enum PromptSetting {
     Templates,
     /// `prompt_prose` in `config.toml`.
     Prose,
-    /// Il pulsante nella riga di stato del modello dell'analisi della prosa (solo fuoco e click).
-    ProseModel,
     /// Parola ignorata dal controllo ortografico in questo workspace (`spell_ignored`).
     SpellIgnored(String),
-}
-
-/// Cosa chiede il pulsante nella riga del modello.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProseAction {
-    /// «Scarica» o «Riprova».
-    Download,
-    /// «Annulla» il download in corso.
-    Cancel,
-    /// «Elimina modello».
-    Delete,
 }
 
 /// Operazione chiesta dal pannello al control.
@@ -98,8 +81,6 @@ pub enum SettingsOp {
     Set(PromptSetting, String),
     /// «Ripristina predefiniti»: `config.toml` e `layout.json` del workspace.
     Reset,
-    /// Pulsante della riga del modello.
-    Prose(ProseAction),
 }
 
 #[derive(Clone, Debug)]
@@ -110,8 +91,6 @@ enum RowKind {
     Note(&'static str),
     /// Descrizione su due righe.
     Help(&'static str),
-    /// Stato del modello, con l'eventuale pulsante a destra (testo già tradotto).
-    Status { text: String, button: Option<(String, ProseAction)> },
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +104,6 @@ enum SHit {
     Reset,
     Toggle(PromptSetting),
     Field(PromptSetting),
-    Action(ProseAction),
 }
 
 struct Edit {
@@ -182,7 +160,6 @@ fn field_keys_of(rows: &[Row]) -> Vec<PromptSetting> {
     rows.iter()
         .filter_map(|r| match &r.kind {
             RowKind::Toggle { key, .. } | RowKind::Text { key, .. } => Some(key.clone()),
-            RowKind::Status { button: Some(_), .. } => Some(PromptSetting::ProseModel),
             _ => None,
         })
         .collect()
@@ -195,36 +172,7 @@ fn row_height(row: &Row) -> f32 {
         RowKind::Text { .. } => TEXT_H,
         RowKind::Note(_) => NOTE_H,
         RowKind::Help(_) => HELP_H,
-        RowKind::Status { .. } => STATUS_H,
     }
-}
-
-/// Testo e pulsante della riga del modello secondo il suo stato.
-fn prose_status(state: &ModelState) -> RowKind {
-    let button = |label: &'static str, action| Some((tr(label).to_string(), action));
-    let (text, button) = match state {
-        ModelState::Absent => (
-            tr("Modello non scaricato: funzionano le sole regole").to_string(),
-            Some((fill("Scarica ({} MB)", &[&megabytes(total(FILES)).to_string()]), ProseAction::Download)),
-        ),
-        ModelState::Downloading { done, total } => (
-            fill("Scaricamento: {} di {} MB", &[&megabytes(*done).to_string(), &megabytes(*total).to_string()]),
-            button("Annulla", ProseAction::Cancel),
-        ),
-        ModelState::Ready { bytes } => (
-            fill("Modello pronto · {} MB", &[&megabytes(*bytes).to_string()]),
-            button("Elimina modello", ProseAction::Delete),
-        ),
-        ModelState::Outdated => (
-            tr("Modello pronto, ma ce n'è uno più recente").to_string(),
-            Some((fill("Aggiorna ({} MB)", &[&megabytes(total(FILES)).to_string()]), ProseAction::Download)),
-        ),
-        ModelState::Local(dir) => (fill("Modello locale: {}", &[dir]), None),
-        ModelState::Failed(reason) => {
-            (fill("Modello non disponibile: {}", &[tr_str(reason)]), button("Riprova", ProseAction::Download))
-        }
-    };
-    RowKind::Status { text, button }
 }
 
 /// Tutte le voci del pannello, nell'ordine in cui compaiono.
@@ -322,10 +270,6 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
     });
     v.push(toggle(tr("Analizza le frasi del «Prima»").to_string(), PromptSetting::Prose));
     if s.prose {
-        // Il modello locale non giudica più (#274): la riga serve solo a chi ce l'ha ancora su disco.
-        if s.prose_model != ModelState::Absent {
-            v.push(Row { kind: prose_status(&s.prose_model) });
-        }
         // Le sue regole si spengono e si riaccendono come quelle del lint.
         for rule in RuleId::PROSE {
             v.push(toggle(rule.title(lang()).to_string(), PromptSetting::LintRule(rule)));
@@ -350,7 +294,6 @@ fn value_of(s: &PromptWindowSettings, key: &PromptSetting) -> String {
         PromptSetting::SpellCheck => bool_value(s.spell_check),
         PromptSetting::Templates => bool_value(s.templates),
         PromptSetting::Prose => bool_value(s.prose),
-        PromptSetting::ProseModel => String::new(),
         PromptSetting::SpellIgnored(word) => bool_value(s.spell_word_ignored(word)),
     }
 }
@@ -397,7 +340,6 @@ fn validate_value(key: &PromptSetting, raw: &str) -> Result<String, String> {
         | PromptSetting::Prose
         | PromptSetting::LintRule(_)
         | PromptSetting::SpellIgnored(_) => Ok(bool_value(raw == "1")),
-        PromptSetting::ProseModel => Ok(String::new()),
     }
 }
 
@@ -443,12 +385,6 @@ pub(super) fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let right = (a.x + a.w).min(b.x + b.w);
     let bottom = (a.y + a.h).min(b.y + b.h);
     (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
-}
-
-/// Il pulsante della riga del modello, a destra.
-fn status_button_rect(row: Rect) -> Rect {
-    let w = STATUS_BTN_W.min(row.w);
-    Rect::new(row.x + row.w - w, row.y + (row.h - BTN_H) / 2.0, w, BTN_H)
 }
 
 /// Testo su al più due righe, centrato in altezza nella riga.
@@ -539,7 +475,6 @@ impl PromptSettingsView {
     fn kind_of(&self, key: &PromptSetting) -> Option<&RowKind> {
         self.rows.iter().find_map(|r| match &r.kind {
             k @ (RowKind::Toggle { key: k2, .. } | RowKind::Text { key: k2, .. }) if k2 == key => Some(k),
-            k @ RowKind::Status { button: Some(_), .. } if *key == PromptSetting::ProseModel => Some(k),
             _ => None,
         })
     }
@@ -579,13 +514,6 @@ impl PromptSettingsView {
                         self.hits.push((SHit::Field(key.clone()), c));
                     }
                 }
-                RowKind::Status { button: Some((_, action)), .. } => {
-                    let br = status_button_rect(r);
-                    input = Some(br);
-                    if let Some(c) = intersect(br, self.inner) {
-                        self.hits.push((SHit::Action(*action), c));
-                    }
-                }
                 _ => {}
             }
             self.input_rects.push(input);
@@ -615,7 +543,6 @@ impl PromptSettingsView {
         let Some(key) = self.focus.as_ref() else { return };
         let Some((i, _)) = self.rows.iter().enumerate().find(|(_, r)| match &r.kind {
             RowKind::Toggle { key: k, .. } | RowKind::Text { key: k, .. } => k == key,
-            RowKind::Status { button: Some(_), .. } => *key == PromptSetting::ProseModel,
             _ => false,
         }) else {
             return;
@@ -689,12 +616,6 @@ impl PromptSettingsView {
             Some(SHit::Field(key)) => {
                 if !self.edit.as_ref().is_some_and(|e| e.key == key) && self.commit_current(&mut ops) {
                     self.begin_edit(&key, true);
-                }
-            }
-            Some(SHit::Action(action)) => {
-                if self.commit_current(&mut ops) {
-                    self.focus = Some(PromptSetting::ProseModel);
-                    ops.push(SettingsOp::Prose(action));
                 }
             }
             None => {
@@ -801,11 +722,6 @@ impl PromptSettingsView {
                                 }
                                 self.begin_edit(&key, true);
                             }
-                            Some(RowKind::Status { button: Some((_, action)), .. }) => {
-                                if vk == 0x0D || vk == 0x20 {
-                                    ops.push(SettingsOp::Prose(*action));
-                                }
-                            }
                             _ => {}
                         }
                     }
@@ -905,16 +821,6 @@ impl PromptSettingsView {
                 }
                 RowKind::Help(text) => {
                     draw_lines(d, tr(text), r, hex(crate::entity::style::secondary(t)));
-                }
-                RowKind::Status { text, button } => {
-                    let btn = button.as_ref().map(|_| status_button_rect(r));
-                    let tw = btn.map_or(r.w, |b| (b.x - r.x - 8.0).max(0.0));
-                    draw_lines(d, text, Rect::new(r.x, r.y, tw, r.h), hex(t.fg));
-                    if let (Some(b), Some((label, _))) = (btn, button) {
-                        let over = hover.is_some_and(|(x, y)| b.contains(x, y) && inner.contains(x, y));
-                        let focused = self.focus == Some(PromptSetting::ProseModel);
-                        widgets::draw_button(d, t, b, label, Style::Normal, true, over, focused);
-                    }
                 }
                 RowKind::Toggle { label, key } => {
                     if hov {
@@ -1114,7 +1020,7 @@ mod tests {
             // Quelle dell'analisi della prosa compaiono quando è accesa.
             assert_eq!(keys.contains(&PromptSetting::LintRule(rule)), !rule.is_prose(), "{rule:?}");
         }
-        let on = field_keys_of(&build_rows(&prose_snapshot(ModelState::Absent)));
+        let on = field_keys_of(&build_rows(&prose_snapshot()));
         for rule in RuleId::ALL {
             assert_eq!(on.iter().filter(|k| **k == PromptSetting::LintRule(rule)).count(), 1, "{rule:?}");
         }
@@ -1270,74 +1176,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn prose_snapshot(model: ModelState) -> PromptWindowSettings {
+    fn prose_snapshot() -> PromptWindowSettings {
         let mut s = snapshot();
         s.prose = true;
-        s.prose_model = model;
         s
     }
 
-    fn status_of(s: &PromptWindowSettings) -> Option<(String, Option<(String, ProseAction)>)> {
-        build_rows(s).into_iter().find_map(|r| match r.kind {
-            RowKind::Status { text, button } => Some((text, button)),
-            _ => None,
-        })
-    }
-
     #[test]
-    fn prose_row_is_off_by_default_and_hides_the_model_state() {
+    fn prose_row_is_off_by_default() {
         let s = snapshot();
         assert!(!s.prose);
         assert_eq!(value_of(&s, &PromptSetting::Prose), "0");
-        assert!(status_of(&s).is_none());
-        assert!(!field_keys_of(&build_rows(&s)).contains(&PromptSetting::ProseModel));
         assert_eq!(validate_value(&PromptSetting::Prose, "1"), Ok("1".into()));
     }
 
     #[test]
-    fn prose_model_row_follows_every_state() {
-        let row = |m| status_of(&prose_snapshot(m)).expect("riga del modello");
-        let button = |l: &str, a| Some((l.to_string(), a));
-        assert!(status_of(&prose_snapshot(ModelState::Absent)).is_none(), "non si propone più di scaricarlo");
-        let (text, b) = row(ModelState::Downloading { done: 31 << 20, total: total(FILES) });
-        assert_eq!(text, "Scaricamento: 31 di 90 MB");
-        assert_eq!(b, button("Annulla", ProseAction::Cancel));
-        let (text, b) = row(ModelState::Ready { bytes: total(FILES) });
-        assert_eq!(text, "Modello pronto · 90 MB");
-        assert_eq!(b, button("Elimina modello", ProseAction::Delete));
-        let (text, b) = row(ModelState::Outdated);
-        assert_eq!(text, "Modello pronto, ma ce n'è uno più recente");
-        assert_eq!(b, button("Aggiorna (90 MB)", ProseAction::Download));
-        let (text, b) = row(ModelState::Local("C:/modelli".into()));
-        assert_eq!(text, "Modello locale: C:/modelli");
-        assert_eq!(b, None);
-        assert!(!field_keys_of(&build_rows(&prose_snapshot(ModelState::Local("x".into()))))
-            .contains(&PromptSetting::ProseModel));
-        let (text, b) = row(ModelState::Failed("rete assente".into()));
-        assert_eq!(text, "Modello non disponibile: rete assente");
-        assert_eq!(b, button("Riprova", ProseAction::Download));
+    fn the_prose_section_has_no_model_row() {
+        // Acceso o spento, la sezione ha solo testi e interruttori: niente modello da scaricare o eliminare.
+        for s in [snapshot(), prose_snapshot()] {
+            let rows = build_rows(&s);
+            let start = rows.iter().position(|r| matches!(r.kind, RowKind::Section("Analisi della prosa"))).unwrap();
+            assert!(rows[start + 1..].iter().all(|r| matches!(r.kind, RowKind::Help(_) | RowKind::Toggle { .. })));
+        }
     }
 
     #[test]
-    fn prose_switch_and_model_button_send_operations() {
+    fn prose_switch_sends_the_operation() {
         let body = Rect::new(0.0, 0.0, 700.0, 600.0);
         let mut v = opened(body);
         v.focus = Some(PromptSetting::Prose);
         v.ensure_focus_visible();
         let (x, y) = hit_center(&v, &SHit::Toggle(PromptSetting::Prose));
         assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Set(PromptSetting::Prose, "1".into()))]);
-        assert!(v.sync(prose_snapshot(ModelState::Failed("rete assente".into()))));
-        v.focus = Some(PromptSetting::ProseModel);
-        v.ensure_focus_visible();
-        let (x, y) = hit_center(&v, &SHit::Action(ProseAction::Download));
-        assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Prose(ProseAction::Download))]);
-        // Da tastiera: stessa operazione; il fuoco resta sul pulsante quando lo stato cambia.
-        let (_, ops) = v.key(0x0D, false, false, false).unwrap();
-        assert_eq!(ops, [PromptOut::Settings(SettingsOp::Prose(ProseAction::Download))]);
-        assert!(v.sync(prose_snapshot(ModelState::Downloading { done: 0, total: total(FILES) })));
-        assert_eq!(v.focus, Some(PromptSetting::ProseModel));
-        let (_, ops) = v.key(0x20, false, false, false).unwrap();
-        assert_eq!(ops, [PromptOut::Settings(SettingsOp::Prose(ProseAction::Cancel))]);
+        assert!(v.sync(prose_snapshot()));
+        assert_eq!(v.focus, Some(PromptSetting::Prose));
     }
 
     #[test]

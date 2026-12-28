@@ -37,6 +37,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
     window::run("Spritzer", |win| {
         crate::entity::agent_env::register_cipher(crate::boundary::platform::dpapi::seal, crate::boundary::platform::dpapi::unseal);
         let mut config = Config::load();
+        crate::boundary::system::prose::forget_downloaded_model();
         config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         crate::entity::i18n::set_lang(crate::entity::i18n::Lang::from_id(&config.language));
         let (keymap, key_errs) = Keymap::from_config(&config.keys);

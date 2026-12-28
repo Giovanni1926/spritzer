@@ -5,16 +5,13 @@
 //! calcolato e si danno all'analista e ai dizionari le domande dell'ultima analisi. Le note le scrive
 //! `prompt_prose_notes.rs`, i confronti con i file di istruzioni `prompt_prose_rules.rs`.
 //!
-//! Il modello locale (`boundary::system::prose`) non giudica più: resta solo la sua riga nelle
-//! impostazioni, per eliminarlo, finché non si toglie (#276).
-//!
 //! Niente fa aspettare la finestra: l'analisi usa le risposte che ci sono e si rifà quando ne
 //! arrivano altre ([`App::prompt_prose_arrived`]). A funzione spenta non si calcola niente e non
 //! resta niente in memoria.
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,14 +20,10 @@ use super::prompt_conflicts_glue;
 use super::prompt_glue::NoteDo;
 use super::prompt_prose_notes::{self, Against, Facts, ProseNote, shifted};
 use super::prompt_prose_rules::{self, RuleFile, RulesState};
-use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::index::FilesMark;
-use crate::boundary::system::prose::models::{FILES, megabytes, total};
-use crate::boundary::system::prose::worker::ProseModel;
 use crate::boundary::ui::explorer::PromptAnalysis;
 use crate::control::input::Wake;
-use crate::entity::i18n::{Lang, fill, tr};
-use crate::entity::nli::ModelState;
+use crate::entity::i18n::Lang;
 use crate::entity::prompt::lint;
 use crate::entity::prompt::prose::ask::{CliJudge, Profile};
 use crate::entity::prompt::prose::{Clause, Finding, Judge, Sentence, analyze};
@@ -161,10 +154,8 @@ fn read_prompt(
 pub(super) struct ProseState {
     /// Risposte dell'analista e domande ancora da fargli.
     judge: CliJudge,
-    /// Il vecchio modello locale: solo stato, download ed eliminazione.
-    model: ProseModel,
-    /// Cartella del modello (vuota: quello scaricato); `None` a funzione spenta.
-    source: Option<String>,
+    /// La funzione era accesa all'ultimo [`App::prompt_prose_align`].
+    on: bool,
     names: Names,
     rules: RulesState,
     results: Results,
@@ -299,27 +290,14 @@ impl ProseState {
         self.results.left(text, cursor)
     }
 
-    /// Funzione spenta: via tutto quello che è in memoria, e il download in corso.
+    /// Funzione spenta: via tutto quello che è in memoria.
     fn off(&mut self) {
-        self.model.cancel_download();
-        self.model.unload();
-        self.source = None;
+        self.on = false;
         self.judge.reset();
         self.names = Names::default();
         self.rules = RulesState::default();
         self.results = Results::default();
     }
-}
-
-/// Peso del modello da scaricare, in MB.
-fn model_megabytes() -> String {
-    megabytes(total(FILES)).to_string()
-}
-
-/// La cartella di `prompt_nli_dir`, se c'è.
-fn local_dir(setting: &str) -> Option<PathBuf> {
-    let dir = setting.trim();
-    (!dir.is_empty()).then(|| PathBuf::from(dir))
 }
 
 impl App {
@@ -421,8 +399,8 @@ impl App {
         prompt_prose_notes::merge(analysis, actions, notes, secrets);
     }
 
-    /// Risposta dell'analista, regole dei file o avanzamento del download: si rifà l'analisi se può
-    /// cambiare, e si aggiorna il pannello delle impostazioni.
+    /// Risposta dell'analista o regole dei file: si rifà l'analisi se può cambiare, e si aggiorna il
+    /// pannello delle impostazioni.
     pub(super) fn prompt_prose_arrived(&mut self) {
         let rules = self.prose.rules.arrived();
         let mut judge = std::mem::take(&mut self.prose.judge);
@@ -440,67 +418,24 @@ impl App {
         }
     }
 
-    // ---- Modello ----
+    // ---- Accensione ----
 
-    /// Allinea lo stato alle impostazioni: all'accensione guarda se c'è ancora il modello locale,
-    /// libera tutto quando la funzione si spegne.
+    /// Allinea lo stato alle impostazioni: libera tutto quando la funzione si spegne.
     pub(super) fn prompt_prose_align(&mut self) {
-        let wanted = self.config.prompt_prose.then(|| self.config.prompt_nli_dir.trim());
-        if self.prose.source.as_deref() == wanted {
+        let wanted = self.config.prompt_prose;
+        if self.prose.on == wanted {
             return;
         }
-        match wanted {
-            Some(dir) => {
-                self.prose.source = Some(dir.to_string());
-                self.prose.model.set_source(local_dir(dir));
-            }
-            None => {
-                self.prompt_prose_pause();
-                self.prose.off();
-                // I dizionari restano solo se servono alle note dell'ortografia.
-                if !(self.config.prompt_spell_check && self.config.spell_check) {
-                    self.prompt.spelling.reset();
-                }
-            }
-        }
-    }
-
-    pub(super) fn prompt_prose_model_state(&self) -> ModelState {
-        self.prose.model.state()
-    }
-
-    /// «Scarica» e «Riprova». Con una cartella scelta in `config.toml` si rilegge quella.
-    pub(super) fn prompt_prose_download(&mut self) {
-        match local_dir(&self.config.prompt_nli_dir) {
-            Some(dir) => self.prose.model.set_source(Some(dir)),
-            None => {
-                let waker = self.win.waker();
-                self.prose.model.download(move || waker.wake(Wake::Prose));
-            }
-        }
-        self.prompt_prose_arrived();
-    }
-
-    pub(super) fn prompt_prose_cancel(&mut self) {
-        self.prose.model.cancel_download();
-        self.prompt_settings_sync();
-    }
-
-    /// «Elimina modello», dopo conferma.
-    pub(super) fn prompt_prose_delete(&mut self) {
-        let text = fill("Libera {} MB su disco. Restano le sole regole; il modello si può scaricare di nuovo.", &[&model_megabytes()]);
-        if !self.win.confirm(tr("Eliminare il modello scaricato?"), &text, tr("Elimina"), self.prompt_prose_colors()) {
+        if wanted {
+            self.prose.on = true;
             return;
         }
-        if let Err(why) = self.prose.model.delete() {
-            self.status_msg = why;
+        self.prompt_prose_pause();
+        self.prose.off();
+        // I dizionari restano solo se servono alle note dell'ortografia.
+        if !(self.config.prompt_spell_check && self.config.spell_check) {
+            self.prompt.spelling.reset();
         }
-        self.prompt_prose_arrived();
-    }
-
-    fn prompt_prose_colors(&self) -> PromptColors {
-        let t = self.theme;
-        PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err }
     }
 }
 
@@ -897,27 +832,16 @@ mod tests {
 
     #[test]
     fn turned_off_nothing_stays() {
-        let mut s = ProseState { source: Some(String::new()), ..Default::default() };
+        let mut s = ProseState { on: true, ..Default::default() };
         let parts = [no_deps(), install_zod()];
         s.results.get(request(&parts), &crate::entity::prompt::prose::NoJudge, || {
             let (_, sentences, clauses) = doc(&parts);
             (sentences, clauses)
         });
         s.off();
-        assert!(s.source.is_none() && s.results.reading.is_none() && s.results.judged.is_none() && s.names.set.is_empty());
-        assert!(!s.model.is_loaded());
+        assert!(!s.on && s.results.reading.is_none() && s.results.judged.is_none() && s.names.set.is_empty());
     }
 
-    #[test]
-    fn the_folder_of_the_model_is_optional() {
-        assert_eq!(local_dir("  "), None);
-        assert_eq!(local_dir(" C:/m "), Some(PathBuf::from("C:/m")));
-    }
-
-    /// Tutto il giro con una CLI vera, dalla richiesta alla nota (consuma l'abbonamento o l'API):
-    /// `cargo test --lib -- the_real_analyst --ignored --nocapture`. `SPRITZER_SMALLMONK` sceglie
-    /// motore, modello e ragionamento (`claude:haiku`, `codex:gpt-5.5:low`), `SPRITZER_PROSE_TEXT` il
-    /// file con il prompt da analizzare.
     #[test]
     #[ignore = "usa una CLI vera"]
     fn the_real_analyst_adds_its_notes() {

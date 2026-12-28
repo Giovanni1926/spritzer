@@ -570,15 +570,6 @@ Lesser General Public License versione 2 o successiva
 stesse licenze: dati separati, aggregati a Spritzer, che non ne cambiano la licenza. Lo script che
 li genera è `scripts/build-prose-data.py`.
 
-### Modello dell'analisi della prosa (non nell'eseguibile)
-
-Il modello che confronta due frasi non fa parte di `spritzer.exe`: si scarica solo se l'utente lo
-chiede. Deriva da mDeBERTa v3 base di Microsoft, nella versione
-[MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7),
-tutti e due dichiarati con licenza MIT. È solo per uso non commerciale, come chiedono alcuni dei dati
-di addestramento (XNLI e ANLI, CC BY-NC 4.0). Dati e licenze sono nella pagina della sua release e in
-[docs/legal/modelli](https://github.com/Giovanni1926/spritzer/tree/main/docs/legal/modelli).
-
 ### unkernel (Linux sandbox)
 
 I file di [unkernel](https://github.com/pithings/unkernel) `0.3.0-261211-8c60aa6` sono inclusi
