@@ -410,7 +410,7 @@ fn normalize_path(p: &str) -> String {
 }
 
 /// `src/entity/sql.rs:1446` → `src/entity/sql.rs` (anche `:col`).
-fn strip_line_suffix(s: &str) -> &str {
+pub(super) fn strip_line_suffix(s: &str) -> &str {
     let mut cur = s;
     loop {
         let Some((head, tail)) = cur.rsplit_once(':') else { return cur };
@@ -427,12 +427,12 @@ fn has_known_ext(s: &str) -> bool {
     RE_FILE_NAME.find(name).is_some_and(|m| m.start() == 0 && m.end() == name.len())
 }
 
-fn is_markdown_path(s: &str) -> bool {
+pub(super) fn is_markdown_path(s: &str) -> bool {
     let low = s.to_ascii_lowercase();
     !s.chars().any(char::is_whitespace) && (low.ends_with(".md") || low.ends_with(".markdown"))
 }
 
-fn looks_like_path(s: &str) -> bool {
+pub(super) fn looks_like_path(s: &str) -> bool {
     let s = s.trim();
     if s.is_empty() || s.chars().any(char::is_whitespace) || !s.chars().any(|c| c.is_alphabetic()) {
         return false;

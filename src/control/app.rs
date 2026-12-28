@@ -28,6 +28,7 @@ use std::time::Duration;
 
 mod browser_panel;
 mod chat_cards_glue;
+mod chat_clean_glue;
 mod chat_command_glue;
 mod chat_delegate_glue;
 mod chat_glue;

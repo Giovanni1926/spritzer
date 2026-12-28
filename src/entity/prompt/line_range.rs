@@ -407,6 +407,14 @@ pub fn markdown_sections(src: &str) -> Vec<Section> {
 /// Parole che introducono (o seguono) il titolo di una sezione.
 const SECTION_WORDS: [&str; 4] = ["sezione", "section", "paragrafo", "capitolo"];
 
+/// La menzione ai byte `start..end` può citare una sezione: c'è `#` subito dopo o la riga nomina una
+/// sezione. Evita di leggere i file citati per intero.
+pub fn may_cite_section(text: &str, start: usize, end: usize) -> bool {
+    let line = text[..start].rsplit('\n').next().unwrap_or_default().to_lowercase()
+        + &text[start..].split('\n').next().unwrap_or_default().to_lowercase();
+    text[end..].starts_with('#') || SECTION_WORDS.iter().any(|w| line.contains(w))
+}
+
 /// La sezione citata insieme al file menzionato ai byte `start..end` di `text`: `file.md#ancora`,
 /// oppure «la sezione Titolo di file.md» / «the Title section» sulla stessa riga. Con più titoli
 /// uguali, o nessuno, `None`: resta il file intero.

@@ -13,7 +13,7 @@ use super::compress::{self, Compressed, ansi, drain, grid, json, secret, trace, 
 use super::emit;
 use super::known::{Known, KnownKind, segment_known};
 use super::material;
-use super::secret::KnownSecrets;
+use super::secret::{KnownSecrets, Masked};
 use super::segment::{BlockKind, Origin, segment};
 use crate::entity::tokens::{TextKind, estimate};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -156,26 +156,9 @@ pub fn run_known(
 ) -> Output {
     // Il peso del «Prima» è quello del testo scritto, non di quello oscurato.
     let mut out = Output { tokens_before: tokens_before(text, pasted, known, undone), ..Output::default() };
-    // I blocchi noti si spostano con gli incollati: stesso oscuramento, stessi intervalli.
-    let all: Vec<Range<usize>> = pasted.iter().cloned().chain(known.iter().map(|k| k.range.clone())).collect();
-    let (masked, mut moved) = secrets.mask_pasted(text, &all);
-    let moved_known = moved.split_off(pasted.len());
+    let (masked, moved, known) = mask(text, pasted, known, secrets);
     out.obscured = masked.names;
-    let (text, pasted) = (masked.text.as_str(), moved.as_slice());
-    let mut end = 0;
-    let known: Vec<Known> = known
-        .iter()
-        .zip(moved_known)
-        .filter_map(|(k, range)| {
-            // Un segreto a cavallo di due blocchi li fa toccare: il secondo perde la provenienza.
-            if range.start < end {
-                return None;
-            }
-            end = range.end;
-            Some(k.masked(range, secrets))
-        })
-        .collect();
-    let known = known.as_slice();
+    let (text, pasted, known) = (masked.text.as_str(), moved.as_slice(), known.as_slice());
     let refs: Vec<emit::Reference> = refs
         .iter()
         .map(|r| emit::Reference { term: secrets.obscure(&r.term).text, target: secrets.obscure(&r.target).text, quoted: r.quoted })
@@ -245,6 +228,32 @@ pub fn run_known(
     out
 }
 
+/// Segreti noti oscurati su tutto il testo; tratti incollati e blocchi noti si spostano con lui.
+pub(super) fn mask(
+    text: &str,
+    pasted: &[Range<usize>],
+    known: &[Known],
+    secrets: &KnownSecrets,
+) -> (Masked, Vec<Range<usize>>, Vec<Known>) {
+    let all: Vec<Range<usize>> = pasted.iter().cloned().chain(known.iter().map(|k| k.range.clone())).collect();
+    let (masked, mut moved) = secrets.mask_pasted(text, &all);
+    let moved_known = moved.split_off(pasted.len());
+    let mut end = 0;
+    let known = known
+        .iter()
+        .zip(moved_known)
+        .filter_map(|(k, range)| {
+            // Un segreto a cavallo di due blocchi li fa toccare: il secondo perde la provenienza.
+            if range.start < end {
+                return None;
+            }
+            end = range.end;
+            Some(k.masked(range, secrets))
+        })
+        .collect();
+    (masked, moved, known)
+}
+
 /// Contenuto di un file allegato (#182): segreti noti oscurati e riduzioni del suo tipo di
 /// blocco (senza un tipo unico vale la prosa: solo escape e segreti). In `after` il testo ridotto.
 pub fn reduce_attached(
@@ -287,7 +296,7 @@ fn replaced_by_reference(source: &str, reference: &str, undone: &[usize], out: &
     !off
 }
 
-fn known_emit_kind(kind: KnownKind, body: &str) -> emit::Kind {
+pub(super) fn known_emit_kind(kind: KnownKind, body: &str) -> emit::Kind {
     match kind {
         KnownKind::Log => emit::Kind::Log,
         KnownKind::Code => emit::Kind::Code,
@@ -365,9 +374,7 @@ fn groups(
         let classified = match index.map(|i| known[i].kind) {
             // Il codice dell'editor diventa il riferimento, che sta fra le frasi.
             Some(KnownKind::Code) => BlockKind::Prose,
-            Some(KnownKind::Grid) => BlockKind::Grid,
-            Some(KnownKind::Json) => BlockKind::Json,
-            Some(KnownKind::Log | KnownKind::Error) => BlockKind::Log,
+            Some(k) => known_block_kind(k),
             None => b.kind,
         };
         let kind = if pasted && at_line_start && at_line_end { classified } else { BlockKind::Prose };
@@ -388,6 +395,16 @@ fn groups(
     out
 }
 
+/// Tipo di blocco con cui si riduce un materiale di provenienza nota.
+pub(super) fn known_block_kind(kind: KnownKind) -> BlockKind {
+    match kind {
+        KnownKind::Code => BlockKind::Code,
+        KnownKind::Grid => BlockKind::Grid,
+        KnownKind::Json => BlockKind::Json,
+        KnownKind::Log | KnownKind::Error => BlockKind::Log,
+    }
+}
+
 fn reduce(
     source: &str,
     kind: BlockKind,
@@ -397,20 +414,46 @@ fn reduce(
     min_tokens: u64,
     out: &mut Vec<Reduction>,
 ) -> String {
-    let steps: &[Step] = match kind {
+    apply_steps(source, steps(kind), kind, files, secrets, min_tokens, |step, text, reduced| {
+        let id = reduction_id(step, source);
+        let off = undone.contains(&id);
+        let (before, after) = (estimate(text, text_kind(kind)), estimate(reduced, text_kind(kind)));
+        let saving_pct = (after < before).then(|| -(((before - after) * 100 / before.max(1)) as i32)).filter(|p| *p != 0);
+        // Lo stesso testo incollato due volte ha un solo id: una sola voce nell'elenco.
+        if !out.iter().any(|r| r.id == id) {
+            out.push(Reduction { id, step, saving_pct, undone: off, range: None });
+        }
+        !off
+    })
+}
+
+/// Passi di riduzione di un blocco del tipo dato, in ordine.
+pub(super) fn steps(kind: BlockKind) -> &'static [Step] {
+    match kind {
         BlockKind::Log => &[Step::Ansi, Step::Whitespace, Step::PersonalData, Step::Log, Step::Trace, Step::Secret, Step::Injection],
         BlockKind::StackTrace => &[Step::Ansi, Step::PersonalData, Step::Trace, Step::Secret, Step::Injection],
         BlockKind::Json => &[Step::Ansi, Step::Whitespace, Step::PersonalData, Step::Secret, Step::Json, Step::Injection],
         BlockKind::Grid => &[Step::Ansi, Step::Whitespace, Step::PersonalData, Step::Secret, Step::Grid, Step::Injection],
         BlockKind::Prose | BlockKind::Code | BlockKind::Diff => &[Step::Ansi, Step::PersonalData, Step::Secret, Step::Injection],
-    };
+    }
+}
+
+/// Applica i passi a `source`, uno sull'esito dell'altro. `keep` riceve ogni passo che cambia
+/// qualcosa, con il testo prima e dopo, e dice se tenerlo.
+pub(super) fn apply_steps(
+    source: &str,
+    steps: &[Step],
+    kind: BlockKind,
+    files: &[String],
+    secrets: &KnownSecrets,
+    min_tokens: u64,
+    mut keep: impl FnMut(Step, &str, &str) -> bool,
+) -> String {
     let mut text = source.to_string();
     for &step in steps {
         // La soglia si misura sul blocco compattato, anche se la compattazione è annullata:
         // annullare un passo senza perdita non deve far omettere dati.
-        if step.omits_data()
-            && estimate(&Step::Whitespace.run(&text, kind, files).text, text_kind(kind)) <= min_tokens
-        {
+        if step.omits_data() && fits(&text, kind, min_tokens) {
             continue;
         }
         let mut c: compress::Compressed = step.run(&text, kind, files);
@@ -419,19 +462,16 @@ fn reduce(
         if c.text == text {
             continue;
         }
-        let id = reduction_id(step, source);
-        let off = undone.contains(&id);
-        let (before, after) = (estimate(&text, text_kind(kind)), estimate(&c.text, text_kind(kind)));
-        let saving_pct = (after < before).then(|| -(((before - after) * 100 / before.max(1)) as i32)).filter(|p| *p != 0);
-        // Lo stesso testo incollato due volte ha un solo id: una sola voce nell'elenco.
-        if !out.iter().any(|r| r.id == id) {
-            out.push(Reduction { id, step, saving_pct, undone: off, range: None });
-        }
-        if !off {
+        if keep(step, &text, &c.text) {
             text = c.text;
         }
     }
     text
+}
+
+/// Il blocco, compattato, sta nella soglia: non deve perdere dati.
+pub(super) fn fits(text: &str, kind: BlockKind, min_tokens: u64) -> bool {
+    estimate(&Step::Whitespace.run(text, kind, &[]).text, text_kind(kind)) <= min_tokens
 }
 
 fn reduction_id(step: Step, source: &str) -> usize {
@@ -440,7 +480,7 @@ fn reduction_id(step: Step, source: &str) -> usize {
     h.finish() as usize
 }
 
-fn text_kind(kind: BlockKind) -> TextKind {
+pub(super) fn text_kind(kind: BlockKind) -> TextKind {
     match kind {
         BlockKind::Prose => TextKind::Prose,
         BlockKind::Code | BlockKind::Diff => TextKind::Code,
@@ -448,7 +488,7 @@ fn text_kind(kind: BlockKind) -> TextKind {
     }
 }
 
-fn emit_kind(kind: BlockKind) -> emit::Kind {
+pub(super) fn emit_kind(kind: BlockKind) -> emit::Kind {
     match kind {
         BlockKind::Prose => emit::Kind::Prose,
         BlockKind::Code => emit::Kind::Code,

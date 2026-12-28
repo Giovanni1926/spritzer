@@ -20,7 +20,7 @@ use super::prompt_stats::{StatsAction, StatsHit, StatsPanel};
 use super::prompt_settings::{PromptSettingsView, SettingsOp};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::entity::i18n::{Lang, tr};
+use crate::entity::i18n::tr;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::CodeSpot;
@@ -1486,25 +1486,7 @@ pub(crate) fn row_count(notes: usize) -> usize {
     notes
 }
 
-/// Numero con separatore delle migliaia nella lingua dell'interfaccia (2.100 / 2,100).
-pub(crate) fn format_count(n: u64, l: Lang) -> String {
-    let s = n.to_string();
-    let sep = if l == Lang::En { ',' } else { '.' };
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    let first = s.len() % 3;
-    if first > 0 {
-        out.push_str(&s[..first]);
-    }
-    let mut i = first;
-    while i < s.len() {
-        if !out.is_empty() {
-            out.push(sep);
-        }
-        out.push_str(&s[i..i + 3]);
-        i += 3;
-    }
-    out
-}
+pub(crate) use crate::entity::i18n::format_count;
 
 /// Inizio in byte di ogni riga del testo (l'ultima voce può essere `text.len()` se finisce con
 /// un ritorno a capo).
@@ -1627,6 +1609,7 @@ pub(crate) fn pos_to_byte(text: &str, pos: Pos) -> usize {
 mod tests {
     use super::*;
     use crate::boundary::ui::scrollbar::Bar;
+    use crate::entity::i18n::Lang;
     use crate::entity::prompt::stats::{StatsFilter, aggregate, Period};
 
     #[test]

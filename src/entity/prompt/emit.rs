@@ -23,6 +23,10 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// I tipi di materiale, quelli con un tag.
+    pub const MATERIAL: [Kind; 7] =
+        [Kind::Code, Kind::Log, Kind::StackTrace, Kind::Json, Kind::Grid, Kind::Diff, Kind::Error];
+
     /// Nome del tag del materiale; `None` per la prosa, che non va racchiusa.
     pub fn tag(self) -> Option<&'static str> {
         match self {
@@ -158,10 +162,7 @@ pub fn emit_with_ranges(
             .find(|t| t.block == index)
             .map(|t| t.text.as_str())
             .unwrap_or(block.text.as_str());
-        let content = trim_newlines(text);
-        let tag = block.kind.tag().unwrap_or("log");
-        let attrs = render_attributes(block.provenance.as_ref());
-        material.push((index, format!("<{tag}{attrs}>\n{content}\n</{tag}>")));
+        material.push((index, tagged(block.kind, text, block.provenance.as_ref())));
     }
 
     let mut out = String::new();
@@ -192,6 +193,14 @@ pub fn emit_with_ranges(
         out.push_str(&references_line);
     }
     (out, ranges)
+}
+
+/// Il materiale nel suo tag, con gli attributi della provenienza.
+pub fn tagged(kind: Kind, text: &str, provenance: Option<&Provenance>) -> String {
+    let content = trim_newlines(text);
+    let tag = kind.tag().unwrap_or("log");
+    let attrs = render_attributes(provenance);
+    format!("<{tag}{attrs}>\n{content}\n</{tag}>")
 }
 
 fn trim_newlines(text: &str) -> &str {
