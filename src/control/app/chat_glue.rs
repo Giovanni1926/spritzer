@@ -186,6 +186,12 @@ impl ChatPane {
         self.conversation.turn_started().is_some()
     }
 
+    /// Chiudere adesso farebbe perdere del lavoro: il turno è aperto, o l'agente l'ha chiuso
+    /// lasciando deleghe in corso (#286).
+    pub(super) fn at_work(&self) -> bool {
+        self.turn_open() || self.conversation.entries().iter().any(|e| matches!(&e.kind, EntryKind::Delegate(c) if c.is_active()))
+    }
+
     /// L'agente è acceso, e tiene lui la sua sessione.
     pub(super) fn running(&self) -> bool {
         self.session.is_some()
@@ -949,6 +955,23 @@ mod tests {
         c.shut(3);
         assert!(!c.turn_open() && !c.running());
         assert_eq!(c.conversation.queue().iter().map(|q| q.message.text.as_str()).collect::<Vec<_>>(), ["due"]);
+    }
+
+    /// Il delegante ha chiuso il turno lasciando deleghe in corso (#286): chiudere la chat chiede
+    /// conferma lo stesso.
+    #[test]
+    fn una_delega_in_corso_conta_come_lavoro() {
+        use crate::entity::chat::delegation::{DelegateCard, DelegateOutcome};
+        let mut c = chat();
+        assert!(!c.at_work());
+        c.conversation.send(UserMessage::text("delega"), 1);
+        let mut card = DelegateCard::new("d1", "documentatore", Engine::Copilot, "Commenta", 1);
+        event(&mut c, ChatEvent::Delegate { card: card.clone() });
+        event(&mut c, ChatEvent::TurnEnded { end: TurnEnd::Completed });
+        assert!(!c.turn_open() && c.at_work());
+        card.finish(DelegateOutcome::Finished, None, None, Vec::new(), 2);
+        event(&mut c, ChatEvent::Delegate { card });
+        assert!(!c.at_work());
     }
 
     #[test]
