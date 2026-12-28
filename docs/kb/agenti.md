@@ -94,6 +94,22 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 - «Incolla senza inviare» scrive il testo nel prompt dell'agente senza farlo partire; «Copia»
   mette negli appunti il testo mostrato.
 
+## SmallMonk (analista)
+
+L'analisi della prosa di SmallMonk nella chat usa una CLI fra Claude Code, Codex, opencode,
+GitHub Copilot e Antigravity, scelta in Impostazioni › SmallMonk insieme a modello e ragionamento
+(predefiniti Claude Code e Haiku; gli elenchi vengono letti all'avvio in `chat-models.json`). I
+testi da analizzare vanno al fornitore dell'agente scelto.
+
+- Il processo parte al primo click sul monaco di SmallMonk nella conversazione, uno per tutta
+  l'app, in una cartella vuota di Spritzer (`%LOCALAPPDATA%\spritzer\smallmonk`): niente
+  progetto, MCP né delega, nessuno strumento (ogni richiesta di permesso si rifiuta da sola).
+- Le richieste vanno in coda, una alla volta, con risposta JSON e un tempo massimo. Ognuna parte
+  da un contesto pulito, così il costo non cresce con l'uso.
+- Si spegne dopo 5 minuti senza richieste e alla chiusura di Spritzer; cambiare motore o modello
+  lo riavvia. Se la CLI non è installata, l'accesso manca o l'agente non risponde, la richiesta
+  finisce con un errore leggibile.
+
 ## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la

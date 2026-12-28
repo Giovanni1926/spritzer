@@ -2934,6 +2934,25 @@ static EN: &[(&str, &str)] = &[
     // SmallMonk nella conversazione (#270).
     ("Pulisci", "Clean"),
     ("Analizza la prosa", "Analyze prose"),
+    // SmallMonk: analista CLI in background e sue impostazioni (#273).
+    (
+        "Analista della prosa: motore, modello e ragionamento. I testi da analizzare vanno al fornitore dell'agente scelto",
+        "Prose analyst: engine, model and reasoning. Texts to analyze go to the chosen agent's provider",
+    ),
+    (
+        "L'agente CLI che analizza la prosa: i testi da analizzare vanno al fornitore dell'agente scelto",
+        "The CLI agent that analyzes prose: texts to analyze go to the chosen agent's provider",
+    ),
+    ("modello dell'agente scelto, fra quelli letti all'avvio (chat-models.json)", "chosen agent's model, from the lists read at startup (chat-models.json)"),
+    ("livello di ragionamento del modello scelto", "reasoning level of the chosen model"),
+    ("SmallMonk non è disponibile", "SmallMonk is not available"),
+    ("Le impostazioni di SmallMonk sono cambiate: la richiesta è stata interrotta", "SmallMonk settings changed: the request was interrupted"),
+    ("La cartella di SmallMonk non è vuota", "The SmallMonk folder is not empty"),
+    ("SmallMonk non ha risposto entro {} secondi", "SmallMonk did not answer within {} seconds"),
+    ("SmallMonk non ha dato risposta", "SmallMonk gave no answer"),
+    ("SmallMonk non ha completato la richiesta", "SmallMonk did not complete the request"),
+    ("SmallMonk si è chiuso senza risposta (codice {})", "SmallMonk closed without answering (code {})"),
+    ("SmallMonk si è chiuso senza risposta: {}", "SmallMonk closed without answering: {}"),
     // Schede delle conversazioni: permessi, domande e piani (src/boundary/ui/chat/cards.rs).
     ("{} vuole eseguire un comando", "{} wants to run a command"),
     ("{} vuole modificare un file", "{} wants to edit a file"),

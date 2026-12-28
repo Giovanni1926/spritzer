@@ -14,13 +14,21 @@ impl App {
     /// Un click sul monaco apre o chiude il riquadro. Chiuderlo toglie riepilogo, note e stima del
     /// costo; il testo del campo resta. Mentre si modifica un messaggio in coda il monaco è spento.
     pub(super) fn chat_monk_toggle(&mut self, id: PaneId) {
-        let Some(chat) = self.chat_mut(id) else { return };
-        if chat.view.composer.editing().is_some() {
-            return;
-        }
-        if !chat.view.monk.toggle() {
-            // Chiudere il riquadro toglie anche i segni delle note sul testo.
-            chat.view.composer.clear_marks();
+        let opened = {
+            let Some(chat) = self.chat_mut(id) else { return };
+            if chat.view.composer.editing().is_some() {
+                return;
+            }
+            let opened = chat.view.monk.toggle();
+            if !opened {
+                // Chiudere il riquadro toglie anche i segni delle note sul testo.
+                chat.view.composer.clear_marks();
+            }
+            opened
+        };
+        if opened {
+            // Il processo dell'analista parte al primo click sul monaco (#273).
+            self.smallmonk_warm();
         }
         self.invalidate();
     }

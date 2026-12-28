@@ -11,11 +11,17 @@
 //! [`ENV_FILE`] prende il posto di qualunque motore aperto con [`super::open`].
 
 use super::{Adapter, Io, Launch};
+#[cfg(test)]
+use super::ChatInbox;
 use crate::entity::chat::{ChatCommand, ChatError, ChatEvent, ErrorKind, Recorded, Reply, TurnEnd};
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
 use std::sync::mpsc::{RecvTimeoutError, channel};
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Sottocomando nascosto di `spritzer`.
@@ -168,6 +174,62 @@ impl Player {
     fn skip_to(&mut self, stop: impl Fn(&ChatEvent) -> bool) {
         let ahead = self.script.get(self.pos..).unwrap_or_default();
         self.pos += ahead.iter().position(|r| stop(&r.event)).unwrap_or(ahead.len());
+    }
+}
+
+/// Agente finto in-process per le prove che non possono avviare un processo figlio (la sessione
+/// nascosta di SmallMonk): stessa [`Player`] e stesso protocollo del sottocomando, senza I/O.
+#[cfg(test)]
+pub(crate) struct Local {
+    player: Mutex<Player>,
+    inbox: Arc<ChatInbox>,
+    exited: AtomicBool,
+}
+
+#[cfg(test)]
+impl Local {
+    pub(crate) fn start(text: &str, inbox: Arc<ChatInbox>) -> Self {
+        let mut player = Player::new(Recorded::parse(text));
+        let mut events = Vec::new();
+        let exited = drain_next(&mut player, &mut events);
+        let local = Self { player: Mutex::new(player), inbox, exited: AtomicBool::new(exited) };
+        local.inbox.push(0, events);
+        local
+    }
+
+    pub(crate) fn command(&self, cmd: ChatCommand) {
+        if self.exited.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut player = self.player.lock().unwrap_or_else(|e| e.into_inner());
+        let mut events = player.command(cmd);
+        let exited = drain_next(&mut player, &mut events);
+        if exited {
+            self.exited.store(true, Ordering::Relaxed);
+        }
+        drop(player);
+        self.inbox.push(0, events);
+    }
+
+    pub(crate) fn stop(self) {
+        self.exited.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+fn drain_next(player: &mut Player, events: &mut Vec<ChatEvent>) -> bool {
+    loop {
+        match player.next() {
+            Next::Emit(_, event) => {
+                player.sent();
+                events.push(event);
+            }
+            Next::Wait => return false,
+            Next::Exit(code, stderr) => {
+                events.push(ChatEvent::Exited { code: Some(code), stderr });
+                return true;
+            }
+        }
     }
 }
 

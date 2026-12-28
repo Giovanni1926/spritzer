@@ -28,6 +28,7 @@ pub mod prose;
 pub mod session_facts;
 pub mod session_groups;
 pub mod sessions;
+pub mod smallmonk;
 pub mod snippets;
 pub mod spell;
 pub mod sql;

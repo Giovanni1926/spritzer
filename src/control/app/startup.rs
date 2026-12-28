@@ -91,6 +91,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             explorer: crate::boundary::ui::explorer::Explorer::new(config.explorer, config.editor_width, theme),
             prompt: Default::default(),
             prose: Default::default(),
+            smallmonk: Default::default(),
             divider_drag: None,
             held_key: Default::default(),
             chat_log_pressed: None,

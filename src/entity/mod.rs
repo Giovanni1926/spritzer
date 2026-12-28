@@ -39,6 +39,7 @@ pub mod prompt_glossary;
 pub mod prompt_unsaved;
 pub mod sandbox;
 pub mod session_groups;
+pub mod smallmonk;
 pub mod soap;
 pub mod sql;
 pub mod sql_assist;
