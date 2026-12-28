@@ -25,7 +25,7 @@ pub type Point = (usize, usize, u32);
 
 /// Pulsante «Copia».
 const BTN_W: f32 = 56.0;
-const BTN_H: f32 = 22.0;
+const BTN_H: f32 = 24.0;
 /// Passo minimo e massimo dello scorrimento durante una selezione oltre il bordo.
 const AUTO_MIN: f32 = 6.0;
 const AUTO_MAX: f32 = 60.0;

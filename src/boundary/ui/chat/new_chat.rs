@@ -27,13 +27,15 @@ const TITLE: f32 = 18.0;
 const BODY: f32 = 13.0;
 const SMALL: f32 = 12.0;
 const ROW_H: f32 = 36.0;
-const RECENT_H: f32 = 30.0;
-const BUTTON_H: f32 = 30.0;
+const RECENT_H: f32 = 32.0;
+const BUTTON_H: f32 = 28.0;
 const GAP: f32 = 8.0;
 const SECTION_GAP: f32 = 24.0;
 const TOP: f32 = 24.0;
 const WHEEL: f32 = 48.0;
 const PAD: f32 = 12.0;
+/// Interruttore di un agente del progetto; nome, obiettivo e pulsanti cominciano dopo.
+const SWITCH_W: f32 = 32.0;
 
 /// L'agente è installato su questo computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -432,7 +434,7 @@ impl NewChat {
         let o = tones(t);
         let color = |c: Color| hex(match c {
             Color::Fg => t.fg,
-            Color::Muted => t.muted,
+            Color::Muted => crate::entity::style::secondary(t),
             Color::Warn => t.warn,
         });
         let a = self.area;
@@ -492,7 +494,7 @@ impl NewChat {
                     if ring {
                         d.outline_round(r.x, r.y, r.w, r.h, RADIUS_CONTROL, hex(t.accent), 1.0);
                     }
-                    let (w, h) = (32.0, 18.0);
+                    let (w, h) = (SWITCH_W, 18.0);
                     let (x, y) = (r.x + GAP, r.y + (r.h - h) / 2.0);
                     let color = if *on { t.accent } else { o.border_strong };
                     d.outline_round(x, y, w, h, h / 2.0, hex(color), 1.0);
@@ -505,7 +507,7 @@ impl NewChat {
                     let name_w = d.r.ui_text_width_as(name, BODY, true) + 2.0;
                     d.ui_text_sized(name, name_x, r.y, name_w, r.h, hex(t.fg), BODY, true);
                     let detail_x = name_x + name_w + GAP;
-                    d.ui_text_sized(detail, detail_x, r.y, (r.x + r.w - detail_x).max(0.0), r.h, hex(t.muted), SMALL, false);
+                    d.ui_text_sized(detail, detail_x, r.y, (r.x + r.w - detail_x).max(0.0), r.h, hex(crate::entity::style::secondary(t)), SMALL, false);
                 }
                 Kind::Recent { title, age } => {
                     if hover || ring {
@@ -519,7 +521,7 @@ impl NewChat {
                     d.push_clip(r.x + GAP, r.y.max(a.y), title_w, r.h);
                     d.ui_text_sized(title, r.x + GAP, r.y, title_w + 400.0, r.h, hex(t.fg), BODY, false);
                     d.pop_clip();
-                    d.ui_text_sized(age, r.x + r.w - GAP - w, r.y, w + 2.0, r.h, hex(t.muted), SMALL, false);
+                    d.ui_text_sized(age, r.x + r.w - GAP - w, r.y, w + 2.0, r.h, hex(crate::entity::style::secondary(t)), SMALL, false);
                 }
             }
         }

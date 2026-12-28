@@ -894,11 +894,11 @@ impl PromptSettingsView {
                 }
                 RowKind::Note(text) => {
                     d.push_clip(r.x, r.y, r.w, r.h);
-                    d.ui_text(tr(text), r.x, style::center_y(r.y, r.h, 18.0), r.w + 8.0, 18.0, hex(t.muted));
+                    d.ui_text(tr(text), r.x, style::center_y(r.y, r.h, 18.0), r.w + 8.0, 18.0, hex(crate::entity::style::secondary(t)));
                     d.pop_clip();
                 }
                 RowKind::Help(text) => {
-                    draw_lines(d, tr(text), r, hex(t.muted));
+                    draw_lines(d, tr(text), r, hex(crate::entity::style::secondary(t)));
                 }
                 RowKind::Status { text, button } => {
                     let btn = button.as_ref().map(|_| status_button_rect(r));
@@ -961,7 +961,7 @@ impl PromptSettingsView {
                         let value = self.value(key);
                         d.push_clip(input.x + 2.0, input.y, (input.w - 4.0).max(0.0), input.h);
                         if value.is_empty() {
-                            d.ui_text(tr(placeholder), input.x + 6.0, ty, input.w - 8.0, 20.0, hex(t.muted).with_alpha(0.75));
+                            d.ui_text(tr(placeholder), input.x + 6.0, ty, input.w - 8.0, 20.0, hex(crate::entity::style::secondary(t)).with_alpha(0.75));
                         } else {
                             d.ui_text(&value, input.x + 6.0, ty, input.w - 8.0, 20.0, hex(t.fg));
                         }
@@ -974,7 +974,7 @@ impl PromptSettingsView {
                         .as_ref()
                         .filter(|e| &e.key == key)
                         .and_then(|e| e.error.as_deref())
-                        .map_or((tr(help), t.muted), |err| (err, t.err));
+                        .map_or((tr(help), crate::entity::style::secondary(t)), |err| (err, t.err));
                     d.push_clip(input.x, sy, sw, 16.0);
                     d.ui_text_sized(text, input.x, sy, sw + 8.0, 18.0, hex(color), style::FONT_SMALL, false);
                     d.pop_clip();
@@ -991,7 +991,7 @@ impl PromptSettingsView {
         let hint = tr("Esc chiude");
         let hw = d.r.ui_text_width(hint);
         if reset.x + reset.w + 12.0 + hw < self.panel.x + self.panel.w - PAD {
-            d.ui_text(hint, self.panel.x + self.panel.w - PAD - hw, style::center_y(footer.y, footer.h, 18.0), hw + 4.0, 20.0, hex(t.muted));
+            d.ui_text(hint, self.panel.x + self.panel.w - PAD - hw, style::center_y(footer.y, footer.h, 18.0), hw + 4.0, 20.0, hex(crate::entity::style::secondary(t)));
         }
     }
 }

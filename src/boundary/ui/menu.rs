@@ -28,10 +28,10 @@ const ARROW_W: f32 = 16.0;
 const ICON_W: f32 = 22.0;
 const ICON_SIZE: f32 = 16.0;
 /// Campo di ricerca in cima agli elenchi con ricerca.
-const SEARCH_H: f32 = 34.0;
+const SEARCH_H: f32 = 36.0;
 /// Larghezza minima e altezza massima delle voci di un elenco con ricerca (mockup chat-agenti).
 const SEARCH_W: f32 = 320.0;
-const SEARCH_LIST_H: f32 = 264.0;
+const SEARCH_LIST_H: f32 = 280.0;
 
 pub use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
 
@@ -617,7 +617,7 @@ impl OpenMenu {
                 let list = lvl.list_h();
                 let th = (list * list / lvl.content_h).max(20.0);
                 let ty = r.y + lvl.head + (list - th) * (lvl.scroll / lvl.max_scroll()).clamp(0.0, 1.0);
-                d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(o.border_strong));
+                crate::boundary::ui::widgets::thin_thumb(d, t, r.x + r.w, ty, th);
             }
         }
     }
@@ -629,7 +629,7 @@ fn draw_search(d: &mut Draw, t: &Theme, r: Rect, s: &Search) {
     let (tx, ty) = (r.x + 8.0, r.y + 5.0);
     d.push_clip(r.x + 1.0, r.y, r.w - 2.0, r.h);
     let caret = if s.query.is_empty() {
-        d.ui_text(&s.placeholder, tx, ty, r.w - 16.0, r.h, hex(t.muted));
+        d.ui_text(&s.placeholder, tx, ty, r.w - 16.0, r.h, hex(crate::entity::style::secondary(t)));
         0.0
     } else {
         d.ui_text(&s.query, tx, ty, r.w - 16.0, r.h, hex(t.fg));

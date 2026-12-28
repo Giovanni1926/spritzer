@@ -16,9 +16,9 @@ use crate::entity::theme::Theme;
 use std::ops::Range;
 
 /// Altezza di una riga delle modifiche.
-const ROW_H: f32 = 28.0;
+const ROW_H: f32 = 32.0;
 /// Altezza dei pulsanti «Annulla»/«Rifai».
-const BTN_H: f32 = 26.0;
+const BTN_H: f32 = 28.0;
 /// Altezza massima della lista delle modifiche, in quota del contenuto della scheda.
 const MODS_MAX_FRAC: f32 = 0.45;
 
@@ -178,7 +178,7 @@ fn draw_mods(pv: &mut PromptView, d: &mut Draw, t: &Theme, r: Rect, hover: Optio
         let action = mod_action(trn);
         let hov_row = hover.is_some_and(|(x, y2)| rr.contains(x, y2));
         if hov_row && action != ModAction::Fixed {
-            d.fill_round(rr.x - 4.0, y + 1.0, rr.w + 8.0, ROW_H - 2.0, 4.0, hex(o.hover_raised));
+            d.fill_round(rr.x - 4.0, y + 1.0, rr.w + 8.0, ROW_H - 2.0, crate::entity::style::RADIUS_CONTROL, hex(o.hover_raised));
         }
         let icon_rect = Rect::new(rr.x, y, 18.0, ROW_H);
         match action {
@@ -208,7 +208,7 @@ fn draw_mods(pv: &mut PromptView, d: &mut Draw, t: &Theme, r: Rect, hover: Optio
         let text_x = rr.x + 22.0;
         let text_w = (right - text_x - 4.0).max(0.0);
         if text_w > 0.0 {
-            let fg = if trn.undone { t.muted } else { t.fg };
+            let fg = if trn.undone { crate::entity::style::secondary(t) } else { t.fg };
             d.push_clip(text_x, y, text_w, ROW_H);
             d.ui_text(&trn.label, text_x, crate::entity::style::center_y(y, ROW_H, 18.0), text_w + 4.0, 20.0, hex(fg));
             d.pop_clip();

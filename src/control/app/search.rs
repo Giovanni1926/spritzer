@@ -8,13 +8,20 @@
 //! scrollback, colonna) e il viewport viene portato sulla occorrenza corrente.
 
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::entity::layout::PaneId;
+use crate::boundary::ui::{blink, widgets};
+use crate::entity::layout::{PaneId, Rect};
+use crate::entity::style::{self, glyph};
 use crate::entity::theme::Theme;
 
 const BAR_W: f32 = 420.0;
-const BAR_H: f32 = 28.0;
-/// Larghezza riservata al pulsante ✕ in fondo alla barra.
+const BAR_H: f32 = 36.0;
+/// Distanza della barra dal bordo destro della finestra e dalla barra del titolo.
+const MARGIN: f32 = style::SP_12;
+const TOP: f32 = style::TITLE_H + style::SP_8;
+/// Lato del pulsante ✕ in fondo alla barra.
 const CLOSE_W: f32 = 28.0;
+/// Inizio del testo cercato, dopo la lente.
+const TEXT_X: f32 = 36.0;
 
 pub struct Search {
     query: String,
@@ -111,41 +118,52 @@ impl Search {
         self.matches.get(self.cur).copied()
     }
 
-    /// Pulsante ✕ (chiude la ricerca) all'estremità destra della barra.
-    pub fn close_rect(bounds: (f32, f32)) -> crate::entity::layout::Rect {
-        crate::entity::layout::Rect::new(bounds.0 - 12.0 - CLOSE_W, 34.0, CLOSE_W, BAR_H)
+    /// Riquadro della barra, in alto a destra dell'area client.
+    fn bar_rect(bounds: (f32, f32)) -> Rect {
+        Rect::new(bounds.0 - BAR_W - MARGIN, TOP, BAR_W, BAR_H)
     }
 
-    /// Disegna la barra di ricerca in alto a destra dell'area client.
+    /// Pulsante ✕ (chiude la ricerca) all'estremità destra della barra.
+    pub fn close_rect(bounds: (f32, f32)) -> Rect {
+        let b = Self::bar_rect(bounds);
+        Rect::new(b.x + b.w - CLOSE_W - 4.0, b.y + (b.h - CLOSE_W) / 2.0, CLOSE_W, CLOSE_W)
+    }
+
+    /// Disegna la barra di ricerca: un popup con lente, testo, contatore e ✕.
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
-        let x = bounds.0 - BAR_W - 12.0;
-        let y = 34.0;
-        let mut shadow = hex(0x000000);
-        shadow.a = 0.25;
-        d.fill(x + 3.0, y + 3.0, BAR_W, BAR_H, shadow);
-        d.fill(x, y, BAR_W, BAR_H, hex(t.mantle));
-        d.outline(x, y, BAR_W, BAR_H, hex(t.surface), 1.0);
+        let b = Self::bar_rect(bounds);
+        let close = Self::close_rect(bounds);
+        let ty = style::center_y(b.y, b.h, 18.0);
+        widgets::surface(d, t, b, style::Surface::Popup);
+        widgets::icon(d, glyph::SEARCH, Rect::new(b.x + 10.0, b.y, 20.0, b.h), glyph::Size::Column, hex(t.muted));
         // Contatore, a destra del campo.
+        let none = !self.query.is_empty() && self.matches.is_empty();
         let status = if self.query.is_empty() {
             String::new()
-        } else if self.matches.is_empty() {
-            "nessuna occorrenza".into()
+        } else if none {
+            crate::entity::i18n::tr("nessuna occorrenza").to_string()
         } else {
             format!("{}/{}", self.cur + 1, self.count())
         };
         let sw = d.r.ui_text_width(&status);
-        d.ui_text(&status, x + BAR_W - CLOSE_W - sw - 6.0, y + 6.0, sw + 4.0, BAR_H - 8.0, hex(t.accent));
-        // Campo di testo (con cursore) a sinistra del contatore.
-        let mut prompt = self.query.clone();
-        if prompt.is_empty() {
-            prompt.push_str("cerca…");
+        let status_x = close.x - style::SP_8 - sw;
+        d.ui_text(&status, status_x, ty, sw + 4.0, 20.0, hex(if none { t.err } else { style::secondary(t) }));
+        // Testo cercato: se non ci sta si vede la fine, dove si scrive.
+        let x = b.x + TEXT_X;
+        let w = (status_x - style::SP_12 - x).max(60.0);
+        let tw = d.r.ui_text_width(&self.query);
+        let off = (tw + 2.0 - w).max(0.0);
+        d.push_clip(x - 1.0, b.y, w + 2.0, b.h);
+        if self.query.is_empty() {
+            d.ui_text("cerca…", x, ty, w, 20.0, hex(style::secondary(t)));
         } else {
-            prompt.push('|');
+            d.ui_text(&self.query, x - off, ty, tw + 8.0, 20.0, hex(t.fg));
         }
-        let fg = if self.query.is_empty() { hex(t.muted) } else { hex(t.fg) };
-        let pw = (BAR_W - CLOSE_W - sw - 30.0).max(60.0);
-        d.ui_text(&prompt, x + 10.0, y + 6.0, pw, BAR_H - 8.0, fg);
-        crate::boundary::ui::widgets::close_button(d, t, crate::entity::geom::Rect::new(x + BAR_W - CLOSE_W, y, CLOSE_W, BAR_H), false);
+        if blink::show(true) {
+            d.fill(x - off + tw, b.y + 9.0, 1.5, b.h - 18.0, hex(t.terminal.cursor));
+        }
+        d.pop_clip();
+        widgets::close_button(d, t, close, false);
     }
 }
 

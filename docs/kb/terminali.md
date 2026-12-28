@@ -86,15 +86,15 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   pagina quello col focus ha il bordo nel colore d'accento; con un pane solo nessuno ce l'ha. Lo
   stato di un agente è una barretta colorata in cima e un pallino nell'intestazione (vedi
   [agenti.md](agenti.md#stato)), non più un contorno colorato attorno al pane. Il testo del
-  terminale resta a 2 DIP dal bordo: rispetto a prima un pane ha qualche DIP in meno di spazio
-  (margine, spazio fra i pane, intestazione più alta), le dimensioni del carattere e della
-  griglia non cambiano.
-- Intestazione del pane (22 DIP, stesso fondo del terminale): mostra cosa sta
+  terminale ha un margine di 8 DIP ai lati e di 4 sopra e sotto: comincia sulla stessa verticale
+  del nome nell'intestazione e non tocca il bordo. Il carattere non cambia; a parità di finestra un
+  pane mostra una o due colonne e una riga in meno rispetto a quando il margine era di 2.
+- Intestazione del pane (28 DIP, stesso fondo del terminale): mostra cosa sta
   facendo (titolo o processo in primo piano), in grassetto leggero e colore pieno sul pane attivo,
   in grigio sugli altri; si rinomina con doppio click (campo arrotondato col bordo d'accento; il
   nome scelto resta e si salva finché non lo si azzera). Il menu del tasto destro offre split,
   zoom, scambia, «Scambia con…», chiudi, rinomina, invia in background.
-- Pulsanti a destra, tutti uguali (icone di Windows in zone 20×18 arrotondate che si schiariscono
+- Pulsanti a destra, tutti uguali (icone di Windows in zone 24×20 arrotondate che si schiariscono
   sotto il mouse): «–» (in background, vedi [workspace.md](workspace.md)), «×» (chiude, rossa
   sotto il mouse; se un agente sta lavorando chiede conferma) e, solo se le variabili degli
   agenti sono cambiate, «⟳» arancione. Si cliccano su tutta l'altezza dell'intestazione.

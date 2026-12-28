@@ -31,11 +31,11 @@ use crate::entity::workdoc::ViewState;
 use std::path::{Path, PathBuf};
 
 /// Altezza dell'intestazione dell'editor (DIP).
-pub const HEADER_H: f32 = 34.0;
+pub const HEADER_H: f32 = 36.0;
 /// Barra di stato in fondo all'editor.
-pub const STATUS_H: f32 = 22.0;
+pub const STATUS_H: f32 = 24.0;
 /// Barra di ricerca (`Ctrl+F`).
-pub const FIND_H: f32 = 32.0;
+pub const FIND_H: f32 = 36.0;
 /// Larghezza sensibile delle scrollbar.
 pub(in crate::boundary::ui::explorer) const BAR: f32 = 10.0;
 /// Larghezza minima dell'editor per la modalità affiancata.
@@ -2109,7 +2109,7 @@ impl Editor {
             self.geo.enc = zero();
             let label = crate::entity::i18n::tr("Caricamento…");
             let lw = d.r.ui_text_width(label);
-            d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(t.muted));
+            d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(crate::entity::style::secondary(t)));
             self.draw_header(d, header, t, hover);
             self.draw_status(d, status, t);
             d.pop_clip();
@@ -2383,16 +2383,15 @@ impl Editor {
             }
         }
         let count = in_preview.map_or_else(|| find.count.as_ref().map_or(0, |c| c.2), |(_, n)| n);
-        let field = Rect::new(f.x + 10.0, f.y + 5.0, (f.w - 310.0).max(60.0), f.h - 10.0);
-        d.fill(field.x, field.y, field.w, field.h, hex(t.bg));
-        d.outline(field.x, field.y, field.w, field.h, hex(if find.active { t.accent } else { t.surface }), 1.0);
+        let field = Rect::new(f.x + 12.0, f.y + 4.0, (f.w - 312.0).max(60.0), f.h - 8.0);
+        crate::boundary::ui::widgets::field_box(d, t, field, crate::boundary::ui::widgets::FieldLook { focused: find.active, ..Default::default() });
         let placeholder = if find.preview { "Cerca nell'anteprima" } else { "Cerca nel file" };
         let shown = if find.query.is_empty() { placeholder } else { find.query.as_str() };
-        let color = if find.query.is_empty() { t.muted } else { t.fg };
-        d.ui_text(shown, field.x + 8.0, field.y + 3.0, field.w - 12.0, field.h, hex(color));
+        let color = if find.query.is_empty() { crate::entity::style::secondary(t) } else { t.fg };
+        d.ui_text(shown, field.x + 8.0, crate::entity::style::center_y(field.y, field.h, 18.0), field.w - 12.0, field.h, hex(color));
         if find.active {
             let w = if find.query.is_empty() { 0.0 } else { d.r.ui_text_width(&find.query) };
-            if crate::boundary::ui::blink::show(true) { d.fill((field.x + 8.0 + w).min(field.x + field.w - 4.0), field.y + 4.0, 1.5, field.h - 8.0, hex(t.fg)); }
+            if crate::boundary::ui::blink::show(true) { d.fill((field.x + 8.0 + w).min(field.x + field.w - 4.0), field.y + 5.0, 1.5, field.h - 10.0, hex(t.fg)); }
         }
         let label = if find.error.is_some() {
             crate::entity::i18n::tr("regex non valida").to_string()
@@ -2407,8 +2406,8 @@ impl Editor {
         } else {
             crate::entity::i18n::fill("{} risultati", &[&count.to_string()])
         };
-        let lc = if find.error.is_some() || (count == 0 && !find.query.is_empty()) { t.err } else { t.muted };
-        d.ui_text(&label, field.x + field.w + 10.0, f.y + 8.0, 110.0, 18.0, hex(lc));
+        let lc = if find.error.is_some() || (count == 0 && !find.query.is_empty()) { t.err } else { crate::entity::style::secondary(t) };
+        d.ui_text(&label, field.x + field.w + 10.0, crate::entity::style::center_y(f.y, f.h, 18.0), 110.0, 18.0, hex(lc));
         use crate::entity::style::glyph::{self as g, Size, Zone};
         for (b, r, label) in self.find_buttons(f) {
             let hov = hover.is_some_and(|(x, y)| r.contains(x, y));
@@ -2416,10 +2415,10 @@ impl Editor {
             let color = hex(if on || hov { t.fg } else { t.muted });
             if matches!(b, Btn::FindCase | Btn::FindWord | Btn::FindRegex) {
                 if on {
-                    d.fill(r.x, r.y, r.w, r.h, hex(t.accent).with_alpha(0.25));
-                    d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
+                    d.fill_round(r.x, r.y, r.w, r.h, crate::entity::style::RADIUS_CONTROL, hex(t.accent).with_alpha(0.25));
+                    d.outline_round(r.x, r.y, r.w, r.h, crate::entity::style::RADIUS_CONTROL, hex(t.accent), 1.0);
                 } else if hov {
-                    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
+                    d.fill_round(r.x, r.y, r.w, r.h, crate::entity::style::RADIUS_CONTROL, hex(t.surface));
                 }
                 let lw = d.r.ui_text_width(label);
                 d.ui_text(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, color);
@@ -2447,15 +2446,15 @@ impl Editor {
         d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
         if self.is_loading() {
             let label = crate::entity::i18n::tr("Caricamento…");
-            d.ui_text(label, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));
+            d.ui_text(label, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(crate::entity::style::secondary(t)));
             return;
         }
         if self.mode == Mode::Form {
             let left = self.form.as_ref().map(|f| f.status_text()).unwrap_or_default();
-            d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));
+            d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(crate::entity::style::secondary(t)));
             let right = "Ctrl+Invio";
             let w = d.r.ui_text_width(right);
-            d.ui_text(right, s.x + s.w - w - 12.0, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            d.ui_text(right, s.x + s.w - w - 12.0, s.y + 3.0, w + 4.0, s.h, hex(crate::entity::style::secondary(t)));
             return;
         }
         let c = self.buf.cursor;
@@ -2475,7 +2474,7 @@ impl Editor {
         if let Some((msg, err)) = &self.note {
             d.ui_text(msg, s.x + 12.0, s.y + 3.0, s.w * 0.6, s.h, hex(if *err { t.terminal.ansi[1] } else { t.accent }));
         } else if self.editing() {
-            d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w / 2.0, s.h, hex(t.muted));
+            d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w / 2.0, s.h, hex(crate::entity::style::secondary(t)));
         }
         let tail = format!(
             "  ·  {}  ·  {}",
@@ -2486,14 +2485,14 @@ impl Editor {
         let enc = self.encoding.label();
         let (hw, ew, tw) = (d.r.ui_text_width(&head), d.r.ui_text_width(enc), d.r.ui_text_width(&tail));
         let x0 = s.x + s.w - (hw + ew + tw) - 12.0;
-        d.ui_text(&head, x0, s.y + 3.0, hw + 4.0, s.h, hex(t.muted));
+        d.ui_text(&head, x0, s.y + 3.0, hw + 4.0, s.h, hex(crate::entity::style::secondary(t)));
         let ex = x0 + hw;
         let menu = self.encoding_menu_enabled();
-        d.ui_text(enc, ex, s.y + 3.0, ew + 4.0, s.h, hex(if menu { t.fg } else { t.muted }));
+        d.ui_text(enc, ex, s.y + 3.0, ew + 4.0, s.h, hex(if menu { t.fg } else { crate::entity::style::secondary(t) }));
         if menu {
             self.geo.enc = Rect::new(ex - 3.0, s.y, ew + 6.0, s.h);
         }
-        d.ui_text(&tail, ex + ew, s.y + 3.0, tw + 4.0, s.h, hex(t.muted));
+        d.ui_text(&tail, ex + ew, s.y + 3.0, tw + 4.0, s.h, hex(crate::entity::style::secondary(t)));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2652,15 +2651,15 @@ impl Editor {
                 // Solo nello spazio libero dopo il testo: non lo copre mai.
                 let text_end = tx0 + vcol(line, seg.end).saturating_sub(base) as f32 * cw;
                 let room = area.x + area.w - BAR - 2.0 - text_end.max(x_text) - 12.0;
-                let fitted = fit_caption(caption, room - 12.0, &|s| d.r.ui_text_width(s));
-                let cw_cap = fitted.as_ref().map_or(0.0, |c| d.r.ui_text_width(c) + 12.0);
+                let fitted = fit_caption(caption, room - 12.0, &|s| d.r.ui_text_width_sized(s, crate::entity::style::FONT_SMALL, false));
+                let cw_cap = fitted.as_ref().map_or(0.0, |c| d.r.ui_text_width_sized(c, crate::entity::style::FONT_SMALL, false).ceil() + 12.0);
                 let cx = area.x + area.w - BAR - cw_cap - 2.0;
                 let cy = y + 2.0;
                 let ch_h = (lh - 4.0).max(14.0);
                 if let Some(caption) = &fitted {
                     d.fill_round(cx, cy, cw_cap, ch_h, 3.0, hex(mix(t.bg, t.fg, 0.10)));
                     d.push_clip(cx, cy, cw_cap, ch_h);
-                    d.ui_text_sized(caption, cx + 5.0, cy, cw_cap - 8.0, ch_h, hex(t.muted), crate::entity::style::FONT_SMALL, false);
+                    d.ui_text_sized(caption, cx + 6.0, cy, cw_cap - 8.0, ch_h, hex(crate::entity::style::secondary(t)), crate::entity::style::FONT_SMALL, false);
                     d.pop_clip();
                 }
             }

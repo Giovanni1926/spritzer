@@ -11,7 +11,7 @@ use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 
 const LINE_H: f32 = 18.0;
-const PAD_X: f32 = 10.0;
+const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 4.0;
 /// Spazio fra le due frasi e sotto la seconda.
 const GAP: f32 = 4.0;

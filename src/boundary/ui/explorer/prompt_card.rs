@@ -35,9 +35,9 @@ const PAD: f32 = 12.0;
 /// Rientro del testo rispetto al segno della gravità.
 const INDENT: f32 = 14.0;
 const LINE_H: f32 = 18.0;
-const BTN_H: f32 = 26.0;
-const BTN_ROW_H: f32 = 32.0;
-const CHOICE_H: f32 = 30.0;
+const BTN_H: f32 = 28.0;
+const BTN_ROW_H: f32 = 36.0;
+const CHOICE_H: f32 = 32.0;
 const RULE_H: f32 = 13.0;
 /// Distanza dalla parola.
 const GAP: f32 = 2.0;
@@ -659,7 +659,7 @@ impl Card {
                     }
                     d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, fg, size, true);
                 }
-                Row::Text(text) => d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, hex(t.muted), size, false),
+                Row::Text(text) => d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, hex(crate::entity::style::secondary(t)), size, false),
                 Row::Button { label, .. } => button_style(d, label, Style::Normal),
                 Row::Suggestion { label, primary, .. } => {
                     let style = if *primary { Style::Primary } else { Style::Normal };
@@ -694,7 +694,7 @@ impl Card {
             }
             if code > 0 {
                 let area = Rect::new(under.x, name_rect.y + LINE_H + 2.0, under.w, code as f32 * CODE_LH + 2.0 * CODE_PAD);
-                d.fill_round(area.x, area.y, area.w, area.h, 4.0, hex(tones.canvas));
+                d.fill_round(area.x, area.y, area.w, area.h, crate::entity::style::RADIUS_CONTROL, hex(tones.canvas));
                 if let Some(p) = preview {
                     draw_code(d, t, et, area, p);
                 }
@@ -704,7 +704,7 @@ impl Card {
         if o.max_scroll > 0.0 && body.h > 0.0 {
             let th = (body.h * body.h / c.h).max(18.0).min(body.h);
             let ty = body.y + (body.h - th) * o.scroll / o.max_scroll;
-            d.fill_round(r.x + r.w - 7.0, ty, 4.0, th, 2.0, hex(tones.border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, r.x + r.w - 2.0, ty, th);
         }
     }
 }

@@ -179,7 +179,7 @@ impl DestinationPanel {
         let used = d.r.ui_text_width_sized(&text, style::FONT_SMALL, false).min(dest_room);
         d.push_clip(r.x + PAD, r.y, dest_room, r.h);
         let ty = style::center_y(r.y, r.h, 18.0);
-        d.ui_text_sized(&text, r.x + PAD, ty, dest_room, 20.0, hex(color), style::FONT_SMALL, false);
+        d.ui_text_sized(&text, r.x + PAD, ty, dest_room, 16.0, hex(color), style::FONT_SMALL, false);
         d.pop_clip();
         if can_choose && dest_room > 4.0 {
             let a = Rect::new(r.x + PAD + used + 2.0, r.y + 2.0, ARROW_W, r.h - 4.0);
@@ -191,9 +191,9 @@ impl DestinationPanel {
             let cx = r.x + PAD + used + (if can_choose { ARROW_W + 2.0 } else { 0.0 }) + 10.0;
             let room = (right_limit - cx).max(0.0);
             if room >= 40.0 {
-                let color = if expired { t.warn } else { t.muted };
+                let color = if expired { t.warn } else { crate::entity::style::secondary(t) };
                 d.push_clip(cx, r.y, room, r.h);
-                d.ui_text_sized(ctext, cx, ty, room + 8.0, 20.0, hex(color), style::FONT_SMALL, false);
+                d.ui_text_sized(ctext, cx, ty, room + 8.0, 16.0, hex(color), style::FONT_SMALL, false);
                 d.pop_clip();
             }
         }
@@ -201,7 +201,7 @@ impl DestinationPanel {
             let label = file_label.as_ref().map(|(l, _)| l.as_str()).unwrap_or("");
             let color = if conflict { t.warn } else { t.fg };
             d.push_clip(fr.x, fr.y, fr.w, fr.h);
-            d.ui_text_sized(label, fr.x, ty, fr.w + 8.0, 20.0, hex(color), style::FONT_SMALL, false);
+            d.ui_text_sized(label, fr.x, ty, fr.w + 8.0, 16.0, hex(color), style::FONT_SMALL, false);
             d.pop_clip();
         }
         if let Some(g) = gear {

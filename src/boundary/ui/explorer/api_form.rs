@@ -40,11 +40,11 @@ use std::path::{Path, PathBuf};
 const TOP_H: f32 = 32.0;
 const NOTE_H: f32 = 24.0;
 const LINE_H: f32 = 40.0;
-const TABS_H: f32 = 30.0;
+const TABS_H: f32 = 32.0;
 const ROW_H: f32 = 28.0;
-const DIV_H: f32 = 7.0;
+const DIV_H: f32 = 8.0;
 const SUM_H: f32 = 32.0;
-const PAD: f32 = 10.0;
+const PAD: f32 = 12.0;
 const DEL_W: f32 = 28.0;
 
 /// Schede della richiesta.

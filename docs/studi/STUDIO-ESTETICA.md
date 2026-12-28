@@ -11,13 +11,31 @@ da aprire nel browser, è [`estetica/index.html`](estetica/index.html).
 ## Vincoli decisi
 
 - Stesso stile in tutta l'app; sostituisce quello di oggi, senza un'impostazione per tornare indietro.
-- Stessa densità: le altezze delle righe restano quelle di oggi, al più ±2 DIP.
+- Stessa densità: le altezze delle righe restano quelle di oggi, al più ±2 DIP. **Superato il
+  2026-12-28** dalla revisione delle spaziature (vedi sotto).
 - Stato dell'agente nel pane: un pallino nell'intestazione e una barretta di 2 DIP in cima al pane.
   Il bordo d'accento resta solo sul pane attivo.
 - Animazioni di circa 120 ms, solo con «Effetti di animazione» di Windows attivo.
 - Barra del titolo con icona, tab, pulsanti dell'app e controlli della finestra.
 - Niente Mica né Acrylic: richiedono uno sfondo trasparente e il testo perderebbe il ClearType.
 - Budget: nessuna dipendenza, exe ±50 KB, RAM invariata, tempo di frame del pane entro +5%.
+
+## Revisione delle spaziature (2026-12-28)
+
+Su richiesta dell'utente la densità lascia il posto al respiro. I valori delle sezioni 2-5 che
+non coincidono con questi sono superati; i mockup restano quelli dello studio.
+
+| Cosa | Studio | Ora |
+|---|---|---|
+| Testo del terminale nel pane | 2 ai lati, 1 sopra e sotto | 8 ai lati, 4 sopra e sotto |
+| Intestazione del pane, pulsanti | 22, 20×18 | 28, 24×20 |
+| Righe di albero, sessioni, modifiche, SQL | 22, 22, 20, 22 | 24 |
+| Titoli di sezione | 30, 26 | 32 |
+| Riga di un agente | 40 | 44 |
+| Voce di menu | 24 | 28 |
+| Margine del titolo e del piede dei pannelli | 20 | 24, come il contenuto |
+| Riga d'elenco dei pannelli, rientro del testo | 42, 10 | 44, 12 |
+| Testo secondario | `muted` (soglia 2,0 su `raised`) | `secondary` (soglia 4,5 su `bg`, `raised`, `surface`) |
 
 ## Rifare i mockup
 

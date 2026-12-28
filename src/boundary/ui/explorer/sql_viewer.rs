@@ -136,7 +136,7 @@ impl Viewer {
             }
             self.btns.push((b, kind));
         }
-        d.text(&self.title, r.x + 10.0, r.y + 4.0, (copy.x - r.x - 14.0).max(10.0), TOP_H, hex(t.muted), Font::Ui);
+        d.text(&self.title, r.x + 10.0, r.y + 4.0, (copy.x - r.x - 14.0).max(10.0), TOP_H, hex(crate::entity::style::secondary(t)), Font::Ui);
         // Corpo a passo fisso, con a capo.
         let pt = d.r.font_size();
         let (adv, ch) = d.r.mono_metrics_pt(pt);
@@ -161,7 +161,7 @@ impl Viewer {
             let line = &self.lines[li];
             let y = body.y + vi as f32 * lh - self.scroll;
             if muted {
-                d.text_pt(&line[range], body.x, y, body.w, lh, hex(t.muted), pt, false, true);
+                d.text_pt(&line[range], body.x, y, body.w, lh, hex(crate::entity::style::secondary(t)), pt, false, true);
                 continue;
             }
             let (spans, _) = syntax::highlight(lang, line, self.states[li]);
@@ -228,7 +228,7 @@ impl SqlPanel {
         d.fill(g.x, g.y, g.w, TOP_H, hex(o.raised));
         d.fill(g.x, g.y + TOP_H - 1.0, g.w, 1.0, line);
         if n == 0 || m == 0 {
-            d.ui_text("Nessuna riga", g.x + 12.0, g.y + 4.0, 300.0, 18.0, hex(t.muted));
+            d.ui_text("Nessuna riga", g.x + 12.0, g.y + 4.0, 300.0, 18.0, hex(crate::entity::style::secondary(t)));
             return;
         }
         let s = tb.sel.unwrap_or_default();
@@ -238,7 +238,7 @@ impl SqlPanel {
         d.text(&head, g.x + 12.0, g.y + 4.0, 200.0, 18.0, hex(t.fg), Font::Ui);
         let hint = "← → record  ·  ↑ ↓ campo  ·  Invio valore  ·  Esc griglia";
         let hw = d.r.ui_text_width(hint);
-        d.ui_text(hint, (g.x + g.w - hw - 12.0).max(g.x + 180.0), g.y + 4.0, hw + 4.0, 18.0, hex(t.muted));
+        d.ui_text(hint, (g.x + g.w - hw - 12.0).max(g.x + 180.0), g.y + 4.0, hw + 4.0, 18.0, hex(crate::entity::style::secondary(t)));
         let body = Rect::new(g.x, g.y + TOP_H, g.w, (g.h - TOP_H).max(0.0));
         let max = (m as f32 * ROW_H - body.h + 4.0).max(0.0);
         tb.rec_y = tb.rec_y.clamp(0.0, max);
@@ -266,7 +266,7 @@ impl SqlPanel {
             let vx = body.x + name_w;
             let vw = (body.w - name_w - 12.0).max(10.0);
             match row.get(k).and_then(|v| v.as_deref()) {
-                None => d.text("NULL", vx, y + 2.0, vw, ROW_H, hex(t.muted).with_alpha(0.8), Font::Ui),
+                None => d.text("NULL", vx, y + 2.0, vw, ROW_H, hex(crate::entity::style::secondary(t)).with_alpha(0.8), Font::Ui),
                 Some(v) => {
                     let max_chars = (vw / cw).floor().max(1.0) as usize;
                     d.text(&cell_display(v, max_chars), vx, y + 2.0, vw, ROW_H, hex(t.fg), Font::Ui);

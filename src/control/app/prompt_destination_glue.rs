@@ -188,9 +188,9 @@ impl App {
                 let vt = &p.term()?.vt;
                 let rows: Vec<String> = vt.lines.iter().map(|l| row_text(l)).collect();
                 let row = aim::prompt_row(rows.iter().map(String::as_str), vt.cursor.map(|c| c.y as usize));
-                let b = header::body_rect(pane);
-                let y = (b.y + 1.0 + row as f32 * ch).min(b.y + b.h - ch).max(b.y);
-                let row = Rect::new(b.x + 2.0, y, (b.w - 4.0).max(0.0), ch);
+                let g = header::term_rect(pane);
+                let y = (g.y + row as f32 * ch).min(g.y + g.h - ch).max(g.y);
+                let row = Rect::new(g.x, y, g.w, ch);
                 Some(Target { pane, row, queued: p.state.as_deref() == Some("working") })
             })
             .collect()

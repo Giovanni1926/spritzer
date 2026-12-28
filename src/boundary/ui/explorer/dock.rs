@@ -694,11 +694,11 @@ impl Explorer {
         d.fill(panel.x, panel.y, panel.w, panel.h, hex(t.base).with_alpha(0.35));
         for (zone, r) in drop_zones(panel) {
             let a = if zone == z { 0.9 } else { 0.35 };
-            d.outline(r.x + 6.0, r.y + 6.0, (r.w - 12.0).max(0.0), (r.h - 12.0).max(0.0), accent.with_alpha(a), 1.0);
+            d.outline_round(r.x + 6.0, r.y + 6.0, (r.w - 12.0).max(0.0), (r.h - 12.0).max(0.0), crate::entity::style::RADIUS_CONTROL, accent.with_alpha(a), 1.0);
         }
         let p = drop_preview(panel, z);
-        d.fill(p.x, p.y, p.w, p.h, accent.with_alpha(0.22));
-        d.outline(p.x + 1.0, p.y + 1.0, (p.w - 2.0).max(0.0), (p.h - 2.0).max(0.0), accent, 2.0);
+        d.fill_round(p.x, p.y, p.w, p.h, crate::entity::style::RADIUS_CONTROL, accent.with_alpha(0.22));
+        d.outline_round(p.x + 1.0, p.y + 1.0, (p.w - 2.0).max(0.0), (p.h - 2.0).max(0.0), crate::entity::style::RADIUS_CONTROL, accent, 2.0);
         let label = crate::entity::i18n::tr(match z {
             DropZone::Left => "Sinistra",
             DropZone::Right => "Destra",
@@ -706,8 +706,7 @@ impl Explorer {
         });
         let w = d.r.ui_text_width(label) + 24.0;
         let (x, y) = (p.x + (p.w - w) / 2.0, p.y + p.h / 2.0 - 14.0);
-        d.fill(x, y, w, 28.0, hex(t.mantle));
-        d.outline(x, y, w, 28.0, accent, 1.0);
+        crate::boundary::ui::widgets::surface_with(d, t, Rect::new(x, y, w, 28.0), crate::entity::style::Surface::Popup, Some(t.accent));
         d.ui_text(label, x + 12.0, y + 5.0, w, 22.0, hex(t.fg));
     }
 

@@ -25,13 +25,13 @@ use std::time::Instant;
 
 const PAD: f32 = 12.0;
 /// Riga del titolo, spazio sotto compreso.
-const HEAD_H: f32 = 26.0;
+const HEAD_H: f32 = 28.0;
 const TITLE_FONT: f32 = 13.0;
 /// Spazio fra la scheda e il campo.
 const GAP: f32 = 8.0;
 const BUTTON_H: f32 = 28.0;
 const BUTTON_GAP: f32 = 8.0;
-const BUTTON_PAD: f32 = 10.0;
+const BUTTON_PAD: f32 = 12.0;
 /// Spazio sopra i pulsanti.
 const ABOVE_BUTTONS: f32 = 12.0;
 /// Avviso che il testo continua.
@@ -550,7 +550,7 @@ impl Cards {
         let counts = self.counts(conv);
         let cw = if counts.is_empty() { 0.0 } else { d.r.ui_text_width_as(&counts, FONT_SMALL, false) };
         d.push_clip(v.x, a.y, v.w, a.h);
-        d.text_as(&counts, v.x + v.w - cw, a.y + PAD + 2.0, cw + 2.0, 16.0, hex(t.muted), FONT_SMALL, false);
+        d.text_as(&counts, v.x + v.w - cw, a.y + PAD + 2.0, cw + 2.0, 16.0, hex(crate::entity::style::secondary(t)), FONT_SMALL, false);
         let room = (v.w - cw - BUTTON_GAP).max(0.0);
         let name = queue::shorten(&title(p, asker), room, |s| d.r.ui_text_width_as(s, TITLE_FONT, true));
         d.text_as(&name, v.x, a.y + PAD, room + 2.0, 18.0, hex(t.fg), TITLE_FONT, true);

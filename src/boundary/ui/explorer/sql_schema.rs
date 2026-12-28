@@ -48,7 +48,7 @@ pub const DEFAULT_W: f32 = 280.0;
 pub const MIN_W: f32 = 170.0;
 pub const MIN_EDITOR_W: f32 = 320.0;
 /// Intestazione della colonna (come quella dell'editor).
-const HEADER_H: f32 = 34.0;
+const HEADER_H: f32 = style::SECTION_H;
 /// Pulsante «mostra/nascondi» nella barra SQL.
 const TOGGLE_W: f32 = 30.0;
 /// Spazio tra i due pulsanti laterali della barra SQL (e tra questi e gli altri pulsanti).
@@ -69,7 +69,7 @@ const M_FILTER: u32 = MENU_BASE + 9;
 const M_CLEAR_FILTER: u32 = MENU_BASE + 10;
 
 fn row_h() -> f32 {
-    es(22.0)
+    es(style::ROW_H)
 }
 
 /// Cosa deve fare l'explorer dopo un evento della colonna.
@@ -820,7 +820,7 @@ impl SchemaView {
             // Testo a capo a mano: righe del messaggio, al più quante ne stanno.
             let mut y = l.y + es(6.0);
             for line in wrap(d, &text, l.w - 24.0).into_iter().take(12) {
-                d.etext(&line, l.x + 12.0, y, l.w - 20.0, es(20.0), hex(if err { t.err } else { t.muted }));
+                d.etext(&line, l.x + 12.0, y, l.w - 20.0, es(20.0), hex(if err { t.err } else { crate::entity::style::secondary(t) }));
                 y += es(18.0);
             }
             d.pop_clip();
@@ -842,14 +842,14 @@ impl SchemaView {
             if self.sel == Some(i) {
                 structure::row_selected(d, t, l.x, l.w, y, row_h(), true);
             }
-            let x = l.x + 10.0 + n.depth as f32 * es(14.0);
+            let indent = n.depth as f32 * es(style::TREE_INDENT);
+            let tx = structure::column_text_x(l.x) + indent;
             if n.has_children {
-                widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), n.expanded, es(style::ICON_XS), hex(t.muted));
+                structure::column_arrow(d, t, l.x, indent, y, row_h(), n.expanded);
             }
             let s = &cat.schemas[n.schema];
-            let tx = x + es(14.0);
             let right = l.x + l.w - 8.0;
-            let ty = y + es(3.0);
+            let ty = structure::row_text_y(y, row_h());
             let folder = s.folders.get(n.folder);
             match &n.kind {
                 NodeKind::Schema => {
@@ -865,19 +865,19 @@ impl SchemaView {
                     let nx = tx + bw + 6.0;
                     d.etext(tr(kind.label()), nx, ty, (right - cw - 8.0 - nx).max(0.0), row_h(), hex(t.fg));
                     if !count.is_empty() {
-                        d.etext(&count, right - cw, ty, cw + 4.0, row_h(), hex(t.muted));
+                        d.etext(&count, right - cw, ty, cw + 4.0, row_h(), hex(crate::entity::style::secondary(t)));
                     }
                 }
                 NodeKind::Object(kind) => {
                     let Some(o) = folder.and_then(|f| f.items.ready()?.get(n.item)) else { continue };
                     // Voci senza colonne non hanno la freccia: il badge prende il suo posto.
-                    let bx = if n.has_children { tx } else { x + es(4.0) };
+                    let bx = if n.has_children { tx } else { l.x + style::COLUMN_PAD_X + indent };
                     let bw = object_badge(d, t, *kind, bx, y, row_h(), 1.0);
                     let nx = bx + bw + 6.0;
                     let pw = if o.parent.is_empty() { 0.0 } else { d.r.etext_width(&o.parent).min(l.w * 0.4) };
                     d.etext(&o.name, nx, ty, (right - pw - 8.0 - nx).max(0.0), row_h(), hex(t.fg));
                     if pw > 0.0 {
-                        d.etext(&o.parent, right - pw, ty, pw + 2.0, row_h(), hex(t.muted));
+                        d.etext(&o.parent, right - pw, ty, pw + 2.0, row_h(), hex(crate::entity::style::secondary(t)));
                     }
                 }
                 NodeKind::Column => {
@@ -885,13 +885,13 @@ impl SchemaView {
                     let tw = d.r.etext_width(&c.type_name).min(l.w * 0.45);
                     let name_w = (right - tw - 8.0 - tx).max(0.0);
                     d.etext(&c.name, tx, ty, name_w, row_h(), hex(t.fg).with_alpha(0.85));
-                    d.etext(&c.type_name, right - tw, ty, tw + 2.0, row_h(), hex(t.muted));
+                    d.etext(&c.type_name, right - tw, ty, tw + 2.0, row_h(), hex(crate::entity::style::secondary(t)));
                 }
                 NodeKind::Filter => {
                     let editing = self.filter_edit.as_ref().filter(|e| folder.is_some_and(|f| f.kind == e.kind) && e.schema == s.name);
                     let label = tr("Filtro:");
                     let lw = d.r.etext_width(label);
-                    d.etext(label, tx, ty, lw + 4.0, row_h(), hex(t.muted));
+                    d.etext(label, tx, ty, lw + 4.0, row_h(), hex(crate::entity::style::secondary(t)));
                     let fx = tx + lw + 6.0;
                     let fw = (right - 22.0 - fx).max(20.0);
                     if let Some(e) = editing {
@@ -915,7 +915,7 @@ impl SchemaView {
                     let Some(f) = folder else { continue };
                     let n_read = f.items.ready().map_or(0, Vec::len);
                     let (text, color): (Cow<'_, str>, _) = match &f.more {
-                        More::Loading => (tr("lettura…").into(), t.muted),
+                        More::Loading => (tr("lettura…").into(), crate::entity::style::secondary(t)),
                         More::Failed(e) => (e.split_whitespace().collect::<Vec<_>>().join(" ").into(), t.err),
                         _ => (fill("Carica altre… ({} lette)", &[&n_read.to_string()]).into(), t.accent),
                     };
@@ -923,11 +923,11 @@ impl SchemaView {
                 }
                 NodeKind::Note { note, in_table } => {
                     let (text, color): (Cow<'_, str>, _) = match note {
-                        Note::Loading => (tr("lettura…").into(), t.muted),
-                        Note::Empty if *in_table => (tr("Nessuna colonna.").into(), t.muted),
+                        Note::Loading => (tr("lettura…").into(), crate::entity::style::secondary(t)),
+                        Note::Empty if *in_table => (tr("Nessuna colonna.").into(), crate::entity::style::secondary(t)),
                         Note::Empty => match folder.filter(|f| !f.filter.is_empty()) {
-                            Some(f) => (fill("Nessun elemento con «{}».", &[&f.filter]).into(), t.muted),
-                            None => (tr("Nessun elemento.").into(), t.muted),
+                            Some(f) => (fill("Nessun elemento con «{}».", &[&f.filter]).into(), crate::entity::style::secondary(t)),
+                            None => (tr("Nessun elemento.").into(), crate::entity::style::secondary(t)),
                         },
                         Note::Failed(e) => (e.split_whitespace().collect::<Vec<_>>().join(" ").into(), t.err),
                     };

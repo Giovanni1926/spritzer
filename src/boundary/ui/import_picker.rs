@@ -19,17 +19,17 @@ use crate::entity::theme::{Theme, mix};
 const W_APPS: f32 = 560.0;
 const W_SELECT: f32 = 620.0;
 const PAD_X: f32 = 24.0;
-const HEADER_H: f32 = 66.0;
-const TOOLBAR_H: f32 = 38.0;
+const HEADER_H: f32 = 68.0;
+const TOOLBAR_H: f32 = 40.0;
 const BODY_PAD_TOP: f32 = 16.0;
 const BODY_PAD_BOTTOM: f32 = 16.0;
 const CARD_H: f32 = 72.0;
-const CARD_GAP: f32 = 10.0;
+const CARD_GAP: f32 = 12.0;
 const ROW_H: f32 = 48.0;
 const ROW_GAP: f32 = 4.0;
-const FOOTER_H: f32 = 54.0;
+const FOOTER_H: f32 = 56.0;
 const CLOSE_SIZE: f32 = 28.0;
-const BTN_H: f32 = 30.0;
+const BTN_H: f32 = 28.0;
 const BTN_GAP: f32 = 8.0;
 const SCROLL_W: f32 = 10.0;
 
@@ -431,7 +431,7 @@ impl ImportPicker {
 
         // Intestazione: icona import + titolo + sottotitolo + chiusura.
         let icon_r = Rect::new(r.x + PAD_X, r.y + 16.0, 28.0, 28.0);
-        d.fill_round(icon_r.x, icon_r.y, icon_r.w, icon_r.h, 6.0, hex(o.accent_soft));
+        d.fill_round(icon_r.x, icon_r.y, icon_r.w, icon_r.h, crate::entity::style::RADIUS_POPUP, hex(o.accent_soft));
         widgets::icon(d, glyph::IMPORT, icon_r, Size::Header, hex(t.accent));
 
         let title = if self.sql { tr("Importa connessioni SQL") } else { tr("Importa connessioni SSH") };
@@ -439,7 +439,7 @@ impl ImportPicker {
         let tx = icon_r.x + icon_r.w + 12.0;
         let tw = (lay.close.x - tx - 10.0).max(80.0);
         d.ui_text_as(title, tx, r.y + 12.0, tw, 22.0, hex(t.fg), style::FONT_TITLE, true);
-        d.ui_text_as(subtitle, tx, r.y + 36.0, tw, 18.0, hex(t.muted), style::FONT_SMALL, false);
+        d.ui_text_as(subtitle, tx, r.y + 36.0, tw, 18.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
 
         widgets::icon_button(d, t, lay.close, glyph::CANCEL, Size::Header, Zone::Raised, self.hover_close, hex(if self.hover_close { t.fg } else { t.muted }));
         widgets::rule(d, t, r.x + 1.0, r.y + HEADER_H, r.w - 2.0, 1.0);
@@ -493,7 +493,7 @@ impl ImportPicker {
             let name_w = (bx - text_x - 10.0).max(60.0);
             let sub_w = (cr.x + cr.w - text_x - 16.0 - if selected { 20.0 } else { 0.0 }).max(60.0);
             d.ui_text_as(app.source.label(), text_x, cr.y + 15.0, name_w, 20.0, hex(t.fg).with_alpha(alpha), style::FONT_BODY + 0.5, true);
-            d.ui_text_as(tr(app.source.subtitle()), text_x, cr.y + 39.0, sub_w, 18.0, hex(t.muted).with_alpha(alpha), style::FONT_SMALL, false);
+            d.ui_text_as(tr(app.source.subtitle()), text_x, cr.y + 39.0, sub_w, 18.0, hex(crate::entity::style::secondary(t)).with_alpha(alpha), style::FONT_SMALL, false);
         }
 
         // Piede con suggerimento tasti e pulsanti.
@@ -501,7 +501,7 @@ impl ImportPicker {
         widgets::rule(d, t, r.x + 1.0, footer_y, r.w - 2.0, 1.0);
         let hint_w = (lay.btn_file.x - (r.x + PAD_X) - 12.0).max(0.0);
         if hint_w > 60.0 {
-            d.ui_text_as(tr("↑↓ scegli · Invio continua · Esc chiudi"), r.x + PAD_X, style::center_y(footer_y, FOOTER_H, 16.0), hint_w, 18.0, hex(t.muted), style::FONT_SMALL, false);
+            d.ui_text_as(tr("↑↓ scegli · Invio continua · Esc chiudi"), r.x + PAD_X, style::center_y(footer_y, FOOTER_H, 16.0), hint_w, 18.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
         }
         widgets::draw_button_icon(d, t, lay.btn_file, glyph::FOLDER, tr("Da file…"), Style::Normal, true, self.hover_btn == Some(FooterBtn::File), false);
         widgets::draw_button(d, t, lay.btn_cancel, tr("Annulla"), Style::Normal, true, self.hover_btn == Some(FooterBtn::Cancel), false);
@@ -518,7 +518,7 @@ impl ImportPicker {
 
         // Intestazione.
         let icon_r = Rect::new(r.x + PAD_X, r.y + 16.0, 28.0, 28.0);
-        d.fill_round(icon_r.x, icon_r.y, icon_r.w, icon_r.h, 6.0, hex(o.accent_soft));
+        d.fill_round(icon_r.x, icon_r.y, icon_r.w, icon_r.h, crate::entity::style::RADIUS_POPUP, hex(o.accent_soft));
         widgets::icon(d, glyph::IMPORT, icon_r, Size::Header, hex(t.accent));
 
         let checked_n = items.iter().filter(|c| c.checked).count();
@@ -533,7 +533,7 @@ impl ImportPicker {
         let tx = icon_r.x + icon_r.w + 12.0;
         let tw = (lay.close.x - tx - 10.0).max(80.0);
         d.ui_text_as(title, tx, r.y + 12.0, tw, 22.0, hex(t.fg), style::FONT_TITLE, true);
-        d.ui_text_as(&subtitle, tx, r.y + 36.0, tw, 18.0, hex(t.muted), style::FONT_SMALL, false);
+        d.ui_text_as(&subtitle, tx, r.y + 36.0, tw, 18.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
 
         widgets::icon_button(d, t, lay.close, glyph::CANCEL, Size::Header, Zone::Raised, self.hover_close, hex(if self.hover_close { t.fg } else { t.muted }));
         widgets::rule(d, t, r.x + 1.0, r.y + HEADER_H, r.w - 2.0, 1.0);
@@ -545,7 +545,7 @@ impl ImportPicker {
         let h_x = lay.btn_toggle_all.x + lay.btn_toggle_all.w + 12.0;
         let h_w = (r.x + r.w - PAD_X - h_x).max(0.0);
         if h_w > 60.0 {
-            d.ui_text_as(tr("Click o Spazio per selezionare"), h_x, style::center_y(lay.btn_toggle_all.y, lay.btn_toggle_all.h, 15.0), h_w, 16.0, hex(t.muted), style::FONT_SMALL, false);
+            d.ui_text_as(tr("Click o Spazio per selezionare"), h_x, style::center_y(lay.btn_toggle_all.y, lay.btn_toggle_all.h, 15.0), h_w, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
         }
 
         // Elenco scorrevole delle connessioni candidate.
@@ -564,14 +564,14 @@ impl ImportPicker {
                 o.pane
             };
             let border = if focused { t.accent } else if item.checked { mix(o.border, t.accent, 0.45) } else { o.border };
-            d.fill_round(rr.x, rr.y, rr.w, rr.h, 6.0, hex(bg));
-            d.outline_round(rr.x, rr.y, rr.w, rr.h, 6.0, hex(border), if focused { 1.3 } else { 1.0 });
+            d.fill_round(rr.x, rr.y, rr.w, rr.h, crate::entity::style::RADIUS_POPUP, hex(bg));
+            d.outline_round(rr.x, rr.y, rr.w, rr.h, crate::entity::style::RADIUS_POPUP, hex(border), if focused { 1.3 } else { 1.0 });
 
             // Casella di spunta 16x16.
             let cb_s = 16.0;
             let cb_x = rr.x + 12.0;
             let cb_y = rr.y + (rr.h - cb_s) / 2.0;
-            draw_checkbox(d, t, &o, cb_x, cb_y, cb_s, item.checked);
+            widgets::checkbox(d, t, cb_x, cb_y, cb_s, item.checked, false, true);
 
             // Pill a destra (password + gruppo + tipo).
             let mut rx = rr.x + rr.w - 10.0;
@@ -589,7 +589,7 @@ impl ImportPicker {
                 rx -= gw;
                 let py = rr.y + (rr.h - 20.0) / 2.0;
                 d.fill_round(rx, py, gw, 20.0, 10.0, hex(o.raised));
-                d.ui_text_as(&item.group, rx + 7.0, style::center_y(py, 20.0, 14.0), gw - 12.0, 16.0, hex(t.muted), style::FONT_SMALL, false);
+                d.ui_text_as(&item.group, rx + 7.0, style::center_y(py, 20.0, 14.0), gw - 12.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
                 rx -= 6.0;
             }
             if mixed {
@@ -606,7 +606,7 @@ impl ImportPicker {
             let nw = (rx - nx - 6.0).max(60.0);
             let alpha = if item.checked { 1.0 } else { 0.6 };
             d.ui_text_as(&item.name, nx, rr.y + 7.0, nw, 20.0, hex(t.fg).with_alpha(alpha), style::FONT_BODY, true);
-            d.ui_text_as(&item.sub, nx, rr.y + 27.0, nw, 16.0, hex(t.muted).with_alpha(alpha), style::FONT_SMALL, false);
+            d.ui_text_as(&item.sub, nx, rr.y + 27.0, nw, 16.0, hex(crate::entity::style::secondary(t)).with_alpha(alpha), style::FONT_SMALL, false);
         }
         d.pop_clip();
 
@@ -628,16 +628,6 @@ impl ImportPicker {
             tr("Importa").to_string()
         };
         widgets::draw_button(d, t, lay.btn_primary, &primary_lbl, Style::Primary, can_import, self.hover_btn == Some(FooterBtn::Primary) && can_import, false);
-    }
-}
-
-fn draw_checkbox(d: &mut Draw, t: &Theme, o: &style::Tones, x: f32, y: f32, s: f32, checked: bool) {
-    if checked {
-        d.fill_round(x, y, s, s, 4.0, hex(t.accent));
-        d.polyline(&[(x + s * 0.22, y + s * 0.52), (x + s * 0.44, y + s * 0.74), (x + s * 0.80, y + s * 0.28)], hex(t.bg), Some(1.8));
-    } else {
-        d.fill_round(x, y, s, s, 4.0, hex(o.raised));
-        d.outline_round(x, y, s, s, 4.0, hex(o.border_strong), 1.2);
     }
 }
 

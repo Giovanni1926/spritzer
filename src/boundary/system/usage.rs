@@ -92,7 +92,7 @@ pub(crate) use super::session_facts::transcript::{
 
 /// Messaggio con cui il thread di lettura chiede alla finestra di ridisegnare la barra.
 /// Altezza della striscia (DIP), sopra la barra di stato.
-pub const BAR_H: f32 = 22.0;
+pub const BAR_H: f32 = 24.0;
 /// Intervallo minimo fra due controlli dei file.
 const POLL: Duration = Duration::from_secs(2);
 
@@ -2045,7 +2045,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
     d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
     match &v.snap {
         None => {
-            d.ui_text(&crate::entity::i18n::fill("{} · nessuna sessione trovata per questa cartella", &[agent_name(v.agent)]), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(t.muted));
+            d.ui_text(&crate::entity::i18n::fill("{} · nessuna sessione trovata per questa cartella", &[agent_name(v.agent)]), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(crate::entity::style::secondary(t)));
         }
         Some(s) => {
             draw_strip(d, t, r, &summary(v.agent, s, &v.plan), &meters(v.agent, s, v.now));
@@ -2078,10 +2078,13 @@ pub fn draw_strip(d: &mut Draw, t: &Theme, r: Rect, summary: &str, ms: &[Meter])
         meters_w += l.3;
         layouts.push((m, l));
     }
-    d.ui_text(summary, r.x + 8.0, r.y + 3.0, (r.w - meters_w - 16.0).max(0.0), r.h, hex(t.fg));
+    // Se i misuratori lasciano poco spazio il riassunto finisce con «…», mai a metà di una lettera.
+    let summary_w = (r.w - meters_w - 16.0).max(0.0);
+    let summary = crate::control::workspace::fit_text(summary, summary_w, |s: &str| d.r.ui_text_width(s));
+    d.ui_text(&summary, r.x + 8.0, r.y + 3.0, summary_w + 2.0, r.h, hex(t.fg));
     let mut x = r.x + r.w - meters_w;
     for (m, (label_w, bar_w, text_w, total)) in layouts {
-        d.ui_text(&m.label, x, r.y + 3.0, label_w + 1.0, r.h, hex(t.muted));
+        d.ui_text(&m.label, x, r.y + 3.0, label_w + 1.0, r.h, hex(crate::entity::style::secondary(t)));
         let mut text_x = x + label_w + LABEL_GAP;
         if m.bar {
             let (bx, by, bw, bh) = (text_x, r.y + r.h / 2.0 - 3.0, bar_w, 6.0);
@@ -2292,13 +2295,7 @@ fn close_rect(r: Rect) -> Rect {
 }
 
 fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
-    d.fill(r.x + 3.0, r.y + 3.0, r.w, r.h, {
-        let mut c = hex(0x000000);
-        c.a = 0.25;
-        c
-    });
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    crate::boundary::ui::widgets::surface(d, t, r, crate::entity::style::Surface::Popup);
     d.push_clip(r.x, r.y, r.w, r.h);
     let (x, w) = (r.x + 12.0, r.w - 24.0);
     let mut y = r.y + 7.0;
@@ -2311,15 +2308,15 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
                 d.ui_text(s, x, y + 6.0, w, lh, hex(t.accent));
             }
             Line::Bar { label, frac, text } => {
-                d.ui_text(label, x, y, 130.0, lh, hex(t.muted));
+                d.ui_text(label, x, y, 130.0, lh, hex(crate::entity::style::secondary(t)));
                 let (bx, by, bw) = (x + 134.0, y + 6.0, 80.0);
-                d.fill(bx, by, bw, 6.0, hex(t.surface));
+                d.fill_round(bx, by, bw, 6.0, 3.0, hex(t.surface));
                 let c = level_color(t, *frac);
-                d.fill(bx, by, bw * frac, 6.0, hex(c));
+                d.fill_round(bx, by, if *frac > 0.0 { (bw * frac).max(6.0) } else { 0.0 }, 6.0, 3.0, hex(c));
                 d.ui_text(text, bx + bw + 8.0, y, w - 134.0 - bw - 8.0, lh, hex(if *frac >= 0.8 { c } else { t.fg }));
             }
             Line::Kv(k, val) => {
-                d.ui_text(k, x, y, 200.0, lh, hex(t.muted));
+                d.ui_text(k, x, y, 200.0, lh, hex(crate::entity::style::secondary(t)));
                 d.ui_text(val, x + 204.0, y, w - 204.0, lh, hex(t.fg));
             }
             Line::CtxBar(segs) => {
@@ -2327,9 +2324,9 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
                 seg_bar(d, t, x, y + 3.0, w, 8.0, segs);
             }
             Line::Seg { seg, pct } => {
-                d.fill(x + 1.0, y + 5.0, 8.0, 8.0, seg_color(t, seg.kind));
+                d.fill_round(x + 1.0, y + 5.0, 8.0, 8.0, 2.0, seg_color(t, seg.kind));
                 if seg.kind == SegKind::Free {
-                    d.outline(x + 1.0, y + 5.0, 8.0, 8.0, hex(t.muted), 1.0);
+                    d.outline_round(x + 1.0, y + 5.0, 8.0, 8.0, 2.0, hex(t.muted), 1.0);
                 }
                 d.ui_text(seg.label, x + 16.0, y, 220.0, lh, hex(t.fg));
                 let tok = format!("{}{}", if seg.estimated { "~" } else { "" }, fmt_tokens(seg.tokens));
@@ -2338,10 +2335,10 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
                 if let Some(pct) = pct {
                     let p = format!("{}%", format!("{pct:.1}").replace('.', ","));
                     let pw = d.r.ui_text_width(&p);
-                    d.ui_text(&p, x + w - pw, y, pw + 2.0, lh, hex(t.muted));
+                    d.ui_text(&p, x + w - pw, y, pw + 2.0, lh, hex(crate::entity::style::secondary(t)));
                 }
             }
-            Line::Note(s) => d.ui_text(s, x, y, w, lh, hex(t.muted)),
+            Line::Note(s) => d.ui_text(s, x, y, w, lh, hex(crate::entity::style::secondary(t))),
         }
         y += lh;
     }

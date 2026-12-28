@@ -618,7 +618,7 @@ impl PdfViewer {
         } else if self.doc.is_none() {
             let label = crate::entity::i18n::tr("Caricamento…");
             let w2 = d.r.ui_text_width(label);
-            d.ui_text(label, center.0 - w2 / 2.0, center.1 - 10.0, w2, 20.0, hex(t.muted));
+            d.ui_text(label, center.0 - w2 / 2.0, center.1 - 10.0, w2, 20.0, hex(crate::entity::style::secondary(t)));
         } else if let Some(layout) = &self.layout {
             let (sx, sy) = self.view.scroll();
             let border = crate::entity::style::tones(t).border;
@@ -642,7 +642,7 @@ impl PdfViewer {
                         let w = (pr.w - 16.0).max(0.0);
                         if w > 0.0 && pr.h >= 20.0 {
                             let lw = d.r.ui_text_width(label).min(w);
-                            d.ui_text(label, x + (pr.w - lw) / 2.0, y + (pr.h - 20.0) / 2.0, lw, 20.0, hex(t.muted));
+                            d.ui_text(label, x + (pr.w - lw) / 2.0, y + (pr.h - 20.0) / 2.0, lw, 20.0, hex(crate::entity::style::secondary(t)));
                         }
                     }
                 }
@@ -664,7 +664,7 @@ impl PdfViewer {
             let label = crate::entity::i18n::fill("pagina {} di {}", &[&page.to_string(), &total.to_string()]);
             let lw = d.r.ui_text_width(&label);
             let max_w = (rail.x - SLIDER_PAD - 16.0 - (status.x + 12.0)).max(0.0);
-            d.ui_text(&label, status.x + 12.0, status.y + 3.0, lw.min(max_w), status.h, hex(t.muted));
+            d.ui_text(&label, status.x + 12.0, status.y + 3.0, lw.min(max_w), status.h, hex(crate::entity::style::secondary(t)));
         }
         let hit = self.slider_hit_rect(r);
         let hover_slider = hover.is_some_and(|(x, y)| hit.contains(x, y));

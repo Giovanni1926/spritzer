@@ -43,8 +43,8 @@ impl App {
         let shown = self.shown();
         let id = shown.pane_at(area, GAP, x, y)?;
         let (_, r) = shown.rects(area, GAP).into_iter().find(|(p, _)| *p == id)?;
-        let b = header::body_rect(r);
-        let (tx, ty, tw, th) = (b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0));
+        let g = header::term_rect(r);
+        let (tx, ty, tw, th) = (g.x, g.y, g.w, g.h);
         if x < tx || x >= tx + tw || y < ty || y >= ty + th {
             return None;
         }

@@ -14,7 +14,7 @@ use std::sync::Arc;
 pub const STRIP_H: f32 = 56.0;
 const CHIP: f32 = 44.0;
 const CHIP_GAP: f32 = 8.0;
-const PAD: f32 = 10.0;
+const PAD: f32 = 12.0;
 const CLOSE: f32 = 16.0;
 const ATTACH_W: f32 = 28.0;
 /// Immagini più grandi restano allegate, senza miniatura.

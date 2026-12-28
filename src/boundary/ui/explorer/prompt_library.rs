@@ -22,9 +22,9 @@ use crate::entity::theme::Theme;
 use std::collections::BTreeMap;
 
 const PAD: f32 = 12.0;
-const HEAD_H: f32 = 28.0;
-const FIELD_H: f32 = 26.0;
-const BTN_H: f32 = 26.0;
+const HEAD_H: f32 = 32.0;
+const FIELD_H: f32 = 28.0;
+const BTN_H: f32 = 28.0;
 const ROW_H: f32 = 44.0;
 const LABEL_H: f32 = 18.0;
 const GAP: f32 = 8.0;
@@ -523,7 +523,7 @@ impl LibraryView {
         };
         let close = Rect::new(r.x + r.w - PAD - 22.0, r.y + 2.0, 22.0, HEAD_H - 4.0);
         d.push_clip(r.x, r.y, (close.x - r.x - 4.0).max(0.0), HEAD_H);
-        d.ui_text_sized(&title, r.x + PAD, style::center_y(r.y, HEAD_H, 18.0), r.w, 20.0, hex(t.fg), style::FONT_SMALL, true);
+        d.ui_text_sized(&title, r.x + PAD, style::center_y(r.y, HEAD_H, 18.0), r.w, 16.0, hex(t.fg), style::FONT_SMALL, true);
         d.pop_clip();
         widgets::close_glyph(d, t, close, Zone::Chrome, hover.is_some_and(|(x, y)| close.contains(x, y)));
         hits.push((LibHit::Close, close));
@@ -565,7 +565,7 @@ impl LibraryView {
                     } else {
                         tr("Nessun prompt corrisponde alla ricerca.")
                     };
-                    wrapped(d, msg, x, y, w, t.muted);
+                    wrapped(d, msg, x, y, w, crate::entity::style::secondary(t));
                 }
                 d.push_clip(area.x, area.y, area.w, area.h);
                 for (k, &i) in found.iter().enumerate() {
@@ -608,7 +608,7 @@ impl LibraryView {
                     };
                     d.push_clip(x, ry, tw, ROW_H);
                     d.ui_text_sized(&s.name, x, ry + 4.0, tw + 8.0, 20.0, hex(t.fg), style::FONT_BODY, true);
-                    d.ui_text_sized(&first, x, ry + 23.0, tw + 800.0, 18.0, hex(if asking { t.warn } else { t.muted }), style::FONT_SMALL, false);
+                    d.ui_text_sized(&first, x, ry + 23.0, tw + 800.0, 18.0, hex(if asking { t.warn } else { crate::entity::style::secondary(t) }), style::FONT_SMALL, false);
                     d.pop_clip();
                 }
                 d.pop_clip();
@@ -636,7 +636,7 @@ impl LibraryView {
                 let area = Rect::new(x, y, w, (r.y + r.h - y - below).max(0.0));
                 self.text_rect = area;
                 text.draw_area(d, area, t, et, focus && *field == 1, hover, zoom);
-                d.outline(area.x, area.y, area.w, area.h, hex(if *field == 1 { t.accent } else { o.border_strong }), 1.0);
+                d.outline_round(area.x, area.y, area.w, area.h, crate::entity::style::RADIUS_CONTROL, hex(if *field == 1 { t.accent } else { o.border_strong }), 1.0);
                 if focus && *field == 1 {
                     caret = text.text_caret();
                 }
@@ -647,7 +647,7 @@ impl LibraryView {
                 form_buttons(d, t, x, y, tr("Salva"), hover, &mut hits);
             }
             Mode::Fill { fields, at, .. } => {
-                y += wrapped(d, tr("Un campo vuoto lascia il segnaposto nel testo."), x, y, w, t.muted);
+                y += wrapped(d, tr("Un campo vuoto lascia il segnaposto nel testo."), x, y, w, crate::entity::style::secondary(t));
                 let area = Rect::new(r.x, y, r.w, (r.y + r.h - y - BTN_H - 2.0 * GAP).max(0.0));
                 let step = LABEL_H + FIELD_H + GAP;
                 self.max_scroll = (fields.len() as f32 * step - area.h).max(0.0);
@@ -695,7 +695,7 @@ fn line_key(edit: &mut LineEdit, vk: u16, ctrl: bool, shift: bool) -> KeyOut {
 
 fn label(d: &mut Draw, t: &Theme, text: &str, x: f32, y: f32, w: f32) -> f32 {
     d.push_clip(x, y, w, LABEL_H);
-    d.ui_text_sized(text, x, y, w + 8.0, 18.0, hex(t.muted), style::FONT_SMALL, false);
+    d.ui_text_sized(text, x, y, w + 8.0, 18.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
     d.pop_clip();
     LABEL_H
 }
@@ -738,7 +738,7 @@ fn text_field(
     let ty = style::center_y(r.y, r.h, 18.0);
     d.push_clip(r.x + 2.0, r.y, (r.w - 4.0).max(0.0), r.h);
     if edit.text.is_empty() && !focused {
-        d.ui_text(placeholder, r.x + 6.0, ty, view, 20.0, hex(t.muted));
+        d.ui_text(placeholder, r.x + 6.0, ty, view, 20.0, hex(crate::entity::style::secondary(t)));
     }
     let (a, b) = edit.sel();
     if focused && a < b {

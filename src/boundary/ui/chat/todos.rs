@@ -125,7 +125,7 @@ impl TodoView {
             let x = head.x + INDENT;
             let right = head.x + head.w - INDENT;
             let cw = d.r.ui_text_width_as(&count, FONT_BODY, false);
-            d.text_as(&count, x, text_top(head.y, head.h), (right - x).max(0.0), head.h, hex(t.muted), FONT_BODY, false);
+            d.text_as(&count, x, text_top(head.y, head.h), (right - x).max(0.0), head.h, hex(crate::entity::style::secondary(t)), FONT_BODY, false);
             line(d, &item.text, Rect::new(x + cw, head.y, (right - x - cw).max(0.0), head.h), t.fg);
             // La freccia punta in su quando aprire vuol dire salire.
             let arrow = if self.open { glyph::CHEVRON_DOWN_SMALL } else { glyph::CHEVRON_UP };
@@ -134,7 +134,7 @@ impl TodoView {
         for (row, item) in todos.iter().skip(self.first).take(self.rows()).enumerate() {
             let r = Rect::new(a.x, a.y + row as f32 * ROW_H, a.w, ROW_H);
             icon(d, t, r, item.status);
-            let color = if item.status == TodoStatus::Done { t.muted } else { t.fg };
+            let color = if item.status == TodoStatus::Done { crate::entity::style::secondary(t) } else { t.fg };
             line(d, &item.text, Rect::new(r.x + INDENT, r.y, (r.w - INDENT).max(0.0), r.h), color);
         }
         d.pop_clip();

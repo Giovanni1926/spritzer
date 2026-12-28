@@ -13,7 +13,7 @@ use crate::entity::theme::Theme;
 
 const FONT: f32 = 12.0;
 const HEIGHT: f32 = 26.0;
-const PAD: f32 = 10.0;
+const PAD: f32 = 12.0;
 const GAP: f32 = 6.0;
 /// Spazio fra testo e freccia, e larghezza della freccia.
 const CHEVRON_W: f32 = 6.0 + style::CHEVRON_SIZE;
@@ -107,7 +107,7 @@ impl OptionsBar {
             d.fill_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(if over { o.hover_raised } else { o.pane }));
             d.outline_round(r.x, r.y, r.w, r.h, r.h / 2.0, hex(o.border), 1.0);
             let alert = self.allow_all && dd.setting == Setting::Mode;
-            let color = hex(if alert { t.warn } else if over { t.fg } else { t.muted });
+            let color = hex(if alert { t.warn } else if over { t.fg } else { crate::entity::style::secondary(t) });
             let text_w = (r.w - 2.0 * PAD - CHEVRON_W).max(0.0);
             d.push_clip(r.x + PAD, r.y, text_w, r.h);
             d.ui_text_sized(&dd.label, r.x + PAD, r.y, text_w + 200.0, r.h, color, FONT, false);

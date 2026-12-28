@@ -10,9 +10,10 @@ use crate::boundary::system::programs::Launchable;
 use crate::boundary::ui::es;
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
-use crate::boundary::ui::widgets;
+use crate::boundary::ui::{structure, widgets};
 use crate::entity::geom::Color;
 use crate::entity::style::glyph::{self, Size, Zone};
+use crate::entity::style;
 use crate::entity::subagent::{SubStatus, Subagent};
 
 /// Chiave effimera di un workspace per legare i pane ai comandi dei terminali (#163).
@@ -747,16 +748,16 @@ pub fn fit_left_w(needed: f32, current: f32, win_w: f32) -> f32 {
         target
     }
 }
-const HEADER_H: f32 = 30.0;
+const HEADER_H: f32 = style::SECTION_H;
 /// Riga workspace espansa: nome, cartella, shell (la terza riga ospita anche il branch git).
-pub const AGENT_ROW_H: f32 = 40.0;
+pub const AGENT_ROW_H: f32 = style::AGENT_ROW_H;
 /// Altezza di una riga workspace nella scelta (come la vecchia sidebar).
-pub const WS_ROW_H: f32 = 54.0;
+pub const WS_ROW_H: f32 = 60.0;
 const COL_AGENT_H: f32 = 28.0;
 /// Riga di un subagent sotto il suo agente.
-pub const SUB_ROW_H: f32 = 22.0;
+pub const SUB_ROW_H: f32 = style::ROW_H;
 /// Zona del pulsante ▸/▾ a destra della riga di un agente con subagent.
-const FOLD_W: f32 = 26.0;
+const FOLD_W: f32 = 30.0;
 const SECTION_GAP: f32 = 14.0;
 /// Larghezza della zona del pulsante «/» a destra dell'intestazione WORKSPACE.
 const TOGGLE_W: f32 = 30.0;
@@ -1012,9 +1013,9 @@ pub fn agents_hit_zone(st: SidebarState, x: f32, y: f32, agents: &[AgentShape]) 
         && !st.agents_collapsed
         && agents.get(i).is_some_and(|a| a.subs > 0)
         && x >= w - es(FOLD_W)
-        && y < it.y + es(22.0)
+        && y < it.y + es(24.0)
     {
-        return Some((SidebarHit::Fold(i), Rect::new(w - es(FOLD_W), it.y, es(FOLD_W), es(22.0))));
+        return Some((SidebarHit::Fold(i), Rect::new(w - es(FOLD_W), it.y, es(FOLD_W), es(24.0))));
     }
     Some((it.hit, Rect::new(0.0, it.y, w, it.h)))
 }
@@ -1060,7 +1061,7 @@ pub struct WsPicker {
 }
 
 /// Intestazione del popup (titolo WORKSPACE).
-const PICK_HEADER_H: f32 = 30.0;
+const PICK_HEADER_H: f32 = style::SECTION_H;
 /// Margine interno attorno alle righe.
 const PICK_PAD: f32 = 6.0;
 /// Lato della zona cliccabile della «×» di chiusura, in alto a destra nella riga.
@@ -1178,15 +1179,14 @@ impl WsPicker {
     pub fn draw(&self, d: &mut Draw, t: &Theme) {
         let r = self.rect;
         crate::boundary::ui::widgets::surface(d, t, r, crate::entity::style::Surface::Popup); // #101
-        let o = crate::entity::style::tones(t);
-        d.ui_text(crate::entity::i18n::tr("WORKSPACE"), r.x + 12.0, r.y + 8.0, r.w - 24.0, 20.0, hex(t.muted));
-        d.fill(r.x + 8.0, r.y + PICK_HEADER_H - 1.0, r.w - 16.0, 1.0, hex(o.border));
-        let text_w = r.w - 2.0 * PICK_PAD - 20.0;
+        structure::section_label(d, t, crate::entity::i18n::tr("Workspace"), r.x + PICK_PAD + style::COLUMN_PAD_X, r.y, r.w - 36.0, PICK_HEADER_H, 1.0);
+        // Il testo delle righe comincia a 28 e si ferma a 12 dal bordo della riga.
+        let text_w = r.w - 2.0 * PICK_PAD - style::COLUMN_TEXT_X - style::COLUMN_PAD_X;
         for (i, w) in self.rows.iter().enumerate() {
             let rr = self.row_rect(i);
             let hot = self.hover == Some(i) || i == self.sel;
             crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
-            d.fill(rr.x + 12.0, rr.y + 10.0, 8.0, 8.0, w.dot.unwrap_or(hex(t.muted)));
+            d.ellipse(rr.x + 18.0, rr.y + 14.0, style::DOT / 2.0, style::DOT / 2.0, w.dot.unwrap_or(hex(t.muted)), None);
             let mut shells = if w.shells == 1 { "1 shell".to_string() } else { crate::entity::i18n::fill("{} shell", &[&w.shells.to_string()]) };
             if !w.branch.is_empty() {
                 shells = format!("{shells} · ⎇ {}", w.branch);
@@ -1194,9 +1194,9 @@ impl WsPicker {
             let name = fit_text(&w.name, text_w - 2.0 * CLOSE_W, |s: &str| d.r.ui_text_width(s));
             let folder = fit_path(&w.folder, text_w, |s: &str| d.r.ui_text_width(s));
             let shells = fit_text(&shells, text_w, |s: &str| d.r.ui_text_width(s));
-            d.ui_text(&name, rr.x + 28.0, rr.y + 4.0, text_w - 2.0 * CLOSE_W, 18.0, hex(t.fg));
-            d.ui_text(&folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
-            d.ui_text(&shells, rr.x + 28.0, rr.y + 37.0, text_w, 16.0, hex(t.muted));
+            d.ui_text(&name, rr.x + style::COLUMN_TEXT_X, rr.y + 5.0, text_w - 2.0 * CLOSE_W, 18.0, hex(t.fg));
+            d.ui_text(&folder, rr.x + style::COLUMN_TEXT_X, rr.y + 22.0, text_w, 16.0, hex(crate::entity::style::secondary(t)));
+            d.ui_text(&shells, rr.x + style::COLUMN_TEXT_X, rr.y + 38.0, text_w, 16.0, hex(crate::entity::style::secondary(t)));
             // «×»: chiude il workspace (rossa sotto il puntatore).
             let cr = self.close_rect(i);
             let over = self.hover == Some(i) && self.hover_close;
@@ -1222,20 +1222,23 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
     d.push_clip(r.x + 1.0, r.y, r.w - 1.0, r.h);
     let shapes: Vec<AgentShape> = agents.iter().map(AgentRow::shape).collect();
     let items = agent_items(st, &shapes);
-    let text_w = r.w - 34.0;
+    // Stessa griglia delle altre colonne: pallini e frecce nella loro fascia, testo a 28.
+    let text_x = structure::column_text_x(r.x);
+    let mark_x = structure::column_mark_x(r.x);
+    let end = r.x + r.w - style::COLUMN_PAD_X;
+    let text_w = (end - text_x).max(0.0);
     for it in &items {
         let y = r.y + it.y;
         match it.hit {
             SidebarHit::SectionAgents => {
-                let text_w = (r.w - 60.0).max(40.0);
                 // Freccia ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
-                widgets::tree_arrow(d, Rect::new(r.x + 10.0, y, es(14.0), it.h), !st.agents_folded, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                structure::column_arrow(d, t, r.x, 0.0, y, it.h, !st.agents_folded);
                 let label = crate::entity::i18n::tr("Agenti");
-                crate::boundary::ui::structure::section_label(d, t, label, r.x + 12.0 + es(14.0), y, text_w - es(14.0), it.h, crate::boundary::ui::explorer_scale());
+                structure::section_label(d, t, label, text_x, y, (r.x + r.w - TOGGLE_W - text_x).max(0.0), it.h, crate::boundary::ui::explorer_scale());
                 // Comprimi il pannello: la freccia va verso il bordo destro.
                 widgets::icon(d, glyph::OPEN_PANE, Rect::new(r.x + r.w - TOGGLE_W, y, TOGGLE_W, it.h), Size::Header, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
-                    d.etext("Nessun agente attivo", r.x + es(28.0), y + es(HEADER_H + 4.0), text_w, es(18.0), hex(t.muted));
+                    d.etext("Nessun agente attivo", text_x, structure::row_text_y(y + it.h, es(SUB_ROW_H)), text_w, es(18.0), hex(crate::entity::style::secondary(t)));
                 }
             }
             SidebarHit::Toggle => {
@@ -1249,7 +1252,7 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                         d.fill(r.x + 8.0, y - SECTION_GAP / 2.0, r.w - 16.0, 1.0, hex(t.surface));
                     }
                     if a.selected {
-                        crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, it.h, false);
+                        structure::row_selected(d, t, r.x, r.w, y, it.h, false);
                     }
                     d.ellipse(r.x + 12.0, y + 14.0, 4.0, 4.0, a.dot.unwrap_or(hex(t.muted)), None);
                     d.ui_text(&initial(&a.title), r.x + 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
@@ -1257,32 +1260,39 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     if !a.subs.is_empty() {
                         let running = a.subs.iter().any(|s| matches!(s.status, SubStatus::Running | SubStatus::Waiting));
                         let n = if a.subs.len() > 9 { "+".to_string() } else { a.subs.len().to_string() };
-                        d.fill_round(r.x + 30.0, y + 1.0, 12.0, 12.0, 6.0, hex(if running { t.warn } else { t.surface }));
-                        d.ui_text(&n, r.x + 32.5, y - 1.0, 10.0, 14.0, hex(if running { t.base } else { t.fg }));
+                        let (bx, by, bs) = (r.x + 30.0, y + 1.0, 13.0);
+                        let small = crate::entity::style::FONT_SMALL;
+                        let nw = d.r.ui_text_width_sized(&n, small, true);
+                        d.fill_round(bx, by, bs, bs, bs / 2.0, hex(if running { t.warn } else { t.surface }));
+                        d.ui_text_sized(&n, bx + (bs - nw) / 2.0, by - 0.5, nw + 2.0, bs, hex(if running { t.base } else { t.fg }), small, true);
                     }
                 } else {
                     if a.selected {
                         // Un solo riquadro arrotondato per l'agente e le righe aperte dei subagent.
                         let open_subs = if a.open { a.subs.len() as f32 * es(SUB_ROW_H) } else { 0.0 };
-                        crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, it.h + open_subs, false);
+                        structure::row_selected(d, t, r.x, r.w, y, it.h + open_subs, false);
                     }
-                    d.ellipse(r.x + es(16.0), y + es(14.0), es(4.0), es(4.0), a.dot.unwrap_or(hex(t.muted)), None);
-                    let title_w = if a.subs.is_empty() { text_w } else { text_w - es(FOLD_W) + 6.0 };
-                    d.etext(&a.title, r.x + es(28.0), y + es(4.0), title_w, es(18.0), hex(t.fg));
+                    d.ellipse(mark_x, y + es(13.0), es(4.0), es(4.0), a.dot.unwrap_or(hex(t.muted)), None);
+                    let title_w = if a.subs.is_empty() { text_w } else { (r.x + r.w - es(FOLD_W) - 4.0 - text_x).max(0.0) };
+                    // Titolo e sottoriga (16 + 2 + 16) centrati nei 44 della riga.
+                    let title = fit_text(&a.title, title_w, |s: &str| d.r.etext_width(s));
+                    d.etext(&title, text_x, y + es(4.0), title_w, es(18.0), hex(t.fg));
                     // Sottoriga: testo secondario 11 DIP (per la scala del testo degli explorer).
                     let small = crate::entity::style::FONT_SMALL * crate::boundary::ui::explorer_scale();
-                    d.ui_text_sized(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted), small, false);
+                    let sub = fit_text(&a.sub, text_w, |s: &str| d.r.ui_text_width_sized(s, small, false));
+                    d.ui_text_sized(&sub, text_x, y + es(22.0), text_w, es(16.0), hex(crate::entity::style::secondary(t)), small, false);
                     if !a.subs.is_empty() {
                         let fx = r.x + r.w - es(FOLD_W);
-                        widgets::tree_arrow(d, Rect::new(fx, y + es(4.0), es(12.0), es(18.0)), a.open, es(glyph::Size::Arrow.dip()), hex(t.muted));
-                        d.etext(&a.subs.len().to_string(), fx + es(12.0), y + es(4.0), es(FOLD_W) - es(12.0), es(18.0), hex(t.muted));
+                        widgets::tree_arrow(d, Rect::new(fx, y + es(5.0), es(12.0), es(16.0)), a.open, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                        d.etext(&a.subs.len().to_string(), fx + es(12.0), y + es(4.0), es(FOLD_W) - es(12.0), es(18.0), hex(crate::entity::style::secondary(t)));
                     }
                 }
             }
             SidebarHit::Sub(i, j) => {
                 let Some(s) = agents.get(i).and_then(|a| a.subs.get(j)) else { continue };
-                d.etext("└", r.x + es(16.0), y + es(2.0), es(12.0), es(18.0), hex(t.muted));
-                let sr = Rect::new(r.x + es(28.0), y + es(2.0), es(12.0), es(18.0));
+                let ty = structure::row_text_y(y, it.h);
+                d.etext("└", mark_x - es(3.0), ty, es(12.0), es(18.0), hex(crate::entity::style::secondary(t)));
+                let sr = Rect::new(text_x, y, es(12.0), it.h);
                 match s.status {
                     SubStatus::Running => d.ellipse(sr.cx(), sr.cy(), 3.0, 3.0, hex(t.warn), None),
                     SubStatus::Waiting => widgets::icon(d, glyph::WARNING, sr, Size::Header, hex(t.err)),
@@ -1290,16 +1300,17 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     SubStatus::Failed => widgets::icon(d, glyph::ERROR, sr, Size::Header, hex(t.err)),
                     SubStatus::Stopped => d.ellipse(sr.cx(), sr.cy(), 3.0, 3.0, hex(t.muted), None),
                 }
-                let (x0, w) = (r.x + es(42.0), (r.w - es(42.0) - 8.0).max(0.0));
+                let x0 = text_x + es(style::TREE_INDENT);
+                let w = (end - x0).max(0.0);
                 let rr = d.r;
                 let measure = |s: &str| rr.etext_width(s);
                 let title_max = if s.activity.is_empty() { w } else { (w * 0.6).max(w - measure(&s.activity) - 6.0) };
                 let title = fit_text(&s.title, title_max, measure);
                 let used = if title.is_empty() { 0.0 } else { measure(&title) + 6.0 };
                 let activity = fit_text(&s.activity, w - used, measure);
-                d.etext(&title, x0, y + es(2.0), title_max, es(18.0), hex(t.fg));
+                d.etext(&title, x0, ty, title_max, es(18.0), hex(t.fg));
                 if !activity.is_empty() {
-                    d.etext(&activity, x0 + used, y + es(2.0), (w - used).max(0.0), es(18.0), hex(t.muted));
+                    d.etext(&activity, x0 + used, ty, (w - used).max(0.0), es(18.0), hex(crate::entity::style::secondary(t)));
                 }
             }
             SidebarHit::Fold(_) => {}

@@ -52,8 +52,8 @@ const PROP_H: f32 = 28.0;
 const CHOICE_H: f32 = 38.0;
 const CHOICE_GAP: f32 = 2.0;
 const FILE_LINK_H: f32 = 20.0;
-const OPEN_BTN_H: f32 = 26.0;
-const BTN_GAP: f32 = 6.0;
+const OPEN_BTN_H: f32 = 28.0;
+const BTN_GAP: f32 = 8.0;
 const SECTION_GAP: f32 = 8.0;
 const SUMMARY_TOP: f32 = 6.0;
 const SUMMARY_BOTTOM: f32 = 12.0;
@@ -1088,7 +1088,7 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
     if max_scroll > 0.0 {
         let th = (r.h * r.h / layout.content_h.max(r.h)).max(18.0).min(r.h);
         let ty = r.y + (r.h - th) * scroll / max_scroll;
-        d.fill_round(r.x + r.w - 7.0, ty, 4.0, th, 2.0, hex(o.border_strong));
+        crate::boundary::ui::widgets::thin_thumb(d, t, r.x + r.w - 2.0, ty, th);
     }
     d.pop_clip();
 }
@@ -1110,7 +1110,7 @@ fn draw_summary(d: &mut Draw, t: &Theme, r: Rect, y: f32, title_lines: &[String]
         ly += SUMMARY_TITLE_LINE;
     }
     for line in subtitle_lines {
-        d.ui_text_sized(line, x, ly, w + 4.0, SUMMARY_SUB_LINE, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized(line, x, ly, w + 4.0, SUMMARY_SUB_LINE, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
         ly += SUMMARY_SUB_LINE;
     }
 }
@@ -1132,7 +1132,7 @@ fn draw_group(
     let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
     d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
     pv.hits.push((Hit::ReviewGroup(group), rect));
-    let fg = if hov { t.fg } else { t.muted };
+    let fg = if hov { t.fg } else { crate::entity::style::secondary(t) };
     let arrow = Rect::new(rect.x + 8.0, rect.y, 10.0, rect.h);
     widgets::tree_arrow(d, arrow, open, 8.0, hex(fg));
     let label = group.label();
@@ -1148,10 +1148,10 @@ fn draw_group(
         right = br.x - 6.0;
     }
     d.push_clip(lx, rect.y, (right - lx).max(0.0), rect.h);
-    d.ui_text_sized(label, lx, style::center_y(rect.y, rect.h, 18.0), (right - lx).max(0.0), 20.0, hex(fg), style::FONT_BODY, false);
+    d.ui_text_sized(label, lx, style::center_y(rect.y, rect.h, 18.0), (right - lx).max(0.0), 16.0, hex(fg), style::FONT_BODY, false);
     let lw = d.r.ui_text_width_as(label, style::FONT_BODY, false);
     let cx = (lx + lw + 8.0).min(right);
-    d.ui_text_sized(&count.to_string(), cx, style::center_y(rect.y, rect.h, 18.0), (right - cx).max(0.0), 20.0, hex(t.muted), style::FONT_SMALL, false);
+    d.ui_text_sized(&count.to_string(), cx, style::center_y(rect.y, rect.h, 18.0), (right - cx).max(0.0), 16.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
     d.pop_clip();
 }
 
@@ -1185,7 +1185,7 @@ fn draw_closed(
     let why_w = (right - text_x).max(0.0) + 4.0;
     for (k, line) in why_lines.iter().enumerate() {
         let ly = rect.y + NOTE_ROW_H - WHY_RAISE + k as f32 * WHY_LINE_H;
-        d.ui_text_sized(line, text_x, ly, why_w, WHY_LINE_H + 1.0, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized(line, text_x, ly, why_w, WHY_LINE_H + 1.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
     }
     if let Some(action) = quick_action(pv, note)
         && hov
@@ -1202,12 +1202,12 @@ fn draw_closed(
         right = br.x - 6.0;
     }
     let title_w = d.r.ui_text_width_as(title, style::FONT_BODY, false).min((right - text_x).max(0.0));
-    let fg = if done { t.muted } else { t.fg };
+    let fg = if done { crate::entity::style::secondary(t) } else { t.fg };
     d.push_clip(text_x, rect.y, (right - text_x).max(0.0), NOTE_ROW_H);
-    d.ui_text_sized(title, text_x, style::center_y(rect.y, NOTE_ROW_H, 18.0), title_w + 4.0, 20.0, hex(fg), style::FONT_BODY, false);
+    d.ui_text_sized(title, text_x, style::center_y(rect.y, NOTE_ROW_H, 18.0), title_w + 4.0, 16.0, hex(fg), style::FONT_BODY, false);
     let ex_x = text_x + title_w + 8.0;
     if ex_x < right && !excerpt.is_empty() {
-        d.ui_text_sized(excerpt, ex_x, style::center_y(rect.y, NOTE_ROW_H, 18.0), (right - ex_x).max(0.0), 20.0, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized(excerpt, ex_x, style::center_y(rect.y, NOTE_ROW_H, 18.0), (right - ex_x).max(0.0), 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
     }
     d.pop_clip();
     for &i in members.iter().take(1) {
@@ -1295,11 +1295,11 @@ fn draw_spelling(
     let word_shown = elide(&word, word_max, &|s| d.r.ui_text_width_as(s, style::FONT_BODY, false));
     d.push_clip(text_x, rect.y, (right - text_x).max(0.0), rect.h);
     let ty = style::center_y(rect.y, rect.h, 18.0);
-    d.ui_text_sized(&word_shown, text_x, ty, word_max + 4.0, 20.0, hex(t.fg), style::FONT_BODY, false);
+    d.ui_text_sized(&word_shown, text_x, ty, word_max + 4.0, 16.0, hex(t.fg), style::FONT_BODY, false);
     if !note.choices.is_empty() {
         let ww = d.r.ui_text_width_as(&word_shown, style::FONT_BODY, false);
         let ax = (text_x + ww + 4.0).min(right);
-        d.ui_text_sized("→", ax, ty, (right - ax).max(0.0), 20.0, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized("→", ax, ty, (right - ax).max(0.0), 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
     }
     d.pop_clip();
     for (k, br, label) in &suggestions {
@@ -1320,8 +1320,8 @@ fn draw_more(pv: &mut PromptView, d: &mut Draw, t: &Theme, r: Rect, y: f32, hidd
     } else {
         fill("Mostra altri {}", &[&hidden.to_string()])
     };
-    let fg = if hov { t.fg } else { t.muted };
-    d.ui_text_sized(&label, rect.x + CARD_INDENT, style::center_y(rect.y, rect.h, 18.0), (rect.w - CARD_INDENT - 4.0).max(0.0), 20.0, hex(fg), style::FONT_BODY, false);
+    let fg = if hov { t.fg } else { crate::entity::style::secondary(t) };
+    d.ui_text_sized(&label, rect.x + CARD_INDENT, style::center_y(rect.y, rect.h, 18.0), (rect.w - CARD_INDENT - 4.0).max(0.0), 16.0, hex(fg), style::FONT_BODY, false);
     pv.hits.push((Hit::ReviewMore, rect));
     let _ = pv;
 }
@@ -1340,8 +1340,8 @@ fn draw_open(
     let o = tones(t);
     let card = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), open.height);
     let linked = pv.review.hover_note().is_some_and(|h| h == open.note || open.members.contains(&h));
-    d.fill_round(card.x, card.y, card.w, card.h, 6.0, hex(o.raised));
-    d.outline_round(card.x, card.y, card.w, card.h, 6.0, hex(if linked { t.accent } else { o.border_strong }), if linked { 1.5 } else { 1.0 });
+    d.fill_round(card.x, card.y, card.w, card.h, crate::entity::style::RADIUS_POPUP, hex(o.raised));
+    d.outline_round(card.x, card.y, card.w, card.h, crate::entity::style::RADIUS_POPUP, hex(if linked { t.accent } else { o.border_strong }), if linked { 1.5 } else { 1.0 });
     pv.review.record_hover_rect(open.note, card);
     d.fill_round(card.x + 1.0, card.y + 6.0, 3.0, (card.h - 12.0).max(0.0), 1.5, hex(t.accent));
     let Some(note) = pv.analysis.notes.get(open.note) else { return };
@@ -1352,7 +1352,7 @@ fn draw_open(
     widgets::icon(d, st.glyph, icon_rect, Size::Header, hex(st.color));
     let title_x = icon_rect.x + ICON_W + 8.0;
     d.push_clip(title_x, card.y, (card.x + card.w - title_x - 8.0).max(0.0), OPEN_HEAD_H);
-    d.ui_text_sized(&open.title, title_x, style::center_y(card.y, OPEN_HEAD_H, 18.0), (card.x + card.w - title_x).max(0.0), 20.0, hex(t.fg), style::FONT_BODY, true);
+    d.ui_text_sized(&open.title, title_x, style::center_y(card.y, OPEN_HEAD_H, 18.0), (card.x + card.w - title_x).max(0.0), 16.0, hex(t.fg), style::FONT_BODY, true);
     d.pop_clip();
     pv.hits.push((Hit::ReviewOpen(open.note), head));
 
@@ -1369,7 +1369,7 @@ fn draw_open(
     if !open.message_lines.is_empty() {
         cy += SECTION_GAP;
     }
-    d.ui_text_sized(tr("Perché"), body_x, cy, body_w, WHY_LINE_H, hex(t.muted), style::FONT_SMALL, true);
+    d.ui_text_sized(tr("Perché"), body_x, cy, body_w, WHY_LINE_H, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, true);
     cy += WHY_LINE_H;
     for line in &open.why_lines {
         d.ui_text_sized(line, body_x, cy, body_w + 4.0, BODY_LINE_H, hex(t.fg), style::FONT_BODY, false);
@@ -1383,16 +1383,16 @@ fn draw_open(
         d.push_clip(box_r.x + CARD_PAD_X, box_r.y, (box_r.w - 2.0 * CARD_PAD_X).max(0.0), box_r.h);
         let ty = style::center_y(box_r.y, box_r.h, 18.0);
         let mut x = box_r.x + CARD_PAD_X;
-        d.ui_text_sized(before, x, ty, body_w, 20.0, hex(t.err), style::FONT_BODY, false);
+        d.ui_text_sized(before, x, ty, body_w, 16.0, hex(t.err), style::FONT_BODY, false);
         x += d.r.ui_text_width_as(before, style::FONT_BODY, false);
         let arrow = " → ";
-        d.ui_text_sized(arrow, x, ty, 24.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized(arrow, x, ty, 24.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
         x += d.r.ui_text_width_as(arrow, style::FONT_BODY, false);
         if after.is_empty() {
             let removed = tr("(tolto)");
-            d.ui_text_sized(removed, x, ty, 80.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+            d.ui_text_sized(removed, x, ty, 80.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
         } else {
-            d.ui_text_sized(after, x, ty, (box_r.x + box_r.w - x).max(0.0), 20.0, hex(t.ok), style::FONT_BODY, false);
+            d.ui_text_sized(after, x, ty, (box_r.x + box_r.w - x).max(0.0), 16.0, hex(t.ok), style::FONT_BODY, false);
         }
         d.pop_clip();
         cy += PROP_H + SECTION_GAP;
@@ -1408,10 +1408,10 @@ fn draw_open(
         let text_w = (btn.x - row.x - 8.0).max(0.0);
         let name_color = if choice.link { t.accent } else { t.fg };
         if choice.detail.is_empty() {
-            d.ui_text_sized(&choice.name, row.x, style::center_y(row.y, row.h, 18.0), text_w + 4.0, 20.0, hex(name_color), style::FONT_BODY, false);
+            d.ui_text_sized(&choice.name, row.x, style::center_y(row.y, row.h, 18.0), text_w + 4.0, 16.0, hex(name_color), style::FONT_BODY, false);
         } else {
             d.ui_text_sized(&choice.name, row.x, row.y + 4.0, text_w + 4.0, 18.0, hex(name_color), style::FONT_BODY, false);
-            d.ui_text_sized(&choice.detail, row.x, row.y + 20.0, text_w + 4.0, 16.0, hex(t.muted), style::FONT_SMALL, false);
+            d.ui_text_sized(&choice.detail, row.x, row.y + 20.0, text_w + 4.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
         }
         widgets::draw_button(d, t, btn, usa, Style::Normal, true, btn_hov, false);
         pv.hits.push((Hit::NoteChoice(open.note, choice.k), btn));
@@ -1427,7 +1427,7 @@ fn draw_open(
         let row = Rect::new(body_x, cy, body_w, FILE_LINK_H);
         let link = files.first().and_then(Option::as_ref);
         let hov = hover.is_some_and(|(x, hy)| row.contains(x, hy));
-        d.ui_text_sized(label, row.x, style::center_y(row.y, row.h, 18.0), row.w + 4.0, 20.0, hex(t.accent), style::FONT_BODY, false);
+        d.ui_text_sized(label, row.x, style::center_y(row.y, row.h, 18.0), row.w + 4.0, 16.0, hex(t.accent), style::FONT_BODY, false);
         if hov {
             d.fill(row.x, row.y + row.h - 2.0, d.r.ui_text_width_as(label, style::FONT_BODY, false), 1.0, hex(t.accent));
         }
@@ -1440,7 +1440,7 @@ fn draw_open(
         && let Some(link) = files.get(k).and_then(Option::as_ref)
     {
         let area = Rect::new(body_x, cy, body_w, open.preview_h);
-        d.fill_round(area.x, area.y, area.w, area.h, 4.0, hex(o.hover_chrome));
+        d.fill_round(area.x, area.y, area.w, area.h, crate::entity::style::RADIUS_CONTROL, hex(o.hover_chrome));
         if let Some(p) = pv.review.preview(&link.spot).cloned() {
             prompt_card::draw_code(d, t, et, area, &p);
         }

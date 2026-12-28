@@ -10,7 +10,7 @@ use std::cell::Cell;
 
 const PANEL_W: f32 = 640.0;
 const HEAD_H: f32 = 44.0;
-const FOOT_H: f32 = 34.0;
+const FOOT_H: f32 = 36.0;
 const ROW_H: f32 = 18.0;
 
 /// Pannello degli errori: posseduto dalla UI.
@@ -107,7 +107,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let (top, bottom) = (r.y + HEAD_H, r.y + r.h - FOOT_H);
     d.push_clip(r.x, top, r.w, (bottom - top).max(0.0));
     if v.rows.is_empty() {
-        d.ui_text("Nessun errore di console o di rete catturato.", r.x + 20.0, top + 8.0, r.w - 40.0, 18.0, hex(t.muted));
+        d.ui_text("Nessun errore di console o di rete catturato.", r.x + 20.0, top + 8.0, r.w - 40.0, 18.0, hex(crate::entity::style::secondary(t)));
     } else {
         let mut y = top + 4.0 - v.scroll;
         for e in &v.rows {
@@ -127,5 +127,5 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
         d.fill(r.x + r.w - 8.0, ty, 3.0, th, hex(t.muted));
     }
     d.fill(r.x + 20.0, bottom, r.w - 40.0, 1.0, hex(t.surface));
-    d.ui_text("↑↓ scorri · Esc chiudi · Invio inoltra all'agente", r.x + 20.0, bottom + 8.0, r.w - 40.0, 18.0, hex(t.muted));
+    d.ui_text("↑↓ scorri · Esc chiudi · Invio inoltra all'agente", r.x + 20.0, bottom + 8.0, r.w - 40.0, 18.0, hex(crate::entity::style::secondary(t)));
 }

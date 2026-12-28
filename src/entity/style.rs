@@ -45,6 +45,16 @@ pub const COLUMN_PAD_X: f32 = 12.0;
 pub const ROW_INSET: f32 = 4.0;
 /// Larghezza delle colonne sinistra e destra.
 pub const COLUMN_W: f32 = 230.0;
+/// Griglia delle colonne: la freccia (o il pallino) sta in una fascia da [`COLUMN_ARROW_W`] che
+/// comincia al margine del testo, e nomi e titoli con la freccia cominciano tutti a
+/// [`COLUMN_TEXT_X`], in ogni sezione.
+pub const COLUMN_ARROW_W: f32 = 12.0;
+pub const COLUMN_TEXT_X: f32 = 28.0;
+/// Altezza con cui si centra il testo degli explorer (Segoe UI 12) nelle righe: 18 come in tutta
+/// l'interfaccia, 2 più della riga del font, così maiuscole e minuscole stanno al centro ottico.
+pub const ROW_LINE_H: f32 = 18.0;
+/// Rientro di ogni livello dell'albero.
+pub const TREE_INDENT: f32 = 16.0;
 
 // ---------------------------------------------------------------------------------------------
 // Barra del titolo e tab dei terminali (#103)
@@ -80,15 +90,19 @@ pub const CLOSE_HOVER_GLYPH: u32 = 0xffffff;
 /// Spazio fra i pane e margine dell'area dei pane (colore `canvas`).
 pub const PANE_GAP: f32 = 4.0;
 pub const PANE_MARGIN: f32 = 4.0;
-/// Rientro del terminale dentro il pane, su ogni lato (più del raggio a 45°).
+/// Rientro minimo del contenuto dentro il pane, su ogni lato (più del raggio a 45°).
 pub const PANE_INSET: f32 = 2.0;
-/// Intestazione del pane.
-pub const HEADER_H: f32 = 22.0;
+/// Respiro del testo del terminale dentro il pane: ai lati è lo stesso rientro del nome
+/// nell'intestazione, così nome e testo cominciano sulla stessa verticale.
+pub const TERM_PAD_X: f32 = HEADER_PAD_L;
+pub const TERM_PAD_Y: f32 = 4.0;
+/// Intestazione del pane, alta come le tab della barra del titolo.
+pub const HEADER_H: f32 = 28.0;
 /// Pulsanti dell'intestazione («–», «×», «⟳»).
-pub const HEADER_BTN_W: f32 = 20.0;
-pub const HEADER_BTN_H: f32 = 18.0;
+pub const HEADER_BTN_W: f32 = 24.0;
+pub const HEADER_BTN_H: f32 = 20.0;
 /// Pillole del riquadro dei terminali in background.
-pub const DECK_TAB_H: f32 = 18.0;
+pub const DECK_TAB_H: f32 = 20.0;
 /// Barretta dello stato dell'agente in cima al pane.
 pub const STATE_BAR_H: f32 = 2.0;
 /// Pallino di stato nell'intestazione e nelle colonne; quello delle tab è più piccolo.
@@ -100,9 +114,11 @@ pub const BORDER_W: f32 = 1.0;
 pub const DROP_OUTLINE_W: f32 = 3.0;
 /// Rientro del contenuto dell'intestazione a sinistra e a destra (oltre al bordo).
 pub const HEADER_PAD_L: f32 = 8.0;
-pub const HEADER_PAD_R: f32 = 2.0;
-/// Spazio fra gli elementi dell'intestazione: pallino, nome, stato, pulsanti.
-pub const HEADER_GAP: f32 = 6.0;
+pub const HEADER_PAD_R: f32 = 3.0;
+/// Spazio fra gli elementi dell'intestazione: pallino, nome, stato.
+pub const HEADER_GAP: f32 = 8.0;
+/// Spazio fra i pulsanti dell'intestazione: hanno già il loro margine attorno al glifo.
+pub const HEADER_BTN_GAP: f32 = 2.0;
 /// Rientro delle pillole del riquadro in background e spazio fra l'una e l'altra.
 pub const DECK_TAB_PAD: f32 = 8.0;
 pub const DECK_TAB_GAP: f32 = 2.0;
@@ -132,14 +148,14 @@ pub fn pane_accent(focused: bool, multi: bool) -> bool {
 /// Barra di stato.
 pub const STATUS_H: f32 = 24.0;
 /// Riga di sezione (WORKSPACE, FILE, AGENTI, …).
-pub const SECTION_H: f32 = 30.0;
-/// Riga dell'albero e sottoriga.
-pub const ROW_H: f32 = 22.0;
+pub const SECTION_H: f32 = 32.0;
+/// Riga dell'albero, delle modifiche, delle sessioni e sottoriga.
+pub const ROW_H: f32 = 24.0;
 /// Riga di un agente.
-pub const AGENT_ROW_H: f32 = 40.0;
+pub const AGENT_ROW_H: f32 = 44.0;
 /// Selettore del workspace: altezza e rientro del riquadro arrotondato.
 pub const WS_SEL_H: f32 = 36.0;
-pub const WS_SEL_INSET: f32 = 6.0;
+pub const WS_SEL_INSET: f32 = ROW_INSET;
 /// Rientro verticale del riquadro del selettore dentro la sua fascia.
 pub const WS_SEL_INSET_Y: f32 = 2.0;
 /// Margine orizzontale del testo nella barra di stato.
@@ -212,11 +228,11 @@ impl TabLook {
     }
 
     /// Colore del testo della tab.
-    pub fn text(self, t: &Theme, o: &Tones) -> u32 {
+    pub fn text(self, t: &Theme) -> u32 {
         match self {
             Self::Active | Self::Hover => t.ui.fg,
-            Self::Shown => t.ui.muted,
-            Self::Background => o.disabled,
+            Self::Shown => mix(secondary(t), t.ui.fg, SECTION_FG_K),
+            Self::Background => secondary(t),
         }
     }
 }
@@ -254,10 +270,11 @@ pub const SETTINGS_TAB_H: f32 = 28.0;
 /// Barretta d'accento della categoria selezionata e suo rientro sopra e sotto.
 pub const LIST_ACCENT_W: f32 = 2.0;
 pub const LIST_ACCENT_INSET: f32 = 5.0;
-/// Rientri: colonne del pannello, contenuto, titolo e piede.
+/// Rientri: colonne del pannello, contenuto, titolo e piede. Titolo, testo degli elenchi (colonna
+/// più rientro della riga), contenuto e piede cominciano sulla stessa verticale.
 pub const PANEL_PAD_COLUMN: f32 = 12.0;
 pub const PANEL_PAD_CONTENT: f32 = 24.0;
-pub const PANEL_PAD_TITLE: f32 = 20.0;
+pub const PANEL_PAD_TITLE: f32 = PANEL_PAD_CONTENT;
 /// Distanza fra le pillole delle schede.
 pub const SETTINGS_TAB_GAP: f32 = 4.0;
 /// Spazio orizzontale attorno all'etichetta di una pillola (metà per lato).
@@ -267,7 +284,11 @@ pub const SWITCH_KNOB_INSET: f32 = 3.0;
 /// Spazio fra l'interruttore e la scritta «Sì»/«No».
 pub const SWITCH_LABEL_GAP: f32 = 10.0;
 /// Riga d'elenco a due righe (titolo e descrizione) nelle colonne dei pannelli.
-pub const LIST_ITEM_H: f32 = 42.0;
+pub const LIST_ITEM_H: f32 = 44.0;
+/// Rientro del testo dentro una riga d'elenco dei pannelli.
+pub const LIST_TEXT_X: f32 = PANEL_PAD_CONTENT - PANEL_PAD_COLUMN;
+/// Pulsanti compatti, dentro barre, card e righe.
+pub const BUTTON_COMPACT_H: f32 = 24.0;
 /// Riga dei titoli di gruppo negli elenchi dei pannelli.
 pub const LIST_HEADER_H: f32 = 28.0;
 /// Dimensione del `ChevronDown` ([`glyph::CHEVRON_DOWN`]) negli elenchi a discesa.
@@ -376,7 +397,7 @@ pub fn drop_zone(r: Rect) -> Rect {
 // ---------------------------------------------------------------------------------------------
 
 /// Voce di menu, padding del menu, separatore e suo rientro.
-pub const MENU_ITEM_H: f32 = 24.0;
+pub const MENU_ITEM_H: f32 = 28.0;
 pub const MENU_PAD: f32 = 4.0;
 pub const MENU_SEP_H: f32 = 9.0;
 pub const MENU_SEP_INSET: f32 = 8.0;
@@ -648,6 +669,31 @@ fn raised_k(t: &Theme) -> f32 {
         .map(|k| k as f32 / 100.0)
         .find(|&k| contrast(ui.fg, mix(ui.bg, ui.fg, k)) >= MIN_FG_RAISED)
         .unwrap_or(0.0)
+}
+
+/// Contrasto minimo del testo secondario.
+pub const MIN_SECONDARY: f64 = 4.5;
+
+/// Testo secondario (descrizioni, etichette dei campi, suggerimenti, sottorighe, tab non attive):
+/// `muted` avvicinato a `fg` quanto basta per un contrasto di 4,5 sul fondo dell'app, su quello
+/// di popup e modali e sulle righe selezionate. `muted` resta per icone e segni.
+pub fn secondary(t: &Theme) -> u32 {
+    use std::cell::Cell;
+    type Key = (u32, u32, u32, u32);
+    thread_local! {
+        // Si chiede per ogni scritta a ogni frame: si ricorda l'ultimo tema.
+        static LAST: Cell<Option<(Key, u32)>> = const { Cell::new(None) };
+    }
+    let ui = &t.ui;
+    let key = (ui.fg, ui.muted, ui.bg, ui.surface);
+    if let Some((k, c)) = LAST.get()
+        && k == key
+    {
+        return c;
+    }
+    let c = [ui.bg, Tones::of(t).raised, ui.surface].into_iter().fold(ui.muted, |c, under| ensure_contrast(c, ui.fg, under, MIN_SECONDARY));
+    LAST.set(Some((key, c)));
+    c
 }
 
 /// Scorciatoia: toni del tema.
@@ -1116,13 +1162,12 @@ mod tests {
         }
     }
 
-    /// Altezze della struttura: barra di stato 24 (+2 rispetto a prima), le altre come oggi, e
-    /// tutte su griglia di 2 (righe ±2 DIP, stessa densità).
+    /// Altezze della struttura sulla griglia di 4 (righe da 24, sezioni da 32).
     #[test]
     fn structure_heights_follow_study() {
-        assert_eq!((STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, COLUMN_W), (24.0, 30.0, 22.0, 40.0, 36.0, 230.0));
+        assert_eq!((STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, COLUMN_W), (24.0, 32.0, 24.0, 44.0, 36.0, 230.0));
         for h in [STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, HEADER_H] {
-            assert_eq!(h % 2.0, 0.0, "{h}");
+            assert_eq!(h % 4.0, 0.0, "{h}");
         }
         for s in [ROW_INSET, COLUMN_PAD_X, STATUS_PAD_X, WS_SEL_INSET_Y, TAB_INDICATOR_INSET] {
             assert_eq!(s % 2.0, 0.0, "{s}");
@@ -1131,7 +1176,7 @@ mod tests {
 
     #[test]
     fn rows_are_inset_on_both_sides() {
-        assert_eq!(row_rect(0.0, 230.0, 50.0, ROW_H), Rect::new(4.0, 50.0, 222.0, 22.0));
+        assert_eq!(row_rect(0.0, 230.0, 50.0, ROW_H), Rect::new(4.0, 50.0, 222.0, ROW_H));
         assert_eq!(row_rect(10.0, 6.0, 0.0, 22.0).w, 0.0);
         // Il riquadro arrotondato copre il filo `border` (1 DIP) sul lato della colonna.
         const { assert!(ROW_INSET > BORDER_W && ROW_INSET >= RADIUS_CONTROL) };
@@ -1140,8 +1185,8 @@ mod tests {
     /// Selettore del workspace: riquadro rientrato di 6 ai lati e 2 sopra e sotto (36 → 32).
     #[test]
     fn ws_box_inset() {
-        assert_eq!(ws_box(Rect::new(0.0, 58.0, 230.0, WS_SEL_H)), Rect::new(6.0, 60.0, 218.0, 32.0));
-        assert_eq!(ws_box(Rect::new(0.0, 0.0, 4.0, 2.0)), Rect::new(6.0, 2.0, 0.0, 0.0));
+        assert_eq!(ws_box(Rect::new(0.0, 58.0, 230.0, WS_SEL_H)), Rect::new(4.0, 60.0, 222.0, 32.0));
+        assert_eq!(ws_box(Rect::new(0.0, 0.0, 4.0, 2.0)), Rect::new(4.0, 2.0, 0.0, 0.0));
     }
 
     /// Indicatore in fondo alla tab, sul tratto dritto (rientro ≥ raggio), mai più largo.
@@ -1172,9 +1217,39 @@ mod tests {
         let o = Tones::of(t);
         assert_eq!((Active.fill(&o), Hover.fill(&o), Shown.fill(&o), Background.fill(&o)), (Some(o.selected), Some(o.hover_chrome), None, None));
         assert_eq!(
-            (Active.text(t, &o), Hover.text(t, &o), Shown.text(t, &o), Background.text(t, &o)),
-            (t.ui.fg, t.ui.fg, t.ui.muted, o.disabled)
+            (Active.text(t), Hover.text(t), Shown.text(t), Background.text(t)),
+            (t.ui.fg, t.ui.fg, mix(secondary(t), t.ui.fg, SECTION_FG_K), secondary(t))
         );
+    }
+
+    /// Il testo secondario si legge su ogni fondo in cui compare, in tutti i temi, e resta
+    /// distinto da `fg` (che lo sostituisce solo dove nemmeno lui arriva alla soglia).
+    #[test]
+    fn secondary_text_is_readable_on_all_themes() {
+        for t in THEMES {
+            let ui = &t.ui;
+            let c = secondary(t);
+            for (what, under) in [("bg", ui.bg), ("raised", Tones::of(t).raised), ("surface", ui.surface)] {
+                let v = contrast(c, under);
+                assert!(v >= MIN_SECONDARY || c == ui.fg, "{}: secondary/{what} {v:.2}", t.name);
+            }
+            assert!(c != ui.fg || contrast(ui.fg, ui.surface) < MIN_SECONDARY * 1.1, "{}: secondary = fg", t.name);
+            assert!(contrast(c, ui.bg) >= contrast(ui.muted, ui.bg) - 1e-9, "{}", t.name);
+        }
+        // Il valore ricordato è quello del tema chiesto, non dell'ultimo.
+        let (a, b) = (by_name("Catppuccin Mocha"), by_name("Catppuccin Latte"));
+        assert_eq!((secondary(a), secondary(b), secondary(a)), (secondary(a), secondary(b), secondary(a)));
+        assert_ne!(secondary(a), secondary(b));
+    }
+
+    /// Colonne e pannelli hanno una sola verticale per titoli, testi e piede.
+    #[test]
+    fn text_edges_line_up() {
+        assert_eq!(PANEL_PAD_COLUMN + LIST_TEXT_X, PANEL_PAD_TITLE);
+        assert_eq!(PANEL_PAD_TITLE, PANEL_PAD_CONTENT);
+        assert_eq!(TERM_PAD_X, HEADER_PAD_L);
+        assert_eq!(COLUMN_TEXT_X - COLUMN_PAD_X - COLUMN_ARROW_W, SP_4);
+        assert_eq!(TREE_INDENT % 4.0, 0.0);
     }
 
     /// Raggi, ombre e velo per tipo di superficie (sezione 5 dello studio).
@@ -1222,7 +1297,7 @@ mod tests {
     /// Voce di menu rientrata di 4 per lato; separatore di 1 DIP al centro dei 9, rientrato di 8.
     #[test]
     fn menu_item_and_separator_geometry() {
-        assert_eq!(menu_item_box(Rect::new(10.0, 20.0, 160.0, MENU_ITEM_H)), Rect::new(14.0, 20.0, 152.0, 24.0));
+        assert_eq!(menu_item_box(Rect::new(10.0, 20.0, 160.0, MENU_ITEM_H)), Rect::new(14.0, 20.0, 152.0, 28.0));
         assert_eq!(menu_separator(Rect::new(10.0, 20.0, 160.0, MENU_SEP_H)), Rect::new(18.0, 24.0, 144.0, 1.0));
         assert_eq!(menu_item_box(Rect::new(0.0, 0.0, 4.0, 24.0)).w, 0.0);
         // La voce arrotondata sta dentro gli angoli del menu (raggio 6 ≤ rientro 4 + raggio 4).

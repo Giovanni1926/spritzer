@@ -13,7 +13,7 @@ use crate::entity::layout::{PaneId, Rect};
 use crate::entity::style::{self, Surface};
 use crate::entity::theme::Theme;
 
-const PAD: f32 = 14.0;
+const PAD: f32 = 12.0;
 const ICON: f32 = 36.0;
 const BTN_H: f32 = 28.0;
 const BTN_GAP: f32 = 8.0;
@@ -112,7 +112,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, v: &View) {
     icons::munaciello(d, r.x + PAD, r.y + PAD + 2.0, ICON, 1.0);
     let (tx, tw) = (r.x + PAD + ICON + 12.0, r.w - 2.0 * PAD - ICON);
     d.ui_text_as(&v.title, tx, r.y + PAD, tw, 20.0, hex(t.fg), style::FONT_BODY, true);
-    d.ui_text_as(v.text, tx, r.y + PAD + 20.0, tw, 20.0, hex(t.muted), style::FONT_BODY, false);
+    d.ui_text_as(v.text, tx, r.y + PAD + 20.0, tw, 20.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
     widgets::draw_button(d, t, v.paste.0, v.paste.1, Style::Normal, true, false, false);
     widgets::draw_button(d, t, v.open.0, v.open.1, Style::Primary, true, false, false);
 }

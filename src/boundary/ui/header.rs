@@ -9,22 +9,31 @@ use crate::boundary::ui::menu::{Menu, MenuItem};
 /// Altezza dell'intestazione in DIP (src/entity/style.rs).
 pub const HEADER_H: f32 = style::HEADER_H;
 
-/// Altezza del pane che non va alle righe del terminale: intestazione e rientri sopra e sotto
-/// (vedi `body_rect`).
-pub const FRAME_H: f32 = HEADER_H + 1.0 + style::PANE_INSET;
+/// Quanto del pane non va alla griglia del terminale (vedi `term_rect`): i rientri ai lati, e
+/// intestazione e rientri sopra e sotto.
+pub const FRAME_W: f32 = 2.0 * style::TERM_PAD_X;
+pub const FRAME_H: f32 = HEADER_H + 2.0 * style::TERM_PAD_Y;
 
 /// Rettangolo dell'intestazione dentro il rettangolo del pane.
 pub fn header_rect(pane: Rect) -> Rect {
     Rect::new(pane.x, pane.y, pane.w, HEADER_H.min(pane.h))
 }
 
-/// Rettangolo riservato al terminale (sotto l'intestazione). Il terminale si disegna rientrato
-/// di 2 DIP ai lati e di 1 sopra e sotto (`x + 2`, `y + 1`): il rettangolo lascia 1 DIP in fondo,
-/// così il terminale resta a `PANE_INSET` dal bordo basso e non copre gli angoli arrotondati.
+/// Rettangolo del contenuto (sotto l'intestazione). Le conversazioni ci si disegnano rientrate di
+/// 2 DIP ai lati e di 1 sopra e sotto, il testo dei terminali in [`term_rect`]: il rettangolo
+/// lascia 1 DIP in fondo, così il contenuto resta a `PANE_INSET` dal bordo basso e non copre gli
+/// angoli arrotondati.
 pub fn body_rect(pane: Rect) -> Rect {
     let h = HEADER_H.min(pane.h);
     let bottom = style::PANE_INSET - 1.0;
     Rect::new(pane.x, pane.y + h, pane.w, (pane.h - h - bottom).max(0.0))
+}
+
+/// Rettangolo della griglia del terminale: unica fonte per disegno, misura della griglia, mouse,
+/// selezione, link e IME.
+pub fn term_rect(pane: Rect) -> Rect {
+    let top = HEADER_H.min(pane.h) + style::TERM_PAD_Y;
+    Rect::new(pane.x + style::TERM_PAD_X, pane.y + top, (pane.w - FRAME_W).max(0.0), (pane.h - top - style::TERM_PAD_Y).max(0.0))
 }
 
 /// Nome mostrato: nome personalizzato, poi app dell'agente, poi titolo VT, poi cartella, poi "shell".
@@ -98,7 +107,7 @@ impl Rename {
 
 // ---------- pulsanti «–» (in background) e «×» (chiudi) ----------
 
-/// Zona di ciascun pulsante a destra nell'intestazione (20×18, raggio 4).
+/// Zona di ciascun pulsante a destra nell'intestazione (24×20, raggio 4).
 pub const BTN_W: f32 = style::HEADER_BTN_W;
 const BTN_H: f32 = style::HEADER_BTN_H;
 /// Sotto questa larghezza l'intestazione non ha pulsanti (solo il nome).
@@ -140,7 +149,7 @@ fn switch_label(pane: Rect, to: Switch) -> Option<&'static str> {
 pub fn switch_rect(pane: Rect, restart: bool, to: Switch) -> Rect {
     let next = if restart { restart_rect(pane) } else { bg_rect(pane) };
     let w = switch_label(pane, to).map_or(BTN_W, |l| BTN_W + 8.0 + l.chars().count() as f32 * LABEL_CHAR_W);
-    Rect::new(next.x - style::HEADER_GAP - w, next.y, w, next.h)
+    Rect::new(next.x - style::HEADER_BTN_GAP - w, next.y, w, next.h)
 }
 
 /// Sopra il pulsante di un'intestazione che lo mostra.
@@ -162,13 +171,13 @@ pub fn close_rect(pane: Rect) -> Rect {
 /// Zona del «–» (a sinistra della «×»).
 pub fn bg_rect(pane: Rect) -> Rect {
     let c = close_rect(pane);
-    Rect::new(c.x - style::HEADER_GAP - BTN_W, c.y, BTN_W, c.h)
+    Rect::new(c.x - style::HEADER_BTN_GAP - BTN_W, c.y, BTN_W, c.h)
 }
 
 /// Zona del «⟳» (a sinistra del «–»), solo nei terminali con le variabili cambiate.
 pub fn restart_rect(pane: Rect) -> Rect {
     let b = bg_rect(pane);
-    Rect::new(b.x - style::HEADER_GAP - BTN_W, b.y, BTN_W, b.h)
+    Rect::new(b.x - style::HEADER_BTN_GAP - BTN_W, b.y, BTN_W, b.h)
 }
 
 /// Il punto è sul pulsante `r`: la zona cliccabile prende tutta l'altezza dell'intestazione.
@@ -335,7 +344,7 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
             }
             d.push_clip(r.x, r.y, r.w, r.h);
             let pad = style::DECK_TAB_PAD;
-            d.ui_text_sized(l, r.x + pad, r.y, r.w - pad, r.h, hex(if sel { t.fg } else { t.muted }), size, false);
+            d.ui_text_sized(l, r.x + pad, r.y, r.w - pad, r.h, hex(if sel { t.fg } else { crate::entity::style::secondary(t) }), size, false);
             d.pop_clip();
         }
         d.pop_clip();
@@ -372,17 +381,17 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
                 let lw = d.r.ui_text_width_sized(label, style::FONT_SMALL, false);
                 if lw + 40.0 < tw {
                     name_end = end - lw - style::HEADER_GAP;
-                    d.ui_text_sized(label, end - lw, ty, lw + 2.0, th, hex(t.muted), style::FONT_SMALL, false);
+                    d.ui_text_sized(label, end - lw, ty - 1.0, lw + 2.0, th, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
                 }
             }
-            let fg = hex(if focused { t.fg } else { t.muted });
+            let fg = hex(if focused { t.fg } else { crate::entity::style::secondary(t) });
             d.push_clip(x, h.y, (name_end - x).max(0.0), h.h);
-            d.ui_text_sized(v.name, x, ty, (name_end - x).max(0.0) + 8.0, th, fg, size, focused);
+            d.ui_text_sized(v.name, x, ty - 1.0, (name_end - x).max(0.0) + 8.0, th, fg, size, focused);
             if let Some(title) = v.title {
                 let tx = x + d.r.ui_text_width_sized(v.name, size, focused);
                 let room = (name_end - tx).max(0.0);
                 let text = crate::control::workspace::fit_text(&format!(" · {title}"), room, |s: &str| d.r.ui_text_width_sized(s, size, false));
-                d.ui_text_sized(&text, tx, ty, room + 8.0, th, hex(t.muted), size, false);
+                d.ui_text_sized(&text, tx, ty - 1.0, room + 8.0, th, hex(crate::entity::style::secondary(t)), size, false);
             }
             d.pop_clip();
         }
@@ -398,13 +407,7 @@ pub fn draw_drop_target(d: &mut Draw, t: &Theme, target: Rect, radius: f32) {
 
 /// Etichetta col nome del terminale trascinato, accanto al mouse (x, y).
 pub fn draw_drag_label(d: &mut Draw, t: &Theme, name: &str, x: f32, y: f32) {
-    let w = d.r.ui_text_width(name).min(240.0) + 16.0;
-    let (x, y) = (x + 14.0, y + 12.0);
-    d.fill(x, y, w, 24.0, hex(t.surface));
-    d.outline(x, y, w, 24.0, hex(t.accent), 1.0);
-    d.push_clip(x, y, w, 24.0);
-    d.ui_text(name, x + 8.0, y + 4.0, w - 12.0, 20.0, hex(t.fg));
-    d.pop_clip();
+    crate::boundary::ui::widgets::drag_label(d, t, name, x, y);
 }
 
 // ---------- menu contestuale ----------
@@ -702,7 +705,7 @@ mod tests {
         let pane = Rect::new(100.0, 50.0, 400.0, 300.0);
         let c = close_rect(pane);
         let b = bg_rect(pane);
-        assert!(c.x + c.w <= 500.0 && c.x > b.x && (c.x - (b.x + b.w) - style::HEADER_GAP).abs() < 0.01);
+        assert!(c.x + c.w <= 500.0 && c.x > b.x && (c.x - (b.x + b.w) - style::HEADER_BTN_GAP).abs() < 0.01);
         assert_eq!(button_at(pane, c.x + 2.0, 55.0), Some(HeaderBtn::Close));
         assert_eq!(button_at(pane, b.x + 2.0, 55.0), Some(HeaderBtn::Background));
         assert_eq!(button_at(pane, 150.0, 55.0), None, "sul nome");
@@ -715,37 +718,42 @@ mod tests {
         assert_eq!(button_at(narrow, close_rect(narrow).x + 2.0, 5.0), None);
     }
 
-    /// Pulsanti 20×18 centrati nell'intestazione da 22, distanti `HEADER_GAP`, dentro il bordo;
+    /// Pulsanti 24×20 centrati nell'intestazione da 28, distanti `HEADER_BTN_GAP`, dentro il bordo;
     /// la zona cliccabile prende tutta l'altezza dell'intestazione.
     #[test]
     fn header_buttons_uniform_and_centered() {
         let pane = Rect::new(10.0, 20.0, 400.0, 300.0);
         let (c, b, rr) = (close_rect(pane), bg_rect(pane), restart_rect(pane));
         for r in [c, b, rr] {
-            assert_eq!((r.w, r.h), (20.0, 18.0));
+            assert_eq!((r.w, r.h), (24.0, 20.0));
             assert_eq!(r.y - pane.y, (HEADER_H - r.h) / 2.0);
         }
         assert_eq!(pane.x + pane.w - (c.x + c.w), style::BORDER_W + style::HEADER_PAD_R);
-        assert_eq!(c.x - (b.x + b.w), style::HEADER_GAP);
-        assert_eq!(b.x - (rr.x + rr.w), style::HEADER_GAP);
+        assert_eq!(c.x - (b.x + b.w), style::HEADER_BTN_GAP);
+        assert_eq!(b.x - (rr.x + rr.w), style::HEADER_BTN_GAP);
         assert_eq!(button_at(pane, c.x + 1.0, pane.y + 0.5), Some(HeaderBtn::Close), "sopra la zona disegnata");
         assert_eq!(button_at(pane, c.x + 1.0, pane.y + HEADER_H - 0.5), Some(HeaderBtn::Close));
-        assert_eq!(button_at(pane, c.x - 2.0, pane.y + 10.0), None, "fra due pulsanti");
+        assert_eq!(button_at(pane, c.x - 1.0, pane.y + 10.0), None, "fra due pulsanti");
         assert_eq!(text_end(pane), b.x - style::HEADER_GAP);
     }
 
-    /// Intestazione da 22; il terminale (`body_rect` + 2 ai lati e + 1 sopra e sotto) resta a
-    /// `PANE_INSET` dai bordi e la sua altezza utile è quella del pane meno `FRAME_H`.
+    /// Intestazione da 28; il contenuto (`body_rect` + 2 ai lati e + 1 sopra e sotto) resta a
+    /// `PANE_INSET` dai bordi. Il testo del terminale comincia sotto il nome, respira allo stesso
+    /// modo su ogni lato e la sua area è quella del pane meno `FRAME_W` e `FRAME_H`.
     #[test]
     fn body_leaves_inset_for_rounded_corners() {
         let pane = Rect::new(0.0, 0.0, 300.0, 200.0);
-        assert_eq!(header_rect(pane).h, 22.0);
+        assert_eq!(header_rect(pane).h, 28.0);
         let b = body_rect(pane);
-        assert_eq!(b.y, 22.0);
+        assert_eq!(b.y, 28.0);
         let (term_x, term_bottom) = (b.x + 2.0, b.y + 1.0 + (b.h - 2.0));
         assert_eq!(term_x - pane.x, style::PANE_INSET);
         assert_eq!(pane.y + pane.h - term_bottom, style::PANE_INSET);
-        assert_eq!(b.h - 2.0, pane.h - FRAME_H);
+        let g = term_rect(pane);
+        assert_eq!(g, Rect::new(8.0, 32.0, 284.0, 164.0));
+        assert_eq!((g.w, g.h), (pane.w - FRAME_W, pane.h - FRAME_H));
+        assert_eq!(g.x, name_x(pane, false));
+        assert_eq!(term_rect(Rect::new(0.0, 0.0, 10.0, 10.0)).h, 0.0);
         // Pane più basso dell'intestazione: niente altezze negative.
         assert_eq!(body_rect(Rect::new(0.0, 0.0, 100.0, 10.0)).h, 0.0);
     }

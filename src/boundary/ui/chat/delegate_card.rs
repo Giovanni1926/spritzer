@@ -15,8 +15,8 @@ use crate::entity::style::{FONT_SMALL, RADIUS_CONTROL, glyph};
 use crate::entity::text::markdown;
 
 const HEAD_H: f32 = 32.0;
-const PREVIEW_H: f32 = 22.0;
-const ROW_H: f32 = 22.0;
+const PREVIEW_H: f32 = 24.0;
+const ROW_H: f32 = 24.0;
 const BUTTON_H: f32 = 24.0;
 const PAD: f32 = 12.0;
 

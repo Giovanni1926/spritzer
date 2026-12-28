@@ -12,13 +12,13 @@ use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
 
 const PANEL_W: f32 = 560.0;
-const HEAD_H: f32 = 34.0;
-const SEC_H: f32 = 22.0;
-const LINE_H: f32 = 22.0;
+const HEAD_H: f32 = 36.0;
+const SEC_H: f32 = 24.0;
+const LINE_H: f32 = 24.0;
 const DETAIL_H: f32 = 18.0;
 const FOOT_LINES: usize = 2;
 const FOOT_H: f32 = 12.0 + FOOT_LINES as f32 * 18.0;
-const PAD: f32 = 14.0;
+const PAD: f32 = 12.0;
 const BTN_W: f32 = 26.0;
 const BAR_W: f32 = 110.0;
 const PCT_W: f32 = 42.0;
@@ -187,7 +187,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
 
     d.push_clip(r.x, r.y + HEAD_H - 3.0, r.w, (l.foot_y - r.y - HEAD_H + 3.0).max(0.0));
     for (s, y) in &l.heads {
-        d.ui_text(tr(s.title()), r.x + PAD, *y + 3.0, r.w - 2.0 * PAD, SEC_H, hex(t.muted));
+        d.ui_text(tr(s.title()), r.x + PAD, *y + 3.0, r.w - 2.0 * PAD, SEC_H, hex(crate::entity::style::secondary(t)));
     }
     for (i, (row, rect)) in v.rows.iter().zip(&l.rows).enumerate() {
         let Some(b) = rect else { continue };
@@ -218,7 +218,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
         let mut end = b.x + b.w - PAD + 4.0;
         if let Some(frac) = row.frac {
             let pct_x = end - PCT_W;
-            d.ui_text(&row.right, pct_x + 4.0, b.y + 2.0, PCT_W - 4.0, LINE_H, hex(t.muted));
+            d.ui_text(&row.right, pct_x + 4.0, b.y + 2.0, PCT_W - 4.0, LINE_H, hex(crate::entity::style::secondary(t)));
             let (bx, by) = (pct_x - BAR_W, b.y + LINE_H / 2.0 - 3.0);
             d.fill(bx, by, BAR_W, 6.0, hex(t.surface));
             d.fill(bx, by, BAR_W * frac.clamp(0.0, 1.0), 6.0, hex(if v.paused { t.muted } else { t.accent }));
@@ -227,7 +227,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
             let max = ((b.w - 2.0 * PAD) * 0.6).max(0.0);
             let txt = crate::control::workspace::fit_text(&row.right, max, measure);
             let tw = measure(&txt);
-            d.ui_text(&txt, end - tw - 4.0, b.y + 2.0, tw + 4.0, LINE_H, hex(if failed { t.err } else { t.muted }));
+            d.ui_text(&txt, end - tw - 4.0, b.y + 2.0, tw + 4.0, LINE_H, hex(if failed { t.err } else { crate::entity::style::secondary(t) }));
             end -= tw + 14.0;
         }
         // Nome ed eventuale pallino «attivo».
@@ -245,7 +245,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
         if !row.detail.is_empty() {
             let dw = (b.x + b.w - PAD - name_x).max(0.0);
             let detail = crate::control::workspace::fit_text(&row.detail, dw, measure);
-            d.ui_text(&detail, name_x + 8.0, b.y + LINE_H - 2.0, dw, DETAIL_H, hex(t.muted));
+            d.ui_text(&detail, name_x + 8.0, b.y + LINE_H - 2.0, dw, DETAIL_H, hex(crate::entity::style::secondary(t)));
         }
     }
     d.pop_clip();
@@ -256,7 +256,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
     let lines = super::subagent_panel::wrap(note, r.w - 2.0 * PAD, FOOT_LINES, measure);
     let mut y = l.foot_y + 6.0;
     for line in &lines {
-        d.ui_text(line, r.x + PAD, y, r.w - 2.0 * PAD, 18.0, hex(t.muted));
+        d.ui_text(line, r.x + PAD, y, r.w - 2.0 * PAD, 18.0, hex(crate::entity::style::secondary(t)));
         y += 18.0;
     }
     d.pop_clip();

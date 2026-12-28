@@ -576,7 +576,7 @@ impl ImageViewer {
             (None, None) => {
                 let label = crate::entity::i18n::tr("Caricamento…");
                 let w2 = d.r.ui_text_width(label);
-                d.ui_text(label, center.0 - w2 / 2.0, center.1 - 10.0, w2, 20.0, hex(t.muted));
+                d.ui_text(label, center.0 - w2 / 2.0, center.1 - 10.0, w2, 20.0, hex(crate::entity::style::secondary(t)));
             }
         }
         d.pop_clip();
@@ -586,7 +586,7 @@ impl ImageViewer {
         if let Some((w, h)) = self.natural_px {
             let dims = format!("{w}×{h} px");
             let w2 = d.r.ui_text_width(&dims);
-            d.ui_text(&dims, status.x + 12.0, status.y + 3.0, w2 + 4.0, status.h, hex(t.muted));
+            d.ui_text(&dims, status.x + 12.0, status.y + 3.0, w2 + 4.0, status.h, hex(crate::entity::style::secondary(t)));
         }
         let kind = self.loose.map(str::to_string).or_else(|| self.path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_uppercase())).unwrap_or_default();
         let rail = self.slider_rail(r);
@@ -600,7 +600,7 @@ impl ImageViewer {
         let pct_col = if self.slider_focused || hover_slider { t.fg } else { t.muted };
         d.ui_text(&pct, pct_x, status.y + 3.0, pw + 4.0, status.h, hex(pct_col));
         let kw = d.r.ui_text_width(&kind);
-        d.ui_text(&kind, rail.x - SLIDER_PAD - 16.0 - kw, status.y + 3.0, kw + 4.0, status.h, hex(t.muted));
+        d.ui_text(&kind, rail.x - SLIDER_PAD - 16.0 - kw, status.y + 3.0, kw + 4.0, status.h, hex(crate::entity::style::secondary(t)));
         d.pop_clip();
     }
 }

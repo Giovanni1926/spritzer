@@ -10,16 +10,16 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::sessions::SessionInfo;
 use crate::boundary::system::usage::{self, Agent};
 use crate::boundary::ui::icons::Icon;
-use crate::boundary::ui::es;
+use crate::boundary::ui::{es, structure};
 use crate::entity::layout::Rect;
-use crate::entity::style::glyph;
+use crate::entity::style::{self, glyph};
 use crate::entity::session_groups::FolderGroups;
 use crate::entity::theme::Theme;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-const HEAD_H: f32 = 26.0;
-const ROW_H: f32 = 22.0;
+const HEAD_H: f32 = style::SECTION_H;
+const ROW_H: f32 = style::ROW_H;
 
 fn head_h() -> f32 {
     crate::boundary::ui::es(HEAD_H)
@@ -177,8 +177,8 @@ impl SessionsView {
     }
 
     fn refresh_button(r: Rect) -> Rect {
-        // Centrato nell'intestazione, che cresce con «Testo degli explorer» (a scala 1: y + 2).
-        Rect::new(r.x + r.w - 30.0, r.y + 2.0 + (head_h() - HEAD_H) / 2.0, 24.0, 22.0)
+        // Centrato nell'intestazione, che cresce con «Testo degli explorer» (a scala 1: y + 4).
+        Rect::new(r.x + r.w - 30.0, r.y + (head_h() - 24.0) / 2.0, 24.0, 24.0)
     }
 
     /// Indice (in `rows`) della riga sotto il punto.
@@ -276,12 +276,13 @@ impl SessionsView {
         let o = crate::entity::style::tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
         let hov = |y: f32, h: f32| hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + h);
-        crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, r.y + 1.0, head_h() - 1.0, hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)));
+        structure::row_hover(d, t, r.x, r.w, r.y + 2.0, head_h() - 4.0, hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)));
         let n = self.list.len();
         // Freccia (ChevronSmall da 8) ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
-        crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 10.0, r.y + 1.0, es(12.0), head_h() - 1.0), self.open, es(crate::entity::style::ICON_XS), hex(t.muted));
+        structure::column_arrow(d, t, r.x, 0.0, r.y, head_h(), self.open);
         let head = if n > 0 { format!("{} · {n}", crate::entity::i18n::tr("Sessioni")) } else { crate::entity::i18n::tr("Sessioni").to_string() };
-        crate::boundary::ui::structure::section_label(d, t, &head, r.x + 12.0 + es(14.0), r.y + 1.0, r.w - 46.0 - es(14.0), head_h() - 1.0, crate::boundary::ui::explorer_scale());
+        let text_x = structure::column_text_x(r.x);
+        structure::section_label(d, t, &head, text_x, r.y, r.x + r.w - 34.0 - text_x, head_h(), crate::boundary::ui::explorer_scale());
         let rb = Self::refresh_button(r);
         let over = hover.is_some_and(|(x, y)| rb.contains(x, y));
         crate::boundary::ui::widgets::icon_button(d, t, rb, glyph::SYNC, glyph::Size::Column, glyph::Zone::Chrome, over, hex(if over { t.fg } else { t.muted }));
@@ -293,44 +294,49 @@ impl SessionsView {
         let rows = self.rows();
         if rows.is_empty() {
             let msg = if self.loaded { "nessuna sessione in questa cartella" } else { "lettura delle sessioni…" };
-            d.etext(crate::entity::i18n::tr(msg), r.x + 12.0, top, r.w - 24.0, row_h(), hex(t.muted));
+            d.etext(crate::entity::i18n::tr(msg), text_x, structure::row_text_y(top, row_h()), r.x + r.w - style::COLUMN_PAD_X - text_x, row_h(), hex(crate::entity::style::secondary(t)));
         }
         let fit = Self::rows_fit(r);
         for (k, row) in rows.iter().skip(self.scroll).take(fit).enumerate() {
             let y = top + k as f32 * row_h();
-            crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h(), hov(y, row_h()));
+            structure::row_hover(d, t, r.x, r.w, y, row_h(), hov(y, row_h()));
+            let ty = structure::row_text_y(y, row_h());
+            // Titolo del gruppo, dopo il suo segno (icona dell'agente o quadratino).
+            let group_x = text_x + es(20.0);
+            let end = r.x + r.w - style::COLUMN_PAD_X;
             match *row {
                 Row::UserGroup(gi, count) => {
                     let name = &self.groups.groups[gi].name;
                     let open = !self.closed_groups.contains(name);
-                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 6.0, y, es(12.0), row_h()), open, es(crate::entity::style::ICON_XS), hex(t.muted));
-                    d.fill_round(r.x + es(25.0), y + es(6.0), es(10.0), es(10.0), 2.0, hex(t.accent));
-                    d.etext(&format!("{name}  {count}"), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
+                    structure::column_arrow(d, t, r.x, 0.0, y, row_h(), open);
+                    d.fill_round(text_x + es(3.0), y + (row_h() - es(10.0)) / 2.0, es(10.0), es(10.0), es(style::RADIUS_CONTROL) / 2.0, hex(t.accent));
+                    d.etext(&format!("{name}  {count}"), group_x, ty, end - group_x, row_h(), hex(t.fg));
                 }
                 Row::Group(a, count) => {
                     let open = !self.closed.contains(&a);
-                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 6.0, y, es(12.0), row_h()), open, es(crate::entity::style::ICON_XS), hex(t.muted));
-                    Icon::agent(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
-                    d.etext(&format!("{}  {count}", agent_label(a)), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
+                    structure::column_arrow(d, t, r.x, 0.0, y, row_h(), open);
+                    Icon::agent(a).draw(d, t, text_x, y + (row_h() - es(16.0)) / 2.0, es(16.0), 1.0);
+                    d.etext(&format!("{}  {count}", agent_label(a)), group_x, ty, end - group_x, row_h(), hex(t.fg));
                 }
                 Row::Session(i, grouped) => {
                     let s = &self.list[i];
-                    let mut x0 = r.x + es(30.0);
+                    let mut x0 = text_x;
                     if s.active_pid.is_some() {
-                        d.fill_round(r.x + es(18.0), y + row_h() / 2.0 - es(3.0), es(6.0), es(6.0), es(3.0), hex(t.ok));
+                        d.ellipse(structure::column_mark_x(r.x), y + row_h() / 2.0, es(3.0), es(3.0), hex(t.ok), None);
                     }
                     if grouped {
-                        Icon::agent(s.agent).draw(d, t, x0, y + es(4.0), es(14.0), 1.0);
+                        Icon::agent(s.agent).draw(d, t, x0, y + (row_h() - es(14.0)) / 2.0, es(14.0), 1.0);
                         x0 += es(20.0);
                     }
                     let age = age_text(now, s.modified);
                     let aw = d.r.etext_width(&age);
-                    let right = r.x + r.w - 8.0;
+                    let right = end;
                     let room = (right - x0 - aw - 8.0).max(0.0);
                     let title = self.groups.custom_name(&s.key()).unwrap_or(&s.title);
-                    d.etext(title, x0, y + es(2.0), room, row_h(), hex(t.fg));
+                    let title = crate::control::workspace::fit_text(title, room, |s: &str| d.r.etext_width(s));
+                    d.etext(&title, x0, ty, room, row_h(), hex(t.fg));
                     if right - aw > x0 + 40.0 {
-                        d.etext(&age, right - aw, y + es(2.0), aw + 2.0, row_h(), hex(t.muted));
+                        d.etext(&age, right - aw, ty, aw + 2.0, row_h(), hex(crate::entity::style::secondary(t)));
                     }
                 }
             }
@@ -339,7 +345,7 @@ impl SessionsView {
             let track = fit as f32 * row_h();
             let h = (track * fit as f32 / rows.len() as f32).max(10.0);
             let y = top + (track - h) * self.scroll as f32 / (rows.len() - fit) as f32;
-            d.fill(r.x + r.w - 5.0, y, 3.0, h, hex(t.surface));
+            structure::column_thumb(d, t, r.x, r.w, y, h);
         }
         d.pop_clip();
     }

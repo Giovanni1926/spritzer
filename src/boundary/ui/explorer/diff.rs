@@ -198,7 +198,7 @@ impl DiffView {
         if !self.loading {
             let counts = format!("+{} −{}", self.adds, self.dels);
             let cw = d.r.ui_text_width(&counts);
-            d.ui_text(&counts, header.x + header.w - 44.0 - cw, header.y + 9.0, cw + 4.0, 18.0, hex(t.muted));
+            d.ui_text(&counts, header.x + header.w - 44.0 - cw, header.y + 9.0, cw + 4.0, 18.0, hex(crate::entity::style::secondary(t)));
         }
         let close = self.close_btn(header);
         let hovered = hover.is_some_and(|(x, y)| close.contains(x, y));
@@ -211,10 +211,10 @@ impl DiffView {
             d.fill(body.x, body.y, body.w, body.h, hex(t.bg));
             let label = crate::entity::i18n::tr("Caricamento…");
             let lw = d.r.ui_text_width(label);
-            d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(t.muted));
+            d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(crate::entity::style::secondary(t)));
             d.pop_clip();
             d.fill(status.x, status.y, status.w, status.h, hex(t.bg));
-            d.ui_text(label, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(t.muted));
+            d.ui_text(label, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(crate::entity::style::secondary(t)));
             d.pop_clip();
             return;
         }
@@ -231,7 +231,7 @@ impl DiffView {
             d.ui_text(e, body.x + 14.0, body.y + 10.0, body.w - 28.0, 20.0, hex(t.err));
         } else if self.lines.is_empty() {
             let label = crate::entity::i18n::tr("(nessuna differenza)");
-            d.ui_text(label, body.x + 14.0, body.y + 10.0, body.w - 28.0, 20.0, hex(t.muted));
+            d.ui_text(label, body.x + 14.0, body.y + 10.0, body.w - 28.0, 20.0, hex(crate::entity::style::secondary(t)));
         }
         let first = (self.scroll / lh).floor().max(0.0) as usize;
         let last = (first + (body.h / lh).ceil() as usize + 1).min(self.lines.len());
@@ -266,7 +266,7 @@ impl DiffView {
         // Barra di stato.
         d.fill(status.x, status.y, status.w, status.h, hex(t.bg));
         let left = format!("diff · {} righe · +{} −{}", self.lines.len(), self.adds, self.dels);
-        d.ui_text(&left, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(t.muted));
+        d.ui_text(&left, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(crate::entity::style::secondary(t)));
         d.pop_clip();
     }
 }

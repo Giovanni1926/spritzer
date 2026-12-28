@@ -399,7 +399,7 @@ impl Pick {
             icon.draw(d, t, x, r.y + (r.h - PICK_ICON) / 2.0, PICK_ICON, 1.0);
             x += PICK_ICON + PICK_GAP;
         }
-        let fg = hex(if self.state.is_some() { t.fg } else { t.muted });
+        let fg = hex(if self.state.is_some() { t.fg } else { crate::entity::style::secondary(t) });
         d.push_clip(x, r.y, self.name_w + 1.0, r.h);
         d.ui_text_sized(&self.name, x, ty, 600.0, 20.0, fg, style::FONT_BODY, false);
         d.pop_clip();
@@ -407,7 +407,7 @@ impl Pick {
         if let Some((label, w)) = &self.state {
             d.ellipse(x + PICK_DOT / 2.0, r.cy(), PICK_DOT / 2.0, PICK_DOT / 2.0, dot, None);
             x += PICK_DOT + PICK_GAP;
-            d.ui_text_sized(label, x, ty, w + 4.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+            d.ui_text_sized(label, x, ty, w + 4.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
         }
         d.pop_clip();
     }
@@ -508,7 +508,7 @@ impl PromptView {
         widgets::icon(d, icon, Rect::new(r.x + 7.0, r.y, 12.0, r.h), Size::Header, hex(color));
         let ty = style::center_y(r.y, r.h, 18.0);
         d.push_clip(r.x + 24.0, r.y, (r.w - 28.0).max(0.0), r.h);
-        d.ui_text_sized(label, r.x + 24.0, ty, (r.w - 28.0).max(0.0), 20.0, hex(t.fg), style::FONT_BODY, false);
+        d.ui_text_sized(label, r.x + 24.0, ty, (r.w - 28.0).max(0.0), 16.0, hex(t.fg), style::FONT_BODY, false);
         d.pop_clip();
     }
 
@@ -516,20 +516,20 @@ impl PromptView {
         let ty = style::center_y(r.y, r.h, 18.0);
         d.push_clip(r.x, r.y, r.w, r.h);
         let mut x = r.x;
-        d.ui_text_sized(&info.tokens, x, ty, info.tokens_w + 4.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+        d.ui_text_sized(&info.tokens, x, ty, info.tokens_w + 4.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
         x += info.tokens_w;
         if let Some(saving) = &info.saving
             && x + INFO_GAP + info.saving_w <= r.x + r.w + 0.5
         {
             x += INFO_GAP;
-            d.ui_text_sized(saving, x, ty, info.saving_w + 4.0, 20.0, hex(t.ok), style::FONT_BODY, true);
+            d.ui_text_sized(saving, x, ty, info.saving_w + 4.0, 16.0, hex(t.ok), style::FONT_BODY, true);
             x += info.saving_w;
         }
         if let Some(cost) = &info.cost
             && x + INFO_COST_GAP + info.cost_w <= r.x + r.w + 0.5
         {
             x += INFO_COST_GAP;
-            d.ui_text_sized(cost, x, ty, info.cost_w + 4.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+            d.ui_text_sized(cost, x, ty, info.cost_w + 4.0, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_BODY, false);
         }
         d.pop_clip();
     }

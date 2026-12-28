@@ -591,7 +591,7 @@ impl Log {
         if self.track.slots().is_empty() && self.tail == 0.0 {
             let text = fill("Scrivi il primo messaggio a {}.", &[engine.name()]);
             let w = d.r.ui_text_width_sized(&text, FONT, false).min(col.w);
-            d.ui_text_sized(&text, col.x + (col.w - w) / 2.0, area.y + area.h / 2.0 - 10.0, w + 2.0, 20.0, hex(t.muted), FONT, false);
+            d.ui_text_sized(&text, col.x + (col.w - w) / 2.0, area.y + area.h / 2.0 - 10.0, w + 2.0, 20.0, hex(crate::entity::style::secondary(t)), FONT, false);
         }
         let seen = self.track.visible();
         for s in &self.track.slots()[seen] {

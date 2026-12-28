@@ -5,6 +5,7 @@
 //! Le misure e i toni sono in `src/entity/style.rs`; qui c'è solo il disegno.
 
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::{es, widgets};
 use crate::entity::geom::Color;
 use crate::entity::layout::Rect;
 use crate::entity::style::{self, TabLook, Tones};
@@ -17,7 +18,36 @@ use crate::entity::theme::Theme;
 #[allow(clippy::too_many_arguments)]
 pub fn section_label(d: &mut Draw, t: &Theme, text: &str, x: f32, top: f32, w: f32, h: f32, scale: f32) {
     let o = style::tones(t);
-    d.ui_text_sized(text, x, top, w.max(0.0), h, hex(o.section), style::FONT_SMALL * scale, true);
+    // 1 DIP sopra il centro della riga del font: è lì che stanno le lettere rispetto alle icone.
+    d.ui_text_sized(text, x, top - 1.0, w.max(0.0), h, hex(o.section), style::FONT_SMALL * scale, true);
+}
+
+/// Ordinata del testo degli explorer (12 DIP, riga da 16) centrato nella riga (`y`, `h`).
+pub fn row_text_y(y: f32, h: f32) -> f32 {
+    y + (h - es(style::ROW_LINE_H)) / 2.0
+}
+
+/// Ascissa di titoli e nomi nella colonna che comincia a `col_x`: la stessa in ogni sezione.
+pub fn column_text_x(col_x: f32) -> f32 {
+    col_x + style::COLUMN_PAD_X + es(style::COLUMN_TEXT_X - style::COLUMN_PAD_X)
+}
+
+/// Centro della fascia di frecce e pallini della colonna che comincia a `col_x`.
+pub fn column_mark_x(col_x: f32) -> f32 {
+    col_x + style::COLUMN_PAD_X + es(style::COLUMN_ARROW_W) / 2.0
+}
+
+/// Freccia di una riga o di una sezione (`y`, `h`) nella sua fascia della colonna, spostata di
+/// `indent` (livello dell'albero).
+#[allow(clippy::too_many_arguments)]
+pub fn column_arrow(d: &mut Draw, t: &Theme, col_x: f32, indent: f32, y: f32, h: f32, open: bool) {
+    let r = Rect::new(col_x + style::COLUMN_PAD_X + indent, y, es(style::COLUMN_ARROW_W), h);
+    widgets::tree_arrow(d, r, open, es(style::glyph::Size::Arrow.dip()), hex(t.muted));
+}
+
+/// Cursore della barra di scorrimento sottile al bordo destro di una colonna.
+pub fn column_thumb(d: &mut Draw, t: &Theme, col_x: f32, col_w: f32, y: f32, h: f32) {
+    d.fill_round(col_x + col_w - 5.0, y, 3.0, h, 1.5, hex(t.muted).with_alpha(0.35));
 }
 
 /// Riga di colonna evidenziata (selezionata o sotto il mouse) nella colonna (`col_x`, `col_w`):
@@ -63,7 +93,7 @@ pub fn tab_face(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, look: TabLook, acce
         let i = indicator.unwrap_or_else(|| style::tab_indicator(r));
         d.fill_round(i.x, i.y, i.w, i.h, i.h / 2.0, hex(if accent_on { t.accent } else { t.muted }));
     }
-    hex(look.text(t, o))
+    hex(look.text(t))
 }
 
 /// Fondo del pulsante «×» di una tab sotto il mouse: riquadro con raggio 4 in `border`, che si

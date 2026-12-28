@@ -416,7 +416,7 @@ impl TablePopup {
             let (color, bold, italic) = match l.kind {
                 LineKind::Section => (t.accent, true, false),
                 LineKind::Row | LineKind::Blank => (t.fg, false, false),
-                LineKind::Note => (t.muted, false, true),
+                LineKind::Note => (crate::entity::style::secondary(t), false, true),
                 LineKind::Error => (t.err, false, false),
             };
             let tw = longest + 4.0 * self.adv;
@@ -436,7 +436,7 @@ impl TablePopup {
         if total > b.h && b.h > 0.0 {
             let th = (b.h * b.h / total).max(18.0);
             let ty = b.y + (b.h - th) * (self.sy / (total - b.h).max(1.0)).min(1.0);
-            d.fill_round(x + w - 6.0, ty, 4.0, th, 2.0, hex(o.border_strong));
+            crate::boundary::ui::widgets::thin_thumb(d, t, x + w, ty, th);
         }
     }
 }

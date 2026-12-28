@@ -125,16 +125,16 @@ pub(super) fn draw_tabs(pv: &mut PromptView, d: &mut Draw, t: &Theme, plan: &Pla
             } else if hov {
                 d.fill_round(rect.x, rect.y, rect.w, rect.h, style::RADIUS_POPUP, hex(o.hover_raised));
             }
-            let fg = if active { t.fg } else { t.muted };
+            let fg = if active { t.fg } else { crate::entity::style::secondary(t) };
             let ty = style::center_y(rect.y, rect.h, 18.0);
             let mut tx = rect.x + pad;
-            d.ui_text_sized(&it.label, tx, ty, piece.label_w + 4.0, 20.0, hex(fg), style::FONT_BODY, active);
+            d.ui_text_sized(&it.label, tx, ty, piece.label_w + 4.0, 16.0, hex(fg), style::FONT_BODY, active);
             tx += piece.label_w;
             if let Some(extra) = &it.extra
                 && show_extra
             {
                 tx += 6.0;
-                d.ui_text_sized(extra, tx, ty, piece.extra_w, 20.0, hex(t.muted), style::FONT_SMALL, false);
+                d.ui_text_sized(extra, tx, ty, piece.extra_w, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
                 tx += piece.extra_w - 6.0;
             }
             if let Some(badge) = &it.badge
@@ -144,7 +144,7 @@ pub(super) fn draw_tabs(pv: &mut PromptView, d: &mut Draw, t: &Theme, plan: &Pla
                 let bw = (piece.badge_w - 6.0).max(16.0);
                 let br = Rect::new(tx, rect.y + (rect.h - 16.0) / 2.0, bw, 16.0);
                 d.fill_round(br.x, br.y, br.w, br.h, br.h / 2.0, hex(t.warn));
-                let bty = style::center_y(br.y, br.h, 14.0);
+                let bty = br.y - 0.5;
                 let btw = badge_text_width(d, badge);
                 d.ui_text_sized(badge, br.x + ((br.w - btw) / 2.0).max(2.0), bty, br.w, 16.0, hex(o.canvas), style::FONT_SMALL, true);
             } else if it.ok
@@ -191,12 +191,12 @@ pub(super) fn draw_after_head(
     let title = tr("Quello che riceve l'agente");
     let title_w = d.r.ui_text_width_sized(title, style::FONT_SMALL, true);
     d.push_clip(r.x + PAD, r.y, label_w, h);
-    d.ui_text_sized(title, r.x + PAD, ty, label_w + 4.0, 20.0, hex(t.fg), style::FONT_SMALL, true);
+    d.ui_text_sized(title, r.x + PAD, ty, label_w + 4.0, 16.0, hex(t.fg), style::FONT_SMALL, true);
     let sub = tr("Le modifiche fatte da Spritzer si annullano una per una.");
     let sx = r.x + PAD + title_w + 10.0;
     let room = (r.x + PAD + label_w - sx).max(0.0);
     if room >= 60.0 {
-        d.ui_text_sized(sub, sx, ty, room, 20.0, hex(t.muted), style::FONT_SMALL, false);
+        d.ui_text_sized(sub, sx, ty, room, 16.0, hex(crate::entity::style::secondary(t)), style::FONT_SMALL, false);
     }
     d.pop_clip();
     (editor, button)
