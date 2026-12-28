@@ -12,6 +12,9 @@
 //! schede nella chat delegante e nel suo pane (#263): le modifiche sicure al progetto in «Accetta
 //! le modifiche»/«Automatica» passano da sole, il resto aspetta l'utente; le regole «Consenti
 //! sempre» del delegato sono sue e valgono fino alla fine della delega.
+//!
+//! Se il delegante chiude il turno lasciando deleghe in corso, quando sono finite tutte riceve un
+//! solo messaggio con i resoconti che non ha letto (#289, regola in `entity::chat::wake`).
 
 use super::App;
 use super::chat_glue::ChatPane;
@@ -31,6 +34,7 @@ use crate::entity::chat::delegation::{
 };
 use crate::entity::chat::options::Catalog;
 use crate::entity::chat::project_agents::{ProjectAgent, same_name};
+use crate::entity::chat::wake::{self, ReportWake};
 use crate::entity::chat::{
     ChatCommand, ChatError, ChatEvent, Conversation, Engine, EntryKind, ErrorKind, Pending, PermissionMode, Recorded, Reply, Rule,
     TurnEnd, UserMessage,
@@ -249,6 +253,10 @@ struct DelegateRun {
     /// invio non fallisce.
     waiters: Vec<Sender<BridgeEvent>>,
     last_result: Option<String>,
+    /// Il delegante ha già ricevuto `last_result` (#289).
+    report_read: bool,
+    /// Che cosa fa il resoconto se il delegante non l'ha letto (#289).
+    wake: ReportWake,
 }
 
 impl DelegateRun {
@@ -277,6 +285,8 @@ impl DelegateRun {
         self.last_error = None;
         self.denials.clear();
         self.last_result = None;
+        self.report_read = false;
+        self.wake = ReportWake::Wakes;
         self.status = None;
         self.state = DelegateStatus::Running;
         self.ended_at = None;
@@ -330,6 +340,11 @@ fn reply_done(reply: Sender<BridgeEvent>, text: impl Into<String>, is_error: boo
     let _ = reply.send(BridgeEvent::Done { text: text.into(), is_error });
 }
 
+/// Consegna un resoconto al delegante. `false` se la chiamata non aspettava più.
+fn deliver(reply: &Sender<BridgeEvent>, text: &str) -> bool {
+    reply.send(BridgeEvent::Done { text: text.to_string(), is_error: false }).is_ok()
+}
+
 fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Finalized {
     let entries = run.conversation.entries();
     let from = run.turn_from.min(entries.len());
@@ -356,6 +371,10 @@ fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Fina
     let detail = (!details.is_empty()).then(|| details.join(" · "));
     let can_continue = run.session.is_some() || run.conversation.session().is_some();
     let text = delegation::format_finished(&run.id, &run.agent.name, run.agent.engine, outcome, &files, detail.as_deref(), &report, can_continue);
+    // Il delegato può continuare da solo dopo la fine del turno: il resoconto nuovo è da leggere.
+    if run.last_result.as_ref() != Some(&text) {
+        run.report_read = false;
+    }
     run.last_result = Some(text.clone());
     run.status = None;
     run.state = DelegateStatus::from_outcome(outcome);
@@ -363,7 +382,7 @@ fn finalize_run(run: &mut DelegateRun, end: TurnEnd, note: Option<&str>) -> Fina
     run.report = Some(report);
     run.detail = detail;
     for w in run.waiters.drain(..) {
-        reply_done(w, text.clone(), false);
+        run.report_read |= deliver(&w, &text);
     }
     let notice = (outcome == DelegateOutcome::Error).then(|| match &run.last_error {
         Some(e) => ChatError {
@@ -520,11 +539,15 @@ impl DelegateHub {
         self.server = None;
     }
 
-    /// Il delegante è stato fermato: ferma anche tutti i delegati che stanno lavorando.
+    /// Il delegante è stato fermato: ferma anche tutti i delegati che stanno lavorando. I resoconti
+    /// avuti finora non lo risvegliano più (#289).
     pub fn interrupt(&mut self, pane: u32) {
         let Some(slot) = self.slots.get_mut(&pane) else { return };
-        for run in slot.runs.iter_mut().filter(|r| r.working()) {
-            let _ = stop_run(run, &mut self.keys, "interrotto perché il delegante è stato fermato");
+        for run in &mut slot.runs {
+            if run.working() {
+                let _ = stop_run(run, &mut self.keys, "interrotto perché il delegante è stato fermato");
+            }
+            run.wake = ReportWake::Silent;
         }
     }
 
@@ -806,6 +829,8 @@ impl DelegateHub {
             conflicts: Vec::new(),
             waiters,
             last_result: None,
+            report_read: false,
+            wake: ReportWake::Wakes,
         };
         if let Some(slot) = self.slots.get_mut(&pane) {
             slot.runs.push(run);
@@ -871,7 +896,7 @@ impl DelegateHub {
             return;
         };
         if let Some(text) = &run.last_result {
-            reply_done(reply, text.clone(), false);
+            run.report_read |= deliver(&reply, text);
         } else if run.working() {
             let _ = reply.send(BridgeEvent::Started { id: run.id.clone() });
             run.waiters.push(reply);
@@ -889,7 +914,7 @@ impl DelegateHub {
             Some(text) if !run.working() => text.clone(),
             _ => stop_run(run, &mut self.keys, "fermato con `delegate_stop`").text,
         };
-        reply_done(reply, text, false);
+        run.report_read |= deliver(&reply, &text);
     }
 
     /// Schede delle deleghe della conversazione `pane`, in ordine di avvio.
@@ -985,6 +1010,7 @@ impl DelegateHub {
     pub fn stop_ui(&mut self, pane: u32, id: &str) -> bool {
         let Some(run) = self.slots.get_mut(&pane).and_then(|s| s.run_mut(id)).filter(|r| r.working()) else { return false };
         let _ = stop_run(run, &mut self.keys, "fermato dall'utente");
+        run.wake = ReportWake::Joins;
         true
     }
 
@@ -1017,7 +1043,11 @@ impl DelegateHub {
         let now = now_ms();
         let run = self.run_mut(pane, id).ok_or_else(gone)?;
         if !run.working() {
+            // La fa ripartire l'utente: il delegante si risveglia solo se aspettava già questo
+            // resoconto (#289).
+            let awaited = !run.report_read && run.wake == ReportWake::Wakes;
             run.begin_turn(now);
+            run.wake = if awaited { ReportWake::Wakes } else { ReportWake::Joins };
         }
         let out = run.conversation.send(UserMessage::text(text), now);
         run.send(out.commands);
@@ -1028,12 +1058,12 @@ impl DelegateHub {
     /// si è appena chiuso. Il ponte non aspetta più la chiamata: chi la serviva sparisce da
     /// `waiters` al primo invio fallito, senza toccare le altre in attesa della stessa delega.
     fn handle_still_working(&mut self, token: &str, id: Option<String>, reply: Sender<(String, bool)>) {
-        let slot = self.pane_of_token(token).and_then(|pane| self.slots.get(&pane));
+        let slot = self.pane_of_token(token).and_then(|pane| self.slots.get_mut(&pane));
         let answer = match (slot, id) {
             (None, _) => ("Token di delega non valido o conversazione chiusa.".to_string(), true),
             // La chiamata non ha fatto in tempo a sapere il suo id.
             (Some(slot), None) => (delegation::format_not_started(&slot.known()), true),
-            (Some(slot), Some(id)) => match slot.run(&id) {
+            (Some(slot), Some(id)) => match slot.run_mut(&id) {
                 None => (delegation::unknown_delegate(&id, &slot.known()), true),
                 Some(run) if run.working() => {
                     let elapsed = run.turn_started.elapsed().as_secs();
@@ -1043,12 +1073,31 @@ impl DelegateHub {
                     (delegation::format_still_working(&run.id, &run.agent.name, run.agent.engine, elapsed, &activity, &files), false)
                 }
                 Some(run) => match &run.last_result {
-                    Some(text) => (text.clone(), false),
+                    Some(text) => {
+                        run.report_read = true;
+                        (text.clone(), false)
+                    }
                     None => (format!("La delega {id} non è in corso."), true),
                 },
             },
         };
         let _ = reply.send(answer);
+    }
+
+    /// Messaggio che risveglia il delegante `pane`, se è il momento (#289): da chiamare quando
+    /// cambia una delega o finisce il turno del delegante, la cui conversazione è `delegator`. I
+    /// resoconti che contiene risultano letti: ognuno risveglia una volta sola.
+    pub fn wake_message(&mut self, pane: u32, delegator: &Conversation) -> Option<UserMessage> {
+        let slot = self.slots.get_mut(&pane)?;
+        let runs: Vec<wake::RunState> =
+            slot.runs.iter().map(|r| wake::RunState { working: r.working(), read: r.report_read, wake: r.wake }).collect();
+        let mut reports = Vec::new();
+        for i in wake::due(wake::is_free(delegator), &runs) {
+            let run = &mut slot.runs[i];
+            run.report_read = true;
+            reports.extend(run.last_result.clone());
+        }
+        (!reports.is_empty()).then(|| wake::message(&reports))
     }
 
     /// Elabora eventi dei delegati e chiamate del ponte MCP. `parents` fornisce la vista della
@@ -1334,6 +1383,19 @@ impl App {
         if redraw {
             self.invalidate();
         }
+        self.delegate_resume();
+    }
+
+    /// Fa riprendere i deleganti che avevano chiuso il turno e le cui deleghe sono finite tutte
+    /// (#289). Parte come un messaggio dell'utente, senza toccare il campo né lo scorrimento.
+    pub(super) fn delegate_resume(&mut self) {
+        for pane in self.delegate.panes() {
+            let id = PaneId(pane);
+            let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { continue };
+            if let Some(message) = self.delegate.wake_message(pane, &chat.conversation) {
+                self.chat_act(id, |c, now| c.send(message, now));
+            }
+        }
     }
 
     /// Una delega chiede un permesso: solo qui suona e lampeggia la taskbar (#262).
@@ -1513,6 +1575,8 @@ mod tests {
             conflicts: Vec::new(),
             waiters: Vec::new(),
             last_result: None,
+            report_read: false,
+            wake: ReportWake::Wakes,
         };
         hub.slots.insert(1, Slot { token: "t".into(), next_run: 1, runs: vec![run] });
         hub
@@ -1860,6 +1924,127 @@ mod tests {
         assert_eq!(b.statuses(), pairs(&[("d1", DelegateStatus::Finished), ("d2", DelegateStatus::Running)]));
         // Mentre lavora non si può scrivergli dagli strumenti.
         assert!(got(&b.call("delegate_message", json!({ "id": "d2", "text": "x" }))).done.unwrap().1);
+    }
+
+    // ---------- risveglio del delegante (#289) ----------
+
+    impl Bench {
+        /// Delega senza aspettare.
+        fn launch(&mut self, model: &str) {
+            let _ = self.call("delegate", json!({ "engine": "opencode", "model": model, "task": "x", "wait": false }));
+        }
+
+        fn wake(&mut self, delegator: &Conversation) -> Option<UserMessage> {
+            self.hub.wake_message(1, delegator)
+        }
+    }
+
+    fn turn_open() -> Conversation {
+        let mut c = Conversation::new(PermissionMode::Ask);
+        c.send(UserMessage::text("delega"), 1);
+        c
+    }
+
+    fn turn_closed() -> Conversation {
+        let mut c = turn_open();
+        c.apply(END, 2);
+        c
+    }
+
+    #[test]
+    fn due_deleghe_finite_a_turno_chiuso_risvegliano_una_volta_sola() {
+        let mut b = Bench::new("risveglio");
+        b.launch("uno");
+        b.launch("due");
+        let mut chat = turn_closed();
+        b.events(vec![("d1", said("Fatto uno.")), ("d1", END)]);
+        assert_eq!(b.wake(&chat), None, "una lavora ancora");
+        b.events(vec![("d2", said("Fatto due.")), ("d2", END)]);
+        let m = b.wake(&chat).expect("tutte finite");
+        assert_eq!((m.from.as_deref(), m.reports), (Some("Spritzer"), 2));
+        assert!(m.text.contains("Fatto uno.") && m.text.contains("Fatto due."), "{}", m.text);
+        assert_eq!(b.wake(&chat), None, "nessun doppio invio");
+        // Il delegante riprende e chiude di nuovo il turno: non c'è altro da leggere.
+        chat.send(m, 3);
+        chat.apply(END, 4);
+        assert_eq!(b.wake(&chat), None);
+        // Un turno nuovo dello stesso delegato è un resoconto nuovo.
+        drop(b.call("delegate_message", json!({ "id": "d1", "text": "ora i test" })));
+        assert_eq!(b.wake(&chat), None);
+        b.events(vec![("d1", ChatEvent::TextDone { item: "t2".into(), text: Some("Test scritti.".into()) }), ("d1", END)]);
+        let m = b.wake(&chat).expect("nessuno aspettava più la chiamata");
+        assert!(m.reports == 1 && m.text.contains("Test scritti.") && !m.text.contains("Fatto due."), "{}", m.text);
+    }
+
+    #[test]
+    fn i_resoconti_gia_letti_non_si_rimandano() {
+        let mut b = Bench::new("letti");
+        // Letto da chi aspettava, con `delegate_result` e con la risposta a tempo scaduto.
+        let waiting = b.delegate("uno");
+        b.launch("due");
+        b.launch("tre");
+        b.launch("quattro");
+        for id in ["d1", "d2", "d3", "d4"] {
+            b.events(vec![(id, said("Fatto.")), (id, END)]);
+        }
+        assert!(got(&waiting).done.is_some());
+        assert!(got(&b.call("delegate_result", json!({ "id": "d2" }))).done.is_some());
+        let (tx, rx) = channel();
+        b.hub.handle_still_working("t", Some("d3".into()), tx);
+        assert!(!rx.try_recv().unwrap().1);
+        assert_eq!(b.wake(&turn_open()), None, "si guarda alla fine del turno");
+        let m = b.wake(&turn_closed()).unwrap();
+        assert!(m.reports == 1 && m.text.contains("Delega d4"), "{}", m.text);
+
+        b.launch("cinque");
+        b.events(vec![("d5", END)]);
+        let _ = got(&b.call("delegate_result", json!({ "id": "d5" })));
+        assert_eq!(b.wake(&turn_closed()), None, "letto tutto: nessun risveglio");
+    }
+
+    #[test]
+    fn chi_non_aspetta_piu_non_ha_letto_il_resoconto() {
+        let mut b = Bench::new("scaduta");
+        drop(b.delegate("uno"));
+        b.events(vec![("d1", said("Fatto.")), ("d1", END)]);
+        assert_eq!(b.wake(&turn_closed()).map(|m| m.reports), Some(1));
+    }
+
+    #[test]
+    fn ferma_non_risveglia_da_sola_e_l_interruzione_mai() {
+        let mut b = Bench::new("fermate");
+        b.launch("uno");
+        assert!(b.hub.stop_ui(1, "d1"));
+        assert_eq!(b.wake(&turn_closed()), None, "fermata dall'utente, da sola");
+        b.launch("due");
+        b.events(vec![("d2", said("Fatto due.")), ("d2", END)]);
+        let m = b.wake(&turn_closed()).unwrap();
+        assert!(m.reports == 2 && m.text.contains("Esito: interrotto") && m.text.contains("Fatto due."), "{}", m.text);
+
+        b.launch("tre");
+        b.launch("quattro");
+        b.events(vec![("d3", said("Fatto.")), ("d3", END)]);
+        b.hub.interrupt(1);
+        assert_eq!(b.wake(&turn_closed()), None, "neanche dopo il messaggio successivo dell'utente");
+        assert!(got(&b.call("delegate_result", json!({ "id": "d3" }))).done.unwrap().0.contains("Fatto."), "si può ancora chiedere");
+    }
+
+    #[test]
+    fn un_delegato_ripreso_dall_utente_non_risveglia_chi_aveva_gia_letto() {
+        let mut b = Bench::new("ripreso");
+        b.launch("uno");
+        b.events(vec![("d1", END)]);
+        assert!(got(&b.call("delegate_result", json!({ "id": "d1" }))).done.is_some());
+        let parent = b.parent.clone();
+        b.hub.user_message(1, "d1", "ancora", &Config::default(), None, &parent).unwrap();
+        b.launch("due");
+        b.events(vec![("d2", said("Fatto due.")), ("d2", END)]);
+        assert_eq!(b.wake(&turn_closed()), None, "d1 lavora ancora");
+        b.events(vec![("d1", said("Ancora fatto.")), ("d1", END)]);
+        assert_eq!(b.wake(&turn_closed()).map(|m| m.reports), Some(2), "accompagna l'altra");
+        b.hub.user_message(1, "d1", "e poi", &Config::default(), None, &parent).unwrap();
+        b.events(vec![("d1", END)]);
+        assert_eq!(b.wake(&turn_closed()), None, "da sola no");
     }
 
     #[test]

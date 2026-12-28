@@ -84,7 +84,8 @@ impl App {
             app.chat_put(id, cwd.to_string(), engine, file, events);
             Ok(())
         });
-        if let (Some(chat), Some(m)) = (new.and_then(|id| self.chat_mut(id)), last) {
+        // I resoconti mandati da Spritzer (#289) non sono un messaggio da riscrivere.
+        if let (Some(chat), Some(m)) = (new.and_then(|id| self.chat_mut(id)), last.filter(|m| m.reports == 0)) {
             // Non passa da `chat_insert`: un messaggio che comincia con `/` avvierebbe l'agente.
             chat.view.composer.insert(&m.text);
             m.attachments.into_iter().filter(|a| Path::new(&a.path).is_file()).for_each(|a| chat.view.composer.attached.add(a));

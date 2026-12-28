@@ -155,7 +155,9 @@ all'utente prima di avviare un'altra delega. Puoi avere più deleghe al lavoro i
 lo stesso agente, ognuna con il suo id. Lavorano tutte nella stessa cartella: dividi i compiti in \
 modo che non tocchino gli stessi file. Per avviarle in parallelo chiama `delegate` più volte insieme, \
 oppure con `wait: false`, che risponde subito con l'id e ti lascia proseguire; poi raccogli ogni \
-resoconto con `delegate_result(id)` prima di concludere. In modalità «Pianifica» non si delega. Se \
+resoconto con `delegate_result(id)` prima di concludere. Se chiudi il turno con deleghe ancora in \
+corso, quando sono finite tutte Spritzer ti manda un solo messaggio con i resoconti che non hai \
+letto e riprendi da lì. In modalità «Pianifica» non si delega. Se \
 un compito lungo risponde \
 «ancora al lavoro» con un id, chiama `delegate_result(id)` per continuare ad attendere; per dare \
 istruzioni successive allo stesso delegato usa `delegate_message(id, text)`; per fermarlo usa \

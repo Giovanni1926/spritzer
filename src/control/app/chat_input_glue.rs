@@ -344,6 +344,7 @@ impl App {
     fn chat_save_edit(&mut self, id: PaneId) -> Option<String> {
         let (msg, text) = self.chat_mut(id)?.view.composer.end_edit()?;
         self.chat_act(id, |c, at| c.edit_queued(&msg, &text, at));
+        self.delegate_resume();
         Some(msg)
     }
 
@@ -370,6 +371,7 @@ impl App {
             chat.view.composer.end_edit();
         }
         self.chat_act(id, |c, at| c.remove_queued(msg, at));
+        self.delegate_resume();
     }
 
     /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.
