@@ -298,6 +298,7 @@ fn main() {
                     book_file: Some(book_file.clone()),
                     catalog: catalog.clone(),
                     existing_delegates: existing_delegates.clone(),
+                    past: Vec::new(),
                 })
             });
             for notice in notices {

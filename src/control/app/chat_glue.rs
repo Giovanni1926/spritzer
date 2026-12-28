@@ -325,10 +325,10 @@ pub(super) fn state_of(a: Activity) -> Option<&'static str> {
 /// memoria (centinaia di MB), non la conversazione.
 pub(super) const IDLE_TIMER: usize = 0x4346;
 const IDLE_CHECK_MS: u32 = 30_000;
-const IDLE: Duration = Duration::from_secs(5 * 60);
+pub(super) const IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// Niente in corso né in attesa, e la sessione si può riprendere (o non è ancora cominciata).
-fn can_rest(conv: &Conversation) -> bool {
+pub(super) fn can_rest(conv: &Conversation) -> bool {
     let running = |e: &crate::entity::chat::Entry| match &e.kind {
         EntryKind::Step(s) => s.status == StepStatus::Running,
         EntryKind::Delegate(c) => c.is_active(),
@@ -447,9 +447,9 @@ impl App {
         self.subagents_follow();
     }
 
-    /// Il timer del riposo gira solo se c'è un agente acceso.
-    fn chat_watch_idle(&mut self) {
-        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running));
+    /// Il timer del riposo gira solo se c'è un agente acceso, anche un delegato (#288).
+    pub(super) fn chat_watch_idle(&mut self) {
+        let on = self.panes.values().any(|p| p.chat().is_some_and(ChatPane::running)) || self.delegate.awake();
         if on != self.chat_idle_on {
             self.chat_idle_on = on;
             if on {
@@ -468,6 +468,7 @@ impl App {
                 chat.rest(now);
             }
         }
+        self.delegate.rest(now);
         self.chat_watch_idle();
     }
 

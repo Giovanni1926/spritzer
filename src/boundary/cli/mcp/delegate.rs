@@ -813,7 +813,7 @@ mod tests {
             assert_eq!(lines[0]["result"]["serverInfo"]["name"], MCP_SERVER);
             assert!(lines[0]["result"]["instructions"].as_str().unwrap().contains("revisore"));
             let tools = lines[1]["result"]["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 4);
+            assert_eq!(tools.len(), 5);
             assert!(tools[0]["description"].as_str().unwrap().contains("Revisiona il codice Rust"));
             assert!(tools[0]["description"].as_str().unwrap().contains("al volo"));
             assert!(tools[0]["description"].as_str().unwrap().contains("deepseek/deepseek-flash"));

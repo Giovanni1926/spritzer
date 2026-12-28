@@ -482,6 +482,18 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
   gli altri continuano. Anche uscire da Spritzer ferma le deleghe in corso (non si riprendono alla
   riapertura).
 - Le deleghe finite restano a disposizione finché la chat è aperta: una nuova non le scarta.
+  L'agente delegante le rivede tutte con `delegate_list` (identificativo, agente, motore, inizio
+  del compito, stato, durata, esito, se il resoconto è già stato letto e se si possono continuare),
+  ne rilegge il resoconto intero per identificativo e può continuarne una qualunque, non solo
+  l'ultima, riprendendone la sessione. L'elenco non chiede permessi e funziona anche in
+  «Pianifica».
+- Un delegato finito e fermo da 5 minuti si spegne per liberare memoria, come una conversazione, e
+  riparte al messaggio successivo. Resta acceso se la sua sessione non si può riprendere. Se il
+  processo di una delega non c'è più (fermata o uscita) e la sessione non si può riprendere, la
+  delega non si continua: l'agente lo riceve come risposta, con l'invito ad avviarne una nuova.
+- Dopo la riapertura di Spritzer (o della chat) le deleghe passate compaiono ancora nell'elenco,
+  lette dalle schede salvate: il resoconto si legge ma non si possono continuare, e non si sa se
+  era già stato letto.
 - **Ripresa del delegante.** Se l'agente ha chiuso il suo turno lasciando deleghe in corso, quando
   sono finite tutte Spritzer gli manda un solo messaggio con i resoconti che non ha ancora letto, e
   lui riprende da solo; se intanto si era spento per inattività si riaccende.
