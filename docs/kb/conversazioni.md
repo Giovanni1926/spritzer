@@ -479,13 +479,18 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 ### La scheda della delega
 
 Nella chat che ha delegato compare una scheda con il nome dell'agente, il motore e il compito,
-lo stato, la durata e i token consumati. Mentre lavora è aperta e mostra i passi del delegato che
-arrivano dal vivo, con i pulsanti **Ferma** (ferma subito la delega) e **Apri**. Un click sul
-titolo la apre o la chiude.
+lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
+sul titolo la apre o la chiude e la scelta resta, anche a delega finita.
 
-- A lavoro finito la scheda si richiude da sola e mostra in breve il resoconto; un click la riapre
-  con il resoconto intero, i file toccati e l'eventuale errore. Esiti: al lavoro, chiede un
-  permesso, finito, interrotto, errore, rifiutato.
+- Chiusa e al lavoro: una riga dice che cosa sta facendo adesso il delegato (o «Aspetta un
+  permesso dall'utente»), con i pulsanti **Apri** e **Ferma** (ferma subito la delega).
+- Aperta e al lavoro: il compito, l'eventuale richiesta di permesso e solo le ultime 10 righe dei
+  passi, dal vivo. Un passo lungo va a capo e conta per le righe che occupa; se il taglio cade a
+  metà di un passo se ne vede la coda. Sopra, «… N righe prima · Apri» porta al pane del
+  delegato con la storia intera. Sotto restano gli avvisi sui file in comune e i pulsanti.
+- A lavoro finito la scheda chiusa mostra in breve il resoconto; aperta, il resoconto intero, i
+  file toccati e l'eventuale errore. Esiti: al lavoro, chiede un permesso, finito, interrotto,
+  errore, rifiutato.
 - **Apri** mette la conversazione del delegato in un pane accanto, senza interrompere chi ha
   delegato. In alto c'è il compito come «Compito da …» (il nome dell'agente delegante), poi i
   passi e le risposte del delegato; si può scrivere nel suo campo. Il messaggio scritto lì va al
