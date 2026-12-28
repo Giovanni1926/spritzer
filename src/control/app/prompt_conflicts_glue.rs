@@ -51,6 +51,62 @@ impl PromptConflictsState {
     pub(super) fn files(&self) -> &[InstructionFile] {
         &self.files
     }
+
+    /// Il thread sta ancora leggendo.
+    pub(super) fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// I file vanno riletti alla prossima [`Self::refresh`].
+    pub(super) fn invalidate(&mut self) {
+        self.loaded_at = None;
+    }
+
+    /// Ritira i file di istruzioni letti dal thread; `true` se la cache è cambiata.
+    pub(super) fn poll(&mut self) -> bool {
+        let Some((done_root, new_files)) = self.inbox.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return false;
+        };
+        self.loading = false;
+        if done_root != self.root {
+            self.loaded_at = None;
+            return true;
+        }
+        if self.files != new_files {
+            self.files = new_files;
+            return true;
+        }
+        false
+    }
+
+    /// Rilegge in un thread i file di istruzioni di `root` e dell'utente, se è passato abbastanza
+    /// dall'ultima volta; alla fine chiama `wake`.
+    pub(super) fn refresh(&mut self, root: Option<PathBuf>, wake: impl FnOnce() + Send + 'static) {
+        if self.root != root {
+            self.root = root.clone();
+            self.files.clear();
+            self.loaded_at = None;
+        }
+        let stale = self.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH_AFTER);
+        if self.loading || !stale {
+            return;
+        }
+        let inbox = self.inbox.clone();
+        let spawned = std::thread::Builder::new()
+            .name("prompt-conflitti".into())
+            .spawn(move || {
+                let user = std::env::var_os("USERPROFILE")
+                    .or_else(|| std::env::var_os("HOME"))
+                    .map(PathBuf::from);
+                let files = load_instruction_files(root.as_deref(), user.as_deref());
+                *inbox.lock().unwrap_or_else(|e| e.into_inner()) = Some((root, files));
+                wake();
+            });
+        if spawned.is_ok() {
+            self.loading = true;
+            self.loaded_at = Some(Instant::now());
+        }
+    }
 }
 
 /// Le note sui conflitti con i file di istruzioni sono spente nel workspace.
@@ -236,32 +292,14 @@ pub(super) fn load_instruction_files(
 }
 
 impl App {
-    /// Ritira i file di istruzioni letti dal thread; `true` se la cache è cambiata.
-    fn prompt_conflicts_poll(&mut self) -> bool {
-        let state = &mut self.prompt.conflicts;
-        let Some((done_root, new_files)) = state.inbox.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-            return false;
-        };
-        state.loading = false;
-        if done_root != state.root {
-            state.loaded_at = None;
-            return true;
-        }
-        if state.files != new_files {
-            state.files = new_files;
-            return true;
-        }
-        false
-    }
-
     /// Sono arrivati nuovi file di istruzioni dal thread di caricamento: rifà l'analisi.
     pub(super) fn prompt_conflicts_arrived(&mut self) -> bool {
-        self.prompt_conflicts_poll()
+        self.prompt.conflicts.poll()
     }
 
     /// Segnala che un file di istruzioni è stato salvato e va riletto alla prossima analisi.
     pub(super) fn prompt_conflicts_invalidate(&mut self) {
-        self.prompt.conflicts.loaded_at = None;
+        self.prompt.conflicts.invalidate();
     }
 
     /// Note informative sui possibili conflitti fra `text` (fuori da `material`) e i file di
@@ -279,38 +317,14 @@ impl App {
         {
             return Vec::new();
         }
-        let _ = self.prompt_conflicts_poll();
+        let _ = self.prompt.conflicts.poll();
         let root = self
             .tabs
             .get(self.active)
             .map(|t| PathBuf::from(&t.cwd))
             .filter(|p| !p.as_os_str().is_empty());
-        let state = &mut self.prompt.conflicts;
-        if state.root != root {
-            state.root = root.clone();
-            state.files.clear();
-            state.loaded_at = None;
-        }
-        let stale = state.loaded_at.is_none_or(|at| at.elapsed() >= REFRESH_AFTER);
-        if !state.loading && stale {
-            let job_root = root;
-            let inbox = state.inbox.clone();
-            let waker = self.win.waker();
-            let spawned = std::thread::Builder::new()
-                .name("prompt-conflitti".into())
-                .spawn(move || {
-                    let user = std::env::var_os("USERPROFILE")
-                        .or_else(|| std::env::var_os("HOME"))
-                        .map(PathBuf::from);
-                    let files = load_instruction_files(job_root.as_deref(), user.as_deref());
-                    *inbox.lock().unwrap_or_else(|e| e.into_inner()) = Some((job_root, files));
-                    waker.wake(Wake::Usage);
-                });
-            if spawned.is_ok() {
-                state.loading = true;
-                state.loaded_at = Some(Instant::now());
-            }
-        }
+        let waker = self.win.waker();
+        self.prompt.conflicts.refresh(root, move || waker.wake(Wake::Usage));
         analyze(text, material, &self.prompt.conflicts.files, ctx, secrets)
     }
 }

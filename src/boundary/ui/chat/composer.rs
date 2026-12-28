@@ -327,6 +327,13 @@ impl Composer {
         true
     }
 
+    /// Porta il cursore all'inizio del tratto che comincia al byte `at`, in vista e senza selezione.
+    pub fn go_to_byte(&mut self, at: usize) {
+        let Some(at) = utf16_at_byte(&self.buf.text(), at) else { return };
+        self.buf.move_to(pos_of(&self.buf.lines, at), false);
+        self.changed();
+    }
+
     /// Offset UTF-16 del testo sotto il punto (DIP della finestra).
     pub fn offset_at(&self, x: f32, y: f32) -> Option<u32> {
         self.laid.as_ref()?;
@@ -1178,6 +1185,21 @@ mod tests {
         assert_eq!(c.text(), "prima bozza\ncon riga", "un solo Ctrl+Z riporta tutto il testo di prima");
         c.redo();
         assert_eq!(c.text(), "pulito\ntutto");
+    }
+
+    #[test]
+    fn andare_a_una_frase_sposta_il_cursore_senza_selezionare() {
+        let mut c = typed("È già qui.");
+        c.insert("\nInstalla zod");
+        c.select_all();
+        c.go_to_byte("È già qui.\n".len());
+        assert_eq!((c.before_cursor(), c.selected()), ("", None));
+        c.insert("X");
+        assert_eq!(c.text(), "È già qui.\nXInstalla zod");
+        // Fuori dal testo, o a metà di un carattere, resta dov'era.
+        c.go_to_byte(1);
+        c.go_to_byte(900);
+        assert_eq!(c.before_cursor(), "X");
     }
 
     #[test]

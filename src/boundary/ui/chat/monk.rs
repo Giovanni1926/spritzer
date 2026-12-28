@@ -3,11 +3,12 @@
 //! note dell'analisi e stima del costo. Lo stato puro è in `entity::chat::monk`.
 
 use super::super::scrollbar::{self, Bar};
-use crate::boundary::platform::gfx::{Draw, Renderer, hex};
-use crate::entity::chat::monk::{Monk, MonkAction};
+use super::super::widgets;
+use crate::boundary::platform::gfx::{Draw, Renderer, TextLayout, hex};
+use crate::entity::chat::monk::{Monk, MonkAction, MonkNote, NoteAct, NoteTone};
 use crate::entity::geom::Rect;
-use crate::entity::i18n::tr;
-use crate::entity::style::{self, glyph, tones};
+use crate::entity::i18n::{Lang, lang, tr, tr_str};
+use crate::entity::style::{self, MarkTone, glyph, tones};
 use crate::entity::theme::{Theme, mix};
 
 /// Altezza della riga dei tasti in cima al riquadro.
@@ -22,6 +23,10 @@ const FONT: f32 = 12.0;
 const LINE_H: f32 = 18.0;
 const BODY_PAD_Y: f32 = 8.0;
 const BAR_W: f32 = 8.0;
+/// Spazio fra una nota e l'altra.
+const NOTE_GAP: f32 = 12.0;
+/// Margine del fondo di una nota sotto il mouse.
+const HOVER_PAD: f32 = 4.0;
 /// Lato del disegno in DIP a scala 100%.
 const ART: f32 = 16.0;
 /// Pixel art 16×16 del monaco (`docs/studi/smallmonk/icona/smallmonk.svg`); 0 è trasparente.
@@ -154,52 +159,188 @@ pub(super) fn draw_header(d: &mut Draw, t: &Theme, header: Rect, rects: [Rect; 2
     }
 }
 
-/// Altezza che il contenuto dell'area vorrebbe (righe del riepilogo e delle note).
-pub(super) fn wanted_height(m: &Monk) -> f32 {
-    let lines = m.summary().len() + m.notes().len();
-    if lines == 0 { 0.0 } else { lines as f32 * LINE_H + 2.0 * BODY_PAD_Y }
+/// Colore di una riga dell'area.
+#[derive(Clone, Copy)]
+enum Ink {
+    Text,
+    Soft,
+    Tone(NoteTone),
 }
 
-/// Scorrimento massimo dell'area alta `view_h`.
-pub(super) fn max_scroll(m: &Monk, view_h: f32) -> f32 {
-    (wanted_height(m) - view_h).max(0.0)
+/// Righe di testo impaginate, relative all'inizio del contenuto.
+struct Line {
+    at: Rect,
+    ink: Ink,
+    text: TextLayout,
 }
 
-/// Disegna l'area che scorre sotto il testo con riepilogo, note e stima del costo.
-pub(super) fn draw_results(d: &mut Draw, t: &Theme, m: &Monk, area: Rect) {
+/// Zona da premere di una nota: un pulsante se ha una scritta, altrimenti la nota o una sua frase.
+struct Spot {
+    note: usize,
+    act: NoteAct,
+    at: Rect,
+    label: Option<String>,
+}
+
+/// Da cosa dipende l'impaginazione dell'area.
+#[derive(PartialEq)]
+struct Shown {
+    width: f32,
+    lang: Lang,
+    summary: Vec<String>,
+    status: Option<String>,
+    notes: Vec<MonkNote>,
+}
+
+impl Shown {
+    fn is(&self, m: &Monk, width: f32) -> bool {
+        self.width == width
+            && self.lang == lang()
+            && self.summary == m.summary()
+            && self.status.as_deref() == m.status()
+            && self.notes == m.notes()
+    }
+}
+
+/// Contenuto dell'area che scorre: riepilogo della pulizia, stato dell'analisi e note.
+#[derive(Default)]
+pub(super) struct Results {
+    shown: Option<Shown>,
+    lines: Vec<Line>,
+    /// Prima i pulsanti, poi le frasi, poi le note intere.
+    spots: Vec<Spot>,
+    h: f32,
+}
+
+fn side_pad(width: f32) -> f32 {
+    PAD_X.min(width * 0.1)
+}
+
+/// Un testo a capo in `width`, aggiunto in fondo a `lines`; restituisce la sua zona.
+fn put(r: &Renderer, lines: &mut Vec<Line>, text: &str, bold: bool, ink: Ink, y: f32, width: f32) -> Rect {
+    let Some((text, h)) = r.text_layout(text, super::UI_FONT, FONT, bold, width, true, &[]) else {
+        return Rect::new(0.0, y, width, 0.0);
+    };
+    let at = Rect::new(0.0, y, width, h.ceil().max(LINE_H));
+    lines.push(Line { at, ink, text });
+    at
+}
+
+impl Results {
+    /// Impagina il contenuto di `m` in un'area larga `width`, se è cambiato; restituisce l'altezza
+    /// che vorrebbe.
+    pub(super) fn layout(&mut self, r: &Renderer, m: &Monk, width: f32) -> f32 {
+        if self.shown.as_ref().is_some_and(|s| s.is(m, width)) {
+            return self.h;
+        }
+        self.lines.clear();
+        self.spots.clear();
+        let w = (width - 2.0 * side_pad(width) - BAR_W - 8.0).max(1.0);
+        let mut y = 0.0;
+        for text in m.summary() {
+            y += put(r, &mut self.lines, tr_str(text), false, Ink::Text, y, w).h;
+        }
+        if let Some(status) = m.status() {
+            y += put(r, &mut self.lines, status, false, Ink::Soft, y, w).h;
+        }
+        let (mut quotes, mut whole) = (Vec::new(), Vec::new());
+        for (i, note) in m.notes().iter().enumerate() {
+            y += if y > 0.0 { NOTE_GAP } else { 0.0 };
+            let top = y;
+            y += put(r, &mut self.lines, &note.title, true, Ink::Tone(note.tone), y, w).h;
+            for (k, quote) in note.quotes.iter().enumerate() {
+                let at = put(r, &mut self.lines, &format!("«{quote}»"), false, Ink::Soft, y, w);
+                y += at.h;
+                quotes.push(Spot { note: i, act: NoteAct::Go(k), at, label: None });
+            }
+            y += put(r, &mut self.lines, &note.message, false, Ink::Text, y, w).h + BTN_GAP;
+            // Da sinistra, a capo quando non ci stanno.
+            let mut x = 0.0;
+            let buttons = [(NoteAct::Fix, note.fix.as_deref()), (NoteAct::Open, note.link.as_deref()), (NoteAct::Ignore, Some(tr("Ignora")))];
+            for (act, label) in buttons.into_iter().filter_map(|(act, label)| Some((act, label?))) {
+                let bw = (r.ui_text_width_as(label, style::FONT_BODY, false).ceil() + 2.0 * BTN_PAD).min(w);
+                if x > 0.0 && x + bw > w {
+                    (x, y) = (0.0, y + BTN_H + BTN_GAP);
+                }
+                self.spots.push(Spot { note: i, act, at: Rect::new(x, y, bw, BTN_H), label: Some(label.to_string()) });
+                x += bw + BTN_GAP;
+            }
+            y += BTN_H;
+            if let Some(last) = note.quotes.len().checked_sub(1) {
+                whole.push(Spot { note: i, act: NoteAct::Go(last), at: Rect::new(0.0, top, w, y - top), label: None });
+            }
+        }
+        self.spots.extend(quotes);
+        self.spots.extend(whole);
+        self.h = if y > 0.0 { y + 2.0 * BODY_PAD_Y } else { 0.0 };
+        self.shown = Some(Shown {
+            width,
+            lang: lang(),
+            summary: m.summary().to_vec(),
+            status: m.status().map(str::to_string),
+            notes: m.notes().to_vec(),
+        });
+        self.h
+    }
+
+    /// Scorrimento massimo dell'area alta `view_h`.
+    pub(super) fn max_scroll(&self, view_h: f32) -> f32 {
+        (self.h - view_h).max(0.0)
+    }
+
+    /// Inizio del contenuto nella finestra.
+    fn origin(area: Rect, scroll: f32) -> (f32, f32) {
+        (area.x + side_pad(area.w), area.y + BODY_PAD_Y - scroll)
+    }
+
+    /// Che cosa si preme nel punto, con la sua zona nella finestra.
+    pub(super) fn hit(&self, area: Rect, scroll: f32, x: f32, y: f32) -> Option<(usize, NoteAct, Rect)> {
+        if !area.contains(x, y) {
+            return None;
+        }
+        let (ox, oy) = Self::origin(area, scroll);
+        self.spots
+            .iter()
+            .map(|s| (s.note, s.act, Rect::new(ox + s.at.x, oy + s.at.y, s.at.w, s.at.h)))
+            .find(|(_, _, at)| at.contains(x, y))
+    }
+}
+
+/// Disegna l'area che scorre sotto il testo con riepilogo e note; `hover` è la zona sotto il mouse.
+pub(super) fn draw_results(d: &mut Draw, t: &Theme, res: &Results, area: Rect, scroll: f32, hover: Option<(usize, NoteAct)>) {
     if area.h <= 0.0 {
         return;
     }
-    let o = tones(t);
-    let pad_x = PAD_X.min(area.w * 0.1);
-    let sep_x = area.x + pad_x;
-    let sep_w = (area.w - 2.0 * pad_x).max(0.0);
-    d.fill(sep_x, area.y, sep_w, 1.0, hex(o.border));
-    if m.is_empty() || area.h <= 2.0 {
+    let pad_x = side_pad(area.w);
+    let inner_w = (area.w - 2.0 * pad_x).max(0.0);
+    d.fill(area.x + pad_x, area.y, inner_w, 1.0, hex(tones(t).border));
+    if res.h <= 0.0 || area.h <= 2.0 {
         return;
     }
-    let clip_x = area.x + pad_x;
-    let bar_room = BAR_W + 8.0;
-    let clip_w = (area.w - 2.0 * pad_x - bar_room).max(0.0);
-    d.push_clip(clip_x, area.y + 1.0, (area.w - 2.0 * pad_x).max(0.0), (area.h - 1.0).max(0.0));
-    let mut y = area.y + BODY_PAD_Y - m.scroll();
-    let mut line = |text: &str, color: u32, y: f32| {
-        if y + LINE_H >= area.y && y <= area.y + area.h {
-            d.ui_text_sized(text, clip_x, y, clip_w, LINE_H, hex(color), FONT, false);
-        }
-    };
-    for text in m.summary() {
-        line(text, t.fg, y);
-        y += LINE_H;
+    let tone = MarkTone::of(t);
+    let (ox, oy) = Results::origin(area, scroll);
+    let seen = |at: Rect| oy + at.y + at.h >= area.y && oy + at.y <= area.y + area.h;
+    d.push_clip(area.x + pad_x - HOVER_PAD, area.y + 1.0, inner_w + HOVER_PAD, (area.h - 1.0).max(0.0));
+    if let Some(s) = res.spots.iter().find(|s| s.label.is_none() && hover == Some((s.note, s.act))) {
+        d.fill_round(ox + s.at.x - HOVER_PAD, oy + s.at.y, s.at.w + 2.0 * HOVER_PAD, s.at.h, style::RADIUS_CONTROL, hex(t.fg).with_alpha(0.06));
     }
-    for text in m.notes() {
-        line(text, t.fg, y);
-        y += LINE_H;
+    for line in res.lines.iter().filter(|l| seen(l.at)) {
+        let color = match line.ink {
+            Ink::Text | Ink::Tone(NoteTone::Info) => t.fg,
+            Ink::Soft => style::secondary(t),
+            Ink::Tone(NoteTone::Decide) => tone.decide,
+            Ink::Tone(NoteTone::Advice) => tone.advice,
+        };
+        d.layout(&line.text, ox + line.at.x, oy + line.at.y, hex(color));
     }
-    drop(line);
+    for s in res.spots.iter().filter(|s| seen(s.at)) {
+        let Some(label) = &s.label else { continue };
+        let at = Rect::new(ox + s.at.x, oy + s.at.y, s.at.w, s.at.h);
+        widgets::draw_button(d, t, at, label, widgets::Style::Normal, true, hover == Some((s.note, s.act)), false);
+    }
     d.pop_clip();
-    let max = max_scroll(m, area.h);
-    if let Some(bar) = scrollbar::Bar::new(true, Rect::new(area.x + area.w - BAR_W - 4.0, area.y + 4.0, BAR_W, (area.h - 8.0).max(0.0)), area.h, max, m.scroll()) {
+    let track = Rect::new(area.x + area.w - BAR_W - 4.0, area.y + 4.0, BAR_W, (area.h - 8.0).max(0.0));
+    if let Some(bar) = scrollbar::Bar::new(true, track, area.h, res.max_scroll(area.h), scroll) {
         Bar::draw(&bar, d, t, None);
     }
 }
@@ -238,20 +379,79 @@ mod tests {
         assert_eq!(button_rects(&r, Rect::default()), [Rect::default(); 2]);
     }
 
+    fn note(fix: Option<&str>, link: Option<&str>, quotes: &[&str]) -> MonkNote {
+        MonkNote {
+            title: "Richieste in contrasto".into(),
+            tone: NoteTone::Decide,
+            quotes: quotes.iter().map(|q| q.to_string()).collect(),
+            message: "Il motivo della nota.".into(),
+            fix: fix.map(str::to_string),
+            link: link.map(str::to_string),
+        }
+    }
+
     #[test]
     fn area_di_riepilogo_e_scorrimento() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
         let mut m = Monk::default();
-        assert_eq!(wanted_height(&m), 0.0);
+        let mut res = Results::default();
+        assert_eq!(res.layout(&r, &m, 600.0), 0.0);
         m.set_summary(vec!["log compattato −1.200 token".into(), "2 riferimenti".into()]);
-        m.set_notes(vec!["richiesta in contrasto".into()]);
         m.set_cost(Some("1.200 token ≈ 0,01 $".into()));
         // La stima del costo sta accanto ai tasti in cima, non nell'area che scorre.
-        let h = wanted_height(&m);
-        assert_eq!(h, 3.0 * LINE_H + 2.0 * BODY_PAD_Y);
-        assert_eq!(max_scroll(&m, 40.0), h - 40.0);
-        assert_eq!(max_scroll(&m, 500.0), 0.0);
-        m.set_summary(Vec::new());
-        m.set_notes(Vec::new());
-        assert_eq!(wanted_height(&m), 0.0, "solo la stima non allunga l'area");
+        assert_eq!(res.layout(&r, &m, 600.0), 2.0 * LINE_H + 2.0 * BODY_PAD_Y);
+        m.set_status(Some("SmallMonk sta leggendo…".into()));
+        assert_eq!(res.layout(&r, &m, 600.0), 3.0 * LINE_H + 2.0 * BODY_PAD_Y);
+        m.set_notes(vec![note(None, None, &["Usa i tab"])]);
+        let h = res.layout(&r, &m, 600.0);
+        assert!(h > 6.0 * LINE_H);
+        assert_eq!((res.max_scroll(40.0), res.max_scroll(5000.0)), (h - 40.0, 0.0));
+        // Più stretta il testo va a capo.
+        assert!(res.layout(&r, &m, 120.0) > h);
+        m.clear();
+        m.set_cost(Some("1.200 token ≈ 0,01 $".into()));
+        assert_eq!(res.layout(&r, &m, 600.0), 0.0, "solo la stima non allunga l'area");
+    }
+
+    #[test]
+    fn ogni_nota_ha_i_suoi_pulsanti_e_le_frasi_da_premere() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut m = Monk::default();
+        m.set_notes(vec![
+            note(Some("Aggiungi «tranne zod»"), None, &["Non aggiungere dipendenze", "Installa zod"]),
+            note(None, Some("CLAUDE.md:12"), &["Fai push"]),
+        ]);
+        let mut res = Results::default();
+        let h = res.layout(&r, &m, 600.0);
+        let acts = |note: usize| res.spots.iter().filter(|s| s.note == note && s.label.is_some()).map(|s| s.act).collect::<Vec<_>>();
+        assert_eq!(acts(0), [NoteAct::Fix, NoteAct::Ignore], "senza file niente collegamento");
+        assert_eq!(acts(1), [NoteAct::Open, NoteAct::Ignore], "senza correzione niente pulsante");
+        let area = Rect::new(20.0, 300.0, 600.0, h);
+        let (ox, oy) = Results::origin(area, 0.0);
+        for s in &res.spots {
+            let at = (ox + s.at.x + 1.0, oy + s.at.y + 1.0);
+            let (note, act, zone) = res.hit(area, 0.0, at.0, at.1).expect("zona");
+            assert_eq!(note, s.note);
+            // La nota intera porta alla frase segnata, l'ultima; il resto risponde da sé.
+            assert!(act == s.act && zone.contains(at.0, at.1), "{act:?}");
+        }
+        // Scorrendo le zone si spostano con il testo; fuori dall'area non c'è niente.
+        let b = &res.spots[0];
+        let (x, y) = (ox + b.at.x + 1.0, oy + b.at.y + 1.0);
+        assert_eq!(res.hit(area, 20.0, x, y - 20.0).map(|(n, a, _)| (n, a)), Some((0, NoteAct::Fix)));
+        assert_eq!(res.hit(Rect::new(20.0, 300.0, 600.0, 4.0), 0.0, x, y).map(|(n, a, _)| (n, a)), None);
+    }
+
+    #[test]
+    fn i_pulsanti_vanno_a_capo_nel_riquadro_stretto() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let mut m = Monk::default();
+        m.set_notes(vec![note(Some("Aggiungi «tranne la libreria di validazione»"), Some("CLAUDE.md:12"), &["Fai push"])]);
+        let mut res = Results::default();
+        res.layout(&r, &m, 160.0);
+        let w = 160.0 - 2.0 * side_pad(160.0) - BAR_W - 8.0;
+        let buttons: Vec<Rect> = res.spots.iter().filter(|s| s.label.is_some()).map(|s| s.at).collect();
+        assert!(buttons.iter().all(|b| b.x + b.w <= w + 0.01), "{buttons:?}");
+        assert!(buttons.windows(2).all(|p| p[0].x + p[0].w <= p[1].x || p[0].y + p[0].h <= p[1].y), "{buttons:?}");
     }
 }

@@ -83,6 +83,11 @@ impl RulesState {
         current.iter().filter_map(|c| self.files.iter().find(|f| f.file == *c).cloned()).collect()
     }
 
+    /// Il thread sta ancora leggendo.
+    pub(super) fn is_reading(&self) -> bool {
+        self.reading
+    }
+
     /// Ritira le regole lette dal thread; `true` se ce n'erano.
     pub(super) fn arrived(&mut self) -> bool {
         let Some(read) = self.inbox.lock().unwrap_or_else(|e| e.into_inner()).take() else { return false };
@@ -141,6 +146,11 @@ pub(super) mod tests {
     pub fn rule_file(name: &str, parts: &[B]) -> Arc<RuleFile> {
         let (text, sentences, clauses) = doc(parts);
         Arc::new(RuleFile { file: InstructionFile::new(name, text), sentences, clauses })
+    }
+
+    /// File di regole letto davvero.
+    pub fn read_file(name: &str, text: &str) -> Arc<RuleFile> {
+        Arc::new(RuleFile::read(InstructionFile::new(name, text), Lang::It))
     }
 
     pub fn ban_push() -> B {

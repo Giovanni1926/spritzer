@@ -24,7 +24,7 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
-use crate::entity::chat::monk::MonkAction;
+use crate::entity::chat::monk::{MonkAction, NoteAct};
 use crate::entity::chat::options::Setting;
 use crate::entity::chat::{Attachment, Draft, Drafts, UserMessage};
 use crate::entity::i18n::{fill, tr};
@@ -484,6 +484,7 @@ impl App {
             Part::Monk => self.chat_monk_toggle(id),
             Part::MonkAction(action) => self.chat_monk_action(id, action),
             Part::MonkResults => {}
+            Part::MonkNote(note, act) => self.chat_prose_press(id, note, act),
             Part::SpellCard(hit) => self.chat_spell_card_hit(id, hit),
             Part::Option(setting) => {
                 if let Some(chat) = self.chat_mut(id) {
@@ -593,7 +594,8 @@ impl App {
             Part::Monk => "SmallMonk",
             Part::MonkAction(MonkAction::Clean) => "Pulisci",
             Part::MonkAction(MonkAction::Analyze) => "Analizza la prosa",
-            Part::MonkResults => return None,
+            Part::MonkNote(_, NoteAct::Go(_)) => "Vai alla frase",
+            Part::MonkResults | Part::MonkNote(..) => return None,
             Part::Queue(_, RowPart::SendNow) => "Interrompi l'agente e invia ora",
             Part::Queue(_, RowPart::Edit) => "Modifica il messaggio in coda",
             Part::Queue(_, RowPart::Remove) => "Togli dalla coda",

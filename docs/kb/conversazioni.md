@@ -577,8 +577,8 @@ Nella riga sotto il testo, al posto della matita, c'è il monaco di SmallMonk, i
 Un click allarga il riquadro: il campo passa da un terzo a metà del pane e i messaggi restano
 visibili sopra; in un pane basso il riquadro lascia almeno una riga di messaggi. In cima al
 riquadro ci sono i tasti **Pulisci** e **Analizza la prosa**; sotto il testo c'è un'area che
-scorre con la rotella per il riepilogo della pulizia e le note dell'analisi. Per ora i due tasti
-non hanno ancora un'azione: il riepilogo e le note restano vuoti.
+scorre con la rotella per il riepilogo della pulizia e le note dell'analisi. Per ora **Pulisci**
+non ha ancora un'azione: il riepilogo resta vuoto.
 
 Accanto ai tasti c'è la stima del messaggio scritto nel campo: i token del testo, il contesto
 della conversazione riletto dalla cache e il costo nella moneta dell'agente (percentuale del
@@ -593,6 +593,38 @@ l'avviso e «Invia comunque»; il contatore della sessione riparte con `/new`.
 Ripremere il monaco o inviare un messaggio richiude il riquadro e ne toglie riepilogo e note; il
 testo del campo resta. Il monaco è spento mentre si modifica un messaggio in coda. Da qui non si
 apre più Prompt Cleaner.
+
+### Analizza la prosa
+
+**Analizza la prosa**, nel riquadro di SmallMonk, legge le frasi scritte nel campo, in italiano e
+in inglese; restano fuori il materiale incollato (codice, log, dati), i blocchi di codice e quello
+che sta fra backtick. L'analisi parte solo dal tasto: mentre si scrive non parte niente e nessun
+testo va all'analista. Compaiono subito le note delle regole, poi quelle dell'analista (vedi
+[agenti.md](agenti.md#smallmonk-analista)); intanto si legge «SmallMonk sta leggendo…». Se
+l'analista non c'è o non risponde resta «Solo regole: <motivo>», e ripremere il tasto lo riprova.
+Senza note c'è scritto «Niente da segnalare».
+
+Le note segnalano:
+
+- due richieste in contrasto: tutte e due le frasi sono segnate nel testo, con la riga piena se il
+  contrasto è certo e a puntini se è un consiglio;
+- una richiesta ripetuta;
+- un riferimento non chiaro («sistemalo» senza niente prima); non compare se ci sono allegati o se
+  l'agente ha già risposto nella conversazione;
+- una frase fuori tema;
+- un verbo vago;
+- una richiesta contraria a una regola dei file di istruzioni attivi, con il collegamento alla riga
+  (`CLAUDE.md:12`) che si apre con un click.
+
+Ogni nota ha titolo, frasi citate, motivo e **Ignora**. Un click su una frase citata porta il
+cursore lì e la contorna. Dove c'è una correzione c'è anche il suo pulsante («Aggiungi «tranne …»»,
+«Togli questa frase», «Applica»), che si annulla con `Ctrl+Z`. I valori delle variabili segrete
+sono coperti sia nelle note sia in quello che va all'analista.
+
+Se si modifica una frase la sua nota sparisce; le altre seguono il testo e restano finché non si
+ripreme il tasto o si invia. Scrivere mentre SmallMonk legge ferma l'analisi, e una riga invita a
+ripremere il tasto. L'invio non la aspetta. Le note ignorate tornano solo dopo aver chiuso e
+riaperto il riquadro.
 
 ### Ortografia nel campo
 

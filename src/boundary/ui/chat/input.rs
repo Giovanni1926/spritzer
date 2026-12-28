@@ -13,7 +13,7 @@ use super::popup::Hit;
 use super::queue::RowPart;
 use super::spell_card::Hit as SpellHit;
 use crate::entity::chat::Conversation;
-use crate::entity::chat::monk::MonkAction;
+use crate::entity::chat::monk::{MonkAction, NoteAct};
 use crate::entity::chat::options::Setting;
 use crate::entity::geom::Rect;
 
@@ -32,6 +32,8 @@ pub enum Part {
     MonkAction(MonkAction),
     /// Area di riepilogo, note e costo del riquadro: scorre, il click non fa altro.
     MonkResults,
+    /// Nota dell'analisi della prosa, per posizione, e che cosa se ne preme (#275).
+    MonkNote(usize, NoteAct),
     /// Scheda dell'ortografia (#277): forma proposta, «Ignora», «Aggiungi al dizionario».
     SpellCard(SpellHit),
     /// Tendina sotto il campo (#249).
@@ -102,6 +104,9 @@ impl View {
             }
         }
         if p.monk_results.h > 0.0 && p.monk_results.contains(x, y) {
+            if let Some((note, act, r)) = self.monk_results.hit(p.monk_results, self.monk.scroll(), x, y) {
+                return Some((Part::MonkNote(note, act), r));
+            }
             return Some((Part::MonkResults, p.monk_results));
         }
         if p.composer.contains(x, y) {
@@ -140,7 +145,7 @@ impl View {
         } else if self.parts.card.contains(x, y) {
             self.cards.scroll_by(-(delta as f32) / 120.0 * WHEEL)
         } else if self.parts.monk_results.h > 0.0 && self.parts.monk_results.contains(x, y) {
-            let max = super::monk::max_scroll(&self.monk, self.parts.monk_results.h);
+            let max = self.monk_results.max_scroll(self.parts.monk_results.h);
             self.monk.scroll_by(-(delta as f32) / 120.0 * WHEEL, max);
             true
         } else if self.parts.composer.contains(x, y) {
@@ -175,6 +180,7 @@ mod tests {
     use super::*;
     use crate::boundary::platform::gfx::Renderer;
     use crate::entity::chat::UserMessage;
+    use crate::entity::chat::monk::{MonkNote, NoteTone};
 
     #[test]
     fn parti_sotto_il_mouse() {
@@ -204,6 +210,19 @@ mod tests {
         assert_eq!(at(&v, &conv, (b.x + b.w / 2.0, b.y + b.h / 2.0)), Some(Part::MonkAction(MonkAction::Clean)));
         let res = v.parts().monk_results;
         assert_eq!(at(&v, &conv, (res.x + 10.0, res.y + 10.0)), Some(Part::MonkResults));
+        // Una nota con la sua frase: l'inizio dell'area è suo.
+        v.monk.set_notes(vec![MonkNote {
+            title: "Verbo vago".into(),
+            tone: NoteTone::Advice,
+            quotes: vec!["Ottimizza".into()],
+            message: "Quale aspetto?".into(),
+            fix: None,
+            link: None,
+        }]);
+        v.layout(&r, body, &conv, None);
+        let res = v.parts().monk_results;
+        assert_eq!(at(&v, &conv, (res.x + 30.0, res.y + 12.0)), Some(Part::MonkNote(0, NoteAct::Go(0))));
+        assert_eq!(at(&v, &conv, (res.x + res.w - 2.0, res.y + 12.0)), Some(Part::MonkResults), "la barra non è della nota");
         v.monk.close();
         v.layout(&r, body, &conv, None);
         assert_eq!(at(&v, &conv, (c.x + 20.0, 100.0)), None, "registro");

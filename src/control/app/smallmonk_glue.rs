@@ -79,6 +79,7 @@ impl App {
         if self.smallmonk_configure() {
             // Le risposte dell'agente di prima non valgono più.
             self.prompt_prose_analyst_changed();
+            self.chat_prose_analyst_changed();
         }
     }
 

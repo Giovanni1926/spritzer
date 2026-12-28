@@ -305,7 +305,7 @@ impl App {
         self.relayout();
     }
 
-    fn chat_log_open_file(&mut self, path: Option<std::path::PathBuf>, line: Option<u32>) {
+    pub(super) fn chat_log_open_file(&mut self, path: Option<std::path::PathBuf>, line: Option<u32>) {
         let Some(path) = path else {
             self.status_msg = tr("File non trovato").to_string();
             return;
