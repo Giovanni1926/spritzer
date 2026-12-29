@@ -83,6 +83,8 @@ pub struct Profile {
     /// li scrive a mano nella chat va mandato nel terminale. Si aggiungono solo se l'agente non li
     /// dichiara già.
     pub terminal_commands: &'static [&'static str],
+    /// Il comando ha `mcp enable` e `mcp disable`, oltre a `mcp list`.
+    pub mcp_switch: bool,
     /// Chiavi di `_meta`: aggiornamento di un subagente, nuovo tentativo in corso.
     pub child_meta: &'static str,
     pub retry_meta: &'static str,
@@ -240,6 +242,7 @@ pub(super) struct Acp {
     has_status: bool,
     /// Server MCP di sessione (delega di Spritzer, #261), passato a `session/new|resume|load`.
     mcp: Option<SessionMcp>,
+    asides: aside::Asides,
 }
 
 impl Acp {
@@ -285,6 +288,7 @@ impl Acp {
             blocks: 0,
             has_status: false,
             mcp: o.mcp.clone(),
+            asides: aside::Asides::default(),
         }
     }
 
@@ -310,6 +314,9 @@ impl Acp {
     // ---------- presentazione e sessione ----------
 
     fn response(&mut self, msg: &Value, io: &mut Io) {
+        if self.aside_response(msg, io) {
+            return;
+        }
         let Some(i) = self.asked.iter().position(|(id, _)| msg["id"] == *id) else { return };
         let (_, what) = self.asked.remove(i);
         if matches!(self.phase, Phase::Refused(_)) {
@@ -373,6 +380,8 @@ impl Acp {
         let sessions = &caps["sessionCapabilities"];
         self.images = has(&caps["promptCapabilities"]["image"]);
         self.can_close = has(&sessions["close"]);
+        self.asides.can_fork = has(&sessions["fork"]);
+        self.asides.can_delete = has(&sessions["delete"]);
         let (resume, load) = (has(&sessions["resume"]), has(&caps["loadSession"]));
         self.declared = Some(AgentOptions { images: self.images, interrupt: true, resume: resume || load, ..AgentOptions::default() });
         let mcp_servers = match &self.mcp {
@@ -601,6 +610,7 @@ impl Acp {
             let prompt = self.prompt(&message);
             self.send(prompt, io);
         }
+        self.asides_ready(io);
     }
 
     // ---------- turni ----------
@@ -625,6 +635,9 @@ impl Acp {
         }
         if !message.text.is_empty() {
             content.push(json!({ "type": "text", "text": message.text }));
+        }
+        if let Some(context) = &message.context {
+            content.push(json!({ "type": "text", "text": context }));
         }
         content
     }
@@ -729,6 +742,7 @@ impl Acp {
             "available_commands_update" => {
                 let mut commands: Vec<SlashCommand> = list(&u["availableCommands"]).filter_map(slash_command).collect();
                 add_terminal(&mut commands, self.profile.terminal_commands.iter().copied());
+                super::aside::declare(&mut commands, self.profile.engine);
                 io.events.push(ChatEvent::Commands { commands });
             }
             "config_option_update" => self.config(&u["configOptions"], io),
@@ -1095,7 +1109,7 @@ impl Acp {
 
 impl Adapter for Acp {
     fn holds(&self) -> bool {
-        !self.in_turn && self.tools.values().any(|t| !t.ended)
+        !self.in_turn && self.tools.values().any(|t| !t.ended) || self.asides.busy()
     }
 
     fn unused(&self) -> bool {
@@ -1132,6 +1146,8 @@ impl Adapter for Acp {
             let ours = self.session.is_none() || params["sessionId"].as_str() == self.session.as_deref();
             if ours && !matches!(self.phase, Phase::Refused(_)) {
                 self.update(&params["update"], io);
+            } else if !ours {
+                self.side_update(text(params, "sessionId"), &params["update"]);
             }
         }
     }
@@ -1149,6 +1165,7 @@ impl Adapter for Acp {
                 }
             },
             ChatCommand::Interrupt => self.interrupt(io),
+            ChatCommand::Aside { text } => self.aside(text, io),
             ChatCommand::Answer { id, reply } => self.answer(&id, reply, io),
             ChatCommand::SetModel { model } => {
                 self.want_model = Some(model);
@@ -1165,6 +1182,10 @@ impl Adapter for Acp {
                 self.sync(io);
             }
         }
+    }
+
+    fn ran(&mut self, args: &[String], result: Result<String, String>, io: &mut Io) {
+        self.mcp_ran(args, result, io);
     }
 
     fn startup_limit(&self) -> Option<Duration> {
@@ -1402,6 +1423,9 @@ fn form_answer(fields: &[Field], answers: &[Answer]) -> Result<Value, String> {
     }
     Ok(Value::Object(content))
 }
+
+#[path = "acp_aside.rs"]
+mod aside;
 
 #[cfg(test)]
 #[path = "acp_tests.rs"]

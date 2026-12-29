@@ -14,7 +14,7 @@
 use super::{Adapter, Io, Launch, SessionMcp, StartOptions};
 use crate::entity::chat::delegation;
 use crate::entity::chat::{
-    AgentOptions, Answer, Attachment, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, DiffLine, EffortOption, ErrorKind, FileChange,
+    AgentOptions, Answer, Attachment, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, DiffLine, EffortOption, Engine, ErrorKind, FileChange,
     FileDiff, FileRef, Hunk, ModelOption, PermissionKind, PermissionMode, PermissionRequest, PlanRequest, Question, QuestionRequest, Reply,
     SlashCommand, Step, StepKind, StepStatus, Todo, TodoStatus, TurnEnd, Usage, UsageLimit, UserMessage,
 };
@@ -261,6 +261,11 @@ struct Claude {
     /// Server MCP di delega consegnato a questa conversazione (#261) e suo file temporaneo.
     own_mcp: Option<String>,
     mcp_file: Option<PathBuf>,
+    /// Richieste di `/btw`, `/mcp` e `/skills` in attesa, quelle arrivate prima della presentazione
+    /// e le skill accese o spente per questa sessione.
+    waiting: Vec<(String, aside::Waiting)>,
+    asides: Vec<String>,
+    skill_overrides: serde_json::Map<String, Value>,
 }
 
 impl Drop for Claude {
@@ -307,6 +312,9 @@ impl Claude {
             held_mode: None,
             own_mcp: o.mcp.as_ref().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
             mcp_file: None,
+            waiting: Vec::new(),
+            asides: Vec::new(),
+            skill_overrides: serde_json::Map::new(),
         }
     }
 
@@ -326,6 +334,9 @@ impl Claude {
     // ---------- presentazione e scelte ----------
 
     fn response(&mut self, response: &Value, io: &mut Io) {
+        if self.aside_response(response, io) {
+            return;
+        }
         let id = text(response, "request_id");
         let Some(i) = self.replies.iter().position(|(r, _)| r == id) else { return };
         let (_, what) = self.replies.remove(i);
@@ -403,6 +414,7 @@ impl Claude {
         io.events.push(ChatEvent::Options { options: AgentOptions { models, modes, images: true, interrupt: true, resume: true } });
         self.commands = commands.into_iter().flatten().filter_map(slash_command).collect();
         add_terminal(&mut self.commands, TERMINAL_ONLY.iter().copied());
+        super::aside::declare(&mut self.commands, Engine::Claude);
         io.events.push(ChatEvent::Commands { commands: self.commands.clone() });
         if r["account"]["tokenSource"] == "none" && r["account"]["apiKeySource"].is_null() && r["account"]["apiProvider"] == "firstParty" {
             io.events.push(ChatEvent::Error { error: auth_error("") });
@@ -417,9 +429,13 @@ impl Claude {
             self.set_mode(self.mode, io);
         }
         self.ask(Asked::Settings, json!({ "subtype": "get_settings" }), io);
+        self.learn_skills(io);
         self.apply_deferred(io);
         for message in std::mem::take(&mut self.held) {
             self.send(&message, io);
+        }
+        for line in std::mem::take(&mut self.asides) {
+            self.aside(line, io);
         }
     }
 
@@ -1000,6 +1016,7 @@ impl Claude {
             c.skill = has("skills", &c.name);
         }
         add_terminal(&mut commands, msg["terminal_slash_commands"].as_array().into_iter().flatten().filter_map(Value::as_str));
+        super::aside::declare(&mut commands, Engine::Claude);
         if commands != self.commands {
             self.commands = commands.clone();
             io.events.push(ChatEvent::Commands { commands });
@@ -1036,6 +1053,10 @@ impl Claude {
 impl Adapter for Claude {
     fn holds(&self) -> bool {
         self.alarms || !self.background.is_empty()
+    }
+
+    fn customized(&self) -> bool {
+        self.skill_overrides.values().any(|v| v == "off")
     }
 
     fn start(&mut self, io: &mut Io) {
@@ -1076,6 +1097,7 @@ impl Adapter for Claude {
                 }
             },
             ChatCommand::Interrupt => self.interrupt(io),
+            ChatCommand::Aside { text } => self.aside(text, io),
             ChatCommand::Answer { id, reply } => {
                 self.answer(&id, reply, io);
                 self.release_mode(io);
@@ -1208,7 +1230,7 @@ fn slash_command(c: &Value) -> Option<SlashCommand> {
 
 /// Comandi di Claude Code che hanno senso solo nel suo terminale: la chat non li dichiara, ma chi
 /// li scrive a mano va mandato là.
-const TERMINAL_ONLY: [&str; 10] = ["login", "logout", "config", "permissions", "mcp", "doctor", "terminal-setup", "resume", "vim", "theme"];
+const TERMINAL_ONLY: [&str; 9] = ["login", "logout", "config", "permissions", "doctor", "terminal-setup", "resume", "vim", "theme"];
 
 /// Aggiunge come solo da terminale i nomi che l'agente non ha dichiarato.
 pub(super) fn add_terminal<'a>(commands: &mut Vec<SlashCommand>, names: impl Iterator<Item = &'a str>) {
@@ -1233,6 +1255,11 @@ fn user_content(message: &UserMessage) -> Vec<Value> {
                 words.push_str(&format!("@\"{}\"", a.path));
             }
         }
+    }
+    // Blocco a sé, prima delle parole: Claude Code legge i comandi con la barra e il titolo
+    // dall'ultimo blocco di testo.
+    if let Some(context) = &message.context {
+        content.push(json!({ "type": "text", "text": context }));
     }
     if !words.is_empty() {
         content.push(json!({ "type": "text", "text": words }));
@@ -1393,6 +1420,9 @@ fn answer_text(a: &Answer) -> String {
     let own = a.text.as_deref().map(str::trim).filter(|t| !t.is_empty());
     a.choices.iter().map(String::as_str).chain(own).collect::<Vec<_>>().join(", ")
 }
+
+#[path = "claude_aside.rs"]
+mod aside;
 
 #[cfg(test)]
 #[path = "claude_tests.rs"]

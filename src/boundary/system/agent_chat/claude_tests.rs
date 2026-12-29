@@ -752,3 +752,54 @@ fn smallmonk_analyst_starts_without_user_mcp_plugins_hooks_and_tools() {
     }
     assert!(alone.args.starts_with(&normal.args), "il resto è lo stesso, permessi compresi");
 }
+
+/// Il menu in mezzo al testo propone le skill anche prima del primo messaggio.
+#[test]
+fn all_avvio_chiede_quali_comandi_sono_skill() {
+    let mut c = Chat::new(&options());
+    c.message(presentation());
+    let asked = c.sent.iter().find(|m| m["request"]["subtype"] == "reload_skills").cloned().expect("nessuna richiesta");
+    let answer = json!({ "skills": [{ "name": "dataviz", "description": "" }] });
+    c.message(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": asked["request_id"], "response": answer } }));
+    let skills: Vec<_> = c.chat.slash_commands().iter().filter(|c| c.skill).map(|c| c.name.as_str()).collect();
+    assert_eq!(skills, ["dataviz"]);
+}
+
+#[test]
+fn comandi_fuori_turno_btw_mcp_skills() {
+    let mut c = Chat::ready();
+    let aside = |c: &mut Chat, line: &str| {
+        let mut io = Io::default();
+        c.adapter.command(ChatCommand::Aside { text: line.into() }, &mut io);
+        c.take(io);
+        c.sent.last().cloned().unwrap_or_default()
+    };
+    let answer = |c: &mut Chat, sent: &Value, data: Value| {
+        c.message(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": sent["request_id"], "response": data } }));
+        match c.events.last() {
+            Some(ChatEvent::TextDone { text: Some(t), .. }) => t.clone(),
+            _ => String::new(),
+        }
+    };
+    let sent = aside(&mut c, "/btw che ora è?");
+    assert_eq!(sent["request"], json!({ "subtype": "side_question", "question": "che ora è?" }));
+    let said = answer(&mut c, &sent, json!({ "response": "le tre" }));
+    assert!(said.starts_with("> /btw che ora è?") && said.ends_with("le tre"), "{said}");
+
+    let sent = aside(&mut c, "/mcp disable mio server");
+    assert_eq!(sent["request"], json!({ "subtype": "mcp_toggle", "serverName": "mio server", "enabled": false }));
+    answer(&mut c, &sent, json!({}));
+    let list = c.sent.last().cloned().unwrap();
+    assert_eq!(list["request"]["subtype"], "mcp_status", "dopo un cambio si rilegge l'elenco");
+    let said = answer(&mut c, &list, json!({ "mcpServers": [{ "name": "mio server", "status": "disabled", "scope": "user" }] }));
+    assert!(said.contains("**mio server**: disabled"), "{said}");
+
+    assert!(!c.adapter.customized());
+    let sent = aside(&mut c, "/skills off tdd");
+    assert_eq!(sent["request"]["settings"], json!({ "skillOverrides": { "tdd": "off" } }));
+    answer(&mut c, &sent, Value::Null);
+    assert!(c.adapter.customized(), "a riposo non si spegne");
+    let sent = aside(&mut c, "/skills");
+    let said = answer(&mut c, &sent, json!({ "skills": [{ "name": "pr", "description": "Scrive PR. Altro." }] }));
+    assert!(said.contains("- `pr`: Scrive PR\n") && said.contains("`tdd`"), "{said}");
+}

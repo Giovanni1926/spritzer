@@ -14,6 +14,7 @@
 
 pub mod acp;
 pub mod antigravity;
+mod aside;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
@@ -41,6 +42,8 @@ const MAX_LINE: usize = 64 << 20;
 const KEEP_LINE: usize = 256 * 1024;
 /// Quanto stderr si tiene per spiegare un errore, in byte.
 const MAX_STDERR: usize = 8 * 1024;
+/// Tempo massimo di un comando di [`Io::run`]: `opencode mcp list` si collega ai server.
+const RUN_LIMIT: Duration = Duration::from_secs(40);
 /// Tempo lasciato all'agente per chiudersi da solo dopo la fine di stdin.
 const GRACE: Duration = Duration::from_millis(1500);
 /// Tempo per l'ultima richiesta di un adattatore ([`Adapter::closing`]) prima di chiudere stdin.
@@ -57,6 +60,9 @@ const READER_STACK: usize = 1 << 20;
 pub struct Io {
     pub send: Vec<Value>,
     pub events: Vec<ChatEvent>,
+    /// Comandi da eseguire con il programma dell'agente, fuori dal protocollo (`mcp list`): gli
+    /// argomenti di ognuno. La fine arriva in [`Adapter::ran`].
+    pub run: Vec<Vec<String>>,
 }
 
 /// Traduttore di un protocollo a righe JSON. Non fa I/O: si prova dandogli messaggi e comandi.
@@ -66,6 +72,8 @@ pub trait Adapter: Send {
     /// Messaggio dell'agente. Tipi e campi sconosciuti si ignorano.
     fn message(&mut self, msg: Value, io: &mut Io);
     fn command(&mut self, cmd: ChatCommand, io: &mut Io);
+    /// Fine di un comando di [`Io::run`]: ciò che ha scritto, o perché non è riuscito.
+    fn ran(&mut self, _args: &[String], _result: Result<String, String>, _io: &mut Io) {}
 
     /// Tempo massimo entro cui [`Self::ready`] deve diventare vera; `None` per non controllare.
     fn startup_limit(&self) -> Option<Duration> {
@@ -83,6 +91,11 @@ pub trait Adapter: Send {
     /// L'agente ha acceso qualcosa che vive solo con lui (comandi in secondo piano, sveglie): non va
     /// spento a riposo.
     fn holds(&self) -> bool {
+        false
+    }
+    /// L'utente ha cambiato qualcosa che vale solo per questo processo (skill spente): a riposo
+    /// non si spegne.
+    fn customized(&self) -> bool {
         false
     }
     /// La sessione è nata qui e non ha ancora messaggi: chiudendo l'agente non resta niente da
@@ -137,6 +150,8 @@ pub struct StartOptions {
     /// Sessione senza le personalizzazioni dell'utente (server MCP, plugin, hook) e, dove il
     /// motore lo permette, senza strumenti: la usa solo l'analista di SmallMonk (#273).
     pub isolated: bool,
+    /// Variabili «$env» dell'agente, aggiunte al suo processo.
+    pub env: Vec<(String, String)>,
 }
 
 /// L'agente ha un motore per le conversazioni: solo questi si possono scegliere.
@@ -151,7 +166,7 @@ pub fn has_engine(engine: Engine) -> bool {
 /// nessun processo, qualunque sia il motore.
 pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>, inbox: Arc<ChatInbox>) -> Result<ChatSession, ChatError> {
     require_trust(options)?;
-    let (launch, adapter) = match fake::from_env(&options.cwd) {
+    let (mut launch, adapter) = match fake::from_env(&options.cwd) {
         Some(fake) => fake?,
         None if engine == Engine::Claude => claude::launch(options)?,
         None if engine == Engine::Codex => codex::launch(options)?,
@@ -160,7 +175,20 @@ pub fn open(key: u32, engine: Engine, options: &StartOptions, job: Option<&Job>,
         None if engine == Engine::Antigravity => acp::launch(&antigravity::PROFILE, options)?,
         None => return Err(ChatError::new(ErrorKind::Other, format!("{} non ha ancora un motore per le conversazioni", engine.name()))),
     };
+    add_user_env(&mut launch.env, &options.env);
     ChatSession::start(key, &launch, adapter, job, inbox)
+}
+
+/// Aggiunge le variabili «$env» dell'utente. Quelle che l'adattatore imposta o toglie restano sue:
+/// alcune spengono le richieste di permesso (`COPILOT_ALLOW_ALL`, le regole di opencode).
+fn add_user_env(env: &mut Vec<(String, Option<String>)>, user: &[(String, String)]) {
+    let own = env.len();
+    for (k, v) in user {
+        let reserved = k.eq_ignore_ascii_case(crate::boundary::cli::hook::ENV_PANE) || env[..own].iter().any(|(n, _)| n.eq_ignore_ascii_case(k));
+        if !reserved {
+            env.push((k.clone(), Some(v.clone())));
+        }
+    }
 }
 
 /// Come [`open`], con l'agente finto che rilegge la registrazione `file` (`examples/chat_probe.rs`).
@@ -268,9 +296,47 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Righe per lo scrittore; `None` chiude stdin.
 type Lines = Sender<Option<Vec<u8>>>;
 
+/// Programma dell'agente, con gli argomenti scritti dall'utente nella configurazione.
+#[derive(Clone)]
+struct Tool {
+    program: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: Vec<(String, Option<String>)>,
+}
+
+impl Tool {
+    /// Esegue un comando breve e ne prende l'uscita, senza colori.
+    fn output(&self, args: &[String]) -> Result<String, String> {
+        let args: Vec<String> = self.args.iter().chain(args).cloned().collect();
+        let spec = child::Spec { program: &self.program, args: &args, cwd: &self.cwd, env: &self.env };
+        let child::Child { stdin, stdout, stderr, proc } = child::spawn(&spec, None).map_err(|e| e.to_string())?;
+        drop(stdin);
+        let read = |mut pipe: Box<dyn Read + Send>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = pipe.read_to_end(&mut bytes);
+                crate::entity::prompt::compress::ansi::strip(&String::from_utf8_lossy(&bytes)).trim().to_string()
+            })
+        };
+        let (out, err) = (read(Box::new(stdout)), read(Box::new(stderr)));
+        let code = proc.wait(Some(RUN_LIMIT));
+        // Un discendente rimasto vivo terrebbe aperte le pipe.
+        proc.kill_tree();
+        let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        match code {
+            Some(0) => Ok(if out.is_empty() { err } else { out }),
+            Some(code) => Err([err, out].into_iter().find(|t| !t.is_empty()).unwrap_or_else(|| code.to_string())),
+            None => Err(crate::entity::i18n::tr("tempo scaduto").to_string()),
+        }
+    }
+}
+
 /// Ciò che i thread e la UI condividono di una conversazione.
 struct Shared {
     key: u32,
+    /// Come è partito l'agente, senza gli argomenti del protocollo: per [`Io::run`].
+    tool: Tool,
     adapter: Mutex<Box<dyn Adapter>>,
     inbox: Arc<ChatInbox>,
     /// Ultime righe di stderr (e quelle di stdout che non sono JSON).
@@ -282,7 +348,7 @@ struct Shared {
 impl Shared {
     /// Chiama l'adattatore e smista ciò che produce. Il lucchetto resta preso fino in fondo, così
     /// righe ed eventi escono nell'ordine in cui sono nati anche con UI e lettore insieme.
-    fn run(&self, lines: &Lines, f: impl FnOnce(&mut dyn Adapter, &mut Io)) {
+    fn run(self: &Arc<Self>, lines: &Lines, f: impl FnOnce(&mut dyn Adapter, &mut Io)) {
         let mut adapter = lock(&self.adapter);
         let mut io = Io::default();
         if catch_unwind(AssertUnwindSafe(|| f(&mut **adapter, &mut io))).is_err() {
@@ -296,7 +362,19 @@ impl Shared {
         }
         if !self.closed.load(Ordering::Relaxed) {
             self.inbox.push(self.key, io.events);
+            for args in io.run {
+                self.run_tool(lines, args);
+            }
         }
+    }
+
+    /// Esegue un comando di [`Io::run`] su un thread a parte e ne dà la fine all'adattatore.
+    fn run_tool(self: &Arc<Self>, lines: &Lines, args: Vec<String>) {
+        let (shared, lines) = (self.clone(), lines.clone());
+        std::thread::spawn(move || {
+            let result = shared.tool.output(&args);
+            shared.run(&lines, |a, io| a.ran(&args, result, io));
+        });
     }
 
     fn keep_stderr(&self, bytes: &[u8]) {
@@ -322,6 +400,7 @@ impl ChatSession {
         let Some((program, mut args)) = super::programs::resolve_program(&launch.command) else {
             return Err(ChatError::new(ErrorKind::NotInstalled, "Agente non trovato su questo computer").detail(&launch.command));
         };
+        let own_args = args.clone();
         args.extend(launch.args.iter().cloned());
         // Se Spritzer gira dentro un suo terminale, gli hook dell'agente non devono credersi lì.
         let mut env = vec![(crate::boundary::cli::hook::ENV_PANE.to_string(), None)];
@@ -338,6 +417,7 @@ impl ChatSession {
         let (lines, to_write) = channel();
         let shared = Arc::new(Shared {
             key,
+            tool: Tool { program: program.clone(), args: own_args, cwd: launch.cwd.clone(), env: env.clone() },
             adapter: Mutex::new(adapter),
             inbox,
             stderr: Mutex::new(Vec::new()),
@@ -416,6 +496,11 @@ impl ChatSession {
         lock(&self.shared.adapter).holds()
     }
 
+    /// Vedi [`Adapter::customized`].
+    pub fn customized(&self) -> bool {
+        lock(&self.shared.adapter).customized()
+    }
+
     /// Vedi [`Adapter::unused`].
     pub fn unused(&self) -> bool {
         lock(&self.shared.adapter).unused()
@@ -490,7 +575,7 @@ fn write_lines(mut stdin: impl Write, lines: Receiver<Option<Vec<u8>>>) {
 
 /// Legge stdout fino alla fine. Le righe che non sono JSON si tengono con stderr: di solito sono
 /// il motivo per cui l'agente non parte.
-fn read_messages(stdout: impl Read, shared: &Shared, lines: &Lines) {
+fn read_messages(stdout: impl Read, shared: &Arc<Shared>, lines: &Lines) {
     let mut input = BufReader::new(stdout);
     let mut line = Vec::new();
     while next_line(&mut input, &mut line, MAX_LINE) {
@@ -585,6 +670,28 @@ mod tests {
     fn only_agents_with_an_adapter_have_an_engine() {
         let engines = [Engine::Claude, Engine::Codex, Engine::Copilot, Engine::Opencode, Engine::Antigravity];
         assert_eq!(engines.map(has_engine), [true, true, true, true, true]);
+    }
+
+    /// Il comando esterno riceve gli argomenti dell'utente, le variabili e dice perché fallisce.
+    #[test]
+    fn un_comando_dell_agente_da_la_sua_uscita() {
+        let (program, args) = crate::boundary::system::programs::resolve_program("cmd.exe /d /c").unwrap();
+        let env = vec![("SPRITZER_PROVA".to_string(), Some("ok".to_string()))];
+        let tool = Tool { program, args, cwd: std::env::temp_dir(), env };
+        assert_eq!(tool.output(&["echo %SPRITZER_PROVA%".into()]), Ok("ok".to_string()));
+        assert_eq!(tool.output(&["echo rotto>&2& exit 3".into()]), Err("rotto".to_string()));
+    }
+
+    /// Una variabile dell'utente non riaccende ciò che l'adattatore spegne.
+    #[test]
+    fn le_variabili_dell_utente_non_tolgono_le_protezioni() {
+        let mut env = vec![("COPILOT_ALLOW_ALL".to_string(), None), ("REGOLE".to_string(), Some("chiedi".to_string()))];
+        let user = [("copilot_allow_all", "true"), ("REGOLE", "consenti"), ("API_URL", "x")].map(|(k, v)| (k.to_string(), v.to_string()));
+        add_user_env(&mut env, &user);
+        assert_eq!(env.len(), 3);
+        assert_eq!(env[0].1, None);
+        assert_eq!(env[1].1.as_deref(), Some("chiedi"));
+        assert_eq!(env[2], ("API_URL".to_string(), Some("x".to_string())));
     }
 
     /// Senza fiducia non parte niente, per nessun agente (nemmeno quello finto).

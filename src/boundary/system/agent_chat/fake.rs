@@ -410,6 +410,6 @@ mod tests {
         Neutral.message(serde_json::json!({ "type": "ologramma" }), &mut io);
         Neutral.message(serde_json::json!({ "type": "turn_started" }), &mut io);
         Neutral.command(ChatCommand::Interrupt, &mut io);
-        assert_eq!(io, Io { send: vec![serde_json::json!({ "type": "interrupt" })], events: vec![ChatEvent::TurnStarted] });
+        assert_eq!(io, Io { send: vec![serde_json::json!({ "type": "interrupt" })], events: vec![ChatEvent::TurnStarted], ..Io::default() });
     }
 }

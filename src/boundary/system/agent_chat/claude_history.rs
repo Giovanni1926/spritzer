@@ -11,8 +11,8 @@ use crate::boundary::system::usage::parse_rfc3339;
 use crate::entity::chat::Recorded;
 
 /// Testi che Claude Code scrive al posto dell'utente.
-const INJECTED: [&str; 7] =
-    ["<local-command-", "<system-reminder>", "<task-notification", "<bash-", "<user-prompt-submit-hook", "<command-message>", "[Image: source:"];
+const INJECTED: [&str; 8] =
+    ["<local-command-", "<system-reminder>", "<task-notification", "<bash-", "<user-prompt-submit-hook", "<command-message>", "[Image: source:", crate::entity::agent_env::CONTEXT_TAG];
 const INTERRUPTED: &str = "[Request interrupted by user";
 
 /// Eventi di un transcript, o della sua parte finale. Le righe rotte o sconosciute si saltano.

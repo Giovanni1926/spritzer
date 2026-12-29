@@ -23,6 +23,7 @@ use crate::boundary::ui::chat::composer::Composing;
 use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
 use crate::boundary::ui::header;
 use crate::control::workspace::Program;
+use crate::entity::agent_env::{self, Target};
 use crate::entity::chat::options;
 use crate::entity::chat::{Activity, ChatCommand, ChatError, ChatEvent, Conversation, Engine, EntryKind, ErrorKind, Outcome, Recorded, StepStatus, TurnEnd, UserMessage};
 use crate::entity::config::Config;
@@ -66,6 +67,10 @@ pub(super) struct ChatPane {
     resting: Option<std::thread::JoinHandle<()>>,
     /// Ultimo errore di scrittura, da mostrare.
     unsaved: Option<String>,
+    /// Impronta delle variabili «$env» con cui è partito l'agente.
+    env_fp: u64,
+    /// Impronta delle variabili di cui il modello ha già l'elenco.
+    env_told: u64,
 }
 
 impl ChatPane {
@@ -74,7 +79,7 @@ impl ChatPane {
     pub(super) fn open(engine: Engine, mut file: ChatFile, events: Vec<Recorded>) -> Self {
         let (conversation, added) = Conversation::restore(events);
         file.hold(added);
-        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, quiet: None, resting: None, unsaved: None }
+        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, quiet: None, resting: None, unsaved: None, env_fp: 0, env_told: 0 }
     }
 
     /// Pane che mostra la conversazione di un delegato: il processo e i messaggi stanno nel hub
@@ -100,6 +105,8 @@ impl ChatPane {
             link: ChatLink::Delegate { parent, run, agent, task },
             quiet: None,
             resting: None,
+            env_fp: 0,
+            env_told: 0,
             unsaved: None,
         }
     }
@@ -212,11 +219,17 @@ impl ChatPane {
         let Some(session) = &self.session else { return false };
         // Chi sta scrivendo sta per averne bisogno.
         let wanted = self.view.composer.has_content();
-        if wanted || now.duration_since(since) < IDLE || !can_rest(&self.conversation) || session.holds() {
+        if wanted || now.duration_since(since) < IDLE || !can_rest(&self.conversation) || session.holds() || session.customized() {
             return false;
         }
+        self.close_session();
+        true
+    }
+
+    /// Spegne l'agente in un thread a parte; [`Self::await_rest`] ne aspetta la fine.
+    fn close_session(&mut self) {
         // Una sessione senza messaggi finisce con il suo agente.
-        if session.unused() {
+        if self.session.as_ref().is_some_and(|s| s.unused()) {
             self.conversation.forget_session();
         }
         let session = self.session.take();
@@ -224,7 +237,14 @@ impl ChatPane {
             session.map(ChatSession::finish);
         };
         self.resting = std::thread::Builder::new().name("chat-rest".into()).stack_size(128 << 10).spawn(close).ok();
-        true
+    }
+
+    /// Le variabili sono cambiate da quando l'agente è partito: lo spegne, così riparte con quelle
+    /// nuove riprendendo la sessione. Resta acceso se tiene comandi che si perderebbero.
+    fn retire_stale_env(&mut self, fp: u64) {
+        if self.env_fp != fp && self.session.as_ref().is_some_and(|s| !s.holds()) {
+            self.close_session();
+        }
     }
 
     /// Aspetta che l'agente messo a riposo sia chiuso: la stessa sessione non può stare in due
@@ -239,6 +259,13 @@ impl ChatPane {
     pub(super) fn stop_agent(&mut self) -> bool {
         self.await_rest();
         self.session.take().is_none_or(ChatSession::finish)
+    }
+
+    /// Comando fuori turno per il motore acceso. `false` se non c'è.
+    pub(super) fn aside(&mut self, text: String) -> bool {
+        let Some(session) = &self.session else { return false };
+        session.command(ChatCommand::Aside { text });
+        true
     }
 
     /// Avvia l'agente senza mandare niente, perché dichiari i suoi elenchi. Se non parte l'errore
@@ -371,6 +398,7 @@ fn start_options(
         mode: conv.mode(),
         mcp,
         isolated: false,
+        env: config.agent_env.resolve(Target::of_engine(engine), &agent_env::process_env),
     }
 }
 
@@ -524,10 +552,29 @@ impl App {
     }
 
     /// Manda al motore i comandi di `outcome`, avviandolo se serve.
-    fn chat_settle(&mut self, id: PaneId, outcome: Outcome) {
+    fn chat_settle(&mut self, id: PaneId, mut outcome: Outcome) {
         let sends = outcome.commands.iter().any(|c| matches!(c, ChatCommand::Send { .. }));
-        if sends && let Some(chat) = self.chat_mut(id) {
+        let env = self.panes.get(&id).and_then(PaneState::chat).map(|c| {
+            let t = Target::of_engine(c.engine);
+            (t, self.config.agent_env.fingerprint(t, &agent_env::process_env))
+        });
+        // Il modello riceve l'elenco delle variabili col primo messaggio della conversazione e
+        // quando cambiano. Un comando con la barra resta com'è: lo riceverà il messaggio dopo.
+        let mut told = None;
+        if sends && let Some((target, fp)) = env && let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
+            chat.retire_stale_env(fp);
             chat.await_rest();
+            let first = chat.conversation.entries().iter().filter(|e| matches!(e.kind, EntryKind::User(_))).count() <= 1;
+            if first || chat.env_told != fp {
+                let message = outcome.commands.iter_mut().find_map(|c| match c {
+                    ChatCommand::Send { message } if !message.text.trim_start().starts_with('/') => Some(message),
+                    _ => None,
+                });
+                if let Some(message) = message {
+                    message.context = self.config.agent_env.context_for(target, &agent_env::process_env);
+                    told = Some(fp);
+                }
+            }
         }
         let starts = sends && self.panes.get(&id).and_then(PaneState::chat).is_some_and(|c| c.session.is_none());
         let mcp = if starts { self.delegate_session_mcp(id) } else { None };
@@ -537,6 +584,7 @@ impl App {
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return };
         let engine = chat.engine;
+        let fresh = chat.session.is_none();
         chat.settle(outcome, now_ms(), |conv| match &elsewhere {
             Some(e) => Err(e.clone()),
             None => {
@@ -544,6 +592,14 @@ impl App {
                 agent_chat::open(id.0, engine, &options, job, inbox.clone())
             }
         });
+        if chat.session.is_some() {
+            if fresh && let Some((_, fp)) = env {
+                chat.env_fp = fp;
+            }
+            if let Some(fp) = told {
+                chat.env_told = fp;
+            }
+        }
         if let Some(e) = chat.take_unsaved() {
             self.status_msg = fill("messaggi della conversazione non salvati: {}", &[&e]);
         }
@@ -573,10 +629,14 @@ impl App {
         let cwd = p.cwd.clone();
         let Some(chat) = p.chat_mut() else { return true };
         let engine = chat.engine;
+        let fresh = chat.session.is_none();
         let ours = chat.warm(|conv| {
             let options = start_options(engine, conv, config, &cwd, trust::path().as_deref(), mcp.clone());
             agent_chat::open(id.0, engine, &options, job, inbox.clone())
         });
+        if fresh && chat.session.is_some() {
+            chat.env_fp = config.agent_env.fingerprint(Target::of_engine(engine), &agent_env::process_env);
+        }
         if !ours {
             self.status_msg = tr(TAKEN).to_string();
         }

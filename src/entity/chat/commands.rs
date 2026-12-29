@@ -1,13 +1,16 @@
 //! Menu `/` e `@` del campo di una conversazione e allegati (#248), la parte pura: che cosa si sta
 //! scrivendo, quali comandi mostrare, quali vanno nel terminale, come si scrive una menzione.
 
-use super::{AgentOptions, SlashCommand};
+use super::{AgentOptions, Engine, SlashCommand};
 use crate::entity::i18n::tr;
 
 /// Che cosa si sta scrivendo prima del cursore. Il testo è la ricerca, senza `/` o `@`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger<'a> {
+    /// `/` a inizio messaggio: comandi e skill.
     Command(&'a str),
+    /// `/` più avanti nel testo: solo skill.
+    Skill(&'a str),
     File(&'a str),
 }
 
@@ -15,13 +18,13 @@ impl<'a> Trigger<'a> {
     /// Byte prima del cursore che la voce scelta sostituisce (la ricerca e il suo segno).
     pub fn len(self) -> usize {
         match self {
-            Trigger::Command(q) | Trigger::File(q) => q.len() + 1,
+            Trigger::Command(q) | Trigger::Skill(q) | Trigger::File(q) => q.len() + 1,
         }
     }
 
     pub fn query(self) -> &'a str {
         match self {
-            Trigger::Command(q) | Trigger::File(q) => q,
+            Trigger::Command(q) | Trigger::Skill(q) | Trigger::File(q) => q,
         }
     }
 }
@@ -79,19 +82,72 @@ pub fn local<'a>(text: &'a str, commands: &[SlashCommand]) -> Option<(Local, &'a
     (!commands.iter().any(|c| c.skill && c.name == *name)).then_some((*action, rest.trim()))
 }
 
-/// `before` è la riga fino al cursore. `/` vale solo a inizio messaggio (`first_line`), senza
-/// spazi dopo; `@` a inizio riga o dopo uno spazio, finché non ci sono spazi.
-pub fn trigger(before: &str, first_line: bool) -> Option<Trigger<'_>> {
-    if first_line
-        && let Some(q) = before.strip_prefix('/')
-        && !q.contains(char::is_whitespace)
-        // `/usr/bin` e simili sono percorsi, non comandi.
-        && !q.contains('/')
-    {
-        return Some(Trigger::Command(q));
+/// Comandi che il motore di `engine` esegue fuori dai turni ([`super::ChatCommand::Aside`]). Copilot
+/// ha già i suoi `/mcp` e `/skills`, e non sa copiare una conversazione per `/btw`.
+pub fn asides(engine: Engine) -> &'static [&'static str] {
+    match engine {
+        Engine::Claude | Engine::Codex => &["btw", "mcp", "skills"],
+        Engine::Opencode | Engine::Antigravity => &["btw", "mcp"],
+        _ => &[],
     }
+}
+
+/// Il comando fuori turno scritto a inizio messaggio e ciò che lo segue; una skill dell'utente con
+/// lo stesso nome vince.
+pub fn aside<'a>(text: &'a str, engine: Engine, commands: &[SlashCommand]) -> Option<(&'static str, &'a str)> {
+    let line = text.trim().strip_prefix('/')?;
+    let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let name = asides(engine).iter().copied().find(|n| *n == word)?;
+    (!commands.iter().any(|c| c.skill && c.name == name)).then_some((name, rest.trim()))
+}
+
+/// `before` è la riga fino al cursore. `/` e `@` valgono a inizio riga o dopo uno spazio, finché non
+/// ci sono spazi; a inizio messaggio (`first_line`) `/` propone anche i comandi.
+pub fn trigger(before: &str, first_line: bool) -> Option<Trigger<'_>> {
     let start = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
-    before[start..].strip_prefix('@').map(Trigger::File)
+    let word = &before[start..];
+    if let Some(q) = word.strip_prefix('/') {
+        // `/usr/bin` e simili sono percorsi, non comandi.
+        let trigger = if first_line && start == 0 { Trigger::Command(q) } else { Trigger::Skill(q) };
+        return (!q.contains('/')).then_some(trigger);
+    }
+    word.strip_prefix('@').map(Trigger::File)
+}
+
+/// Comandi degli agenti che agiscono sulla conversazione: in mezzo al testo non vogliono dire niente.
+const SESSION: [&str; 26] = [
+    "add-dir", "allow-all", "automation", "autopilot", "compact", "context", "cwd", "env", "goal", "init", "list-dirs", "mcp",
+    "memory", "model", "permissions", "plugin", "reload-skills", "remote", "remove-dir", "rename", "reset-allowed-tools", "sandbox",
+    "session", "share", "skills", "usage",
+];
+
+/// Le voci di `commands` da proporre in mezzo al testo: le skill. Claude Code e Codex dicono quali
+/// lo sono (Claude Code poco dopo l'avvio); degli altri si tiene tutto ciò che non è di Spritzer e
+/// non agisce sulla conversazione.
+pub fn inline(commands: &[SlashCommand], engine: Engine) -> Vec<SlashCommand> {
+    let marked = match engine {
+        Engine::Codex => true,
+        Engine::Claude => commands.iter().any(|c| c.skill),
+        _ => false,
+    };
+    let ours = |name: &str| LOCAL.iter().any(|(n, ..)| *n == name) || asides(engine).contains(&name) || SESSION.contains(&name);
+    commands.iter().filter(|c| !c.terminal && (c.skill || !marked && !ours(&c.name))).cloned().collect()
+}
+
+/// Skill nominate nel testo con `/nome`, ovunque: dove comincia la barra e nome. La punteggiatura
+/// che segue non conta.
+pub fn mentioned_skills<'a>(text: &str, skills: impl Iterator<Item = &'a str> + Clone) -> Vec<(usize, &'a str)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    for piece in text.split_inclusive(char::is_whitespace) {
+        if let Some(word) = piece.trim_end().strip_prefix('/') {
+            let bare = word.trim_end_matches([',', '.', ';', ':', '!', '?', ')', '"', '\'', '»']);
+            let known = |w: &str| skills.clone().find(|s| *s == w);
+            found.extend(known(word).or_else(|| known(bare)).map(|s| (at, s)));
+        }
+        at += piece.len();
+    }
+    found
 }
 
 /// Comandi del menu per la ricerca `query`: quelli che iniziano così, poi quelli che la
@@ -172,9 +228,11 @@ mod tests {
     fn che_cosa_si_sta_scrivendo() {
         assert_eq!(trigger("/", true), Some(Trigger::Command("")));
         assert_eq!(trigger("/rev", true), Some(Trigger::Command("rev")));
-        assert_eq!(trigger("/rev", false), None, "solo a inizio messaggio");
+        assert_eq!(trigger("/rev", false), Some(Trigger::Skill("rev")), "riga dopo la prima");
         assert_eq!(trigger("/review main", true), None);
-        assert_eq!(trigger("vedi /rev", true), None);
+        assert_eq!(trigger("vedi /rev", true), Some(Trigger::Skill("rev")));
+        assert_eq!(trigger("vedi /", true).map(Trigger::len), Some(1));
+        assert_eq!((trigger("vedi /usr/bin", true), trigger("e/o", true), trigger("vedi /rev ", true)), (None, None, None));
         assert_eq!(trigger("/usr/bin", true), None);
         assert_eq!(trigger("guarda @src/ca", false), Some(Trigger::File("src/ca")));
         assert_eq!(trigger("@", true), Some(Trigger::File("")));
@@ -198,6 +256,25 @@ mod tests {
         assert_eq!(terminal_command("/review", &all), None);
         assert_eq!(terminal_command("/boh", &all), None, "sconosciuto: è testo");
         assert_eq!(terminal_command("vai /login", &all), None);
+    }
+
+    #[test]
+    fn in_mezzo_al_testo_solo_le_skill() {
+        let skill = |n: &str| SlashCommand { skill: true, ..cmd(n, false) };
+        let names = |engine, list: &[SlashCommand]| inline(&with_local(list), engine).into_iter().map(|c| c.name).collect::<Vec<_>>();
+        let agent = [cmd("compact", false), cmd("review", false), cmd("login", true), cmd("btw", false)];
+        assert_eq!(names(Engine::Codex, &agent), Vec::<String>::new());
+        assert_eq!(names(Engine::Claude, &agent), ["review"], "non ha ancora detto quali sono skill");
+        assert_eq!(names(Engine::Claude, &[&agent[..], &[skill("tdd")]].concat()), ["tdd"]);
+        assert_eq!(names(Engine::Opencode, &[cmd("tdd", false), cmd("init", false), cmd("mcp", false)]), ["tdd"]);
+    }
+
+    #[test]
+    fn skill_nominate_nel_testo() {
+        let found = |t: &str| mentioned_skills(t, ["tdd", "pr"].into_iter());
+        assert_eq!(found("/tdd poi\nfai /pr."), [(0, "tdd"), (13, "pr")]);
+        assert_eq!(found("è /pr, sì"), [(3, "pr")]);
+        assert_eq!(found("a/pr /prx /pr/x tdd"), []);
     }
 
     #[test]
@@ -239,6 +316,17 @@ mod tests {
 
     fn declared(names: &[&str]) -> ChatEvent {
         ChatEvent::Commands { commands: names.iter().map(|n| cmd(n, false)).collect() }
+    }
+
+    #[test]
+    fn comandi_fuori_turno() {
+        assert_eq!(aside(" /btw che ora è? ", Engine::Claude, &[]), Some(("btw", "che ora è?")));
+        assert_eq!(aside("/mcp", Engine::Codex, &[]), Some(("mcp", "")));
+        assert_eq!(aside("/mcp", Engine::Copilot, &[]), None, "è un comando suo");
+        assert_eq!(aside("/skills", Engine::Opencode, &[]), None);
+        assert_eq!((aside("/mcpx", Engine::Claude, &[]), aside("vedi /btw", Engine::Claude, &[])), (None, None));
+        let skill = SlashCommand { skill: true, ..cmd("btw", false) };
+        assert_eq!(aside("/btw x", Engine::Claude, &[skill]), None);
     }
 
     #[test]

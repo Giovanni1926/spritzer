@@ -24,6 +24,12 @@ const ID_RENAME: u32 = 3;
 const ID_DELETE: u32 = 4;
 const ID_PROFILE: u32 = 100;
 
+/// Menu del tasto destro su un campo di testo.
+const ID_CUT: u32 = 1;
+const ID_COPY: u32 = 2;
+const ID_PASTE: u32 = 3;
+const ID_ALL: u32 = 4;
+
 fn colors(t: &Theme) -> PromptColors {
     PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err }
 }
@@ -124,6 +130,7 @@ impl App {
 
     /// Chiude il popover salvando le modifiche.
     pub(super) fn env_close(&mut self) {
+        self.env_mouse_up();
         self.env.open = false;
         self.env.focus = Focus::None;
         self.env.reveal.clear();
@@ -186,6 +193,12 @@ impl App {
     }
 
     pub(super) fn env_mouse_move(&mut self, x: f32, y: f32) {
+        if self.env.drag {
+            // Oltre il bordo del campo la selezione continua e il testo scorre.
+            self.env_place_caret(x, true);
+            self.invalidate();
+            return;
+        }
         let h = self.env_hit(x, y);
         if h != self.env.hover {
             self.env.hover = h;
@@ -227,6 +240,7 @@ impl App {
                 self.env.ensure_visible(idx, max);
             }
         }
+        self.env_keep_caret();
         self.invalidate();
     }
 
@@ -358,6 +372,7 @@ impl App {
             }
             Focus::None => EditKey::Ignored,
         };
+        self.env_keep_caret();
         self.invalidate();
         res == EditKey::Char
     }
@@ -374,13 +389,14 @@ impl App {
             }
             Focus::None => return,
         }
+        self.env_keep_caret();
         self.invalidate();
     }
 
     // ---------- mouse ----------
 
     /// Click sinistro con il popover aperto: fuori lo chiude (e il click finisce lì).
-    pub(super) fn env_click(&mut self, x: f32, y: f32) {
+    pub(super) fn env_click(&mut self, x: f32, y: f32, double: bool) {
         let Some(hit) = self.env_hit(x, y) else {
             self.env_close();
             return;
@@ -406,11 +422,11 @@ impl App {
                 if self.env.focus != Focus::Cell(s, i, c) {
                     self.env_focus(Focus::Cell(s, i, c));
                 }
-                self.env_place_caret(x, false);
+                self.env_press_text(x, double);
             }
             Hit::Line => {
                 self.env.focus = Focus::Line;
-                self.env_place_caret(x, true);
+                self.env_press_text(x, double);
             }
             Hit::Eye(s, i) => {
                 if let Some(p) = self.env.reveal.iter().position(|r| *r == (s, i)) {
@@ -455,6 +471,7 @@ impl App {
             Hit::Example => {
                 self.env.line = LineEdit::new(env_popover::EXAMPLE_LINE, false);
                 self.env.focus = Focus::Line;
+                self.env_keep_caret();
             }
             Hit::RestartAll => self.env_restart_all(),
             Hit::Inside => {}
@@ -462,33 +479,109 @@ impl App {
         self.invalidate();
     }
 
-    /// Caret alla x del click nel campo con il fuoco.
-    fn env_place_caret(&mut self, x: f32, line: bool) {
+    /// Pressione nel campo con il fuoco: cursore e inizio della selezione, o parola intera.
+    fn env_press_text(&mut self, x: f32, double: bool) {
+        self.env_place_caret(x, self.mods.shift);
+        if double {
+            let e = self.env_focused_edit();
+            let p = e.caret;
+            e.select_word(p);
+            self.env_keep_caret();
+        } else {
+            self.env.drag = true;
+            self.win.capture_mouse();
+        }
+    }
+
+    pub(super) fn env_mouse_up(&mut self) {
+        if std::mem::take(&mut self.env.drag) {
+            self.win.release_mouse();
+        }
+    }
+
+    fn env_focused_edit(&mut self) -> &mut LineEdit {
+        if self.env.focus == Focus::Line { &mut self.env.line } else { &mut self.env.edit }
+    }
+
+    /// Riquadro del campo con il fuoco e se mostra i `•`.
+    fn env_field(&self) -> Option<(crate::entity::layout::Rect, bool)> {
         let l = self.env_layout();
-        let r = if line {
-            l.line
-        } else {
-            let Focus::Cell(s, i, c) = self.env.focus else { return };
-            let Some((_, row)) = l.rows.iter().find(|(e, _)| *e == Entry::Var(s, i)) else { return };
-            env_popover::cell_rect(*row, c)
+        let (dc, dp) = self.env_dups();
+        let v = self.env_view(&dc, &dp, 0);
+        Some((self.env.field_rect(&l, &v)?, self.env.masked_focus(&v)))
+    }
+
+    /// Porta il cursore sotto l'ascissa `x` (con `extend` estende la selezione).
+    fn env_place_caret(&mut self, x: f32, extend: bool) {
+        let Some((r, masked)) = self.env_field() else { return };
+        let p = self.env.caret_under(r, masked, x, &|s| self.renderer.ui_text_width(s));
+        self.env_focused_edit().move_to(p, extend);
+        self.env_keep_caret();
+    }
+
+    fn env_keep_caret(&mut self) {
+        let Some((r, masked)) = self.env_field() else { return };
+        let renderer = &self.renderer;
+        self.env.keep_caret_visible(r, masked, &|s| renderer.ui_text_width(s));
+    }
+
+    // ---------- menu del tasto destro ----------
+
+    /// Tasto destro con il popover aperto: su un campo il menu di taglia/copia/incolla, fuori dal
+    /// popover lo chiude.
+    pub(super) fn env_right_click(&mut self, x: f32, y: f32) {
+        let focus = match self.env_hit(x, y) {
+            None => return self.env_close(),
+            Some(Hit::Cell(s, i, c)) => Focus::Cell(s, i, c),
+            Some(Hit::Line) => Focus::Line,
+            Some(_) => return,
         };
-        let measure = |s: &str| self.renderer.ui_text_width(s);
-        let e = if line { &self.env.line } else { &self.env.edit };
-        // Un segreto nascosto mostra un `•` per carattere: si conta in caratteri.
-        let hidden = match self.env.focus {
-            Focus::Cell(s, i, Col::Value) => !line && list(&self.config.agent_env, s).get(i).is_some_and(|v| v.secret) && !self.env.revealed(s, i),
-            _ => false,
+        let same = self.env.focus == focus;
+        if !same {
+            self.env_focus(focus);
+        }
+        // Un click dentro la selezione la tiene; altrove il cursore va sotto il mouse.
+        if let Some((r, masked)) = self.env_field() {
+            let p = self.env.caret_under(r, masked, x, &|s| self.renderer.ui_text_width(s));
+            let e = self.env_focused_edit();
+            let (a, b) = e.sel();
+            if !(same && a < b && (a..=b).contains(&p)) {
+                e.move_to(p, false);
+            }
+        }
+        let selected = self.env_focused_edit().has_sel();
+        let item = |id, label: &str, keys: &str, on: bool| {
+            let it = MenuItem::new(id, label).shortcut(keys);
+            if on { it } else { it.disabled() }
         };
-        let p = if hidden {
-            let dot = measure("•").max(1.0);
-            let n = ((x - r.x - 5.0 + e.scroll) / dot).round().max(0.0) as usize;
-            e.text.char_indices().nth(n).map_or(e.text.len(), |(b, _)| b)
-        } else {
-            crate::boundary::ui::form::caret_at(&e.text, x - r.x - 5.0 + e.scroll, &measure)
+        let items = vec![
+            item(ID_CUT, tr("Taglia"), "Ctrl+X", selected),
+            item(ID_COPY, tr("Copia"), "Ctrl+C", selected),
+            item(ID_PASTE, tr("Incolla"), "Ctrl+V", clipboard::get_text().is_some()),
+            MenuItem::separator(),
+            item(ID_ALL, tr("Seleziona tutto"), "Ctrl+A", true),
+        ];
+        self.open_menu(Menu { items }, MenuCtx::EnvEdit, x, y);
+    }
+
+    pub(super) fn env_edit_action(&mut self, id: u32) {
+        // Le stesse vie dei tasti: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A.
+        let vk = match id {
+            ID_CUT => 0x58,
+            ID_COPY => 0x43,
+            ID_PASTE => 0x56,
+            ID_ALL => 0x41,
+            _ => return,
         };
-        let shift = self.mods.shift;
-        let e = if line { &mut self.env.line } else { &mut self.env.edit };
-        e.move_to(p, shift);
+        if self.env.focus == Focus::None {
+            return;
+        }
+        self.env_focused_edit().key(vk, true, false);
+        if matches!(self.env.focus, Focus::Cell(..)) {
+            self.env_write_back();
+        }
+        self.env_keep_caret();
+        self.invalidate();
     }
 
     // ---------- azioni ----------

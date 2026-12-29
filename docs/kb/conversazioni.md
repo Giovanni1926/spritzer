@@ -321,7 +321,7 @@ scaduto la conversazione dice di usarlo. Il comando è quello delle impostazioni
   limiti: è una richiesta a parte, che «consenti sempre» non copre.
 - Le skill di Codex sono nel menu `/`. Ci sono anche `/compact`, `/review` (rilegge le
   modifiche non committate, senza toccare i file) e `/init` (scrive `AGENTS.md`); una skill con lo
-  stesso nome vince. `/status`, `/mcp`, `/theme` e `/logout` funzionano solo nel terminale.
+  stesso nome vince. `/status`, `/theme` e `/logout` funzionano solo nel terminale.
 - Se Codex chiede un dato riservato, come una password, la richiesta è rifiutata e la conversazione
   dice di aprirlo nel terminale.
 - La sessione è una normale sessione di Codex: si ritrova anche con `codex resume`.
@@ -587,6 +587,10 @@ pane, poi scorre. Le scorciatoie dell'app,
   skill dichiarati dall'agente, con la
   descrizione; l'elenco si filtra mentre si scrive. `↑` e `↓` scelgono, `Invio` o `Tab` (o un
   click) mettono il nome nel campo, `Esc` chiude. Con il nome già scritto per intero `Invio` manda.
+- `/` più avanti nel testo, dopo uno spazio o a capo, propone le skill: se ne possono nominare più
+  d'una in un messaggio. Con Claude Code e Codex compaiono solo le skill; gli altri agenti non dicono
+  quali comandi lo sono, quindi l'elenco può averne anche qualcuno di loro. I percorsi come
+  `/usr/bin` restano testo.
 - L'agente non ancora partito si avvia quando si scrive `/`, per dire che comandi ha. Intanto il menu
   mostra quelli letti all'avvio.
 - I comandi che funzionano solo nel terminale (per esempio `/login`) non compaiono. Scritti a mano
@@ -609,6 +613,27 @@ fidata. `Invio` o un click nel menu li esegue subito; `Tab` li scrive nel campo,
 
 Vincono sui comandi dell'agente con lo stesso nome, ma non sulle skill dell'utente. Nei pane delle
 deleghe non ci sono.
+
+Questi invece dipendono dall'agente. Valgono subito, anche mentre lavora; la risposta compare nella
+conversazione:
+
+| Agente | `/btw domanda` | `/mcp` | `/skills` |
+|---|---|---|---|
+| Claude Code | sì | elenco, `on`, `off`, `reconnect` | elenco, `on`, `off` per questa conversazione, finché l'agente resta acceso |
+| Codex | sì | elenco, `on`, `off` nella configurazione di Codex | elenco, `on`, `off` nella configurazione di Codex |
+| Antigravity | sì | elenco, `on`, `off` nella configurazione di Antigravity | no |
+| opencode | sì | solo elenco | no |
+| Copilot | no | il suo | il suo |
+
+- `/btw` risponde a una domanda a margine, che non entra nel contesto dell'agente. Fuori da Claude
+  Code la domanda va a una copia temporanea della conversazione, che non può chiedere permessi: serve
+  almeno un messaggio già mandato. Antigravity non sa cancellare la copia, che resta nel suo elenco
+  delle sessioni.
+- `/mcp off nome` e `/skills off nome` nella configurazione di Codex o di Antigravity valgono per
+  tutte le loro conversazioni, anche nel terminale. Un nome che non esiste non si scrive.
+- Copilot esegue i suoi `/mcp` e `/skills` come messaggi normali.
+- Le skill di opencode e Antigravity sono nel menu `/`, ma non si possono spegnere da qui.
+- Aggiungere o togliere un server MCP si fa nel terminale (`claude mcp add`, `codex mcp add`…).
 
 ### File con `@`
 
@@ -846,7 +871,7 @@ Per ciò che la conversazione non fa (`/login`, configurazione, menu interattivi
 
 ## Cosa non vale per una conversazione
 
-Copy mode e variabili `$env` riguardano solo i terminali.
+Copy mode riguarda solo i terminali.
 
 ## Cosa si salva
 
