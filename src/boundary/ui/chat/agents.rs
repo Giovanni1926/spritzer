@@ -57,10 +57,14 @@ fn summary(list: &[AgentItem]) -> String {
     text
 }
 
-fn kind_text(kind: AgentKind) -> String {
-    match kind {
-        AgentKind::Delegate(engine) => format!("{} {}", tr("delega"), engine.name()),
-        AgentKind::Subagent => tr("subagente").to_string(),
+/// «delega Codex · modello», «Explore · modello», o «subagente» se non si sa chi è.
+fn kind_text(a: &AgentItem) -> String {
+    match a.kind {
+        AgentKind::Delegate(engine) => {
+            let engine = format!("{} {}", tr("delega"), engine.name());
+            a.who.as_ref().map_or_else(|| engine.clone(), |who| format!("{engine} · {who}"))
+        }
+        AgentKind::Subagent => a.who.clone().unwrap_or_else(|| tr("subagente").to_string()),
     }
 }
 
@@ -229,7 +233,7 @@ impl AgentsView {
         text(d, &state, Rect::new(right - sw, row.y, sw, row.h), secondary(t));
         right -= sw + GAP;
         let mut x = x;
-        for (value, share, color) in [(name(a), 0.5, t.fg), (kind_text(a.kind), 0.7, secondary(t)), (visible(&a.task), 1.0, secondary(t))] {
+        for (value, share, color) in [(name(a), 0.5, t.fg), (kind_text(a), 0.7, secondary(t)), (visible(&a.task), 1.0, secondary(t))] {
             let room = (right - x).max(0.0);
             if value.is_empty() || room < 16.0 {
                 continue;

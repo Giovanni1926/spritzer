@@ -80,7 +80,16 @@ pub fn card(b: &mut Builder, first: usize) {
     let mark = b.block.doc.pieces.len();
     let used = b.label(&said, right, 0.0, head, (right - x) * 0.5, true, ink, " ");
     let after = b.block.doc.pieces.split_off(mark);
-    b.strong(&title(t.step), x, 0.0, head, right - x - used - b.z(10.0), false, Paint::Fg, "\n");
+    // Accanto al nome chi ci lavora: tipo di agente e modello.
+    let room = (right - x - used - b.z(10.0)).max(0.0);
+    let who = t.step.step.who();
+    let name_room = if who.is_some() { (room * 0.55).max(b.z(24.0)).min(room) } else { room };
+    let nw = b.strong(&title(t.step), x, 0.0, head, name_room, false, Paint::Fg, "\n");
+    let who_x = x + nw + b.z(8.0);
+    let who_room = (right - used - b.z(10.0) - who_x).max(0.0);
+    if let Some(who) = who.filter(|_| who_room > b.z(30.0)) {
+        b.label(&who, who_x, 0.0, head, who_room, false, Paint::Muted, " ");
+    }
     b.block.doc.pieces.extend(after);
     b.y = head;
 
@@ -141,6 +150,25 @@ mod tests {
 
     fn text(b: &Block) -> String {
         b.doc.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn dice_quale_agente_e_quale_modello_lavorano() {
+        let mut c = Conversation::default();
+        let step = Step { id: "t".into(), kind: StepKind::Task, title: "Cerca".into(), agent: Some("Explore".into()), ..Default::default() };
+        c.apply(ChatEvent::Step { step: step.clone() }, 1);
+        assert!(text(&build(&c, &Open::default())).starts_with("Cerca|Explore|al lavoro"));
+        c.apply(ChatEvent::StepModel { id: "t".into(), model: "claude-haiku-5-5".into() }, 2);
+        // Il passo ripetuto senza modello non lo cancella.
+        c.apply(ChatEvent::Step { step }, 3);
+        let t = text(&build(&c, &Open::default()));
+        assert!(t.starts_with("Cerca|Explore · claude-haiku-5-5|al lavoro"), "{t}");
+        let copy = c.task_conversation("t", "Claude Code", None).unwrap();
+        let from = match &copy.entries()[0].kind {
+            crate::entity::chat::EntryKind::User(m) => m.from.clone(),
+            _ => None,
+        };
+        assert_eq!(from.as_deref(), Some("Claude Code → Explore · claude-haiku-5-5"));
     }
 
     #[test]

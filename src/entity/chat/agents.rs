@@ -71,6 +71,8 @@ pub struct AgentItem {
     pub state: AgentState,
     /// Nome dell'agente delegato o descrizione del subagente; può essere vuoto per un subagente.
     pub name: String,
+    /// Chi lavora: per un subagente tipo di agente e modello, per una delega il modello.
+    pub who: Option<String>,
     /// Prima riga del compito ricevuto.
     pub task: String,
     /// C'è solo mentre lavora e dopo il primo passo.
@@ -133,6 +135,7 @@ fn delegate_item(entry: usize, card: &DelegateCard) -> AgentItem {
         kind: AgentKind::Delegate(card.engine),
         state,
         name: card.agent.clone(),
+        who: card.model.as_deref().map(visible),
         task: first_line(&card.task),
         activity: step.map(|s| AgentActivity { kind: s.kind, what: first_line(&s.title) }),
         started: card.started_at,
@@ -172,6 +175,7 @@ impl Task<'_> {
             kind: AgentKind::Subagent,
             state,
             name: first_line(&s.title),
+            who: s.who(),
             task: s.detail.as_deref().map(first_line).unwrap_or_default(),
             activity: self.last.filter(|_| state.busy()).map(step_activity),
             started: self.at,

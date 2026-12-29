@@ -970,7 +970,11 @@ impl Codex {
             }
             _ => return None,
         };
-        Some(Step { kind, title, detail, files, ..Step::default() })
+        let (agent, model) = match kind {
+            StepKind::Task => (None, some(field("model"))),
+            _ => (None, None),
+        };
+        Some(Step { kind, title, detail, files, agent, model, ..Step::default() })
     }
 
     fn changes(&self, id: &str, changes: &Value) -> Vec<FileChange> {

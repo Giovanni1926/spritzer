@@ -721,6 +721,27 @@ fn background_work_holds_the_agent() {
     assert!(!c.adapter.holds());
 }
 
+/// Di un subagente si sa il tipo da subito e il modello vero dai suoi messaggi o dal risultato.
+#[test]
+fn a_subagent_tells_its_type_and_model() {
+    let mut c = Chat::ready();
+    c.user("vai");
+    let spawn = |c: &mut Chat, id: &str, input: Value| {
+        c.message(json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": "Agent", "input": input }] } }));
+    };
+    let who = |c: &Chat, id: &str| c.chat.entries().iter().find_map(|e| if let EntryKind::Step(s) = &e.kind { (s.step.id == id).then(|| s.step.who()) } else { None }).flatten();
+    spawn(&mut c, "a", json!({ "description": "Cerca", "prompt": "cerca", "subagent_type": "Explore", "model": "haiku" }));
+    assert_eq!(who(&c, "a").as_deref(), Some("Explore · haiku"));
+    for model in ["claude-haiku-5-5", "<synthetic>"] {
+        c.message(json!({ "type": "assistant", "parent_tool_use_id": "a", "message": { "id": "x", "model": model, "content": [] } }));
+    }
+    assert_eq!(who(&c, "a").as_deref(), Some("Explore · claude-haiku-5-5"));
+    spawn(&mut c, "b", json!({ "description": "Prova", "prompt": "prova" }));
+    assert_eq!(who(&c, "b").as_deref(), Some("general-purpose"));
+    c.message(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "b", "content": "ok" }] }, "tool_use_result": { "status": "async_launched", "agentId": "k", "resolvedModel": "claude-opus-5-6" } }));
+    assert_eq!(who(&c, "b").as_deref(), Some("general-purpose · claude-opus-5-6"));
+}
+
 #[test]
 fn smallmonk_analyst_starts_without_user_mcp_plugins_hooks_and_tools() {
     let (normal, _) = launch(&options()).unwrap();

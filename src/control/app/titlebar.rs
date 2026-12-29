@@ -11,7 +11,7 @@ use super::{App, MORE_W, PaneState, TAB_H, pane_drag};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::header;
 use crate::boundary::ui::titlebar as ui;
-use crate::control::workspace::{self, Program};
+use crate::control::workspace;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::style::{self, TITLE_TAB_GAP, tones};
 use crate::entity::theme::{Theme, state_color};
@@ -28,7 +28,7 @@ pub(super) enum TitleBtn {
     Settings,
     /// «» N»: menu con tutti i terminali.
     More,
-    /// «+»: nuovo terminale nel workspace.
+    /// «+»: nuova conversazione nel workspace.
     Plus,
     /// Menu dei terminali (`ChevronDown`): altri programmi, workspace e worktree.
     Menu,
@@ -155,7 +155,7 @@ impl App {
                     let x = self.tab_bar().more.map_or(x, |(r, _)| r.x);
                     self.tabs_menu(x, TAB_H);
                 }
-                TitleBtn::Plus => self.new_shell(Program::Shell),
+                TitleBtn::Plus => self.new_chat(),
                 TitleBtn::Menu => {
                     let x = self.tab_bar().menu.x;
                     self.plus_menu(x, TAB_H);
@@ -232,7 +232,7 @@ impl App {
                     }
                 }
                 TitleBtn::More => tr("Tutti i terminali del workspace").to_string(),
-                TitleBtn::Plus => tr("Nuovo terminale nel workspace").to_string(),
+                TitleBtn::Plus => with_key("Nuova conversazione", Action::NewChat),
                 TitleBtn::Menu => tr("Altri programmi, workspace e worktree").to_string(),
             };
             return Some((r, text));

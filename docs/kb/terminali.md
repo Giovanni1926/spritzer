@@ -6,9 +6,9 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 
 ## Programmi avviabili
 
-- Si apre un terminale dal `+` della barra in alto, dal menu `▾` accanto («Nuova shell qui», o in
-  una cartella scelta con la finestra di Windows), dal launcher (`Ctrl+B Spazio`) e dal
-  menu dell'intestazione.
+- Si apre un terminale dal menu `▾` della barra in alto («Nuova shell qui», o in una cartella
+  scelta con la finestra di Windows), dal launcher (`Ctrl+B Spazio`), con `Ctrl+B c` e dal menu
+  dell'intestazione. Il `+` accanto apre invece una [nuova conversazione](conversazioni.md).
 - La scelta è raggruppata per tipo, con un'icona per voce:
   - **Shell**: PowerShell, Git Bash (se c'è Git for Windows), WSL con la scelta della
     distribuzione (se WSL è installato);
@@ -174,7 +174,7 @@ Il comportamento di riferimento è quello di Windows Terminal.
 Un Linux (Alpine aarch64) che gira in WebAssembly dentro il WebView2 di Spritzer, con unkernel:
 non servono WSL, Node, Deno né virtualizzazione.
 
-- Voce «Linux sandbox» nel `+`/`▾` e nel launcher, sempre disponibile; intestazione e tab
+- Voce «Linux sandbox» nel `▾` e nel launcher, sempre disponibile; intestazione e tab
   dicono «Linux sandbox». Boot senza log del kernel.
 - La cartella del pane è montata su `/work`, modificabile (creare, scrivere, rinominare,
   cancellare, sempre dentro la cartella).

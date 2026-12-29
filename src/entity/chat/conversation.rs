@@ -342,6 +342,13 @@ impl Conversation {
         self.model.as_deref()
     }
 
+    /// Il modello scelto col suo nome vero, quando l'agente lo dichiara (`default` → l'id).
+    pub fn model_resolved(&self) -> Option<&str> {
+        let chosen = self.model()?;
+        let option = self.options.models.iter().find(|o| o.id == chosen);
+        Some(option.and_then(|o| o.resolved.as_deref()).unwrap_or(chosen))
+    }
+
     pub fn effort(&self) -> Option<&str> {
         self.effort.as_deref()
     }
@@ -669,8 +676,13 @@ impl Conversation {
                 let whole = text.is_some();
                 self.add_thinking(item, text.as_deref().unwrap_or(""), whole, true, at);
             }
-            ChatEvent::Step { step } => match self.step_mut(&step.id) {
-                Some(s) => s.step = step,
+            ChatEvent::Step { mut step } => match self.step_mut(&step.id) {
+                Some(s) => {
+                    // Chi è il subagente si può sapere dopo: un aggiornamento senza non lo cancella.
+                    step.agent = step.agent.or(s.step.agent.take());
+                    step.model = step.model.or(s.step.model.take());
+                    s.step = step;
+                }
                 None => self.push(
                     EntryKind::Step(StepState {
                         step,
@@ -684,6 +696,11 @@ impl Conversation {
                     at,
                 ),
             },
+            ChatEvent::StepModel { id, model } => {
+                if let Some(s) = self.step_mut(&id) {
+                    s.step.model = Some(model);
+                }
+            }
             ChatEvent::StepOutput { id, text, replace } => {
                 if let Some(s) = self.step_mut(&id) {
                     s.add_output(&text, replace);

@@ -17,7 +17,7 @@ ConPTY.
 - Impostazioni generali: eseguibile `ssh` (vuoto = `ssh.exe` nel PATH), importazione degli host
   di `~/.ssh/config` (alias senza caratteri jolly, copiabili come connessioni salvate),
   keep-alive.
-- Si aprono dal `+`/`▾` (sottomenu SSH, per gruppo), dal launcher e da riga di comando
+- Si aprono dal `▾` (sottomenu SSH, per gruppo), dal launcher e da riga di comando
   (`-t ssh:<connessione>`). Intestazione e tab hanno il nome della connessione.
 - Modello in `config.toml` (`[ssh]`, `[[ssh.connections]]`).
 

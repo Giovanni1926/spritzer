@@ -221,6 +221,9 @@ fn task(m: &Measure, entries: &[Entry], item: &Item, open: &Open, out: &mut Vec<
     let Some(t) = TaskView::of(entries, item.first) else { return };
     let shown = open.is(Fold::Row(item.first), false);
     push(out, subagent_card::title(t.step), "\n");
+    if let Some(who) = t.step.step.who() {
+        push(out, who, " ");
+    }
     push(out, subagent_card::status(&t).0, " ");
     if shown {
         if let Some(d) = t.step.step.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {

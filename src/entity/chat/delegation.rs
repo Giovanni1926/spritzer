@@ -884,6 +884,9 @@ pub struct DelegateCard {
     pub id: String,
     pub agent: String,
     pub engine: Engine,
+    /// Modello con cui lavora il delegato, quando si sa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub task: String,
     pub status: DelegateStatus,
     pub started_at: u64,
@@ -914,6 +917,7 @@ impl Default for DelegateCard {
             id: String::new(),
             agent: String::new(),
             engine: Engine::Claude,
+            model: None,
             task: String::new(),
             status: DelegateStatus::Running,
             started_at: 0,

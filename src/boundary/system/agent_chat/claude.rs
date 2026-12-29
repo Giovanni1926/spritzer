@@ -251,6 +251,8 @@ struct Claude {
     turn_tokens: (u64, u64),
     /// Nome completo del modello dell'ultima risposta.
     answering: String,
+    /// Modello già detto di ogni subagente, per id del passo che l'ha avviato.
+    task_models: HashMap<String, String>,
     /// Un comando ha cambiato cartella: la shell resta lì per i comandi dopo, e dove non lo dice.
     shell_moved: bool,
     /// Modalità più larga scelta con una richiesta aperta: si manda quando non aspetta più nessuno,
@@ -300,6 +302,7 @@ impl Claude {
             seen_files: HashSet::new(),
             turn_tokens: (0, 0),
             answering: String::new(),
+            task_models: HashMap::new(),
             shell_moved: false,
             held_mode: None,
             own_mcp: o.mcp.as_ref().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
@@ -613,6 +616,9 @@ impl Claude {
             self.api_error = error.to_string();
             return;
         }
+        if let Some(parent) = parent {
+            self.subagent_model(parent, text(&msg["message"], "model"), io);
+        }
         let id = text(&msg["message"], "id");
         for block in msg["message"]["content"].as_array().into_iter().flatten() {
             let kind = text(block, "type");
@@ -684,7 +690,22 @@ impl Claude {
             "Agent" | "Task" => (StepKind::Task, field("description"), some("prompt"), Vec::new()),
             _ => (StepKind::Tool, tool_name(name), Some(pretty(input)), Vec::new()),
         };
-        Step { kind, title, detail, files, ..Step::default() }
+        let (agent, model) = match kind {
+            // Senza `subagent_type` Claude Code avvia quello generico.
+            StepKind::Task => (Some(some("subagent_type").unwrap_or_else(|| "general-purpose".into())), some("model")),
+            _ => (None, None),
+        };
+        Step { kind, title, detail, files, agent, model, ..Step::default() }
+    }
+
+    /// Modello vero di un subagente: lo dicono i suoi messaggi e il risultato dello strumento.
+    fn subagent_model(&mut self, step: &str, model: &str, io: &mut Io) {
+        // I messaggi scritti dal programma stesso hanno `<synthetic>`.
+        if model.is_empty() || model.starts_with('<') || self.task_models.get(step).is_some_and(|m| m == model) {
+            return;
+        }
+        self.task_models.insert(step.to_string(), model.to_string());
+        io.events.push(ChatEvent::StepModel { id: step.to_string(), model: model.to_string() });
     }
 
     /// Risultati degli strumenti: arrivano come messaggi dell'utente.
@@ -696,6 +717,9 @@ impl Claude {
             }
             let Some(tool) = self.uses.remove(id) else { continue };
             let result = &msg["tool_use_result"];
+            if matches!(tool.name.as_str(), "Agent" | "Task") {
+                self.subagent_model(id, text(result, "resolvedModel"), io);
+            }
             self.shell_moved |= changes_folder(text(&tool.input, "command"));
             let failed = block["is_error"] == true;
             // Continua in secondo piano: finisce con `task_notification`.
@@ -1164,6 +1188,7 @@ fn model_option(m: &Value) -> ModelOption {
         id: text(m, "value").to_string(),
         name: text(m, "displayName").to_string(),
         description: m["description"].as_str().map(Into::into),
+        resolved: m["resolvedModel"].as_str().filter(|r| !r.is_empty()).map(Into::into),
         efforts: efforts.map(|e| EffortOption { id: e.into(), name: e.into() }).collect(),
         ..ModelOption::default()
     }

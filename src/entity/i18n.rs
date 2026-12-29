@@ -732,7 +732,6 @@ static EN: &[(&str, &str)] = &[
     ("Apri un workspace: la richiesta si crea nella cartella radice dell'albero.", "Open a workspace: the request is created in the tree root folder."),
     ("Consumo degli agenti", "Agent usage"),
     ("Tutti i terminali del workspace", "All terminals in the workspace"),
-    ("Nuovo terminale nel workspace", "New terminal in the workspace"),
     ("Altri programmi, workspace e worktree", "More programs, workspaces and worktrees"),
     ("Espandi la colonna dei workspace", "Expand the workspace column"),
     ("Comprimi la colonna dei workspace", "Collapse the workspace column"),

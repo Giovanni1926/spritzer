@@ -47,8 +47,8 @@ di Windows e della vecchia barra delle tab. Da sinistra:
 - le tab dei terminali del workspace attivo, allineate all'inizio dell'area dei pane: pallino di
   stato, segno del terminale, nome dell'intestazione e «×» (sulla tab attiva e su quella sotto il
   mouse). `Ctrl+B c` nuova, `n`/`p` successiva/precedente, `1-9` vai alla tab, `&` chiude;
-- «» N» con le tab che non ci stanno (la tab attiva resta sempre visibile), poi «+» (nuovo
-  terminale) e la freccia del menu (altri programmi, workspace e worktree);
+- «» N» con le tab che non ci stanno (la tab attiva resta sempre visibile), poi «+» (nuova
+  conversazione) e la freccia del menu (terminali e altri programmi, workspace e worktree);
 - a destra i pulsanti `$env`, consumo, esplora file, strumenti e impostazioni (acceso in colore
   d'accento quando il pannello è aperto) e i controlli della finestra: riduci,
   ingrandisci/ripristina, chiudi (rossa sotto il mouse).
