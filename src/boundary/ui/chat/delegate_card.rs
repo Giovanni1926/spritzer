@@ -118,7 +118,11 @@ pub fn card(b: &mut Builder, first: usize, card: &DelegateCard) {
         let detail_room = (right - sw - b.z(10.0) - detail_x).max(0.0);
         if detail_room > b.z(30.0) {
             let task = one_line(&visible(&card.task), 60);
-            let detail = if task.is_empty() { card.engine.name().to_string() } else { format!("{} · {task}", card.engine.name()) };
+            let mut detail = card.engine.name().to_string();
+            for part in [card.model.as_deref().map(visible), Some(task)].into_iter().flatten().filter(|p| !p.is_empty()) {
+                detail.push_str(" · ");
+                detail.push_str(&part);
+            }
             b.label(&detail, detail_x, 0.0, head, detail_room, false, Paint::Muted, " ");
         }
     }

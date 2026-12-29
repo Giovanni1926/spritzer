@@ -68,7 +68,8 @@ impl Conversation {
         let running = view.running();
         let task = &view.step.step;
         let text = task.detail.clone().filter(|d| !d.trim().is_empty()).unwrap_or_else(|| task.title.clone());
-        let user = UserMessage { from: Some(from.to_string()), ..UserMessage::text(text) };
+        let from = task.who().map_or_else(|| from.to_string(), |who| format!("{from} → {who}"));
+        let user = UserMessage { from: Some(from), ..UserMessage::text(text) };
         let rev = self.entries()[index].rev;
         let mut entries = vec![Entry { at: view.at, rev: 0, kind: EntryKind::User(user) }];
         for (i, s, at) in &view.steps {

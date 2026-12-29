@@ -882,15 +882,24 @@ impl SubRow {
         SubRow { status: s.status, title, activity, agent: None }
     }
 
-    /// Delega o subagente di una conversazione: per la delega il motore, per il subagente ciò che
-    /// sta facendo.
+    /// Delega o subagente di una conversazione: per la delega motore e modello, per il subagente
+    /// chi è (tipo di agente e modello) e ciò che sta facendo.
     pub fn from_agent(a: &AgentItem) -> Self {
         let title = if a.name.is_empty() { tr("Subagente").to_string() } else { visible(&a.name) };
-        let activity = match (a.kind, &a.activity) {
-            (AgentKind::Delegate(engine), _) => engine.name().to_string(),
-            (AgentKind::Subagent, Some(now)) => visible(format!("{} {}", items::verb(now.kind, false), now.what).trim_end()),
-            (AgentKind::Subagent, None) => tr("subagente").to_string(),
+        let doing = match (a.kind, &a.activity) {
+            (AgentKind::Delegate(engine), _) => Some(engine.name().to_string()),
+            (AgentKind::Subagent, Some(now)) => Some(visible(format!("{} {}", items::verb(now.kind, false), now.what).trim_end())),
+            (AgentKind::Subagent, None) => None,
         };
+        // Di una delega prima il motore, di un subagente prima chi è.
+        let mut parts = [a.who.clone(), doing];
+        if matches!(a.kind, AgentKind::Delegate(_)) {
+            parts.reverse();
+        }
+        let mut activity = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        if activity.is_empty() {
+            activity = tr("subagente").to_string();
+        }
         SubRow { status: agent_sub_status(a.state), title, activity, agent: Some(a.id.clone()) }
     }
 

@@ -561,6 +561,7 @@ fn shut_run(run: &mut DelegateRun, keys: &mut Keys) {
 fn run_card(run: &DelegateRun) -> DelegateCard {
     let mut card = DelegateCard::new(&run.id, &run.agent.name, run.agent.engine, &run.task, run.started_at);
     card.status = run.status_now();
+    card.model = run.conversation.model_resolved().map(String::from).or_else(|| run.agent.model.clone().filter(|m| !m.is_empty()));
     card.ended_at = run.ended_at;
     card.tokens = run.conversation.usage().turn_tokens.filter(|n| *n > 0);
     card.steps = delegation::delegate_steps(run.conversation.entries());

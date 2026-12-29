@@ -92,6 +92,9 @@ pub struct ModelOption {
     pub default_effort: Option<String>,
     /// `None` se l'agente non lo dice: vale [`AgentOptions::images`].
     pub images: Option<bool>,
+    /// Modello vero dietro un nome come `default` o `sonnet`, se l'agente lo dice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +201,21 @@ pub struct Step {
     /// Passo [`StepKind::Task`] dentro cui avviene, se è di un subagente.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// Di un [`StepKind::Task`]: tipo di agente avviato (`Explore`, `general-purpose`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Di un [`StepKind::Task`]: modello con cui lavora il subagente.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl Step {
+    /// Tipo di agente e modello di un subagente, «Explore · claude-haiku-5-5»; `None` se l'agente
+    /// non dice né l'uno né l'altro.
+    pub fn who(&self) -> Option<String> {
+        let parts: Vec<&str> = [&self.agent, &self.model].into_iter().flatten().map(String::as_str).filter(|p| !p.is_empty()).collect();
+        (!parts.is_empty()).then(|| super::visible(&parts.join(" · ")))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +450,8 @@ pub enum ChatEvent {
     },
     /// Passo cominciato, o aggiornato se l'id c'è già.
     Step { step: Step },
+    /// Modello di un subagente, saputo dopo che il suo passo è cominciato.
+    StepModel { id: String, model: String },
     /// Uscita di un passo in corso: da aggiungere, o intera con `replace`.
     StepOutput {
         id: String,

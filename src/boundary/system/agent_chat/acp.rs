@@ -171,6 +171,8 @@ struct Tool {
     kind: String,
     paths: Vec<FileRef>,
     input: Value,
+    /// `rawOutput` dello strumento: di un subagente dice il modello.
+    output: Value,
     content: Vec<Value>,
     /// Ultimo passo mostrato: gli aggiornamenti uguali non si ripetono.
     shown: Option<Step>,
@@ -798,6 +800,9 @@ impl Acp {
         if !u["rawInput"].is_null() {
             t.input = u["rawInput"].clone();
         }
+        if !u["rawOutput"].is_null() {
+            t.output = u["rawOutput"].clone();
+        }
         if let Some(c) = u["content"].as_array() {
             t.content = c.clone();
         }
@@ -868,7 +873,11 @@ impl Acp {
             StepKind::Task => (input(&["description"]).unwrap_or_else(title), input(&["prompt"]), Vec::new()),
             _ => (title(), pretty(&t.input), Vec::new()),
         };
-        Step { kind, title, detail, files, ..Step::default() }
+        let (agent, model) = match kind {
+            StepKind::Task => (input(&["subagent_type", "agent_type", "agent"]), task_model(&t.output).or_else(|| input(&["model"]))),
+            _ => (None, None),
+        };
+        Step { kind, title, detail, files, agent, model, ..Step::default() }
     }
 
     fn tool_done(&mut self, id: &str, t: &Tool, failed: bool, raw: &Value, io: &mut Io) {
@@ -1250,6 +1259,16 @@ fn is_edit(kind: &str) -> bool {
 }
 
 /// Comando di uno strumento: una riga, o programma e argomenti.
+/// Modello di un subagente, «fornitore/modello» (`rawOutput.metadata.model` di opencode).
+fn task_model(output: &Value) -> Option<String> {
+    let model = &output["metadata"]["model"];
+    let id = model["modelID"].as_str().filter(|m| !m.is_empty())?;
+    Some(match model["providerID"].as_str().filter(|p| !p.is_empty()) {
+        Some(provider) => format!("{provider}/{id}"),
+        None => id.to_string(),
+    })
+}
+
 fn command(input: &Value) -> Option<String> {
     let value = if input["command"].is_null() { &input["cmd"] } else { &input["command"] };
     let words = || list(value).filter_map(Value::as_str).collect::<Vec<_>>().join(" ");

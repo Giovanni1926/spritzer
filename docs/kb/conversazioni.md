@@ -184,7 +184,13 @@ sessione. Non si spegne se:
 
 ### Subagenti
 
-Un subagente avviato dall'agente ha una scheda sua, con il nome del compito.
+Un subagente avviato dall'agente ha una scheda sua, con il nome del compito e, accanto, il tipo di
+agente e il modello con cui lavora (per esempio «Explore · claude-haiku-5-5»). Gli stessi compaiono
+nell'elenco degli agenti, nella colonna AGENTI e nel pane che segue il subagente.
+
+- Si mostra solo quello che il motore dichiara. Claude Code dice tipo e modello (il modello
+  appena il subagente risponde la prima volta), Codex il modello, opencode il tipo e, quando lo
+  manda, il modello.
 
 - Chiusa, mentre lavora, mostra lo stato, la durata, il numero di passi e che cosa sta facendo, con
   i pulsanti **Allarga** e **Apri in un pane**.
@@ -522,8 +528,8 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 
 ### La scheda della delega
 
-Nella chat che ha delegato compare una scheda per ogni delega, con il nome dell'agente, il motore
-e il compito, lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
+Nella chat che ha delegato compare una scheda per ogni delega, con il nome dell'agente, il motore,
+il modello e il compito, lo stato, la durata e i token consumati. Nasce chiusa, anche mentre il delegato lavora: un click
 sul titolo la apre o la chiude e la scelta resta, anche a delega finita.
 
 - Chiusa e al lavoro: una riga dice che cosa sta facendo adesso il delegato (o «Aspetta un
@@ -783,7 +789,7 @@ le cose da fare) compare «5 agenti · 2 al lavoro», o solo «5 agenti» se nes
 
 - Un click sulla riga apre l'elenco sopra di essa, un altro click o `Esc` lo chiude. Con l'elenco
   aperto `Esc` chiude quello, senza fermare l'agente.
-- Ogni voce ha lo stato, il nome, «delega» con il motore o «subagente», l'inizio del compito, la
+- Ogni voce ha lo stato, il nome, «delega» con motore e modello oppure, per un subagente, tipo di agente e modello, l'inizio del compito, la
   durata e i token, se l'agente li dichiara. Prima chi aspetta un permesso, poi chi lavora, poi i
   finiti dal più recente. Se ne vedono al massimo otto, meno in un pane basso: le altre con la
   rotella.

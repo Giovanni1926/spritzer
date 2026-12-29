@@ -92,8 +92,8 @@ testi da analizzare vanno al fornitore dell'agente scelto.
   dopo la riapertura di Spritzer, con lo stesso ordine dell'elenco nella chat: prima chi aspetta
   un permesso, poi chi lavora, poi i finiti dal più recente. Ogni riga ha lo stato (● al lavoro,
   ⚠ chiede un permesso, ✓ finito, ✗ fallito o rifiutato, pallino grigio interrotto), il nome e,
-  per una delega, il motore; per un subagente al lavoro, l'ultimo passo (per esempio «Letto
-  a.rs»). I subagenti avviati da un altro subagente non hanno una riga loro. Un click porta alla
+  per una delega, motore e modello; per un subagente, tipo di agente e modello e, al lavoro,
+  l'ultimo passo (per esempio «Explore · claude-haiku-5-5 · Letto a.rs»). I subagenti avviati da un altro subagente non hanno una riga loro. Un click porta alla
   scheda nella conversazione. Nei pane dei delegati e dei subagenti non ci sono righe.
 - Le righe si piegano con ▸/▾ e il numero accanto dice quante sono. Senza una tua scelta sono
   aperte finché uno lavora o aspetta un permesso e si richiudono quando hanno finito tutti. Nella
