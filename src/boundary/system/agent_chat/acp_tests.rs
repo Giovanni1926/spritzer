@@ -258,7 +258,7 @@ fn the_start_opens_a_session_and_declares_the_real_lists() {
     assert_eq!((flash.provider.as_deref(), flash.efforts.len()), (Some("DeepSeek"), 5));
     assert!(!flash.name.contains('/'));
     assert_eq!((c.chat.model(), c.chat.effort()), (Some(FLASH), Some("default")));
-    assert_eq!(c.chat.slash_commands().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["init", "review", "compact"]);
+    assert_eq!(c.chat.slash_commands().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["init", "review", "compact", "btw", "mcp"]);
     assert!(c.adapter.ready());
 }
 
@@ -406,6 +406,7 @@ static STRICT: Profile = Profile {
     provider_in_name: false,
     tools: &[],
     terminal_commands: &[],
+    mcp_switch: false,
     child_meta: "",
     retry_meta: "",
 };
@@ -678,4 +679,108 @@ fn commands_can_be_a_line_or_words() {
     assert_eq!(command(&json!({ "command": "npm test" })).as_deref(), Some("npm test"));
     assert_eq!(command(&json!({ "command": ["npm", "test"] })).as_deref(), Some("npm test"));
     assert_eq!((command(&json!({ "command": "" })), command(&Value::Null)), (None, None));
+}
+
+// ---------- fuori dai turni ----------
+
+/// Manda un comando fuori turno e dà ciò che ne esce.
+fn aside(c: &mut Chat, line: &str) -> Io {
+    let mut io = Io::default();
+    c.adapter.command(ChatCommand::Aside { text: line.into() }, &mut io);
+    io
+}
+
+fn respond(c: &mut Chat, sent: &Value, result: Value) -> Io {
+    let mut io = Io::default();
+    c.adapter.message(json!({ "jsonrpc": "2.0", "id": sent["id"], "result": result }), &mut io);
+    io
+}
+
+fn said(io: &Io) -> String {
+    match io.events.last() {
+        Some(ChatEvent::TextDone { text: Some(t), .. }) => t.clone(),
+        other => panic!("nessuna risposta: {other:?}"),
+    }
+}
+
+#[test]
+fn btw_risponde_da_una_copia_con_i_permessi() {
+    let mut c = Chat::ready();
+    c.adapter.asides.can_fork = true;
+    c.adapter.asides.can_delete = true;
+    assert!(said(&aside(&mut c, "/btw x")).contains("vuota"));
+
+    let mut c = Chat::working();
+    c.adapter.asides.can_fork = true;
+    c.adapter.asides.can_delete = true;
+    let model = c.adapter.model.clone();
+    let fork = aside(&mut c, "/btw che ora è?").send.remove(0);
+    assert_eq!((&fork["method"], &fork["params"]["sessionId"]), (&json!("session/fork"), &json!("ses_prova")));
+    let options = json!([
+        { "id": "model", "category": "model", "currentValue": "altro", "options": [{ "value": "altro" }, { "value": model }] },
+        { "id": "mode", "category": "mode", "currentValue": "yolo", "options": [{ "value": "yolo" }, { "value": "build" }] },
+    ]);
+    let set = respond(&mut c, &fork, json!({ "sessionId": "copia", "configOptions": options })).send.remove(0);
+    assert_eq!(set["params"], json!({ "sessionId": "copia", "configId": "model", "value": model }));
+    let set = respond(&mut c, &set, json!({})).send.remove(0);
+    assert_eq!(set["params"], json!({ "sessionId": "copia", "configId": "mode", "value": "build" }), "la copia deve chiedere");
+    let prompt = respond(&mut c, &set, json!({})).send.remove(0);
+    assert_eq!((&prompt["method"], &prompt["params"]["sessionId"]), (&json!("session/prompt"), &json!("copia")));
+
+    c.sent.clear();
+    c.events.clear();
+    c.message(json!({ "id": 9, "method": "session/request_permission", "params": { "sessionId": "copia", "options": [] } }));
+    assert_eq!(c.sent[0]["result"]["outcome"]["outcome"], "cancelled");
+    for part in ["le ", "tre"] {
+        let update = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": part } });
+        c.message(json!({ "method": "session/update", "params": { "sessionId": "copia", "update": update } }));
+    }
+    assert!(c.events.is_empty(), "niente nella conversazione prima della fine");
+    let end = respond(&mut c, &prompt, json!({ "stopReason": "end_turn" }));
+    assert_eq!(said(&end), "> /btw che ora è?\n\nle tre");
+    assert_eq!(end.send[0]["method"], "session/delete");
+    assert!(c.adapter.in_turn, "il turno vero continua");
+}
+
+#[test]
+fn btw_si_ferma_se_la_copia_non_accetta_di_chiedere() {
+    let mut c = Chat::working();
+    c.adapter.asides.can_fork = true;
+    let fork = aside(&mut c, "/btw x").send.remove(0);
+    let options = json!([{ "id": "mode", "category": "mode", "currentValue": "yolo", "options": [{ "value": "yolo" }, { "value": "build" }] }]);
+    let set = respond(&mut c, &fork, json!({ "sessionId": "copia", "configOptions": options })).send.remove(0);
+    let mut io = Io::default();
+    c.adapter.message(json!({ "id": set["id"], "error": { "code": -1, "message": "no" } }), &mut io);
+    assert!(said(&io).contains("no") && !io.send.iter().any(|m| m["method"] == "session/prompt"));
+}
+
+#[test]
+fn mcp_usa_il_comando_dell_agente() {
+    let mut c = Chat::ready();
+    assert_eq!(aside(&mut c, "/mcp").run, [["mcp", "list"]]);
+    assert!(aside(&mut c, "/mcp off x").run.is_empty(), "opencode non ha mcp disable");
+
+    let mut io = Io::default();
+    c.adapter.ran(&["mcp".into(), "list".into()], Ok("uno  connected".into()), &mut io);
+    assert!(said(&io).contains("```text\nuno  connected\n```"));
+
+    let mut agy = Acp::new(&super::super::antigravity::PROFILE, &options());
+    agy.phase = Phase::Ready;
+    let mut io = Io::default();
+    agy.aside("/mcp off x".into(), &mut io);
+    agy.aside("/mcp off --help".into(), &mut io);
+    assert_eq!(io.run, [["mcp", "list"]], "prima si controlla che il server esista");
+    let list = std::mem::take(&mut io.run).remove(0);
+    let servers = "NAME  TYPE   STATUS   COMMAND/URL\nx     stdio  enabled  cmd\nx y   stdio  enabled  cmd";
+    agy.ran(&list, Ok(servers.into()), &mut io);
+    assert_eq!(io.run, [["mcp", "disable", "x"]]);
+    let set = std::mem::take(&mut io.run).remove(0);
+    agy.ran(&set, Ok(String::new()), &mut io);
+    assert_eq!(io.run, [["mcp", "list"]], "dopo un cambio si rilegge l'elenco");
+
+    io.run.clear();
+    agy.aside("/mcp off boh".into(), &mut io);
+    io.run.clear();
+    agy.ran(&list, Ok(servers.into()), &mut io);
+    assert!(io.run.is_empty() && said(&io).contains("`boh`"), "agy scriverebbe anche un nome che non c'è");
 }

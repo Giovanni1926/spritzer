@@ -28,6 +28,7 @@ use crate::boundary::system::project_agents as disk;
 use crate::boundary::system::trust;
 use crate::control::input::{Wake, Waker};
 use crate::control::workspace::Program;
+use crate::entity::agent_env::{self, Target};
 use crate::entity::chat::delegation::{
     self, CheckError, DelegateCard, DelegateDecision, DelegateOutcome, DelegateRow, DelegateStatus, CODEX_TOOL_TIMEOUT_SEC,
     ENV_ADDR, ENV_TOKEN, FLAG_DELEGATE, KnownDelegate, MCP_SERVER, PeerConflict, WorkPeriod,
@@ -759,6 +760,7 @@ impl DelegateHub {
             mode: run.conversation.mode(),
             mcp: None,
             isolated: false,
+            env: config.agent_env.resolve(Target::of_engine(agent.engine), &agent_env::process_env),
         };
         let (session, key) = self.open_session(agent.engine, &options, job).map_err(|e| ReopenError::Start(agent, e))?;
         let Some(run) = self.run_mut(pane, id) else { return Ok(()) };
@@ -955,6 +957,7 @@ impl DelegateHub {
             mode,
             mcp: None,
             isolated: false,
+            env: config.agent_env.resolve(Target::of_engine(agent.engine), &agent_env::process_env),
         };
         let (session, key) = match self.open_session(agent.engine, &options, job) {
             Ok(opened) => opened,
@@ -972,7 +975,10 @@ impl DelegateHub {
             UserMessage { text: task.to_string(), from: Some(parent.caller.name().to_string()), ..Default::default() },
             started_at,
         );
-        for cmd in out.commands {
+        for mut cmd in out.commands {
+            if let ChatCommand::Send { message } = &mut cmd {
+                message.context = config.agent_env.context_for(Target::of_engine(agent.engine), &agent_env::process_env);
+            }
             session.command(cmd);
         }
         let _ = reply.send(BridgeEvent::Started { id: run_id.clone() });

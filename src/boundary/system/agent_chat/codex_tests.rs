@@ -182,7 +182,7 @@ fn startup_declares_models_modes_and_skills() {
     assert_eq!((c.chat.model(), c.chat.agent_version()), (Some("gpt-6.3-astra"), Some("0.179.0")));
     assert_eq!(c.chat.session(), None, "un thread senza turni non si riprende");
     let shown: Vec<_> = c.chat.slash_commands().iter().filter(|c| !c.terminal).map(|c| (c.name.as_str(), c.skill)).collect();
-    assert_eq!(shown, [("rivedi", true), ("compact", false), ("review", false), ("init", false)], "le skill spente non ci sono");
+    assert_eq!(shown, [("rivedi", true), ("compact", false), ("review", false), ("init", false), ("btw", false), ("mcp", false), ("skills", false)], "le skill spente non ci sono");
     assert!(c.errors().is_empty());
 }
 
@@ -423,6 +423,9 @@ fn skills_and_attachments_are_sent_as_codex_wants_them() {
         json!({ "type": "localImage", "path": "C:\\a.png" }),
     ]);
     assert_eq!(c.adapter.user_input(&UserMessage::text("/ignoto"))[0]["text"], "/ignoto");
+    let input = c.adapter.user_input(&UserMessage::text("è pronto? /rivedi, poi\nancora /rivedi e /usr/bin"));
+    assert_eq!(input[0]["text"], "è pronto? $rivedi, poi\nancora $rivedi e /usr/bin");
+    assert_eq!(input.iter().filter(|i| i["type"] == "skill").count(), 1, "una volta sola");
 }
 
 #[test]
@@ -727,4 +730,132 @@ fn smallmonk_analyst_turns_off_hooks_plugins_tools_and_every_mcp_server() {
     assert_eq!(normal.args, ["app-server"], "le conversazioni non cambiano");
     let (alone, _) = launch(&StartOptions { isolated: true, ..options() }).unwrap();
     assert!(alone.args.iter().any(|a| a == "features.hooks=false"));
+}
+
+// ---------- fuori dai turni ----------
+
+/// Manda un comando fuori turno e dà le righe che ne escono.
+fn aside(c: &mut Chat, line: &str) -> Vec<Value> {
+    c.sent.clear();
+    let mut io = Io::default();
+    c.adapter.command(ChatCommand::Aside { text: line.into() }, &mut io);
+    c.take(io);
+    std::mem::take(&mut c.sent)
+}
+
+/// Risponde a una richiesta e dà le righe che ne escono.
+fn respond(c: &mut Chat, sent: &Value, result: Value) -> Vec<Value> {
+    c.sent.clear();
+    c.message(json!({ "id": sent["id"], "result": result }));
+    std::mem::take(&mut c.sent)
+}
+
+fn said(c: &Chat) -> String {
+    match c.events.last() {
+        Some(ChatEvent::TextDone { text: Some(t), .. }) => t.clone(),
+        other => panic!("nessuna risposta: {other:?}"),
+    }
+}
+
+fn copy(sandbox: &str) -> Value {
+    json!({ "thread": { "id": "copia" }, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandbox": { "type": sandbox } })
+}
+
+#[test]
+fn btw_risponde_da_una_copia_in_sola_lettura() {
+    let mut c = Chat::ready();
+    assert!(aside(&mut c, "/btw che ora è?").is_empty(), "senza turni non c'è niente da copiare");
+    assert!(said(&c).contains("vuota"));
+
+    let mut c = Chat::working();
+    let fork = aside(&mut c, "/btw che ora è?").remove(0);
+    assert_eq!((&fork["method"], &fork["params"]["threadId"]), (&json!("thread/fork"), &json!(THREAD)));
+    assert_eq!((&fork["params"]["ephemeral"], &fork["params"]["sandbox"]), (&json!(true), &json!("read-only")));
+    let turn = respond(&mut c, &fork, copy("readOnly")).remove(0);
+    assert_eq!((&turn["method"], &turn["params"]["threadId"]), (&json!("turn/start"), &json!("copia")));
+    assert_eq!((&turn["params"]["sandboxPolicy"]["type"], &turn["params"]["approvalPolicy"]), (&json!("readOnly"), &json!("untrusted")));
+    assert!(turn["params"]["input"][0]["text"].as_str().unwrap().ends_with("che ora è?"));
+    respond(&mut c, &turn, json!({ "turn": { "id": "x" } }));
+    assert!(c.adapter.holds(), "a riposo non si spegne finché non risponde");
+
+    c.events.clear();
+    c.sent.clear();
+    c.message(json!({ "id": 77, "method": "item/commandExecution/requestApproval", "params": { "threadId": "copia", "command": "del x" } }));
+    assert!(c.sent[0]["error"].is_object(), "la copia non può agire");
+    c.message(json!({ "method": "item/agentMessage/delta", "params": { "threadId": "copia", "itemId": "m", "delta": "le" } }));
+    c.message(json!({ "method": "item/completed", "params": { "threadId": "copia", "item": { "type": "agentMessage", "id": "m", "text": "le tre" } } }));
+    assert!(c.events.is_empty(), "niente nella conversazione prima della fine");
+    c.message(json!({ "method": "turn/completed", "params": { "threadId": "copia", "turn": { "id": "x", "status": "completed" } } }));
+    assert_eq!(said(&c), "> /btw che ora è?\n\nle tre");
+    assert_eq!(c.sent.last().unwrap()["method"], "thread/unsubscribe");
+    assert_eq!(c.chat.activity(), Activity::Working, "il turno vero continua");
+    let leave = c.sent.last().cloned().unwrap();
+    respond(&mut c, &leave, json!({}));
+    assert!(!c.adapter.holds());
+}
+
+#[test]
+fn btw_non_parte_se_la_copia_puo_scrivere_e_dice_gli_errori() {
+    let mut c = Chat::working();
+    let fork = aside(&mut c, "/btw x").remove(0);
+    let sent = respond(&mut c, &fork, copy("dangerFullAccess"));
+    assert_eq!(sent.iter().map(|m| &m["method"]).collect::<Vec<_>>(), ["thread/unsubscribe"]);
+    assert!(matches!(c.events.last(), Some(ChatEvent::Error { .. })));
+
+    let fork = aside(&mut c, "/btw x").remove(0);
+    respond(&mut c, &fork, copy("readOnly"));
+    c.message(json!({ "method": "turn/completed", "params": { "threadId": "copia", "turn": { "status": "failed", "error": { "message": "401" } } } }));
+    assert!(said(&c).contains("401"));
+}
+
+#[test]
+fn mcp_elenca_e_cambia_solo_server_che_esistono() {
+    let mut c = Chat::ready();
+    let servers = json!({ "data": [
+        { "name": "a.b", "runtimeStatus": "connected", "tools": { "x": {}, "y": {} } },
+        { "name": "rotto", "runtimeStatus": "failed", "tools": {}, "toolsError": "non parte\naltro" },
+    ] });
+    let list = aside(&mut c, "/mcp").remove(0);
+    assert_eq!(list["method"], "mcpServerStatus/list");
+    respond(&mut c, &list, servers.clone());
+    assert!(said(&c).contains("- **a.b**: connected (2 strumenti)\n- **rotto**: failed: non parte\n"), "{}", said(&c));
+
+    let find = aside(&mut c, "/mcp off boh").remove(0);
+    assert!(respond(&mut c, &find, servers.clone()).is_empty());
+    assert!(said(&c).contains("`boh`"));
+
+    let find = aside(&mut c, "/mcp off a.b").remove(0);
+    let write = respond(&mut c, &find, servers).remove(0);
+    assert_eq!(write["method"], "config/value/write");
+    assert_eq!(write["params"], json!({ "keyPath": "mcp_servers.\"a.b\".enabled", "value": false, "mergeStrategy": "upsert" }));
+    let reload = respond(&mut c, &write, json!({ "status": "ok" })).remove(0);
+    assert_eq!(reload["method"], "config/mcpServer/reload");
+    assert_eq!(respond(&mut c, &reload, json!({})).remove(0)["method"], "mcpServerStatus/list");
+}
+
+#[test]
+fn skills_elenca_e_non_scrive_nomi_inventati() {
+    let mut c = Chat::ready();
+    let skills = json!({ "data": [{ "skills": [
+        { "name": "pr", "description": "Scrive PR. Altro.", "enabled": true },
+        { "name": "tdd", "description": "Prima i test", "enabled": false },
+    ] }] });
+    let list = aside(&mut c, "/skills").remove(0);
+    respond(&mut c, &list, skills.clone());
+    assert!(said(&c).starts_with("- `pr`: Scrive PR\n- `tdd`: spenta\n"), "{}", said(&c));
+
+    let find = aside(&mut c, "/skills off boh").remove(0);
+    assert!(respond(&mut c, &find, skills.clone()).is_empty(), "Codex scriverebbe anche un nome che non c'è");
+    let find = aside(&mut c, "/skills on tdd").remove(0);
+    let write = respond(&mut c, &find, skills).remove(0);
+    assert_eq!((&write["method"], &write["params"]), (&json!("skills/config/write"), &json!({ "name": "tdd", "enabled": true })));
+    assert_eq!(respond(&mut c, &write, json!({ "effectiveEnabled": true })).remove(0)["method"], "skills/list", "il menu si aggiorna");
+}
+
+#[test]
+fn i_comandi_scritti_durante_l_avvio_partono_dopo() {
+    let mut c = Chat::new(&options());
+    assert!(aside(&mut c, "/mcp").is_empty());
+    c.lines(AVVIO);
+    assert!(c.sent.iter().any(|m| m["method"] == "mcpServerStatus/list"));
 }

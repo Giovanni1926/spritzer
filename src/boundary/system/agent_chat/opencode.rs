@@ -64,6 +64,7 @@ pub static PROFILE: Profile = Profile {
         ("websearch", Special::Harmless),
     ],
     terminal_commands: &[],
+    mcp_switch: false,
     child_meta: "opencode/child-session",
     retry_meta: "opencode/retry",
 };

@@ -152,8 +152,8 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
 
 ## Variabili d'ambiente («$env»)
 
-Variabili passate solo ai pane degli agenti (anche quelli ripresi), mai alle shell né alla Linux
-sandbox.
+Variabili passate solo agli agenti, nei pane dei terminali (anche quelli ripresi) e nelle
+conversazioni (delegati compresi), mai alle shell né alla Linux sandbox.
 
 - Pulsante «$env» nella barra del titolo, accanto a ◔: mostra il numero di variabili attive o il
   profilo attivo («$env 3», «$env dev») e un pallino arancione se ci sono agenti da riavviare.
@@ -167,6 +167,15 @@ sandbox.
 - Campo su una riga in stile IntelliJ (`A=1;B=2`, `\;` e `\\` per i caratteri letterali): Invio
   lo spezza in righe; «Copia come riga» fa il contrario, senza i segreti. «Importa .env» legge un
   file `.env` (anche `export`, commenti e virgolette).
+- Nei campi il testo lungo scorre con il cursore; si seleziona con `Maiusc`, col mouse o con un
+  doppio click sulla parola; `Ctrl+X/C/V/A` e il menu del tasto destro tagliano, copiano, incollano
+  e selezionano tutto.
+- In una conversazione l'agente riceve le variabili nel suo processo e il modello ne riceve
+  l'elenco con il primo messaggio e quando cambiano: nomi e valori, ma dei segreti solo il nome.
+  Se le variabili cambiano, l'agente riparte da solo al messaggio successivo riprendendo la sessione
+  (salvo che stia tenendo comandi in secondo piano).
+- Nelle conversazioni le variabili con cui Spritzer protegge i permessi (per esempio
+  `COPILOT_ALLOW_ALL` e la configurazione di opencode) non si possono cambiare da «$env».
 - Il profilo attivo vince sulle variabili comuni, e le variabili di Spritzer su quelle di
   sistema; `${VAR}` nel valore espande quella esistente (es. `PATH=C:\tools;${PATH}`).
 - I segreti si salvano in `config.toml` cifrati con DPAPI; se non si decifrano (altro utente o

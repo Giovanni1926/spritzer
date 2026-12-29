@@ -119,12 +119,13 @@ impl App {
             return;
         };
         match trigger {
-            Trigger::Command(query) => self.chat_command_menu(id, query, trigger.len()),
+            Trigger::Command(query) => self.chat_command_menu(id, query, trigger.len(), false),
+            Trigger::Skill(query) => self.chat_command_menu(id, query, trigger.len(), true),
             Trigger::File(query) => self.chat_file_menu(id, query, trigger.len()),
         }
     }
 
-    fn chat_command_menu(&mut self, id: PaneId, query: &str, replace: usize) {
+    fn chat_command_menu(&mut self, id: PaneId, query: &str, replace: usize, inline: bool) {
         // Senza fiducia nella cartella l'agente non parte: il menu lo dice invece di aspettare.
         let awaiting = self.chat_mut(id).is_some_and(|c| c.conversation.awaiting_commands());
         let trusted = !awaiting || self.chat_may_send(id);
@@ -134,6 +135,7 @@ impl App {
         let failed = self.chat_input.menu.failed.contains(&id);
         let known = self.chat_commands(id);
         let Some(chat) = self.chat_mut(id) else { return };
+        let known = if inline { commands::inline(&known, chat.engine) } else { known };
         let conv = &chat.conversation;
         let popup = match commands::command_menu(&known, query, conv.awaiting_commands() && (!trusted || !failed)) {
             CommandMenu::Rows(rows) => Popup::new(command_rows(rows), "", replace),
@@ -253,13 +255,13 @@ impl App {
             MenuKey::Accept { enter } => {
                 // Comando già scritto per intero: `Invio` lo manda.
                 let typed = chat.view.composer.before_cursor();
+                let typed = typed.get(typed.len().saturating_sub(popup.replace)..).unwrap_or(typed);
                 if enter && popup.selected().is_some_and(|r| r.insert.starts_with('/') && r.insert.trim_end() == typed) {
                     menu.popup = None;
                     return false;
                 }
-                self.chat_menu_choose(id);
                 // I comandi di Spritzer partono appena scelti; `Tab` li lascia completare.
-                if enter {
+                if self.chat_menu_choose(id) && enter {
                     self.chat_run_local(id);
                 }
                 true
@@ -267,16 +269,19 @@ impl App {
         }
     }
 
-    /// Mette nel campo la voce scelta.
-    fn chat_menu_choose(&mut self, id: PaneId) {
-        let Some(chat) = self.chat_mut(id) else { return };
-        let Some(popup) = chat.view.menu.popup.take() else { return };
+    /// Mette nel campo la voce scelta. `true` se è a inizio messaggio: più avanti (una skill, un
+    /// file) il comando con cui comincia il testo non deve partire.
+    fn chat_menu_choose(&mut self, id: PaneId) -> bool {
+        let Some(chat) = self.chat_mut(id) else { return false };
+        let Some(popup) = chat.view.menu.popup.take() else { return false };
+        let first = chat.view.composer.on_first_line() && chat.view.composer.before_cursor().len() == popup.replace;
         if let Some(row) = popup.selected() {
             chat.view.composer.replace_before(popup.replace, &row.insert);
         }
         blink::input();
         self.chat_menu_sync(id);
         self.chat_draft_later();
+        first
     }
 
     /// Click con un elenco aperto: lo prende se ci cade dentro, altrimenti lo chiude e lascia
@@ -301,8 +306,9 @@ impl App {
             Hit::Row(i) => {
                 if let Some(p) = self.chat_mut(id).and_then(|c| c.view.menu.popup.as_mut()) {
                     p.select(i);
-                    self.chat_menu_choose(id);
-                    self.chat_run_local(id);
+                    if self.chat_menu_choose(id) {
+                        self.chat_run_local(id);
+                    }
                 }
             }
             Hit::OpenTerminal => {

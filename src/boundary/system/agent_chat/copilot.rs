@@ -106,6 +106,7 @@ pub static PROFILE: Profile = Profile {
     provider_in_name: false,
     tools: &[("task", Special::Task), ("ask_user", Special::Hidden), ("skill", Special::Harmless)],
     terminal_commands: &TERMINAL_ONLY,
+    mcp_switch: false,
     child_meta: "",
     retry_meta: "",
 };

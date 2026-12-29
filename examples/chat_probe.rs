@@ -26,6 +26,9 @@
 //! il turno lasciando deleghe in corso riceve da Spritzer i resoconti che non ha letto (#289):
 //! `--wakes N` chiede che sia successo esattamente N volte.
 //!
+//! `--aside RIGA` (ripetibile) manda `/btw …`, `/mcp …` o `/skills …` fuori dai turni, dopo
+//! `--aside-after MS` (predefinito 0), e aspetta una risposta per ognuno.
+//!
 //! Codice di uscita: 0 se l'ultimo turno è finito, 1 se è fallito o interrotto, 2 per un uso
 //! sbagliato, 3 a tempo scaduto, 4 se le deleghe di `--parallel` non hanno lavorato insieme o non
 //! sono finite, 5 se i risvegli non sono quelli di `--wakes`.
@@ -38,7 +41,7 @@ use spritzer::control::app::{DelegateHub, ParentView};
 use spritzer::control::input::Waker;
 use spritzer::entity::chat::delegation::{DelegateStatus, FLAG_DELEGATE};
 use spritzer::entity::chat::{
-    Activity, Answer, ChatError, ChatEvent, Conversation, Engine, EntryKind, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage,
+    Activity, Answer, ChatCommand, ChatError, ChatEvent, Conversation, Engine, EntryKind, Outcome, Pending, PermissionMode, Reply, Rule, UserMessage,
 };
 use spritzer::entity::config::Config;
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,6 +107,7 @@ fn main() {
     let probe_engine = Engine::from_id(&agent);
     let (mut interrupt_after, mut timeout, mut parallel) = (None, 120, 0usize);
     let (mut expected_wakes, mut wakes) = (None, 0usize);
+    let (mut asides, mut aside_after, mut unanswered) = (Vec::new(), Duration::ZERO, 0usize);
     while let Some(a) = args.next() {
         if !a.starts_with("--") {
             messages.push(a);
@@ -148,6 +152,8 @@ fn main() {
             "--interrupt-after" => interrupt_after = Some(Duration::from_millis(number() as u64)),
             "--timeout" => timeout = number() as u64,
             "--parallel" => parallel = number() as usize,
+            "--aside" => asides.push(v),
+            "--aside-after" => aside_after = Duration::from_millis(number() as u64),
             "--wakes" => expected_wakes = Some(number() as usize),
             _ => usage(&format!("opzione sconosciuta: {a}")),
         }
@@ -258,7 +264,16 @@ fn main() {
     while matches!(chat.activity(), Activity::Working | Activity::Waiting)
         || !chat.queue().iter().all(|q| q.held)
         || delegates.working()
+        || !asides.is_empty()
+        || unanswered > 0
     {
+        if start.elapsed() >= aside_after {
+            for text in asides.drain(..) {
+                unanswered += 1;
+                eprintln!("> fuori turno: {text}");
+                session.command(ChatCommand::Aside { text });
+            }
+        }
         if start.elapsed() > Duration::from_secs(timeout) {
             eprintln!("tempo scaduto");
             if let Some(hub) = delegate_hub.as_mut() {
@@ -276,6 +291,9 @@ fn main() {
         }
         let _ = wake.recv_timeout(Duration::from_millis(100));
         for (_, ev) in inbox.drain() {
+            if matches!(&ev, ChatEvent::TextDone { item, .. } if item.starts_with("aside-")) {
+                unanswered = unanswered.saturating_sub(1);
+            }
             done(chat.apply(ev, now()));
         }
         if let (Some(hub), Some((trust_file, book_file))) = (delegate_hub.as_mut(), delegate_files.as_ref())

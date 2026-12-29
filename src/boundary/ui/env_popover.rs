@@ -16,7 +16,7 @@
 //! ```
 
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::ui::form::LineEdit;
+use crate::boundary::ui::form::{LineEdit, caret_at};
 use crate::boundary::ui::widgets;
 use crate::entity::style;
 use crate::entity::style::glyph::{self, Size, Zone};
@@ -133,6 +133,8 @@ impl Hit {
 pub struct Popover {
     pub open: bool,
     pub focus: Focus,
+    /// Selezione col mouse in corso nel campo con il fuoco.
+    pub drag: bool,
     /// Testo della cella con il fuoco (riscritto nella variabile a ogni modifica).
     pub edit: LineEdit,
     /// Campo «Riga» stile IntelliJ (`A=1;B=2`).
@@ -211,7 +213,59 @@ pub fn cell_rect(row: Rect, c: Col) -> Rect {
     col(row, if c == Col::Name { NAME } else { VALUE })
 }
 
+/// Margine del testo dentro un campo, a sinistra e a destra.
+pub const TEXT_PAD: f32 = 5.0;
+
 impl Popover {
+    /// Riquadro di testo del campo con il fuoco (senza l'occhio dei segreti).
+    pub fn field_rect(&self, l: &Layout, v: &View) -> Option<Rect> {
+        match self.focus {
+            Focus::None => None,
+            Focus::Line => Some(l.line),
+            Focus::Cell(s, i, c) => {
+                let (_, row) = l.rows.iter().find(|(e, _)| *e == Entry::Var(s, i))?;
+                let mut r = cell_rect(*row, c);
+                if c == Col::Value && v.list(s).get(i).is_some_and(|v| v.secret) {
+                    r.w -= EYE_W;
+                }
+                Some(r)
+            }
+        }
+    }
+
+    /// Il campo con il fuoco è un segreto mostrato a `•`.
+    pub fn masked_focus(&self, v: &View) -> bool {
+        matches!(self.focus, Focus::Cell(s, i, Col::Value) if v.list(s).get(i).is_some_and(|v| v.secret) && !self.revealed(s, i))
+    }
+
+    /// Scorre il campo con il fuoco quanto serve a tenere il cursore in vista.
+    pub fn keep_caret_visible(&mut self, field: Rect, masked: bool, measure: &dyn Fn(&str) -> f32) {
+        let view = (field.w - 2.0 * TEXT_PAD).max(1.0);
+        match self.focus {
+            Focus::None => {}
+            Focus::Line => self.line.keep_visible(view, measure),
+            Focus::Cell(..) if masked => {
+                let mut m = masked_edit(&self.edit);
+                m.keep_visible(view, measure);
+                self.edit.scroll = m.scroll;
+            }
+            Focus::Cell(..) => self.edit.keep_visible(view, measure),
+        }
+    }
+
+    /// Posizione nel testo del campo con il fuoco sotto l'ascissa `x`.
+    pub fn caret_under(&self, field: Rect, masked: bool, x: f32, measure: &dyn Fn(&str) -> f32) -> usize {
+        let e = if self.focus == Focus::Line { &self.line } else { &self.edit };
+        let at = x - field.x - TEXT_PAD + e.scroll;
+        if !masked {
+            return caret_at(&e.text, at, measure);
+        }
+        // Un `•` per carattere: si conta in caratteri.
+        let dots = "•".repeat(e.text.chars().count());
+        let n = caret_at(&dots, at, measure) / '•'.len_utf8();
+        e.text.char_indices().nth(n).map_or(e.text.len(), |(b, _)| b)
+    }
+
     /// Impaginazione sotto il pulsante `anchor`, dentro la finestra `bounds` (larghezza, altezza
     /// utile). `measure` misura il testo dei pulsanti.
     pub fn layout(&self, v: &View, anchor: Rect, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Layout {
@@ -386,7 +440,8 @@ fn text_field(d: &mut Draw, t: &Theme, r: Rect, shown: &str, edit: Option<&LineE
             d.fill(tx + xa, r.y + 3.0, xb - xa, r.h - 6.0, hex(t.accent).with_alpha(0.35));
         }
     }
-    d.ui_text(shown, tx, r.y + 3.0, 4000.0, r.h, hex(fg));
+    let full = d.r.ui_text_width(shown) + 16.0;
+    d.ui_text(shown, tx, r.y + 3.0, full.max(r.w), r.h, hex(fg));
     if let Some(e) = edit {
         let c = e.caret.min(shown.len());
         let cx = if shown.is_char_boundary(c) { d.r.ui_text_width(&shown[..c]) } else { d.r.ui_text_width(shown) };
@@ -596,6 +651,25 @@ mod tests {
         let l = p.layout(&v, anchor, (1200.0, 500.0), &|s| s.len() as f32 * 7.0);
         assert!(l.rows.len() < 41 && l.rows.len() == l.max_rows);
         assert!(l.rect.y + l.rect.h <= 500.0);
+    }
+
+    #[test]
+    fn long_values_scroll_with_the_caret() {
+        let m = |s: &str| s.chars().count() as f32 * 7.0;
+        let long = "x".repeat(100);
+        let vars = vec![EnvVar::new("A", &long)];
+        let v = view(&vars, None);
+        let mut p = Popover { open: true, focus: Focus::Cell(Scope::Common, 0, Col::Value), edit: LineEdit::new(&long, false), ..Popover::default() };
+        let l = p.layout(&v, Rect::new(900.0, 4.0, 60.0, 24.0), (1200.0, 800.0), &m);
+        let r = p.field_rect(&l, &v).unwrap();
+        p.keep_caret_visible(r, false, &m);
+        assert_eq!(p.edit.scroll, 700.0 - (r.w - 2.0 * TEXT_PAD), "in fondo si vede la coda");
+        assert_eq!(p.caret_under(r, false, r.x + r.w - TEXT_PAD, &m), 100);
+        p.edit.move_to(0, false);
+        p.keep_caret_visible(r, false, &m);
+        assert_eq!(p.edit.scroll, 0.0);
+        assert_eq!(p.caret_under(r, false, r.x + TEXT_PAD + 14.0, &m), 2);
+        assert_eq!(p.caret_under(r, true, r.x + TEXT_PAD + 14.0, &m), 2);
     }
 
     #[test]

@@ -448,6 +448,7 @@ impl Worker {
             trusted: true,
             mcp: None,
             isolated: true,
+            env: Vec::new(),
         };
         let session = (self.opener)(0, self.settings.engine, &options, job.as_ref(), inbox.clone())
             .map_err(|error| unavailable().unwrap_or_else(|| error_text(&error)))?;

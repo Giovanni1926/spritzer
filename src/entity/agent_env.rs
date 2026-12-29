@@ -28,6 +28,18 @@ pub enum Target {
 }
 
 impl Target {
+    /// Agente di una conversazione con il motore `engine`.
+    pub fn of_engine(engine: crate::entity::chat::Engine) -> Target {
+        use crate::entity::chat::Engine;
+        match engine {
+            Engine::Claude => Target::Claude,
+            Engine::Codex => Target::Codex,
+            Engine::Opencode => Target::OpenCode,
+            Engine::Copilot => Target::Copilot,
+            Engine::Antigravity => Target::Antigravity,
+        }
+    }
+
     pub const AGENTS: [Target; 5] = [Target::Claude, Target::Codex, Target::OpenCode, Target::Copilot, Target::Antigravity];
 
     /// Vero se una variabile con questo bersaglio vale per `agent`.
@@ -190,6 +202,10 @@ fn expand(value: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
     out
 }
 
+/// Prima riga (tag) del blocco che presenta le variabili al modello: chi rilegge un transcript lo
+/// riconosce e non lo mostra come parole dell'utente.
+pub const CONTEXT_TAG: &str = "<spritzer-env>";
+
 /// Variabile d'ambiente del processo (per `resolve`).
 pub fn process_env(name: &str) -> Option<String> {
     std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
@@ -241,6 +257,30 @@ impl AgentEnv {
     /// Nome libero per un nuovo profilo (`profilo`, `profilo 2`…).
     pub fn free_profile_name(&self, base: &str) -> String {
         (1..).map(|i| if i == 1 { base.to_string() } else { format!("{base} {i}") }).find(|n| self.profile(n).is_none()).unwrap_or_default()
+    }
+
+    /// Ciò che una conversazione con `agent` deve sapere delle sue variabili: i nomi, e i valori di
+    /// quelle non segrete (un segreto resta solo nell'ambiente del processo). `None` senza variabili.
+    pub fn context_for(&self, agent: Target, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        let secret: Vec<&str> = self.picked_for(agent).iter().filter(|v| v.secret).map(|v| v.name.as_str()).collect();
+        let lines: Vec<String> = self
+            .resolve(agent, lookup)
+            .into_iter()
+            .map(|(name, value)| {
+                if secret.iter().any(|s| same_name(s, &name)) {
+                    format!("{name} (secret: value only in the environment, never print it)")
+                } else {
+                    format!("{name}={value}")
+                }
+            })
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{CONTEXT_TAG}\nEnvironment variables the user set for this conversation. The commands you run inherit them.\n{}\n</spritzer-env>",
+            lines.join("\n")
+        ))
     }
 
     /// Variabili che vincono per `agent` (attive, decifrate, col bersaglio giusto, il profilo
@@ -585,6 +625,18 @@ mod tests {
 
     fn var(n: &str, v: &str, t: Target) -> EnvVar {
         EnvVar { target: t, ..EnvVar::new(n, v) }
+    }
+
+    #[test]
+    fn context_lists_names_and_hides_secrets() {
+        let env = AgentEnv {
+            vars: vec![EnvVar::new("API_URL", "https://x"), EnvVar { secret: true, ..EnvVar::new("TOKEN", "pw123") }, EnvVar { target: Target::Codex, ..EnvVar::new("ONLY_CODEX", "1") }],
+            ..AgentEnv::default()
+        };
+        let text = env.context_for(Target::Claude, &|_| None).unwrap();
+        assert!(text.starts_with(CONTEXT_TAG) && text.contains("API_URL=https://x") && text.contains("TOKEN (secret"), "{text}");
+        assert!(!text.contains("pw123") && !text.contains("ONLY_CODEX"), "{text}");
+        assert_eq!(AgentEnv::default().context_for(Target::Claude, &|_| None), None);
     }
 
     #[test]

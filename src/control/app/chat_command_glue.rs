@@ -43,6 +43,11 @@ impl App {
         let all = self.chat_commands(id);
         let Some(chat) = self.chat_mut(id) else { return false };
         let text = chat.view.composer.text();
+        if let Some((name, rest)) = commands::aside(&text, chat.engine, &all) {
+            let side = name == "btw";
+            self.chat_run_aside(id, side, !side || !rest.is_empty());
+            return true;
+        }
         let Some((command, rest)) = commands::local(&text, &all) else { return false };
         chat.view.composer.take();
         chat.view.menu.popup = None;
@@ -77,6 +82,31 @@ impl App {
         self.relayout();
         self.invalidate();
         true
+    }
+
+    /// `/btw`, `/mcp`, `/skills`: vanno subito al motore, avviandolo se serve, anche a turno in
+    /// corso. Il testo resta nel campo finché non può partire.
+    fn chat_run_aside(&mut self, id: PaneId, side: bool, ready: bool) {
+        if !ready {
+            self.status_msg = tr("Scrivi la domanda dopo /btw").to_string();
+        } else if self.chat_warm(id)
+            && let Some(chat) = self.chat_mut(id)
+        {
+            let text = chat.view.composer.text();
+            if chat.aside(text) {
+                chat.view.composer.take();
+                chat.view.menu.popup = None;
+                chat.view.log.scroll_to_end();
+                self.chat_menu_sync(id);
+                self.chat_draft_later();
+                if side {
+                    self.status_msg = tr("Domanda a margine mandata: la risposta compare qui").to_string();
+                }
+            } else {
+                self.status_msg = tr("L'agente non è partito").to_string();
+            }
+        }
+        self.invalidate();
     }
 
     fn chat_command_options(&mut self, id: PaneId, setting: Setting, query: &str) {

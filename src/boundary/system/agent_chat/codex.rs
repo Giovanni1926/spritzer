@@ -14,9 +14,10 @@
 use std::path::PathBuf;
 use super::claude::{add_terminal, pretty, relative_path, scalar, selected, session_lost, text};
 use super::{Adapter, Io, Launch, SessionMcp, StartOptions};
+use crate::entity::chat::commands::mentioned_skills;
 use crate::entity::chat::delegation;
 use crate::entity::chat::{
-    AgentOptions, Answer, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, EffortOption, ErrorKind, FileChange, FileDiff, FileRef,
+    AgentOptions, Answer, ChangeKind, ChatCommand, ChatError, ChatEvent, Choice, EffortOption, Engine, ErrorKind, FileChange, FileDiff, FileRef,
     ModelOption, PermissionKind, PermissionMode, PermissionRequest, PlanRequest, Question, QuestionRequest, Reply, SlashCommand, Step,
     StepKind, StepStatus, Todo, TodoStatus, TurnEnd, Usage, UsageLimit, UserMessage,
 };
@@ -41,7 +42,7 @@ const TOOL_QUESTION: &str = "mcp_tool_call_approval";
 const INHERITED: [&str; 4] = ["CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"];
 
 /// Comandi di Codex che esistono solo nel suo terminale.
-const TERMINAL_ONLY: [&str; 4] = ["logout", "mcp", "status", "theme"];
+const TERMINAL_ONLY: [&str; 3] = ["logout", "status", "theme"];
 
 /// Comandi del suo terminale che qui si fanno dal protocollo: `/compact` è una richiesta, gli altri
 /// due sono, come là, istruzioni già scritte.
@@ -274,6 +275,7 @@ struct Codex {
     limits: [Option<UsageLimit>; 2],
     /// Server MCP di delega consegnato a questa conversazione (#261).
     own_mcp: Option<String>,
+    asides: side::Asides,
 }
 
 impl Codex {
@@ -310,6 +312,7 @@ impl Codex {
             tokens_before: None,
             limits: [None, None],
             own_mcp: o.mcp.as_ref().map(|m| m.name.clone()).filter(|n| !n.is_empty()),
+            asides: side::Asides::default(),
         }
     }
 
@@ -336,6 +339,9 @@ impl Codex {
     // ---------- presentazione e scelte ----------
 
     fn response(&mut self, msg: &Value, io: &mut Io) {
+        if self.aside_response(msg, io) {
+            return;
+        }
         let Some(i) = self.replies.iter().position(|(id, _)| msg["id"] == *id) else { return };
         let (_, what) = self.replies.remove(i);
         let failed = msg.get("error").is_some_and(|e| !e.is_null());
@@ -460,6 +466,7 @@ impl Codex {
             let input = held.iter().flat_map(|m| self.user_input(m)).collect();
             self.start_turn(input, io);
         }
+        self.asides_ready(io);
     }
 
     fn skills_listed(&mut self, data: &Value, io: &mut Io) {
@@ -484,6 +491,7 @@ impl Codex {
             }
         }
         add_terminal(&mut commands, TERMINAL_ONLY.into_iter());
+        super::aside::declare(&mut commands, Engine::Codex);
         io.events.push(ChatEvent::Commands { commands });
     }
 
@@ -536,7 +544,7 @@ impl Codex {
     // ---------- turni ----------
 
     /// Messaggio dell'utente: le immagini le legge Codex dal percorso, gli altri file restano nel
-    /// testo. Una skill scelta con `/` si chiama con `$`, come nel terminale di Codex.
+    /// testo. Le skill nominate con `/`, ovunque, si chiamano con `$`, come nel terminale di Codex.
     /// Comando di [`BUILT_IN`] a inizio messaggio e ciò che lo segue.
     fn built_in<'a>(&self, text: &'a str) -> Option<(&'static str, &'a str)> {
         let line = text.trim().strip_prefix('/')?;
@@ -553,10 +561,15 @@ impl Codex {
             Some(("init", rest)) => words = format!("{INIT}\n\n{rest}").trim_end().to_string(),
             _ => {}
         }
-        let first = words.strip_prefix('/').and_then(|w| w.split_whitespace().next());
-        if let Some((name, path)) = first.and_then(|n| self.skills.iter().find(|(s, _)| s == n)) {
-            input.push(json!({ "type": "skill", "name": name, "path": path }));
-            words.replace_range(..1, "$");
+        let named = mentioned_skills(&words, self.skills.iter().map(|(s, _)| s.as_str()));
+        for (i, (at, name)) in named.iter().enumerate() {
+            // `/` e `$` sono lunghi uguali: le altre posizioni restano giuste.
+            words.replace_range(*at..at + 1, "$");
+            if !named[..i].iter().any(|(_, n)| n == name)
+                && let Some((name, path)) = self.skills.iter().find(|(s, _)| s == name)
+            {
+                input.push(json!({ "type": "skill", "name": name, "path": path }));
+            }
         }
         for a in &message.attachments {
             if a.mime.starts_with("image/") {
@@ -570,6 +583,9 @@ impl Codex {
         }
         if !words.is_empty() {
             input.insert(0, text_input(&words));
+        }
+        if let Some(context) = &message.context {
+            input.push(text_input(context));
         }
         input
     }
@@ -709,6 +725,9 @@ impl Codex {
         }
         if method == "skills/changed" && matches!(self.phase, Phase::Ready) {
             return self.list_skills(io);
+        }
+        if self.side_note(method, p, io) {
+            return;
         }
         let thread = text(p, "threadId");
         let main = self.thread.as_deref() == Some(thread);
@@ -1000,7 +1019,8 @@ impl Codex {
     fn request(&mut self, method: &str, msg: &Value, io: &mut Io) {
         let (id, p) = (msg["id"].clone(), &msg["params"]);
         let key = request_key(&id);
-        if matches!(self.phase, Phase::Refused(_)) {
+        // Una domanda a margine non agisce: ogni permesso è rifiutato.
+        if matches!(self.phase, Phase::Refused(_)) || self.asides.owns(text(p, "threadId")) {
             return reject(id, io);
         }
         let step = Some(text(p, "itemId").to_string()).filter(|s| self.open.contains_key(s));
@@ -1134,7 +1154,7 @@ impl Codex {
 
 impl Adapter for Codex {
     fn holds(&self) -> bool {
-        !self.left.is_empty()
+        !self.left.is_empty() || self.asides.busy()
     }
 
     fn start(&mut self, io: &mut Io) {
@@ -1171,6 +1191,7 @@ impl Adapter for Codex {
                 }
             },
             ChatCommand::Interrupt => self.interrupt(io),
+            ChatCommand::Aside { text } => self.aside(text, io),
             ChatCommand::Answer { id, reply } => self.answer(&id, reply, io),
             // L'elenco non c'è ancora: si controlla quando arriva.
             ChatCommand::SetModel { model } if starting && self.models.is_empty() => self.model = Some(model),
@@ -1434,6 +1455,9 @@ fn split_words(line: &str) -> Option<Vec<String>> {
     words.extend(word);
     Some(words)
 }
+
+#[path = "codex_aside.rs"]
+mod side;
 
 #[cfg(test)]
 #[path = "codex_tests.rs"]

@@ -134,6 +134,10 @@ pub struct UserMessage {
     /// Quanti resoconti di deleghe porta, se è Spritzer che risveglia il delegante (#289).
     #[serde(skip_serializing_if = "no_reports")]
     pub reports: u32,
+    /// Contesto che Spritzer aggiunge per il solo agente (le variabili «$env»): non si mostra e non
+    /// si salva.
+    #[serde(skip)]
+    pub context: Option<String>,
 }
 
 fn no_reports(n: &u32) -> bool {
@@ -531,6 +535,9 @@ pub enum ChatCommand {
     SetModel { model: String },
     SetEffort { effort: String },
     SetMode { mode: PermissionMode },
+    /// Comando con la barra che il motore esegue fuori dai turni (`/btw`, `/mcp`, `/skills`): non è
+    /// un messaggio e non va in coda.
+    Aside { text: String },
 }
 
 // ---------- registrazione ----------

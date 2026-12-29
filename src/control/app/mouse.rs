@@ -184,7 +184,7 @@ impl App {
             self.menu = None;
             self.invalidate();
         } else if self.env.open {
-            self.env_close();
+            self.env_right_click(x, y);
         } else if self.browser_errors.is_open() {
             self.browser_errors.close();
             self.invalidate();
@@ -200,7 +200,7 @@ impl App {
     /// Tasto sinistro, per zona: popup e pannelli aperti, doppio click, indicatori della barra
     /// di stato, divisori, infine impostazioni, link, programma con mouse reporting o pane.
     fn left_down(&mut self, x: f32, y: f32, double: bool) {
-        if self.left_down_overlay(x, y) {
+        if self.left_down_overlay(x, y, double) {
             return;
         }
         if double {
@@ -226,13 +226,13 @@ impl App {
     }
 
     /// Click sinistro con un popup o un pannello aperto: lo gestisce lui.
-    fn left_down_overlay(&mut self, x: f32, y: f32) -> bool {
+    fn left_down_overlay(&mut self, x: f32, y: f32, double: bool) -> bool {
         if self.import_picker_click(x, y) {
         } else if self.shortcuts_click(x, y) {
         } else if self.menu.is_some() {
             self.menu_click(x, y);
         } else if self.env.open {
-            self.env_click(x, y);
+            self.env_click(x, y, double);
         } else if self.ws_picker.is_some() {
             let ev = self.ws_picker.as_mut().map(|p| p.click(x, y)).unwrap_or(workspace::PickerEvent::None);
             self.picker_event(ev);
@@ -320,6 +320,10 @@ impl App {
     pub(super) fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
         if let Some(p) = self.import_picker.as_mut() {
             p.mouse_up();
+            return;
+        }
+        if button == MouseButton::Left && self.env.drag {
+            self.env_mouse_up();
             return;
         }
         // Popup Cerca (src/control/app/finder_hooks.rs): fine della selezione nel campo.
