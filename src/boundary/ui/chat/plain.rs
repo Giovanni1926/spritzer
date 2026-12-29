@@ -4,12 +4,12 @@
 //! cambia cosa mostra un blocco deve cambiare anche questo file.
 
 use super::block::{self, Fold, Media, Open, cols, cut_cols, file_name};
-use super::{file_card, reports_row, steps, subagent_card};
+use super::{delegate_card, file_card, reports_row, steps, subagent_card};
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
 use crate::boundary::ui::rich::{Style, code_lines, details_open, flatten};
 use crate::entity::chat::items::{Item, clean_output, duration, result, step_result, tail_lines};
-use crate::entity::chat::{ChangeKind, Entry, EntryKind, FileChange, Reply, StepKind, StepState, TurnEnd, visible};
+use crate::entity::chat::{ChangeKind, Entry, EntryKind, FileChange, Reply, StepKind, StepState, TurnEnd};
 use crate::entity::chat::task::TaskView;
 use crate::entity::i18n::{fill, tr, tr_str};
 use crate::entity::text::markdown::{self, Block as MdBlock, Img, Inline, Node};
@@ -227,7 +227,9 @@ fn task(m: &Measure, entries: &[Entry], item: &Item, open: &Open, out: &mut Vec<
     push(out, subagent_card::status(&t).0, " ");
     if shown {
         if let Some(d) = t.step.step.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-            push(out, visible(d), "\n");
+            let z = m.zoom;
+            let room = (m.width - 2.0 * subagent_card::PAD * z).max(1.0);
+            push(out, delegate_card::task_opening(m.r, d, Style::message().body * z, room), "\n");
         }
         for (i, s, at) in &t.steps {
             inner(m, Fold::Step(item.first, *i), s, *at, subagent_card::PAD * m.zoom, open, out);

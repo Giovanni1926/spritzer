@@ -1,7 +1,7 @@
-//! Agenti richiamati nella conversazione (#290): una riga sopra le cose da fare, «5 agenti · 2 al
-//! lavoro», che si apre nell'elenco. Stile di [`super::todos`]: l'elenco sta sopra la riga, che così
+//! Agenti attivi nella conversazione (#290): una riga sopra le cose da fare, «2 agenti al
+//! lavoro», che si apre nell'elenco. Chi ha finito resta solo nella sua scheda fra i messaggi. Stile di [`super::todos`]: l'elenco sta sopra la riga, che così
 //! resta ferma sotto il mouse, e oltre [`MAX_ROWS`] voci scorre con la rotella. Una voce porta alla
-//! sua scheda; «Ferma» c'è solo sulle deleghe al lavoro.
+//! sua scheda e in fondo ha il tastino che la apre in un pane; «Ferma» c'è solo sulle deleghe.
 
 use super::queue::shorten;
 use super::steps::ROW_H;
@@ -21,6 +21,8 @@ const ICON_W: f32 = 14.0;
 /// Margine attorno alla scritta di «Ferma».
 const STOP_PAD: f32 = 8.0;
 const GAP: f32 = 8.0;
+/// Lato del tastino che apre la voce in un pane.
+const OPEN_W: f32 = 22.0;
 
 /// Punto dell'elenco sotto il mouse. Il numero è la posizione fra le voci disposte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,8 @@ pub enum AgentsPart {
     /// La riga con il conto.
     Header,
     Row(usize),
+    /// Il tastino che apre una voce in un pane.
+    Open(usize),
     /// «Ferma» di una voce.
     Stop(usize),
 }
@@ -46,15 +50,12 @@ pub struct AgentsView {
     pub hidden: bool,
 }
 
-/// «5 agenti · 2 al lavoro», «1 agente».
+/// «1 agente al lavoro», «2 agenti al lavoro».
 fn summary(list: &[AgentItem]) -> String {
-    let (total, busy) = agents::counts(list);
-    let mut text = if total == 1 { tr("1 agente").to_string() } else { fill("{} agenti", &[&total.to_string()]) };
-    if busy > 0 {
-        text.push_str(" · ");
-        text.push_str(&fill("{} al lavoro", &[&busy.to_string()]));
+    match list.len() {
+        1 => tr("1 agente al lavoro").to_string(),
+        n => fill("{} agenti al lavoro", &[&n.to_string()]),
     }
-    text
 }
 
 /// «delega Codex · modello», «Explore · modello», o «subagente» se non si sa chi è.
@@ -89,6 +90,8 @@ impl AgentsView {
     /// Rilegge l'elenco dalla conversazione: va fatto prima di [`Self::wanted`].
     pub(super) fn update(&mut self, conv: &Conversation) {
         self.list = if self.hidden { Vec::new() } else { agents::list(conv) };
+        // Sopra il campo stanno solo quelli attivi, anche in attesa di un permesso.
+        self.list.retain(|a| a.state.busy());
         // Un elenco nuovo nasce chiuso.
         self.open &= !self.list.is_empty();
     }
@@ -131,9 +134,15 @@ impl AgentsView {
         (self.first..self.list.len().min(self.first + self.rows())).map(move |i| (i, Rect::new(a.x, a.y + (i - self.first) as f32 * ROW_H, a.w, ROW_H)))
     }
 
-    fn stop_rect(&self, row: Rect) -> Rect {
-        let w = self.stop_w.min(row.w);
+    fn open_rect(row: Rect) -> Rect {
+        let w = OPEN_W.min(row.w);
         Rect::new(row.x + row.w - w, row.y + 2.0, w, row.h - 4.0)
+    }
+
+    /// «Ferma» sta a sinistra del tastino, che così è sempre nello stesso posto.
+    fn stop_rect(&self, row: Rect) -> Rect {
+        let w = self.stop_w.min((row.w - OPEN_W).max(0.0));
+        Rect::new(row.x + row.w - OPEN_W - w, row.y + 2.0, w, row.h - 4.0)
     }
 
     pub(super) fn part_at(&self, x: f32, y: f32) -> Option<(AgentsPart, Rect)> {
@@ -145,6 +154,10 @@ impl AgentsView {
             return Some((AgentsPart::Header, head));
         }
         let (i, row) = self.visible_rows().find(|(_, r)| r.contains(x, y))?;
+        let open = Self::open_rect(row);
+        if open.contains(x, y) {
+            return Some((AgentsPart::Open(i), open));
+        }
         let stop = self.stop_rect(row);
         if self.list[i].can_stop() && stop.contains(x, y) {
             return Some((AgentsPart::Stop(i), stop));
@@ -192,9 +205,7 @@ impl AgentsView {
         if hover == Some(AgentsPart::Header) {
             d.fill_round(head.x, head.y, head.w, head.h, RADIUS_CONTROL, hex(tones(t).raised));
         }
-        let busy = agents::counts(&self.list).1 > 0;
-        let tint = if busy { t.accent } else { t.muted };
-        d.glyph(glyph::PEOPLE, head.x, head.y, ICON_W, head.h, ICON_M, hex(tint));
+        d.glyph(glyph::PEOPLE, head.x, head.y, ICON_W, head.h, ICON_M, hex(t.accent));
         text(d, &summary(&self.list), Rect::new(head.x + INDENT, head.y, (head.w - 2.0 * INDENT).max(0.0), head.h), t.fg);
         // La freccia punta in su quando aprire vuol dire salire.
         let arrow = if self.open { glyph::CHEVRON_DOWN_SMALL } else { glyph::CHEVRON_UP };
@@ -207,18 +218,18 @@ impl AgentsView {
 
     #[allow(clippy::too_many_arguments)]
     fn row(&self, d: &mut Draw, t: &Theme, a: &AgentItem, row: Rect, i: usize, hover: Option<AgentsPart>, now: u64) {
-        if matches!(hover, Some(AgentsPart::Row(h) | AgentsPart::Stop(h)) if h == i) {
+        if matches!(hover, Some(AgentsPart::Row(h) | AgentsPart::Open(h) | AgentsPart::Stop(h)) if h == i) {
             d.fill_round(row.x, row.y, row.w, row.h, RADIUS_CONTROL, hex(tones(t).raised));
         }
-        let (code, tint) = match a.state {
-            AgentState::Waiting => (glyph::WARNING, t.err),
-            AgentState::Working => (glyph::PLAY, t.warn),
-            AgentState::Finished => (glyph::CHECK_MARK, t.ok),
-            AgentState::Interrupted => (glyph::STOP, t.muted),
-            AgentState::Failed | AgentState::Refused => (glyph::ERROR, t.err),
-        };
+        let (code, tint) = if a.state == AgentState::Waiting { (glyph::WARNING, t.err) } else { (glyph::PLAY, t.warn) };
         d.glyph(code, row.x, row.y, ICON_W, row.h, ICON_M, hex(tint));
-        let mut right = row.x + row.w;
+        let open = Self::open_rect(row);
+        let over = hover == Some(AgentsPart::Open(i));
+        if over {
+            d.fill_round(open.x, open.y, open.w, open.h, RADIUS_CONTROL, hex(tones(t).border));
+        }
+        d.glyph(glyph::OPEN_IN_WINDOW, open.x, open.y, open.w, open.h, ICON_M, hex(if over { t.fg } else { t.accent }));
+        let mut right = open.x - GAP;
         if a.can_stop() {
             let stop = self.stop_rect(row);
             if hover == Some(AgentsPart::Stop(i)) {
@@ -260,13 +271,18 @@ mod tests {
     use crate::entity::chat::delegation::{DelegateCard, DelegateStatus};
     use crate::entity::chat::{ChatEvent, Engine, Step, StepKind, UserMessage};
 
-    /// `n` deleghe, la prima al lavoro e le altre finite.
+    /// `n` deleghe al lavoro.
     fn conv(n: usize) -> Conversation {
+        mixed(n, 0)
+    }
+
+    /// `busy` deleghe al lavoro, poi `done` finite.
+    fn mixed(busy: usize, done: usize) -> Conversation {
         let mut c = Conversation::default();
         c.send(UserMessage::text("vai"), 1);
-        for i in 0..n {
+        for i in 0..busy + done {
             let mut card = DelegateCard::new(&format!("d{i}"), "documentatore", Engine::Claude, "fai", 100 + i as u64);
-            if i > 0 {
+            if i >= busy {
                 card.status = DelegateStatus::Finished;
                 card.ended_at = Some(200 + i as u64);
             }
@@ -301,32 +317,42 @@ mod tests {
 
     #[test]
     fn testo_della_riga() {
-        assert_eq!(summary(&agents::list(&conv(1))), "1 agente · 1 al lavoro");
-        assert_eq!(summary(&agents::list(&conv(5))), "5 agenti · 1 al lavoro");
+        assert_eq!(summary(&view(&mixed(1, 4)).list), "1 agente al lavoro");
         let mut c = conv(1);
         let step = Step { id: "t".into(), kind: StepKind::Task, title: "cerca".into(), ..Default::default() };
         c.apply(ChatEvent::Step { step }, 3);
-        assert_eq!(summary(&agents::list(&c)), "2 agenti · 2 al lavoro");
-        let (finished, _) = Conversation::restore([]);
-        assert!(agents::list(&finished).is_empty());
-        let done = agents::list(&conv(3));
-        assert_eq!(summary(&done[1..]), "2 agenti", "nessuno al lavoro");
+        assert_eq!(summary(&view(&c).list), "2 agenti al lavoro");
+    }
+
+    #[test]
+    fn chi_ha_finito_esce_dall_elenco() {
+        let mut v = view(&mixed(1, 2));
+        open(&mut v);
+        assert_eq!((v.wanted(), v.id(0), v.id(1)), (2.0 * ROW_H, Some(AgentId::Delegate("d0".into())), None));
+        // Finito anche l'ultimo, la riga sparisce e l'elenco si richiude.
+        v.update(&mixed(0, 3));
+        assert_eq!((v.wanted(), v.open), (0.0, false));
     }
 
     #[test]
     fn click_su_righe_e_ferma() {
-        let c = conv(3);
+        let mut c = conv(2);
+        let step = Step { id: "t".into(), kind: StepKind::Task, title: "cerca".into(), ..Default::default() };
+        c.apply(ChatEvent::Step { step }, 3);
         let mut v = view(&c);
         assert_eq!(v.part_at(10.0, 5.0).map(|p| p.0), Some(AgentsPart::Header));
         open(&mut v);
         assert_eq!(v.wanted(), 4.0 * ROW_H);
         let at = |v: &AgentsView, x, row: usize| v.part_at(x, 100.0 + row as f32 * ROW_H + ROW_H / 2.0).map(|p| p.0);
         assert_eq!(at(&v, 10.0, 0), Some(AgentsPart::Row(0)));
-        assert_eq!(at(&v, 390.0, 0), Some(AgentsPart::Stop(0)), "delega al lavoro");
-        assert_eq!(at(&v, 390.0, 1), Some(AgentsPart::Row(1)), "finita: niente «Ferma»");
+        assert_eq!(at(&v, 350.0, 0), Some(AgentsPart::Stop(0)), "delega al lavoro");
+        assert_eq!(at(&v, 350.0, 2), Some(AgentsPart::Row(2)), "un subagente non si ferma: niente «Ferma»");
+        for row in [0, 2] {
+            assert_eq!(at(&v, 390.0, row), Some(AgentsPart::Open(row)), "ogni voce si apre in un pane");
+        }
         assert_eq!(at(&v, 10.0, 3), Some(AgentsPart::Header));
         assert_eq!(v.id(0), Some(AgentId::Delegate("d0".into())));
-        assert_eq!(v.id(1), Some(AgentId::Delegate("d2".into())), "i finiti dal più recente");
+        assert_eq!(v.id(2), Some(AgentId::Step("t".into())));
         assert!(v.close() && !v.close());
         assert_eq!(v.rows(), 0);
     }
@@ -346,6 +372,7 @@ mod tests {
         v.place(v.area);
         assert_eq!(v.first, 2, "resta dov'è");
         let mut all = view(&conv(3));
+        assert_eq!(all.list.len(), 3);
         open(&mut all);
         assert!(!all.wheel(false), "ci sta tutto");
     }

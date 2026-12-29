@@ -97,11 +97,6 @@ impl AgentItem {
     }
 }
 
-/// Quanti agenti e quanti di loro al lavoro.
-pub fn counts(list: &[AgentItem]) -> (usize, usize) {
-    (list.len(), list.iter().filter(|a| a.state.busy()).count())
-}
-
 fn first_line(text: &str) -> String {
     clean_output(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(""))
 }
@@ -282,7 +277,6 @@ mod tests {
     fn senza_agenti_non_c_e_niente() {
         assert!(list(&Conversation::default()).is_empty());
         assert!(list(&chat(vec![step("r", StepKind::Read, None)])).is_empty());
-        assert_eq!(counts(&[]), (0, 0));
     }
 
     #[test]
@@ -297,7 +291,7 @@ mod tests {
             done("t2", StepStatus::Failed),
         ]);
         let l = list(&c);
-        assert_eq!(counts(&l), (6, 3));
+        assert_eq!((l.len(), l.iter().filter(|a| a.state.busy()).count()), (6, 3));
         assert_eq!(ids(&l), ["d3", "t1", "d2", "d4", "d1", "t2"], "permesso, al lavoro, poi i finiti dal più recente");
         assert_eq!(l[0].state, AgentState::Waiting);
         assert_eq!(l[3].state, AgentState::Failed);
@@ -367,7 +361,7 @@ mod tests {
         let recorded = events.into_iter().enumerate().map(|(i, event)| Recorded { at: 100 + i as u64, event });
         let (c, _) = Conversation::restore(recorded);
         let l = list(&c);
-        assert_eq!(counts(&l), (2, 0));
+        assert_eq!(l.len(), 2);
         assert!(l.iter().all(|a| a.state == AgentState::Interrupted && a.ended.is_some()));
     }
 }

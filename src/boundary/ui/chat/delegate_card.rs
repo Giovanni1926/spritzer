@@ -24,6 +24,10 @@ const LINE_H: f32 = 22.0;
 /// Righe visive dei passi mostrate a scheda aperta.
 const STEP_LINES: usize = 10;
 const BUTTON_H: f32 = 24.0;
+/// Righe visive del compito mostrate in una scheda aperta: il resto si legge nel pane.
+const TASK_LINES: usize = 3;
+/// Caratteri di una riga del compito che si misurano: un compito può essere una riga lunghissima.
+const TASK_CHARS: usize = 800;
 const PAD: f32 = 12.0;
 
 fn now_ms() -> u64 {
@@ -186,7 +190,7 @@ fn body(b: &mut Builder, card: &DelegateCard) {
     let inner = (b.cx.width - 2.0 * x).max(1.0);
     let body = b.z(b.style.body);
     if card.is_active() {
-        let task = visible(card.task.trim());
+        let task = task_opening(b.cx.r, &card.task, body, inner);
         if !task.is_empty() {
             b.y += b.para(&task, x, inner, body, false, Paint::Fg);
             b.y += b.z(4.0);
@@ -336,6 +340,26 @@ fn wrap(r: &Renderer, text: &str, size: f32, room: f32) -> Vec<(String, &'static
     }
     if !line.is_empty() {
         out.push((line, join));
+    }
+    out
+}
+
+/// Le prime [`TASK_LINES`] righe visive del compito dato a un agente, con «…» se continua.
+pub(super) fn task_opening(r: &Renderer, task: &str, size: f32, room: f32) -> String {
+    let room = room - r.ui_text_width_sized("…", size, false);
+    let mut source = task.lines().map(str::trim).filter(|l| !l.is_empty());
+    let (mut lines, mut cut) = (Vec::new(), false);
+    while lines.len() < TASK_LINES {
+        let Some(line) = source.next() else { break };
+        let head: String = line.chars().take(TASK_CHARS).collect();
+        cut |= head.len() < line.len();
+        lines.extend(wrap(r, &visible(&head), size, room).into_iter().map(|(text, _)| text));
+    }
+    cut |= lines.len() > TASK_LINES || source.next().is_some();
+    lines.truncate(TASK_LINES);
+    let mut out = lines.join("\n");
+    if cut {
+        out.push('…');
     }
     out
 }

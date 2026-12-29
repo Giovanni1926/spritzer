@@ -1,5 +1,5 @@
-//! Scheda di un subagente nel registro. Chiusa dice che cosa sta facendo adesso; allargata mostra il
-//! compito, i passi man mano che arrivano e ciò che scrive. «Apri in un pane» lo segue accanto.
+//! Scheda di un subagente nel registro. Chiusa dice che cosa sta facendo adesso; allargata mostra le
+//! prime righe del compito (intero nel pane), i passi man mano che arrivano e ciò che scrive. «Apri in un pane» lo segue accanto.
 
 use super::block::{Action, Builder, Fold, Look};
 use super::{delegate_card, steps};
@@ -118,7 +118,9 @@ fn body(b: &mut Builder, first: usize, t: &TaskView, x: f32, w: f32) {
     b.deco(Deco::Fill { x: 1.0, y: b.y, w: b.cx.width - 2.0, h: 1.0, c: Paint::Border, r: 0.0 });
     b.y += b.z(8.0);
     if let Some(task) = t.step.step.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-        b.y += b.para(&visible(task), x, w, b.z(b.style.body), false, Paint::Muted) + b.z(6.0);
+        let size = b.z(b.style.body);
+        let opening = delegate_card::task_opening(b.cx.r, task, size, w);
+        b.y += b.para(&opening, x, w, size, false, Paint::Muted) + b.z(6.0);
     }
     for (i, s, at) in &t.steps {
         steps::inner_row(b, first, *i, s, *at, x);
@@ -169,6 +171,21 @@ mod tests {
             _ => None,
         };
         assert_eq!(from.as_deref(), Some("Claude Code → Explore · claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn del_compito_si_vedono_le_prime_righe() {
+        let mut c = Conversation::default();
+        let task = (1..=20).map(|i| format!("Riga {i} del compito")).collect::<Vec<_>>().join("\n\n");
+        c.apply(ChatEvent::Step { step: Step { id: "t".into(), kind: StepKind::Task, title: "Cerca".into(), detail: Some(task), ..Default::default() } }, 1);
+        let mut open = Open::default();
+        open.set(Fold::Row(0), true);
+        let t = text(&build(&c, &open));
+        assert!(t.contains("Riga 1 del compito\nRiga 2 del compito\nRiga 3 del compito…") && !t.contains("Riga 4"), "{t}");
+        // Il pane del subagente ha il compito per intero.
+        let copy = c.task_conversation("t", "Claude Code", None).unwrap();
+        let crate::entity::chat::EntryKind::User(message) = &copy.entries()[0].kind else { panic!() };
+        assert!(message.text.contains("Riga 20 del compito"));
     }
 
     #[test]
