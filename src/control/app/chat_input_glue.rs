@@ -646,6 +646,7 @@ impl App {
             Part::Todos => "Elenco delle cose da fare (Invio a campo vuoto)",
             Part::Agents(AgentsPart::Header) => "Agenti richiamati in questa conversazione",
             Part::Agents(AgentsPart::Row(_)) => "Vai alla sua scheda",
+            Part::Agents(AgentsPart::Open(_)) => "Apri in un pane",
             Part::Agents(AgentsPart::Stop(_)) => "Ferma la delega",
         };
         Some((r, tr(text).to_string()))

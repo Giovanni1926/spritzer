@@ -194,8 +194,8 @@ nell'elenco degli agenti, nella colonna AGENTI e nel pane che segue il subagente
 
 - Chiusa, mentre lavora, mostra lo stato, la durata, il numero di passi e che cosa sta facendo, con
   i pulsanti **Allarga** e **Apri in un pane**.
-- **Allarga** (o un click sull'intestazione) la espande lì dov'è: compito, passi e testi del
-  subagente, dal vivo. **Riduci** la richiude.
+- **Allarga** (o un click sull'intestazione) la espande lì dov'è: le prime tre righe del compito
+  (intero nel pane), passi e testi del subagente, dal vivo. **Riduci** la richiude.
 - **Apri in un pane** lo segue in un pane accanto, in sola lettura: non c'è il campo per scrivere.
   Se è già aperto ci porta. Chiudere quel pane non ferma il subagente; il pane si chiude con la
   conversazione che lo ha avviato e non si ritrova alla riapertura di Spritzer.
@@ -534,7 +534,8 @@ sul titolo la apre o la chiude e la scelta resta, anche a delega finita.
 
 - Chiusa e al lavoro: una riga dice che cosa sta facendo adesso il delegato (o «Aspetta un
   permesso dall'utente»), con i pulsanti **Apri** e **Ferma** (ferma subito la delega).
-- Aperta e al lavoro: il compito, l'eventuale richiesta di permesso e solo le ultime 10 righe dei
+- Aperta e al lavoro: le prime tre righe del compito (intero nel pane), l'eventuale richiesta di
+  permesso e solo le ultime 10 righe dei
   passi, dal vivo. Un passo lungo va a capo e conta per le righe che occupa; se il taglio cade a
   metà di un passo se ne vede la coda. Sopra, «… N righe prima · Apri» porta al pane del
   delegato con la storia intera. Sotto restano gli avvisi sui file in comune e i pulsanti.
@@ -785,19 +786,21 @@ la voce in corso (o la prima da fare) e il suo posto nell'elenco.
 ### Agenti richiamati
 
 Se la conversazione ha richiamato degli agenti, deleghe o subagenti del motore, sopra il campo (sopra
-le cose da fare) compare «5 agenti · 2 al lavoro», o solo «5 agenti» se nessuno lavora.
+le cose da fare) compare «2 agenti al lavoro». La riga e il suo elenco contano solo gli agenti attivi,
+al lavoro o in attesa di un permesso: chi ha finito esce dall'elenco (resta la sua scheda fra i
+messaggi) e, quando non ne lavora più nessuno, la riga sparisce.
 
 - Un click sulla riga apre l'elenco sopra di essa, un altro click o `Esc` lo chiude. Con l'elenco
   aperto `Esc` chiude quello, senza fermare l'agente.
 - Ogni voce ha lo stato, il nome, «delega» con motore e modello oppure, per un subagente, tipo di agente e modello, l'inizio del compito, la
-  durata e i token, se l'agente li dichiara. Prima chi aspetta un permesso, poi chi lavora, poi i
-  finiti dal più recente. Se ne vedono al massimo otto, meno in un pane basso: le altre con la
-  rotella.
-- Un click su una voce apre la sua scheda fra i messaggi e la porta in vista. «Ferma» c'è solo sulle
+  durata e i token, se l'agente li dichiara. Prima chi aspetta un permesso, poi chi lavora. Se ne
+  vedono al massimo otto, meno in un pane basso: le altre con la rotella.
+- Il tastino in fondo a ogni voce la apre in un pane accanto, come **Apri** e **Apri in un pane**
+  della scheda.
+- Un click sul resto della voce apre la sua scheda fra i messaggi e la porta in vista. «Ferma» c'è solo sulle
   deleghe al lavoro: i subagenti del motore non si fermano uno per uno.
 - I subagenti avviati da un altro subagente stanno nella scheda di quello e non sono voci a parte.
-- L'elenco viene dai messaggi salvati e torna alla riapertura di Spritzer. Nei pane dei delegati e
-  dei subagenti non c'è.
+- Nei pane dei delegati e dei subagenti l'elenco non c'è.
 
 ### Riga di stato
 

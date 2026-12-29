@@ -880,9 +880,8 @@ static EN: &[(&str, &str)] = &[
     ("Dettagli", "Details"),
     ("{} di {}", "{} of {}"),
     // Agenti richiamati nella conversazione (src/boundary/ui/chat/agents.rs).
-    ("1 agente", "1 agent"),
-    ("{} agenti", "{} agents"),
-    ("{} al lavoro", "{} working"),
+    ("1 agente al lavoro", "1 agent working"),
+    ("{} agenti al lavoro", "{} agents working"),
     ("delega", "delegation"),
     ("subagente", "subagent"),
     ("Ferma", "Stop"),

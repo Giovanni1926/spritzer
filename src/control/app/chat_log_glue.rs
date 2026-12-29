@@ -261,8 +261,8 @@ impl App {
         }
     }
 
-    /// Click sulla riga degli agenti richiamati (#290): la apre, porta a una scheda o ferma una
-    /// delega.
+    /// Click sulla riga degli agenti richiamati (#290): la apre, porta a una scheda, la apre in un
+    /// pane o ferma una delega.
     pub(super) fn chat_agents_press(&mut self, id: PaneId, part: AgentsPart) {
         let Some(chat) = self.chat_mut(id) else { return };
         match part {
@@ -274,6 +274,11 @@ impl App {
                     chat.view.log.reveal_agent(&chat.conversation, &agent);
                 }
             }
+            AgentsPart::Open(i) => match chat.view.agent_id(i) {
+                Some(AgentId::Delegate(run)) => self.delegate_open_pane(id, &run),
+                Some(AgentId::Step(step)) => self.subagent_open_pane(id, &step),
+                None => {}
+            },
             AgentsPart::Stop(i) => {
                 if let Some(AgentId::Delegate(run)) = chat.view.agent_id(i) {
                     self.delegate_stop_card(id, &run);
