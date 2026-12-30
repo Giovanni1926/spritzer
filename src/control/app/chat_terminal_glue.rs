@@ -8,24 +8,20 @@
 //! anche in `layout.json`, campo `chat`) e ciò che era scritto nel campo.
 
 use super::App;
-use super::chat_store_glue::session_events;
+use super::chat_glue::{ChatPane, LEAVING, now_ms};
+use super::chat_load_glue::{BackRead, Done, Found, GOING_BACK, PaneJob, Placeholder, Task, find_terminal, read_back};
 use super::panes::PaneState;
 use crate::boundary::cli::statusline;
-use crate::boundary::platform::os;
-use crate::boundary::system::agent_chat;
-use crate::boundary::system::chat_store::{self, ChatFile};
-use crate::boundary::system::sessions::{self, SessionInfo};
+use crate::boundary::system::chat_store;
+use crate::boundary::system::sessions;
 use crate::boundary::ui::chat::attach::Attached;
+use crate::boundary::ui::chat::composer::Composer;
 use crate::boundary::ui::header::Switch;
+use crate::control::input::Wake;
 use crate::control::workspace::Program;
-use crate::entity::chat::{ChatEvent, Draft, Engine, EntryKind, Recorded};
+use crate::entity::chat::{Draft, Engine, EntryKind};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
-/// Quanto si aspetta che i processi del terminale finiscano prima di tornare alla chat.
-const EXIT_WAIT: Duration = Duration::from_secs(3);
 
 /// La conversazione da cui è nato un terminale.
 pub(super) struct Back {
@@ -69,23 +65,6 @@ fn engine_of(program: &Program) -> Option<Engine> {
     }
 }
 
-fn has_messages(events: &[Recorded]) -> bool {
-    events.iter().any(|r| matches!(r.event, ChatEvent::User { .. }))
-}
-
-/// Al ritorno non c'è niente da riprendere: nessun messaggio né in chat né nel terminale. La
-/// sessione che la chat ricorda (l'agente avviato per i suoi elenchi) non esiste sul disco, e
-/// riprenderla darebbe un errore. Per chi non ha una cronologia leggibile basta una sessione
-/// trovata.
-fn start_over(saved: &[Recorded], history: &[Recorded], session: Option<&str>, readable: bool) -> bool {
-    !has_messages(saved) && history.is_empty() && (readable || session.is_none())
-}
-
-/// Scelte dell'utente (modello, ragionamento, permessi) da portare in una conversazione rifatta.
-fn choices(saved: &[Recorded]) -> Vec<Recorded> {
-    saved.iter().filter(|r| matches!(r.event, ChatEvent::Selected { .. })).cloned().collect()
-}
-
 impl App {
     /// Pulsante dell'intestazione del pane `id` per passare dall'altra parte.
     pub(super) fn header_switch(&self, id: PaneId) -> Option<Switch> {
@@ -110,12 +89,15 @@ impl App {
     // ---------- chat → terminale ----------
 
     /// Chiude l'agente della conversazione del pane `id` e apre lì il terminale con la stessa
-    /// sessione. `true` se il terminale è aperto.
+    /// sessione. `true` se il terminale è aperto o si apre appena l'agente ha finito
+    /// ([`Self::chat_terminal_ready`]).
     pub(super) fn chat_to_terminal(&mut self, id: PaneId) -> bool {
-        if self.is_delegate_pane(id) {
+        if self.is_delegate_pane(id) || self.panes.get(&id).and_then(PaneState::chat).is_some_and(ChatPane::leaving) {
             return false;
         }
-        if let Some(e) = self.chat_elsewhere(id) {
+        // Un agente che si sta chiudendo tiene ancora la sessione, ma è il nostro.
+        let closing = self.chat_mut(id).is_some_and(ChatPane::closing);
+        if !closing && let Some(e) = self.chat_elsewhere(id) {
             self.status_msg = e.message;
             self.invalidate();
             return false;
@@ -128,9 +110,7 @@ impl App {
         }
         // Ciò che l'agente ha già detto va nei messaggi prima di chiuderlo.
         self.drain_chats();
-        let Some(p) = self.panes.get(&id) else { return false };
-        let Some(chat) = p.chat() else { return false };
-        let cwd = p.cwd.clone();
+        let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return false };
         let c = &chat.conversation;
         let used = c.entries().iter().any(|e| matches!(e.kind, EntryKind::User(_)));
         let Some(program) = terminal_program(chat.engine, c.session().filter(|_| used)) else {
@@ -138,10 +118,28 @@ impl App {
             self.invalidate();
             return false;
         };
+        let Some(chat) = self.chat_mut(id) else { return false };
+        let wait = chat.leave(program.clone(), now_ms());
+        self.chat_changed(id);
+        if !wait {
+            return self.chat_terminal_ready(id, program, true);
+        }
+        self.status_msg = tr(LEAVING).to_string();
+        true
+    }
+
+    /// L'agente della conversazione ha finito (`ended`): nel suo pane si apre il terminale con
+    /// `program`. `false` se la conversazione resta dov'è.
+    pub(super) fn chat_terminal_ready(&mut self, id: PaneId, program: Program, ended: bool) -> bool {
+        if self.status_msg == tr(LEAVING) {
+            self.status_msg.clear();
+        }
         // Il legame di un terminale precedente in questo pane non deve passare per il nuovo.
         let link = statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
-        let Some(chat) = self.chat_mut(id) else { return false };
-        if !chat.stop_agent() {
+        let Some(p) = self.panes.get_mut(&id) else { return false };
+        let cwd = p.cwd.clone();
+        let Some(chat) = p.chat_mut() else { return false };
+        if !ended {
             self.status_msg = tr("L'agente della conversazione non si chiude: riprova").to_string();
             self.invalidate();
             return false;
@@ -175,8 +173,11 @@ impl App {
 
     /// Chiude il terminale del pane `id` e rimette lì la conversazione, con i messaggi scambiati
     /// nel terminale. `ask`: conferma se l'agente lavora (non serve se è già uscito).
+    ///
+    /// Prima un thread cerca la sessione, finché i processi del terminale sono vivi; poi il pane
+    /// diventa il segnaposto della conversazione ([`Self::terminal_found`]).
     pub(super) fn terminal_to_chat(&mut self, id: PaneId, ask: bool) {
-        let Some(p) = self.panes.get(&id).filter(|p| p.back.is_some()) else { return };
+        let Some(p) = self.panes.get(&id).filter(|p| p.back.is_some() && !p.doing(Task::Back)) else { return };
         // Uscito l'agente e rimasta la shell, il suo ultimo stato non conta più.
         let agent_left = p.term().is_some_and(|t| t.vt.command_ended()) && crate::boundary::system::usage::detect(None, p.title()).is_none();
         if ask && !agent_left {
@@ -187,94 +188,46 @@ impl App {
                 return;
             }
         }
-        let Some(p) = self.panes.get(&id) else { return };
-        let Some(engine) = p.back.as_ref().map(|b| b.engine) else { return };
+        let Some(engine) = self.panes.get(&id).and_then(|p| p.back.as_ref()).map(|b| b.engine) else { return };
+        let Some(mut query) = self.session_query(id, engine.id()) else { return };
+        query.held = Some(self.held_sessions(engine.id(), id));
+        let find = move || Done::Found { pane: id, found: Box::new(find_terminal(&query)) };
+        let job = self.chat_jobs.start(self.win.waker(), Wake::Chat, find);
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.job = Some(PaneJob::new(job, Task::Back));
+        }
+        self.status_msg = tr(GOING_BACK).to_string();
+        self.invalidate();
+    }
+
+    /// Trovata la sessione del terminale `id`: lo chiude e fa leggere la conversazione.
+    pub(super) fn terminal_found(&mut self, job: u64, id: PaneId, found: Found) {
+        // Terminale chiuso, o riavviato, nel frattempo.
+        let Some(p) = self.panes.get(&id).filter(|p| p.waits(job, Task::Back) && p.back.is_some()) else { return };
         let cwd = p.cwd.clone();
-        // La sessione si cerca finché i processi del terminale sono vivi.
-        let (session, info, transcript) = self.terminal_session(id, engine);
-        let pids = self.panes.get(&id).and_then(PaneState::pid).map(os::process_tree).unwrap_or_default();
         let Some(back) = self.panes.remove(&id).and_then(|p| p.back) else { return };
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         // Gli eventi già in coda del terminale chiuso si scartano.
-        self.drain_inbox();
-        let gone = wait_exit(&pids);
-
-        let mut notice = (!gone).then(|| tr("Il terminale non si è ancora chiuso: aspetta prima di scrivere").to_string());
-        let readable = agent_chat::resumes(engine);
-        let history = transcript.map(|t| agent_chat::history(engine, &t, &cwd)).transpose().unwrap_or_else(|e| {
-            notice = Some(fill("messaggi della sessione non letti: {}", &[&e.to_string()]));
-            None
-        });
-        let history = history.map(|(h, _)| h).unwrap_or_default();
-        let dir = chat_store::dir();
-        let (mut file, mut events) = match &back.file {
-            Some(f) => ChatFile::open(dir.clone(), f, engine),
-            None => (ChatFile::create(dir.clone(), engine), Vec::new()),
+        self.inbox.discard(id.0);
+        let Back { engine, file, draft, attached } = *back;
+        let file = file.unwrap_or_else(chat_store::new_id);
+        let title = found.info.map(|i| self.session_display_name(&i)).unwrap_or_default();
+        let mut composer = Composer::default();
+        composer.insert(&draft.text);
+        composer.attached = attached;
+        // Se l'app si chiude prima che i messaggi del terminale siano letti, si riapre il terminale.
+        let program = match &found.session {
+            Some(s) => Program::Resume { agent: engine.id().into(), id: s.clone(), fork: false },
+            None => Program::Chat(engine),
         };
-        if start_over(&events, &history, session.as_deref(), readable) {
-            let kept = choices(&events);
-            drop(file);
-            if let (Some(d), Some(f)) = (&dir, &back.file) {
-                let _ = chat_store::remove(d, f);
-            }
-            file = ChatFile::create(dir, engine);
-            file.append(kept.clone());
-            events = kept;
-        } else if let Some(s) = &session {
-            let title = info.map(|i| self.session_display_name(&i)).unwrap_or_default();
-            let new = session_events(&events, history, s, title);
-            file.append(new.clone());
-            events.extend(new);
-        }
-        let draft = back.draft;
-        self.chat_keep_restored(id, draft);
-        self.chat_put(id, cwd, engine, file, events);
-        if let Some(chat) = self.chat_mut(id) {
-            chat.view.composer.attached = back.attached;
-            chat.save();
-        }
-        self.chat_menu_forget(id);
+        let session = found.session.clone().map(|s| (s, title.clone()));
+        let p = Placeholder { engine, cwd: cwd.clone(), program, file: file.clone(), session, composer, edit: draft.edit, restored: false };
+        let read = BackRead { engine, cwd, file, session: found.session, title, transcript: found.transcript, pids: found.pids };
+        self.chat_load(id, p, move || read_back(chat_store::dir(), read));
         if let Some(ws) = self.tabs.iter().find(|t| t.contains(id)).map(|t| t.key.clone()) {
             crate::boundary::cli::mcp::terminal_bind_pane(id.0, &ws);
         }
-        if let Some(n) = notice {
-            self.status_msg = n;
-        }
         self.switched(id);
-    }
-
-    /// Sessione che il terminale del pane sta usando (dopo un `/clear` non è più quella di
-    /// partenza), la sua scheda e il file della cronologia.
-    fn terminal_session(&self, id: PaneId, engine: Engine) -> (Option<String>, Option<SessionInfo>, Option<PathBuf>) {
-        let Some(p) = self.panes.get(&id) else { return (None, None, None) };
-        let agent = engine.id();
-        let mut sid = None;
-        let mut transcript = None;
-        if engine == Engine::Claude {
-            // Legata al pane dalla statusLine o dagli hook, poi dal processo.
-            transcript = statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string()).and_then(|f| statusline::pane_transcript(&f));
-            sid = transcript.as_deref().and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned());
-            if sid.is_none() {
-                sid = p.pid().and_then(|pid| sessions::claude_session_of(&os::process_tree(pid)));
-            }
-        }
-        if sid.is_none()
-            && let Program::Resume { id: rid, fork: false, .. } = &p.program
-        {
-            sid = Some(rid.clone());
-        }
-        if sid.is_none() {
-            // Agente nuovo già uscito: la sessione più recente della cartella, se non è di altri.
-            let since = sessions::now_secs() - p.started.elapsed().as_secs() as i64 - 5;
-            sid = sessions::latest_session(agent, &p.cwd, since).filter(|s| {
-                let other = (engine == Engine::Claude).then(|| sessions::claude_holder(s)).flatten();
-                other.is_none() && self.session_holder(agent, s, None, Some(id)).is_none()
-            });
-        }
-        let sid = sid.filter(|s| sessions::valid_id(s));
-        let info = sid.as_deref().and_then(|s| sessions::find(agent, s, &p.cwd));
-        let transcript = transcript.or_else(|| info.as_ref().map(|i| i.path.clone()));
-        (sid, info, transcript)
     }
 
     /// Il contenuto del pane è cambiato.
@@ -300,41 +253,16 @@ impl App {
 
     /// Il terminale `id` si chiude: la sua conversazione resta 30 giorni da adesso.
     pub(super) fn chat_back_closed(&mut self, id: PaneId) {
-        let Some(back) = self.panes.get(&id).and_then(|p| p.back.as_ref()) else { return };
-        if let Some(f) = &back.file {
-            ChatFile::open(chat_store::dir(), f, back.engine).0.close();
+        let file = self.panes.get(&id).and_then(|p| p.back.as_ref()?.file.as_deref());
+        if let (Some(dir), Some(f)) = (chat_store::dir(), file) {
+            chat_store::touch(&dir, f);
         }
-    }
-}
-
-/// Aspetta che i processi `pids` finiscano. `false` se qualcuno è ancora vivo.
-fn wait_exit(pids: &[u32]) -> bool {
-    let start = Instant::now();
-    loop {
-        let running = os::running_pids();
-        if pids.iter().all(|p| !running.contains(p)) {
-            return true;
-        }
-        if start.elapsed() > EXIT_WAIT {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::app::chat_glue::now_ms;
-    use crate::entity::chat::{PermissionMode, UserMessage};
-
-    fn at(event: ChatEvent) -> Recorded {
-        Recorded { at: now_ms(), event }
-    }
-
-    fn user() -> Recorded {
-        at(ChatEvent::User { message: UserMessage::text("ciao") })
-    }
 
     #[test]
     fn con_una_sessione_si_riprende_senza_si_apre_l_agente_nuovo() {
@@ -362,24 +290,5 @@ mod tests {
         for bad in ["", "x\" & calc", "a b", "..\\x"] {
             assert_eq!(terminal_program(Engine::Claude, Some(bad)), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn si_ricomincia_solo_se_non_c_e_niente_da_riprendere() {
-        let warm = [at(ChatEvent::Session { id: Some("s".into()), title: None, version: None })];
-        // Claude: la sessione senza messaggi non è sul disco.
-        assert!(start_over(&warm, &[], Some("s"), true));
-        assert!(start_over(&warm, &[], None, true));
-        // Chi non ha una cronologia leggibile: la sessione trovata si tiene.
-        assert!(!start_over(&warm, &[], Some("s"), false));
-        assert!(!start_over(&[user()], &[], None, true));
-        assert!(!start_over(&[], &[user()], Some("s"), true));
-    }
-
-    #[test]
-    fn di_una_conversazione_rifatta_restano_le_scelte() {
-        let chosen = at(ChatEvent::Selected { model: Some("m".into()), effort: None, mode: Some(PermissionMode::Plan) });
-        let session = at(ChatEvent::Session { id: Some("s".into()), title: None, version: None });
-        assert_eq!(choices(&[session, chosen.clone()]), vec![chosen]);
     }
 }

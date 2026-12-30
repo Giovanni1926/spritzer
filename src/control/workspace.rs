@@ -652,7 +652,7 @@ pub fn worktree_items(worktrees: &[crate::boundary::system::git::Worktree]) -> V
         .enumerate()
         .map(|(i, w)| {
             let item = MenuItem::new(ID_WORKTREE + i as u32, &w.label());
-            if w.bare || w.prunable || !w.path.is_dir() { item.disabled() } else { item }
+            if w.bare || w.prunable || w.missing { item.disabled() } else { item }
         })
         .collect();
     vec![
@@ -726,7 +726,7 @@ fn ssh_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
 
 // ---------- sidebar ----------
 
-pub const SIDEBAR_W: f32 = 230.0;
+pub const SIDEBAR_W: f32 = 244.0;
 pub const SIDEBAR_COLLAPSED_W: f32 = 44.0;
 /// Limiti della colonna di sinistra espansa quando se ne trascina il bordo.
 pub const LEFT_MIN_W: f32 = 160.0;
@@ -1596,13 +1596,13 @@ mod tests {
         assert_eq!(clamp_left_w(900.0, 2000.0), LEFT_MAX_W);
         assert_eq!(clamp_left_w(500.0, 800.0), 400.0);
         assert_eq!(clamp_left_w(300.0, 200.0), LEFT_MIN_W);
-        assert_eq!(clamp_left_w(f32::NAN, 2000.0), 230.0);
+        assert_eq!(clamp_left_w(f32::NAN, 2000.0), 244.0);
         assert_eq!(clamp_left_w(275.0, 2000.0), 275.0);
-        // Doppio click: si adatta al nome più lungo, entro i limiti; già adattata torna a 230.
-        assert_eq!(fit_left_w(340.0, 230.0, 2000.0), 340.0);
-        assert_eq!(fit_left_w(340.0, 340.0, 2000.0), 230.0);
-        assert_eq!(fit_left_w(1200.0, 230.0, 2000.0), LEFT_MAX_W);
-        assert_eq!(fit_left_w(1200.0, LEFT_MAX_W, 2000.0), 230.0);
+        // Doppio click: si adatta al nome più lungo, entro i limiti; già adattata torna a 244.
+        assert_eq!(fit_left_w(340.0, 244.0, 2000.0), 340.0);
+        assert_eq!(fit_left_w(340.0, 340.0, 2000.0), 244.0);
+        assert_eq!(fit_left_w(1200.0, 244.0, 2000.0), LEFT_MAX_W);
+        assert_eq!(fit_left_w(1200.0, LEFT_MAX_W, 2000.0), 244.0);
         assert_eq!(fit_left_w(80.0, 300.0, 2000.0), LEFT_MIN_W);
     }
 
@@ -2040,9 +2040,8 @@ mod tests {
     fn worktree_menu_items_and_ids() {
         use crate::boundary::system::git::Worktree;
         assert!(worktree_items(&[]).is_empty());
-        let here = std::env::temp_dir();
-        let w = |p: &std::path::Path, b: &str| Worktree { path: p.to_path_buf(), branch: Some(b.into()), head: "abc".into(), ..Default::default() };
-        let items = worktree_items(&[w(&here, "main"), w(std::path::Path::new("Z:\\manca"), "feat")]);
+        let w = |b: &str, missing: bool| Worktree { path: "C:\\w".into(), branch: Some(b.into()), head: "abc".into(), missing, ..Default::default() };
+        let items = worktree_items(&[w("main", false), w("feat", true)]);
         assert_eq!(items.len(), 3);
         assert_eq!(items[1].label, "Nuovo workspace in un worktree…");
         assert_eq!(items[2].submenu.len(), 2);

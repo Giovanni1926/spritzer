@@ -6,11 +6,11 @@
 //! tutti gli avvii.
 
 use super::chat_glue::{ChatPane, DEFAULT_ENGINE, now_ms};
-use super::panes::PaneState;
+use super::panes::{PaneBody, PaneState};
 use super::project_agents_glue::{self, Project};
 use super::App;
 use crate::boundary::system::sessions::{self, SessionInfo};
-use crate::boundary::system::{agent_chat, programs, trust};
+use crate::boundary::system::{agent_chat, programs, trust, usage};
 use crate::boundary::ui::chat::new_chat::{Agent, Data, Installed, ProjectTarget, Recent, Target, Trust};
 use crate::boundary::ui::explorer::sessions_section::age_text;
 use crate::control::workspace::Program;
@@ -22,6 +22,7 @@ use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_ESCAPE, VK_RETURN};
 use crate::entity::layout::PaneId;
 use std::path::Path;
+use std::time::Instant;
 
 const VK_TAB: u16 = 0x09;
 /// Conversazioni note mostrate al massimo.
@@ -41,6 +42,8 @@ pub(super) struct Start {
     pending: Option<(String, Option<String>)>,
     notice: Option<String>,
     recent: Vec<SessionInfo>,
+    /// Quando si è chiesto l'elenco delle conversazioni note, finché non arriva.
+    recent_asked: Option<Instant>,
     /// Agenti del progetto (#260).
     pub(super) project: Project,
 }
@@ -132,6 +135,14 @@ fn installed(engine: Engine, detected: Option<&programs::Detected>) -> Installed
     if d.of(engine).ok() { Installed::Yes } else { Installed::No }
 }
 
+/// Ultime [`RECENT`] sessioni di Claude Code dell'elenco, dalla più recente.
+fn recent_claude(list: &[SessionInfo]) -> Vec<SessionInfo> {
+    let mut v: Vec<SessionInfo> = list.iter().filter(|s| s.agent == usage::Agent::Claude).cloned().collect();
+    v.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    v.truncate(RECENT);
+    v
+}
+
 /// Dati della schermata per una conversazione senza messaggi.
 fn data(chat: &ChatPane, cwd: &str, cached: Option<&AgentOptions>, detected: Option<&programs::Detected>) -> Data {
     let conv = &chat.conversation;
@@ -169,7 +180,8 @@ impl App {
         self.tabs.iter().position(|t| t.layout.contains(id) || t.parked.contains(&id))
     }
 
-    /// Legge una volta sola fiducia, predefiniti e conversazioni note del pane.
+    /// Legge una volta sola fiducia e predefiniti del pane e chiede le conversazioni note: intanto si
+    /// vedono quelle dell'ultima lettura della cartella, se c'è stata.
     fn chat_prepare_start(&mut self, id: PaneId) {
         let last = self.chat_tab(id).map_or(self.active, |i| i);
         let off = self.tabs[last].settings.agents_off.clone();
@@ -184,11 +196,26 @@ impl App {
         chat.start.prepared = true;
         chat.start.project.off = off;
         chat.start.trust = trust_of(file.as_deref(), &cwd);
-        chat.start.recent = sessions::recent_claude(&cwd, RECENT);
+        chat.start.recent = self.sessions.sessions(&cwd).map(|l| recent_claude(&l)).unwrap_or_default();
+        chat.start.recent_asked = Some(Instant::now());
+        self.sessions.ask(&cwd);
         if let Some(last) = last.filter(|l| l.engine == chat.engine) {
             preset(&mut chat.conversation, &mut chat.start, &last);
             if let Some(choice) = resolve(&mut chat.start, chat.engine, self.chat_catalog.get(&chat.engine)) {
                 set_choice(&mut chat.conversation, choice);
+            }
+        }
+    }
+
+    /// Sessioni nuove (`Wake::Sessions`): riempie le «Ultime conversazioni» che le aspettavano. Una
+    /// volta sola: l'elenco non si muove sotto il mouse.
+    pub(super) fn chat_recent_arrived(&mut self) {
+        for p in self.panes.values_mut() {
+            let PaneBody::Chat(chat) = &mut p.body else { continue };
+            if let Some(list) = chat.start.recent_asked.and_then(|at| self.sessions.scanned_since(&p.cwd, at)) {
+                chat.start.recent = recent_claude(&list);
+                chat.start.recent_asked = None;
+                self.win.invalidate();
             }
         }
     }
@@ -222,8 +249,17 @@ impl App {
     /// Si può usare l'agente del pane `id` ([`may_start`]). Altrimenti compare la domanda e ciò che
     /// è scritto resta nel campo.
     pub(super) fn chat_may_send(&mut self, id: PaneId) -> bool {
+        if self.chat_wait(id) {
+            return false;
+        }
         let Some(p) = self.panes.get(&id) else { return false };
         let Some(chat) = p.chat() else { return false };
+        // Il pane sta per diventare un terminale: ciò che è scritto resta nel campo, e nella bozza.
+        if chat.leaving() {
+            self.status_msg = tr(super::chat_glue::LEAVING).to_string();
+            self.invalidate();
+            return false;
+        }
         let file = trust::path();
         if may_start(chat.running(), file.as_deref(), &p.cwd) {
             return true;
@@ -460,6 +496,14 @@ mod tests {
         let mut conv = Conversation::default();
         preset(&mut conv, &mut start, &last(None));
         assert_eq!((conv.effort(), start.pending.as_ref()), (Some("high"), None));
+    }
+
+    #[test]
+    fn ultime_conversazioni_solo_di_claude_dalla_piu_recente() {
+        let info = |agent, id: &str, modified| SessionInfo { agent, id: id.into(), title: id.into(), cwd: String::new(), modified, active_pid: None, path: Default::default() };
+        let mut list: Vec<SessionInfo> = (0..7).map(|i| info(usage::Agent::Claude, &format!("c{i}"), i)).collect();
+        list.push(info(usage::Agent::Codex, "x", 99));
+        assert_eq!(recent_claude(&list).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["c6", "c5", "c4", "c3", "c2"]);
     }
 
     #[test]

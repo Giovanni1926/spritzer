@@ -333,6 +333,14 @@ impl Window {
         unsafe { IsIconic(self.0) }.as_bool()
     }
 
+    /// Vero se nella coda del thread ci sono tasti o eventi del mouse non ancora letti. I
+    /// risvegli dei thread di lavoro sono messaggi accodati e passano davanti all'input: chi
+    /// smaltisce molto lavoro a pezzi lo chiede per cedere il passo (src/control/app/panes.rs).
+    pub fn input_pending(self) -> bool {
+        // SAFETY: lettura dello stato della coda dei messaggi del thread, senza puntatori.
+        unsafe { GetQueueStatus(QS_INPUT) >> 16 != 0 }
+    }
+
     /// Riprende la tastiera da una finestra figlia (pannello browser).
     pub fn take_focus(self) {
         unsafe {
@@ -648,7 +656,11 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
         let handler = Box::into_raw(Box::new(init(Window(hwnd))?));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler as isize);
         HANDLER.with(|c| c.set(handler as isize));
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        // `SPRITZER_SHOW_INACTIVE`: la finestra compare senza prendere il fuoco (banchi di prova e
+        // screenshot che non devono rubare la tastiera a chi sta scrivendo altrove).
+        let show = if std::env::var_os("SPRITZER_SHOW_INACTIVE").is_some() { SW_SHOWNOACTIVATE } else { SW_SHOW };
+        let _ = ShowWindow(hwnd, show);
+        super::stall::start(hwnd, message_name);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -690,9 +702,35 @@ extern "system" fn wndproc<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
     // La finestra del messaggio resta nota al gestore per tutta la gestione (anche annidata).
     let prev = CURRENT.with(|c| c.replace(hwnd.0 as isize));
+    // La sentinella (stall.rs) sa quale messaggio è in gestione se la finestra smette di rispondere.
+    let doing = super::stall::enter(msg, wp.0);
     let r = dispatch::<H>(hwnd, msg, wp, lp);
+    super::stall::leave(doing);
     CURRENT.with(|c| c.set(prev));
     r
+}
+
+/// Nome leggibile di un messaggio per il registro della sentinella.
+fn message_name(msg: u32, wp: usize) -> String {
+    match msg {
+        WM_WAKE => match wake_from(wp) {
+            Some(w) => format!("risveglio {w:?}"),
+            None => format!("risveglio {wp}"),
+        },
+        WM_TIMER => format!("timer {wp:#x}"),
+        WM_PAINT => "disegno".into(),
+        WM_KEYDOWN | WM_SYSKEYDOWN => format!("tasto {wp:#x}"),
+        WM_CHAR | WM_SYSCHAR => "carattere".into(),
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONDBLCLK => "clic".into(),
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => "rilascio del mouse".into(),
+        WM_MOUSEMOVE => "movimento del mouse".into(),
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => "rotella".into(),
+        WM_SIZE => "ridimensionamento".into(),
+        WM_SETFOCUS | WM_KILLFOCUS | WM_ACTIVATE => "cambio di fuoco".into(),
+        WM_DROPFILES => "file trascinati".into(),
+        WM_CLOSE => "chiusura".into(),
+        _ => format!("messaggio {msg:#06x}"),
+    }
 }
 
 fn dispatch<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

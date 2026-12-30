@@ -3,19 +3,25 @@
 //! delle tab, tastiera, mouse e menu dei profili del popover, salvataggio in config.toml, variabili
 //! all'avvio di un agente e riavvio con resume dei pannelli partiti con valori vecchi.
 
+use super::chat_load_glue::{Done, PaneJob, SessionQuery, Task};
 use super::{App, MenuCtx, PaneState, STATUS_H};
 use crate::boundary::platform::clipboard;
+use crate::boundary::platform::os::process_trees;
 use crate::boundary::platform::window::PromptColors;
-use crate::boundary::system::sessions;
+use crate::boundary::system::sessions::Finder;
 use crate::boundary::ui::env_popover::{self, Col, Entry, Focus, Hit, Layout, Scope, View};
 use crate::boundary::ui::form::{EditKey, LineEdit};
 use crate::boundary::ui::menu::{Menu, MenuItem};
+use crate::control::input::Wake;
 use crate::control::workspace::Program;
 use crate::entity::agent_env::{self, AgentEnv, EnvVar, ErrorKind, ParseError, Target};
 use crate::entity::onboarding::HintEvent;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::theme::Theme;
+use std::collections::VecDeque;
+
+const RESTARTING: &str = "riavvio in corso…";
 
 /// Menu del profilo: «nessuno», un profilo (base + indice), nuovo, rinomina, elimina.
 const ID_NONE: u32 = 1;
@@ -54,6 +60,42 @@ fn list_mut(env: &mut AgentEnv, s: Scope) -> Option<&mut Vec<EnvVar>> {
         Scope::Common => Some(&mut env.vars),
         Scope::Profile => env.active_profile_mut().map(|p| &mut p.vars),
     }
+}
+
+/// Terminali da riavviare con le variabili nuove, con il programma che ne riprende la sessione.
+pub(super) struct Restart {
+    /// Lavoro che i pane aspettano (`chat_load_glue.rs`).
+    job: u64,
+    /// Chiesto dall'intestazione di un pane, non da «Riavvia tutti».
+    one: bool,
+    left: VecDeque<(PaneId, Program)>,
+    done: usize,
+    skipped: usize,
+}
+
+impl Restart {
+    fn summary(&self) -> String {
+        let msg = fill("{} riavviati", &[&self.done.to_string()]);
+        if self.skipped == 0 {
+            return msg;
+        }
+        format!("{msg} · {}", fill("{} al lavoro saltati (restano segnati)", &[&self.skipped.to_string()]))
+    }
+}
+
+/// Programmi che riprendono le sessioni dei pane: quella del pane se si trova, altrimenti l'ultima
+/// della cartella (id vuoto, `--continue`/`resume --last`). Processi e cartelle si leggono una volta
+/// sola per tutti.
+fn resume_programs(queries: &[(PaneId, SessionQuery)]) -> VecDeque<(PaneId, Program)> {
+    // Un pane senza processo (pid 0) ha un albero che non serve a nessuno.
+    let trees = process_trees(&queries.iter().map(|(_, q)| q.pid.unwrap_or(0)).collect::<Vec<_>>());
+    let mut finder = Finder::default();
+    let program = |((id, q), tree): (&(PaneId, SessionQuery), Vec<u32>)| {
+        let tree = if q.pid.is_some() { tree } else { Vec::new() };
+        let session = q.resolve(&mut finder, &tree).0.unwrap_or_default();
+        (*id, Program::Resume { agent: q.agent.into(), id: session, fork: false })
+    };
+    queries.iter().zip(trees).map(program).collect()
 }
 
 /// Riassunto degli elementi scartati di una riga o di un `.env`.
@@ -727,49 +769,93 @@ impl App {
 
     // ---------- riavvio con resume ----------
 
-    /// Programma che riprende la sessione del pane `id` (agente `t`): la sessione del pane se si
-    /// trova, altrimenti l'ultima della cartella (id vuoto, `--continue`/`resume --last`).
-    fn env_resume_program(&self, id: PaneId, t: Target) -> Program {
-        let Some(p) = self.panes.get(&id) else { return Program::Shell };
-        let agent = t.agent_key();
-        let mut sid: Option<String> = None;
-        if t == Target::Claude {
-            // Sessione legata al pane dalla statusLine/dagli hook, poi dal pid del processo.
-            sid = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string())
-                .and_then(|f| crate::boundary::cli::statusline::pane_transcript(&f))
-                .and_then(|t| t.file_stem().map(|s| s.to_string_lossy().into_owned()));
-            if sid.is_none()
-                && let Some(pid) = p.pid()
-            {
-                sid = sessions::claude_session_of(&crate::boundary::platform::os::process_tree(pid));
+    /// Cerca in un thread la sessione di ognuno dei pane `ids`, poi li riavvia uno per risveglio
+    /// ([`Self::env_restart_step`]). `one`: un pane solo, già confermato anche se l'agente lavora;
+    /// `skipped`: quelli già saltati.
+    fn env_restart(&mut self, ids: Vec<PaneId>, one: bool, skipped: usize) {
+        let asked = !ids.is_empty();
+        let agent = |id: &PaneId| self.panes.get(id).filter(|p| p.job.is_none()).and_then(|p| p.env_fp).map(|(t, _)| t.agent_key());
+        let queries: Vec<(PaneId, SessionQuery)> = ids.into_iter().filter_map(|id| Some((id, self.session_query(id, agent(&id)?)?))).collect();
+        // Già tutti in riavvio: l'esito lo dà il lavoro in corso.
+        if queries.is_empty() && (one || asked) {
+            return;
+        }
+        let panes: Vec<PaneId> = queries.iter().map(|(id, _)| *id).collect();
+        let find = move || Done::Restart(Restart { job: 0, one, left: resume_programs(&queries), done: 0, skipped });
+        let job = self.chat_jobs.start(self.win.waker(), Wake::Chat, find);
+        for id in panes {
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.job = Some(PaneJob::new(job, Task::Restart));
             }
         }
-        if sid.is_none()
-            && let Program::Resume { agent: a, id: rid, fork: false } = &p.program
-            && a == agent
-            && !rid.is_empty()
-        {
-            sid = Some(rid.clone());
+        let msg = tr(RESTARTING).to_string();
+        if one {
+            self.status_msg = msg;
+        } else {
+            self.env.msg = Some((msg, false));
         }
-        if sid.is_none() {
-            let since = sessions::now_secs() - p.started.elapsed().as_secs() as i64 - 5;
-            sid = sessions::latest_session(agent, &p.cwd, since);
-        }
-        let id = sid.filter(|s| sessions::valid_id(s)).unwrap_or_default();
-        Program::Resume { agent: agent.into(), id, fork: false }
+        self.invalidate();
     }
 
-    /// Chiude il processo del pane `id` e lo riapre nello stesso pane con resume (variabili nuove).
-    fn env_restart_pane(&mut self, id: PaneId) -> bool {
-        let Some((t, _)) = self.panes.get(&id).and_then(|p| p.env_fp) else { return false };
-        let program = self.env_resume_program(id, t);
+    /// Trovate le sessioni dei pane da riavviare.
+    pub(super) fn env_restart_found(&mut self, job: u64, r: Restart) {
+        self.chat_jobs.restarts.push_back(Restart { job, ..r });
+    }
+
+    /// Riavvia un pane di quelli in attesa e chiede un altro risveglio se ce ne sono ancora: fra uno
+    /// e l'altro la finestra risponde.
+    pub(super) fn env_restart_step(&mut self) {
+        let Some(mut r) = self.chat_jobs.restarts.pop_front() else { return };
+        if let Some((id, program)) = r.left.pop_front() {
+            // Un pane chiuso, o tornato conversazione, nel frattempo non si riavvia.
+            let busy = match self.panes.get_mut(&id).filter(|p| p.waits(r.job, Task::Restart)) {
+                Some(p) => {
+                    p.job = None;
+                    Some(p.state.as_deref() == Some("working"))
+                }
+                None => None,
+            };
+            match busy {
+                Some(true) if !r.one => r.skipped += 1,
+                Some(_) if self.env_restart_pane(id, program) => {
+                    r.done += 1;
+                    if r.one {
+                        self.status_msg = fill("«{}» riavviato con le nuove variabili", &[&self.pane_name(id)]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !r.left.is_empty() {
+            self.chat_jobs.restarts.push_front(r);
+        } else {
+            self.env_restart_end(&r);
+        }
+        if !self.chat_jobs.restarts.is_empty() {
+            self.win.waker().wake(Wake::Chat);
+        }
+    }
+
+    fn env_restart_end(&mut self, r: &Restart) {
+        if !r.one {
+            self.env.msg = Some((r.summary(), false));
+        } else if self.status_msg == tr(RESTARTING) {
+            self.status_msg.clear();
+        }
+        self.relayout();
+        self.save();
+        self.invalidate();
+    }
+
+    /// Chiude il processo del pane `id` e lo riapre nello stesso pane con `program` (variabili nuove).
+    fn env_restart_pane(&mut self, id: PaneId, program: Program) -> bool {
         let cwd = self.panes.get(&id).map(|p| p.cwd.clone()).unwrap_or_default();
         let ws_key = self.tabs.iter().find(|tab| tab.contains(id)).map(|tab| tab.key.clone());
         // Il drop termina il processo; gli eventi già in coda del vecchio processo (uscita
         // compresa) si scartano qui, prima che lo stesso id torni in uso.
         let back = self.panes.remove(&id).and_then(|p| p.back);
         crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
-        self.drain_inbox();
+        self.inbox.discard(id.0);
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => {
                 if let Some(p) = self.panes.get_mut(&id) {
@@ -793,31 +879,16 @@ impl App {
         let ok = self.confirm_busy(&[id], "Riavviare il terminale?", "Riavvia", |what| {
             fill("{}\n\nRiavviarlo comunque con le nuove variabili? Il lavoro in corso si interrompe.", &[what])
         });
-        if ok && self.env_restart_pane(id) {
-            self.status_msg = fill("«{}» riavviato con le nuove variabili", &[&self.pane_name(id)]);
-            self.relayout();
-            self.save();
+        if ok {
+            self.env_restart(vec![id], true, 0);
         }
     }
 
     /// «Riavvia tutti»: i pannelli fermi con variabili vecchie; quelli al lavoro restano segnati.
     fn env_restart_all(&mut self) {
-        let ids = self.env_outdated_panes();
-        let (mut done, mut skipped) = (0, 0);
-        for id in ids {
-            if self.panes.get(&id).is_some_and(|p| p.state.as_deref() == Some("working")) {
-                skipped += 1;
-            } else if self.env_restart_pane(id) {
-                done += 1;
-            }
-        }
-        let mut msg = fill("{} riavviati", &[&done.to_string()]);
-        if skipped > 0 {
-            msg = format!("{msg} · {}", fill("{} al lavoro saltati (restano segnati)", &[&skipped.to_string()]));
-        }
-        self.env.msg = Some((msg, false));
-        self.relayout();
-        self.save();
+        let working = |id: &PaneId| self.panes.get(id).is_some_and(|p| p.state.as_deref() == Some("working"));
+        let (busy, idle): (Vec<PaneId>, Vec<PaneId>) = self.env_outdated_panes().into_iter().partition(working);
+        self.env_restart(idle, false, busy.len());
     }
 }
 

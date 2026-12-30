@@ -8,6 +8,9 @@ resta per le aperture successive (`explorer` in `config.toml`). Per i file apert
 ## Albero
 
 - In cima il titolo «File · <cartella>» in grassetto leggero, col nome della cartella com'è.
+- Le cartelle si leggono fuori dal thread della finestra: su un disco lento o una condivisione
+  di rete compare «Caricamento…» e la finestra resta reattiva. Lo stesso vale per elimina,
+  annulla (`Ctrl+Z`), ripeti e incolla: la riga resta spenta finché il lavoro non finisce.
 - Cartelle espandibili; un file si apre al rilascio del click (trascinandolo non si apre). Il file
   aperto, la riga selezionata e quella sotto il mouse sono riquadri arrotondati rientrati dai
   bordi; il file aperto ha un trattino d'accento a sinistra.

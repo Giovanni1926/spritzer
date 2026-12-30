@@ -41,7 +41,7 @@ impl Monitor {
     }
 
     /// Cartella da osservare (`None` = nessuna, per esempio con l'explorer nascosto). Non fa
-    /// nulla se è già quella.
+    /// nulla se è già quella. Non blocca: la cartella si apre nel thread dell'osservatore.
     pub fn set_root(&mut self, root: Option<&Path>) {
         let root = root.filter(|r| !r.as_os_str().is_empty());
         if root == Some(self.root.as_path()) || (root.is_none() && self.root.as_os_str().is_empty()) {
@@ -49,7 +49,8 @@ impl Monitor {
         }
         self.watch = None;
         self.root = root.map(Path::to_path_buf).unwrap_or_default();
-        *self.pending.lock().unwrap() = Pending::default();
+        // Accumulo nuovo: l'osservatore di prima può finire dopo, e consegna in quello vecchio.
+        self.pending = Arc::default();
         let Some(root) = root else { return };
         let (pending, waker, base) = (self.pending.clone(), self.waker.clone(), root.to_path_buf());
         self.watch = watch::watch(
@@ -119,12 +120,15 @@ mod tests {
         let mut m = Monitor::new(Waker::default());
         m.set_root(Some(&base));
         assert!(m.watch.is_some());
-        std::fs::write(base.join("target").join("ignorato.o"), "x").unwrap();
-        std::fs::write(base.join("nuovo.txt"), "x").unwrap();
-        std::fs::create_dir(base.join("cartella")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut seen = Vec::new();
-        while Instant::now() < deadline && seen.len() < 2 {
+        let mut seen: Vec<PathBuf> = Vec::new();
+        // L'osservatore parte nel suo thread: si ripetono le modifiche finché non le vede.
+        while Instant::now() < deadline && !(seen.contains(&base.join("nuovo.txt")) && seen.contains(&base.join("cartella"))) {
+            let _ = std::fs::remove_file(base.join("nuovo.txt"));
+            let _ = std::fs::remove_dir(base.join("cartella"));
+            std::fs::write(base.join("target").join("ignorato.o"), "x").unwrap();
+            std::fs::write(base.join("nuovo.txt"), "x").unwrap();
+            std::fs::create_dir(base.join("cartella")).unwrap();
             std::thread::sleep(Duration::from_millis(20));
             seen.extend(m.take().paths);
         }
@@ -133,6 +137,26 @@ mod tests {
         assert!(!seen.iter().any(|p| p.starts_with(base.join("target"))), "{seen:?}");
         m.set_root(None);
         assert!(m.watch.is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Cambio di cartella: le notifiche in ritardo dell'osservatore di prima non arrivano più.
+    #[test]
+    fn changing_folder_drops_late_notifications() {
+        let base = std::env::temp_dir().join(format!("spritzer-fswatch-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["a", "b"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let mut m = Monitor::new(Waker::default());
+        m.set_root(Some(&base.join("a")));
+        let old = m.pending.clone();
+        m.set_root(Some(&base.join("b")));
+        old.lock().unwrap().changes.paths.push(base.join("a").join("tardi.txt"));
+        assert!(m.take().paths.is_empty());
+        // Una cartella che non esiste non dà notifiche e non blocca chi la chiede.
+        m.set_root(Some(&base.join("non-esiste")));
+        assert!(m.take().paths.is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -37,6 +37,17 @@ non coincidono con questi sono superati; i mockup restano quelli dello studio.
 | Riga d'elenco dei pannelli, rientro del testo | 42, 10 | 44, 12 |
 | Testo secondario | `muted` (soglia 2,0 su `raised`) | `secondary` (soglia 4,5 su `bg`, `raised`, `surface`) |
 
+## Revisione a schede (2026-12-30)
+
+L'interfaccia a una superficie sola (colonne, barre e pane tutti su `bg`) risultava piatta. Ora
+i pane sono schede su un fondo di un altro tono, come nei layout di shadcn/ui: `chrome` e
+`canvas` sono `bg` spostato verso `fg` (4,5% scuri, 4% chiari), `pane` resta `bg`. Cambiano
+anche i valori delle sezioni 1-5: raggi 6/8/12 (controlli e pane, popup, modali), spazio fra i
+pane 6, anello del focus 2 DIP al 40%, pulsanti a contorno, interruttore con pomello da 14,
+testo da 13 DIP in Segoe UI Variable Text. I valori in vigore sono quelli di
+`src/entity/style.rs`; le tabelle qui sotto restano come storia dello studio. Temi nuovi «Zinc»
+e «Zinc Light».
+
 ## Rifare i mockup
 
 ```powershell

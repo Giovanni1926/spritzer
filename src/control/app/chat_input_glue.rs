@@ -716,7 +716,8 @@ impl App {
         self.chat_input.restored.clear();
         // Un terminale nato da una conversazione tiene la bozza per il ritorno. I pane dei delegati
         // non si salvano nel layout: la loro bozza non serve.
-        let of = |p: &PaneState| p.chat().filter(|c| !c.is_delegate()).map(draft).or_else(|| p.back.as_ref().map(|b| b.draft.clone()));
+        let draft = |p: &PaneState, c: &ChatPane| p.job.as_ref().map_or_else(|| draft(c), |j| Draft { edit: j.edit.clone(), ..draft(c) });
+        let of = |p: &PaneState| p.chat().filter(|c| !c.is_delegate()).map(|c| draft(p, c)).or_else(|| p.back.as_ref().map(|b| b.draft.clone()));
         let now: Drafts = self.panes.iter().filter_map(|(id, p)| Some((id.0, of(p)?))).filter(|(_, d)| !d.is_empty()).collect();
         if now == self.chat_input.saved {
             return;

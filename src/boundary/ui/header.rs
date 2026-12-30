@@ -270,12 +270,14 @@ pub struct HeaderView<'a> {
 /// bordo da 1 DIP (`accent` se `accent`, altrimenti `border`) e, se l'agente ha uno stato,
 /// barretta da 2 DIP in cima col suo colore (prende il posto del bordo superiore e segue il
 /// raggio: clip sulla fascia alta e `fill_round` dell'intero pane).
-pub fn draw_frame(d: &mut Draw, t: &Theme, pane: Rect, accent: bool, state: Option<Color>) {
+pub fn draw_frame(d: &mut Draw, t: &Theme, pane: Rect, accent: bool, state: Option<Color>, fill: Option<Color>) {
     let o = tones(t);
     let (rad, bw) = (style::RADIUS_PANE, style::BORDER_W);
     let edge = hex(if accent { t.accent } else { o.border });
     d.fill_round(pane.x, pane.y, pane.w, pane.h, rad, edge);
-    d.fill_round(pane.x + bw, pane.y + bw, (pane.w - 2.0 * bw).max(0.0), (pane.h - 2.0 * bw).max(0.0), (rad - bw).max(0.0), hex(o.pane));
+    // Il fondo è quello del contenuto (`fill`: lo sfondo del terminale), così intestazione e
+    // rientri non fanno da cornice di un altro colore.
+    d.fill_round(pane.x + bw, pane.y + bw, (pane.w - 2.0 * bw).max(0.0), (pane.h - 2.0 * bw).max(0.0), (rad - bw).max(0.0), fill.unwrap_or(hex(o.pane)));
     if let Some(c) = state {
         d.push_clip(pane.x, pane.y, pane.w, style::STATE_BAR_H.min(pane.h));
         d.fill_round(pane.x, pane.y, pane.w, pane.h, rad, c);

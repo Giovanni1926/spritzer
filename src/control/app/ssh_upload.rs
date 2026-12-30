@@ -92,7 +92,7 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
 }
 
 /// Thread di invio: legge il file a blocchi, calcola lo sha256, scrive le righe base64 e `Ctrl+D`.
-fn run_sender(mut out: File, path: PathBuf, abort: Vec<u8>, sh: Arc<Shared>) {
+fn run_sender(mut out: impl Write, path: PathBuf, abort: Vec<u8>, sh: Arc<Shared>) {
     let res = (|| -> std::io::Result<bool> {
         let mut f = File::open(&path)?;
         let mut hasher = Sha256::new();

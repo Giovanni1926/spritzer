@@ -4,19 +4,23 @@
 //! transcript, gruppi dell'utente (modello in `src/entity/session_groups.rs`, salvati da
 //! `src/boundary/system/session_groups.rs`).
 
+use super::chat_load_glue::Done;
 use super::chat_store_glue::chat_engine;
 use super::{App, MenuCtx};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::window::{MessageKind, PromptColors};
 use crate::boundary::system::agent_chat;
+use crate::boundary::system::chat_store;
 use crate::boundary::system::sessions::{self, SessionInfo, agent_key};
 use crate::boundary::ui::explorer::SessionEvent;
 use crate::boundary::ui::menu::{Menu, MenuItem};
+use crate::control::input::Wake;
 use crate::control::workspace::Program;
 use crate::entity::layout::PaneId;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::session_groups::{FolderGroups, NameError};
 use crate::entity::theme::Theme;
+use std::collections::HashSet;
 
 const ID_RESUME: u32 = 1;
 const ID_FORK: u32 = 2;
@@ -63,6 +67,9 @@ impl App {
         if self.explorer.set_sessions(self.sessions.sessions(&cwd)) {
             self.invalidate();
         }
+        self.chat_jobs_arrived();
+        self.chat_recent_arrived();
+        self.chat_resume_arrived();
     }
 
     /// Dopo un click sull'explorer: esegue l'azione della sezione SESSIONI, se c'è.
@@ -285,9 +292,31 @@ impl App {
         if !self.win.confirm("Elimina sessione", &text, "Elimina", colors(self.theme)) {
             return;
         }
-        match sessions::delete(s) {
+        if !self.chat_jobs.deleting.insert(s.key()) {
+            return;
+        }
+        let session = s.clone();
+        let delete = move || {
+            let result = sessions::delete(&session);
+            // Via anche i messaggi che ne teneva Spritzer.
+            if result.is_ok() && let (Some(dir), Some(engine)) = (chat_store::dir(), chat_engine(session.agent)) {
+                chat_store::forget(&dir, engine, &session.id);
+            }
+            Done::Deleted { session, result }
+        };
+        self.chat_jobs.start(self.win.waker(), Wake::Sessions, delete);
+    }
+
+    /// La sessione si sta eliminando: non si apre più.
+    pub(super) fn session_deleting(&self, s: &SessionInfo) -> bool {
+        self.chat_jobs.deleting.contains(&s.key())
+    }
+
+    /// Esito dell'eliminazione.
+    pub(super) fn session_deleted(&mut self, s: &SessionInfo, result: std::io::Result<()>) {
+        self.chat_jobs.deleting.remove(&s.key());
+        match result {
             Ok(()) => {
-                self.forget_session_chat(s);
                 if self.session_groups.forget(&s.key()) {
                     self.save_session_groups();
                 }
@@ -302,6 +331,9 @@ impl App {
 
     /// Nuovo terminale che riprende la sessione (o ne fa un fork) nella sua cartella.
     pub(super) fn open_session(&mut self, s: &SessionInfo, fork: bool) {
+        if self.session_deleting(s) {
+            return;
+        }
         if !fork && s.active_pid.is_some() {
             self.status_msg = crate::entity::i18n::tr("sessione attiva in un terminale fuori da spritzer: ripresa in un nuovo terminale").to_string();
         }
@@ -325,9 +357,26 @@ impl App {
         }
         if let Some(pid) = pid {
             // Se il pid è di un terminale esterno, il pane avviato per riprenderla non la usa più.
-            let found = others.find(|(_, p)| p.pid().is_some_and(|root| crate::boundary::platform::os::process_tree(root).contains(&pid)));
-            return found.map(|(id, _)| *id);
+            let (ids, roots): (Vec<PaneId>, Vec<u32>) = others.filter_map(|(id, p)| Some((*id, p.pid()?))).unzip();
+            // Una sola istantanea dei processi per tutti i pane.
+            let trees = crate::boundary::platform::os::process_trees(&roots);
+            return ids.into_iter().zip(trees).find(|(_, tree)| tree.contains(&pid)).map(|(id, _)| id);
         }
         others.find(|(_, p)| matches!(&p.program, Program::Resume { agent: a, id, fork: false } if a == agent && id == session)).map(|(id, _)| *id)
+    }
+
+    /// Sessioni di `agent` che hanno i pane diversi da `except`, come in [`Self::session_holder`].
+    pub(super) fn held_sessions(&self, agent: &str, except: PaneId) -> HashSet<String> {
+        let others = self.panes.iter().filter(|(id, _)| **id != except);
+        others
+            .flat_map(|(_, p)| {
+                let chat = p.chat().filter(|c| c.engine.id() == agent).and_then(|c| c.conversation.session());
+                let resumed = match &p.program {
+                    Program::Resume { agent: a, id, fork: false } if a == agent => Some(id.as_str()),
+                    _ => None,
+                };
+                chat.into_iter().chain(resumed).map(str::to_string)
+            })
+            .collect()
     }
 }

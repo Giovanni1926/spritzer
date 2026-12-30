@@ -1,12 +1,15 @@
 //! Copia, taglia, incolla e trascinamento di file nell'albero dell'explorer, più i file
 //! rilasciati da Windows. Le regole sui nomi e sulle destinazioni sono in `entity::file_ops`;
-//! la copia vera gira su un thread (`boundary::system::file_ops`) e a fine lavoro `App` chiama
-//! [`Explorer::on_files_done`].
+//! tutto quello che tocca il disco (copia, spostamento, eliminazione, annulla e ripeti, e anche
+//! guardare cosa c'è nella destinazione) gira su un thread (`boundary::system::file_ops`) e a fine
+//! lavoro `App` chiama [`Explorer::on_files_done`].
 
+use super::tree_load::After;
 use super::*;
 use crate::boundary::platform::clipboard;
 use crate::boundary::system::file_ops as job;
 use crate::entity::file_ops::{self as rules, Item, Verdict};
+use std::collections::VecDeque;
 
 /// Pixel di movimento oltre i quali una pressione su una riga diventa un trascinamento.
 const DRAG_THRESHOLD: f32 = 5.0;
@@ -29,8 +32,7 @@ pub(super) struct RowDrag {
     /// premuta ne fa parte, altrimenti la sola riga (che diventa la selezione).
     pub paths: Vec<PathBuf>,
     pub pending: Option<Pending>,
-    /// Riga premuta e se era una cartella chiusa/aperta dal click (da ripristinare se si trascina).
-    pub row: usize,
+    /// Era una cartella chiusa/aperta dal click (da ripristinare se si trascina).
     pub toggled: bool,
     pub x0: f32,
     pub y0: f32,
@@ -39,6 +41,33 @@ pub(super) struct RowDrag {
     pub open: Option<PathBuf>,
     /// Cartella di destinazione sotto il mouse (se il rilascio vi sposterebbe qualcosa).
     pub target: Option<PathBuf>,
+}
+
+/// Operazioni al lavoro su un thread di cui l'albero deve tenere conto.
+#[derive(Default)]
+pub(super) struct Ops {
+    /// Eliminazioni e annullamenti in corso: finché ce ne sono, `Ctrl+Z` e `Ctrl+Y` aspettano,
+    /// perché le pile di annulla e ripeti si aggiornano a lavoro finito.
+    busy: usize,
+    /// Annulla (`false`) e ripeti (`true`) chiesti e non ancora partiti.
+    wanted: VecDeque<bool>,
+    deletes: Vec<Deleting>,
+    next_id: u64,
+    /// Operazioni registrate finora, e quante erano all'avvio dell'annulla in corso: se nel
+    /// frattempo ne è finita un'altra, quello che si annulla non si può più rifare.
+    recorded: u64,
+    recorded_at_start: u64,
+    /// Nei test: i lavori si mettono qui invece di eseguirli subito.
+    #[cfg(test)]
+    held: Option<Vec<job::Job>>,
+}
+
+/// Eliminazione in corso.
+struct Deleting {
+    id: u64,
+    paths: Vec<PathBuf>,
+    /// Testi aperti di quei file alla conferma: percorso e passo di modifica.
+    edits: Vec<(PathBuf, u64)>,
 }
 
 impl Explorer {
@@ -101,8 +130,7 @@ impl Explorer {
     /// Incolla i file degli appunti in `dir`.
     pub(super) fn paste_into(&mut self, dir: &Path) {
         let Some((paths, cut)) = clipboard::get_files() else { return };
-        self.clear_clip = cut;
-        self.transfer(&paths, dir, cut);
+        self.launch(job::Job::Plan { srcs: paths, dest: dir.to_path_buf(), mv: cut, cut });
     }
 
     /// Tasti dell'albero con la tastiera sull'albero: Ctrl+C / Ctrl+X (tutta la selezione),
@@ -115,6 +143,7 @@ impl Explorer {
         if !mods().ctrl {
             // Esc svuota la selezione; senza selezione il tasto prosegue come prima.
             if vk == 0x1B && !mods().shift && (self.tree.selection_len() > 0 || self.tree.active().is_some()) {
+                self.tree_loads.forget_after();
                 self.tree.clear_selection();
                 return Some(true);
             }
@@ -127,6 +156,7 @@ impl Explorer {
         }
         match vk {
             0x41 if !mods().shift => {
+                self.tree_loads.forget_after();
                 self.tree.select_all();
                 Some(true)
             }
@@ -202,7 +232,7 @@ impl Explorer {
     /// Pressione su una riga: da qui un movimento oltre la soglia avvia il trascinamento.
     pub(super) fn begin_row_drag(&mut self, row: usize, toggled: bool, open: Option<PathBuf>, x: f32, y: f32) {
         let e = &self.tree.entries[row];
-        self.row_drag = Some(RowDrag { path: e.path.clone(), paths: Vec::new(), pending: None, row, toggled, x0: x, y0: y, active: false, open, target: None });
+        self.row_drag = Some(RowDrag { path: e.path.clone(), paths: Vec::new(), pending: None, toggled, x0: x, y0: y, active: false, open, target: None });
         self.drag = Drag::Row;
         self.capture();
     }
@@ -221,9 +251,10 @@ impl Explorer {
                 return None;
             }
             // Il click che ha aperto/chiuso la cartella non vale: era l'inizio del trascinamento.
-            let (row, toggled) = self.row_drag.as_ref().map(|d| (d.row, d.toggled))?;
-            if toggled {
-                self.tree.activate(row);
+            // La riga si cerca per percorso: una lettura arrivata intanto può averla spostata.
+            let toggled = self.row_drag.as_ref().filter(|d| d.toggled).map(|d| d.path.clone());
+            if let Some(row) = toggled.and_then(|p| self.tree.row_of(&p)) {
+                self.activate_row(row);
             }
             // Si trascina tutta la selezione se la riga ne fa parte, altrimenti la sola riga.
             let path = self.row_drag.as_ref().map(|d| d.path.clone())?;
@@ -292,7 +323,7 @@ impl Explorer {
                 Pending::SelectOnly => {
                     // Come un click semplice: solo questa voce, la cartella si apre/chiude.
                     self.tree.select_only(i);
-                    d.open = self.tree.activate(i);
+                    d.open = self.activate_row(i);
                     let rows = self.visible_rows();
                     self.tree.scroll_by(0, rows);
                 }
@@ -313,85 +344,83 @@ impl Explorer {
 
     // ---------- esecuzione ----------
 
-    /// Pianifica e avvia la copia (`mv` = false) o lo spostamento di `srcs` in `dest`: nomi in
-    /// conflitto risolti con «- copia» o con la conferma dell'utente.
+    /// Copia (`mv` = false) o sposta `srcs` in `dest`: prima un thread guarda cosa c'è sul disco,
+    /// poi si chiede dei nomi in conflitto ([`Explorer::apply_plan`]), poi si esegue.
     pub(super) fn transfer(&mut self, srcs: &[PathBuf], dest: &Path, mv: bool) {
+        self.launch(job::Job::Plan { srcs: srcs.to_vec(), dest: dest.to_path_buf(), mv, cut: false });
+    }
+
+    /// Esegue un lavoro su un thread; l'esito torna a [`Explorer::on_files_done`].
+    fn launch(&mut self, j: job::Job) {
+        #[cfg(test)]
+        if let Some(held) = &mut self.ops.held {
+            held.push(j);
+            return;
+        }
+        match self.win {
+            Some(w) => job::spawn(j, w.waker()),
+            // Senza finestra (test) non c'è chi svegliare: esecuzione immediata.
+            None => self.apply_outcome(job::execute(j)),
+        }
+    }
+
+    /// Lavori finiti sul thread: aggiorna albero, documenti aperti ed eventuali errori. Vero se
+    /// ce n'erano.
+    pub fn on_files_done(&mut self) -> bool {
+        let done = job::take_done();
+        let any = !done.is_empty();
+        for o in done {
+            self.apply_outcome(o);
+        }
+        any
+    }
+
+    fn apply_outcome(&mut self, o: job::Outcome) {
+        match o {
+            job::Outcome::Planned(p) => self.apply_plan(p),
+            job::Outcome::Transferred { done, cut } => self.apply_done(done, cut),
+            job::Outcome::Deleted(d) => self.apply_deleted(d),
+            job::Outcome::History { redo, entry, done } => self.apply_history(redo, entry, done),
+            job::Outcome::Missing(paths) => self.apply_missing(&paths),
+        }
+    }
+
+    /// Copia o spostamento pianificato: nomi in conflitto risolti con la conferma dell'utente,
+    /// poi parte il lavoro.
+    fn apply_plan(&mut self, plan: job::Plan) {
         let mut items = Vec::new();
-        let mut forbidden = false;
-        for src in srcs {
-            let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-            if !src.exists() {
-                continue;
-            }
-            match rules::verdict(src, dest, mv) {
-                Verdict::Noop => continue,
-                Verdict::Forbidden => {
-                    forbidden = true;
-                    continue;
-                }
-                Verdict::Ok => {}
-            }
-            let is_dir = src.is_dir();
-            let same_dir = src.parent().is_some_and(|p| rules::same_path(p, dest));
-            let mut target = dest.join(&name);
+        for e in plan.entries {
+            let mut target = e.target;
             let mut overwrite = false;
-            if same_dir || (target.exists() && rules::same_path(&target, src)) {
-                let n = rules::unique_copy_name(&name, is_dir, |c| dest.join(c).exists());
-                target = dest.join(n);
-            } else if target.exists() {
-                // Sostituire una cartella che contiene la sorgente la distruggerebbe.
-                if rules::is_inside(src, &target) {
-                    forbidden = true;
-                    continue;
-                }
+            if let Some(both) = e.both {
                 let q = crate::entity::i18n::fill(
                     "In questa cartella esiste già «{}».\n\nSì = sovrascrivi\nNo = mantieni entrambi\nAnnulla = salta",
-                    &[&name],
+                    &[&e.name],
                 );
                 match message(self.win, self.theme, &q, MessageKind::YesNoCancel) {
                     Answer::Yes => overwrite = true,
-                    Answer::No => {
-                        let n = rules::unique_copy_name(&name, is_dir, |c| dest.join(c).exists());
-                        target = dest.join(n);
-                    }
+                    Answer::No => target = both,
                     _ => continue,
                 }
             }
             // I file aperti (in qualunque tab) che stanno per cambiare percorso salvano (o
             // scartano) prima.
-            if mv {
-                let keys = self.keys_inside(src);
+            if plan.mv {
+                let keys = self.keys_inside(&e.src);
                 if !keys.is_empty() && !self.confirm_keys(&keys) {
                     continue;
                 }
             }
-            items.push(Item { src: src.clone(), target, mv, overwrite });
+            items.push(Item { src: e.src, target, mv: plan.mv, overwrite });
         }
-        if forbidden && items.is_empty() {
+        if !items.is_empty() {
+            self.launch(job::Job::Transfer { items, cut: plan.cut });
+        } else if plan.forbidden {
             message(self.win, self.theme, "Non si può spostare o copiare una cartella dentro sé stessa.", MessageKind::Warning);
         }
-        if items.is_empty() {
-            self.clear_clip = false;
-            return;
-        }
-        match self.win {
-            Some(w) => job::spawn(items, w.waker()),
-            None => {
-                // Senza finestra (test) non c'è chi svegliare: esecuzione immediata.
-                let done = job::run(&items);
-                self.apply_done(done);
-            }
-        }
     }
 
-    /// Lavori finiti sul thread: aggiorna albero, documenti aperti ed eventuali errori.
-    pub fn on_files_done(&mut self) {
-        for d in job::take_done() {
-            self.apply_done(d);
-        }
-    }
-
-    fn apply_done(&mut self, d: job::Done) {
+    fn apply_done(&mut self, d: job::Done, cut: bool) {
         if !d.steps.is_empty() {
             let count = d.moved.len() + d.copied.len();
             let kind = if d.moved.is_empty() { rules::OpKind::Copy } else { rules::OpKind::Move };
@@ -408,25 +437,113 @@ impl Explorer {
         let mut follow = Vec::new();
         for (from, to) in &d.moved {
             self.rebase_docs(from, to);
-            if self.tree.is_selected(from) || self.tree.active() == Some(from.as_path()) {
-                follow.push((to.clone(), self.tree.active() == Some(from.as_path())));
+            let active = self.tree.active() == Some(from.as_path());
+            if active || self.tree.is_selected(from) {
+                follow.push(After::Select { path: to.clone(), active });
             }
         }
-        self.tree.refresh();
-        for dir in &d.dests {
-            self.tree.expand_path(dir);
-        }
-        for (to, active) in &follow {
-            self.tree.add_selected(to, *active);
-        }
-        if d.any_move && self.clear_clip {
+        self.tree_want(|j| {
+            j.refresh = true;
+            d.dests.iter().for_each(|dir| j.open(dir));
+            j.after.extend(follow);
+        });
+        // Solo se negli appunti c'è ancora un «Taglia»: intanto si può aver copiato altro.
+        if d.any_move && cut && clipboard::get_files().is_some_and(|(_, cut)| cut) {
             clipboard::clear();
         }
-        self.clear_clip = false;
-        if !d.errors.is_empty() {
-            let text = crate::entity::i18n::fill("Operazione non riuscita:\n{}", &[&d.errors.join("\n")]);
+        self.op_errors(&d.errors);
+    }
+
+    fn op_errors(&mut self, errors: &[String]) {
+        if !errors.is_empty() {
+            let text = crate::entity::i18n::fill("Operazione non riuscita:\n{}", &[&errors.join("\n")]);
             message(self.win, self.theme, &text, MessageKind::Warning);
         }
+    }
+
+    // ---------- eliminazione ----------
+
+    /// La voce `path` (o una cartella che la contiene) si sta eliminando.
+    pub(super) fn is_deleting(&self, path: &Path) -> bool {
+        self.ops.deletes.iter().any(|d| d.paths.iter().any(|p| rules::is_inside(path, p)))
+    }
+
+    /// Elimina dal disco `paths`, già confermati, su un thread: fino ad allora le righe restano,
+    /// spente. Le voci vanno nei backup temporanei della sessione, così Ctrl+Z può rimetterle a
+    /// posto.
+    pub(super) fn remove_entries(&mut self, paths: &[PathBuf]) {
+        let mut edits = Vec::new();
+        self.each_disk_editor_mut(|e| {
+            if paths.iter().any(|p| rules::is_inside(&e.path, p)) {
+                edits.push((e.path.clone(), e.buf.edit_id()));
+            }
+        });
+        self.ops.next_id += 1;
+        let id = self.ops.next_id;
+        self.ops.deletes.push(Deleting { id, paths: paths.to_vec(), edits });
+        self.ops.busy += 1;
+        self.launch(job::Job::Delete { id, paths: paths.to_vec() });
+    }
+
+    /// Eliminazione finita: chiude le tab dei file eliminati; gli errori arrivano in un solo
+    /// avviso, le voci riuscite restano eliminate.
+    fn apply_deleted(&mut self, d: job::Deleted) {
+        let Some(i) = self.ops.deletes.iter().position(|x| x.id == d.id) else { return };
+        let edits = self.ops.deletes.remove(i).edits;
+        self.ops.busy -= 1;
+        let paths: Vec<PathBuf> = d.done.iter().map(|(p, _)| p.clone()).collect();
+        if let Some(first) = paths.first() {
+            let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let steps = d.done.into_iter().map(|(from, to)| rules::Step::Move { from, to }).collect();
+            self.record_history(rules::UndoEntry::new(rules::OpKind::Delete, name, paths.len(), steps));
+            self.tree.remove_rows(&paths);
+            self.refresh_tree();
+        }
+        // Un testo modificato dopo la conferma resta aperto: è l'unica copia di quelle modifiche.
+        let mut fresh = Vec::new();
+        self.each_disk_editor_mut(|e| {
+            if e.modified() && !edits.contains(&(e.path.clone(), e.buf.edit_id())) {
+                fresh.push(TabKey::file(&e.path));
+            }
+        });
+        let mut gone: Vec<TabKey> = paths.iter().flat_map(|p| self.keys_inside(p)).collect();
+        gone.retain(|k| !fresh.contains(k));
+        self.close_gone(&gone);
+        if !d.errors.is_empty() {
+            message(self.win, self.theme, &d.errors.join("\n"), MessageKind::Warning);
+        }
+        self.next_history();
+    }
+
+    /// Chiude le tab `keys` di file spariti.
+    fn close_gone(&mut self, keys: &[TabKey]) {
+        if keys.is_empty() {
+            return;
+        }
+        self.remove_keys(keys);
+        if !self.editor_open() {
+            self.blur();
+        }
+        // Un trascinamento iniziato intanto nell'albero non c'entra con i documenti.
+        if self.drag != Drag::Row {
+            self.drag = Drag::None;
+        }
+    }
+
+    /// Fra le tab ricordate appena riaperte, chiude quelle dei file che non esistono più (lo
+    /// controlla un thread).
+    pub(super) fn close_missing(&mut self, paths: Vec<PathBuf>) {
+        if !paths.is_empty() {
+            self.launch(job::Job::Missing { paths });
+        }
+    }
+
+    fn apply_missing(&mut self, paths: &[PathBuf]) {
+        // Un testo aperto non si tocca: può avere modifiche non salvate.
+        let mut texts = Vec::new();
+        self.each_disk_editor_mut(|e| texts.push(TabKey::file(&e.path)));
+        let gone: Vec<TabKey> = self.all_keys().into_iter().filter(|k| paths.contains(&k.path) && !texts.contains(k)).collect();
+        self.close_gone(&gone);
     }
 
     // ---------- annulla / rifai ----------
@@ -435,6 +552,7 @@ impl Explorer {
     pub(super) fn record_history(&mut self, entry: rules::UndoEntry) {
         self.undo_stack.push(entry);
         self.redo_stack.clear();
+        self.ops.recorded += 1;
     }
 
     /// Messaggio per la barra di stato dell'App, da leggere dopo il tasto.
@@ -444,88 +562,52 @@ impl Explorer {
 
     /// Annulla l'ultima operazione sui file dell'albero (Ctrl+Z).
     fn undo_file_op(&mut self) {
-        let Some(e) = self.undo_stack.pop() else { return };
-        let errors = self.apply_history(e.kind, &e.undo);
-        if errors.is_empty() {
-            self.status = Some(history_message(false, &e));
-            self.redo_stack.push(e);
-        } else {
-            self.history_errors(errors);
-        }
+        self.ops.wanted.push_back(false);
+        self.next_history();
     }
 
     /// Rifà l'ultima operazione annullata (Ctrl+Y o Ctrl+Maiusc+Z).
     fn redo_file_op(&mut self) {
-        let Some(e) = self.redo_stack.pop() else { return };
-        let errors = self.apply_history(e.kind, &e.forward);
-        if errors.is_empty() {
-            self.status = Some(history_message(true, &e));
-            self.undo_stack.push(e);
-        } else {
-            self.history_errors(errors);
+        self.ops.wanted.push_back(true);
+        self.next_history();
+    }
+
+    /// Avvia il prossimo annulla o ripeti chiesto, quando non c'è altro in corso: così premuti in
+    /// fretta agiscono in ordine, ognuno su quello che ha lasciato il precedente.
+    fn next_history(&mut self) {
+        while self.ops.busy == 0 {
+            let Some(redo) = self.ops.wanted.pop_front() else { return };
+            let stack = if redo { &mut self.redo_stack } else { &mut self.undo_stack };
+            let Some(entry) = stack.pop() else { continue };
+            self.ops.busy += 1;
+            self.ops.recorded_at_start = self.ops.recorded;
+            self.launch(job::Job::History { redo, entry });
         }
     }
 
-    fn history_errors(&mut self, errors: Vec<String>) {
-        let text = crate::entity::i18n::fill("Operazione non riuscita:\n{}", &[&errors.join("\n")]);
-        message(self.win, self.theme, &text, MessageKind::Warning);
-    }
-
-    /// Esegue i passi di un annullamento o di un rifacimento, aggiornando albero e documenti.
-    fn apply_history(&mut self, kind: rules::OpKind, steps: &[rules::Step]) -> Vec<String> {
-        let mut errors = Vec::new();
-        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-        let mut removed: Vec<PathBuf> = Vec::new();
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        for step in steps {
-            match step {
-                rules::Step::Move { from, to } => match job::move_path(from, to) {
-                    Ok(()) => {
-                        if job::is_backup_path(to) {
-                            if kind == rules::OpKind::Delete {
-                                removed.push(from.clone());
-                            }
-                        } else if job::is_backup_path(from) {
-                            dirs.push(to.clone());
-                        } else {
-                            moved.push((from.clone(), to.clone()));
-                        }
-                    }
-                    Err(err) => errors.push(step_error(from, &err)),
-                },
-                rules::Step::Copy { from, to } => match job::copy_recursive(from, to) {
-                    Ok(()) => dirs.push(to.clone()),
-                    Err(err) => errors.push(step_error(from, &err)),
-                },
-                rules::Step::Remove { path } => match job::delete_path(path) {
-                    Ok(()) => removed.push(path.clone()),
-                    Err(err) => errors.push(step_error(path, &err)),
-                },
-            }
-        }
-        for (from, to) in &moved {
+    /// Annullamento o rifacimento finito: aggiorna pile, albero e documenti.
+    fn apply_history(&mut self, redo: bool, entry: rules::UndoEntry, d: job::Replayed) {
+        self.ops.busy -= 1;
+        for (from, to) in &d.moved {
             self.rebase_docs(from, to);
         }
-        let mut keys: Vec<TabKey> = Vec::new();
-        for p in &removed {
-            keys.extend(self.keys_inside(p));
-        }
+        let keys: Vec<TabKey> = d.removed.iter().flat_map(|p| self.keys_inside(p)).collect();
         if !keys.is_empty() {
             self.remove_keys(&keys);
         }
-        self.tree.refresh();
-        for (_, to) in &moved {
-            if let Some(parent) = to.parent() {
-                self.tree.expand_path(parent);
+        self.tree.remove_rows(&d.removed);
+        let shown = d.moved.iter().map(|(_, to)| to).chain(&d.added).filter_map(|p| p.parent());
+        self.refresh_tree_opening(shown.chain(d.added.iter().map(PathBuf::as_path)));
+        if d.errors.is_empty() {
+            self.status = Some(history_message(redo, &entry));
+            if redo {
+                self.undo_stack.push(entry);
+            } else if self.ops.recorded == self.ops.recorded_at_start {
+                self.redo_stack.push(entry);
             }
         }
-        for d in &dirs {
-            if let Some(parent) = d.parent() {
-                self.tree.expand_path(parent);
-            }
-            self.tree.expand_path(d);
-        }
-        errors
+        self.op_errors(&d.errors);
+        self.next_history();
     }
 }
 
@@ -543,12 +625,6 @@ fn history_message(redo: bool, e: &rules::UndoEntry) -> String {
         fill("{} di {} elementi", &[verb, &e.count.to_string()])
     };
     if redo { fill("Rifatto: {}", &[&what]) } else { fill("Annullato: {}", &[&what]) }
-}
-
-/// Errore di un passo, col nome della voce coinvolta.
-fn step_error(p: &Path, err: &std::io::Error) -> String {
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
-    format!("{name}: {err}")
 }
 
 #[cfg(test)]
@@ -688,8 +764,7 @@ mod tests {
         let paths = rules::top_level(&ex.tree.selection());
         assert_eq!(paths, vec![dir.join("d"), dir.join("b.txt")], "in.txt va con la sua cartella");
         assert_eq!(rules::delete_question(&paths, Path::is_dir).unwrap(), "Eliminare definitivamente 2 elementi?\nLe cartelle si eliminano con tutto quello che contengono.");
-        let keys = paths.iter().map(|p| ex.keys_inside(p)).collect();
-        ex.remove_entries(&paths, keys);
+        ex.remove_entries(&paths);
         assert!(!dir.join("d").exists() && !dir.join("b.txt").exists() && dir.join("a.txt").is_file());
         assert!(ex.document_path().is_none(), "l'editor del file eliminato si chiude");
         assert!(ex.tree.selection().is_empty());
@@ -769,7 +844,7 @@ mod tests {
         std::fs::write(dir.join("d").join("in.txt"), "x").unwrap();
         ex.tree.refresh();
         ex.tree.expand_path(&dir.join("d"));
-        ex.remove_entries(&[dir.join("d")], vec![Vec::new()]);
+        ex.remove_entries(&[dir.join("d")]);
         assert!(!dir.join("d").exists());
         ex.undo_file_op();
         assert_eq!(std::fs::read_to_string(dir.join("d").join("in.txt")).unwrap(), "x");
@@ -814,14 +889,12 @@ mod tests {
         let (dir, mut ex) = setup("undo-over");
         std::fs::write(dir.join("d").join("a.txt"), "vecchio").unwrap();
         let items = [Item { src: dir.join("a.txt"), target: dir.join("d").join("a.txt"), mv: true, overwrite: true }];
-        let done = job::run(&items);
-        assert!(done.errors.is_empty(), "{:?}", done.errors);
+        ex.launch(job::Job::Transfer { items: items.to_vec(), cut: false });
         assert_eq!(std::fs::read_to_string(dir.join("d").join("a.txt")).unwrap(), "a");
-        let entry = rules::UndoEntry::new(rules::OpKind::Move, "a.txt", 1, done.steps);
-        assert!(ex.apply_history(entry.kind, &entry.undo).is_empty());
+        ex.undo_file_op();
         assert_eq!(std::fs::read_to_string(dir.join("d").join("a.txt")).unwrap(), "vecchio");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
-        assert!(ex.apply_history(entry.kind, &entry.forward).is_empty());
+        ex.redo_file_op();
         assert_eq!(std::fs::read_to_string(dir.join("d").join("a.txt")).unwrap(), "a");
         assert!(!dir.join("a.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -835,6 +908,96 @@ mod tests {
         ex.redo_file_op();
         assert!(dir.join("a.txt").is_file());
         assert!(ex.take_status().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Esegue i lavori messi da parte, in ordine, e ne applica gli esiti.
+    fn run_held(ex: &mut Explorer) {
+        for j in ex.ops.held.replace(Vec::new()).unwrap() {
+            ex.apply_outcome(job::execute(j));
+        }
+    }
+
+    /// Eliminazione su un thread: la riga resta spenta, non si elimina due volte, e Ctrl+Z premuto
+    /// subito annulla proprio quella (non l'operazione di prima).
+    #[test]
+    fn delete_in_progress_dims_the_row_and_undo_waits_for_it() {
+        let (dir, mut ex) = setup("del-attesa");
+        std::fs::write(dir.join("d").join("in.txt"), "x").unwrap();
+        ex.transfer(&[dir.join("a.txt")], &dir, false); // operazione di prima: una copia
+        assert!(dir.join("a - copia.txt").is_file());
+        ex.ops.held = Some(Vec::new());
+        ex.remove_entries(&[dir.join("d")]);
+        assert!(ex.is_deleting(&dir.join("d")) && ex.is_deleting(&dir.join("d").join("in.txt")));
+        assert!(!ex.is_deleting(&dir.join("a.txt")));
+        assert!(ex.tree.row_of(&dir.join("d")).is_some());
+        ex.delete_entries(&[dir.join("d")]);
+        ex.undo_file_op();
+        assert_eq!(ex.ops.held.as_ref().unwrap().len(), 1, "una sola eliminazione, l'annulla aspetta");
+        run_held(&mut ex); // finisce l'eliminazione e parte l'annulla
+        assert!(!dir.join("d").exists() && !ex.is_deleting(&dir.join("d")));
+        assert!(ex.tree.row_of(&dir.join("d")).is_none());
+        run_held(&mut ex);
+        assert!(dir.join("d").join("in.txt").is_file() && dir.join("a - copia.txt").is_file());
+        assert!(ex.tree.row_of(&dir.join("d")).is_some());
+        assert_eq!((ex.undo_stack.len(), ex.redo_stack.len()), (1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Testo modificato mentre il file si elimina: la tab resta, le altre si chiudono.
+    #[test]
+    fn text_edited_during_a_delete_stays_open() {
+        let (dir, mut ex) = setup("del-testo");
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        ex.open(&dir.join("b.txt"));
+        ex.open(&dir.join("a.txt"));
+        // Modificata prima della conferma (l'utente ha scelto di scartarla): si chiude.
+        let insert = |ex: &mut Explorer| ex.editor.as_mut().unwrap().buf.insert("x", crate::entity::text::buffer::Kind::Other);
+        insert(&mut ex);
+        ex.ops.held = Some(Vec::new());
+        ex.remove_entries(&[dir.join("a.txt"), dir.join("b.txt")]);
+        ex.open(&dir.join("b.txt"));
+        insert(&mut ex);
+        run_held(&mut ex);
+        assert_eq!(ex.tabs.len(), 1);
+        assert_eq!(ex.editor.as_ref().unwrap().buf.text(), "xb");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un'operazione nuova finita durante l'annulla toglie il ripeti, come quando era immediato.
+    #[test]
+    fn operation_finished_during_undo_drops_the_redo() {
+        let (dir, mut ex) = setup("undo-gara");
+        ex.transfer(&[dir.join("a.txt")], &dir.join("d"), false);
+        ex.ops.held = Some(Vec::new());
+        ex.undo_file_op();
+        ex.undo_file_op(); // non c'è altro da annullare
+        ex.record_history(rules::UndoEntry::new(rules::OpKind::Copy, "altro", 1, Vec::new()));
+        run_held(&mut ex);
+        assert!(!dir.join("d").join("a.txt").exists());
+        assert!(ex.redo_stack.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tab ricordate: quelle dei file spariti si chiudono da sole, le altre restano.
+    #[test]
+    fn restored_tabs_of_missing_files_close() {
+        let (dir, mut ex) = setup("ricordate");
+        std::fs::write(dir.join("x.png"), "x").unwrap();
+        for f in ["a.txt", "x.png"] {
+            ex.open(&dir.join(f));
+        }
+        let mut set = ex.doc_set();
+        for (i, f) in [(0, "manca.txt"), (1, "manca.png")] {
+            let mut d = set.docs[i].clone();
+            d.path = dir.join(f);
+            set.docs.push(d);
+        }
+        assert!(ex.put_away_outside(&dir.join("d")));
+        ex.restore_docs(&set, &dir);
+        let mut open: Vec<PathBuf> = ex.all_keys().into_iter().map(|k| k.path).collect();
+        open.sort();
+        assert_eq!(open, vec![dir.join("a.txt"), dir.join("x.png")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

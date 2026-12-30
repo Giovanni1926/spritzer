@@ -3,6 +3,7 @@
 
 use super::App;
 use super::chat_glue::now_ms;
+use super::chat_load_glue::ResumeWait;
 use super::chat_store_glue::chat_engine;
 use super::menus::MenuCtx;
 use super::panes::PaneState;
@@ -16,6 +17,7 @@ use crate::entity::chat::options::Setting;
 use crate::entity::chat::{ChatEvent, Recorded, SlashCommand};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
+use std::time::Instant;
 
 /// Conversazioni proposte da `/resume`.
 const SESSIONS: usize = 40;
@@ -39,6 +41,10 @@ impl App {
     pub(super) fn chat_run_local(&mut self, id: PaneId) -> bool {
         if self.is_delegate_pane(id) {
             return false;
+        }
+        // Finché si leggono i messaggi ciò che è scritto resta nel campo.
+        if self.chat_wait(id) {
+            return true;
         }
         let all = self.chat_commands(id);
         let Some(chat) = self.chat_mut(id) else { return false };
@@ -154,14 +160,46 @@ impl App {
         true
     }
 
-    /// `/resume`: le conversazioni di questa cartella con lo stesso agente.
+    /// `/resume`: le conversazioni di questa cartella con lo stesso agente. Se l'elenco va letto, il
+    /// menu si riempie quando arriva ([`Self::chat_resume_arrived`]).
     fn chat_resume_menu(&mut self, id: PaneId, query: &str) {
-        let Some(p) = self.panes.get(&id) else { return };
-        let Some(chat) = p.chat() else { return };
+        let Some(cwd) = self.panes.get(&id).map(|p| p.cwd.clone()) else { return };
+        self.chat_jobs.resume = None;
+        if let Some(list) = self.sessions.fresh(&cwd) {
+            return self.chat_resume_show(id, query, &list);
+        }
+        let Some(anchor) = self.chat_mut(id).map(|c| c.view.parts().composer) else { return };
+        self.chat_jobs.resume = Some(ResumeWait { pane: id, cwd: cwd.clone(), query: query.to_string(), at: Instant::now() });
+        self.sessions.ask(&cwd);
+        self.open_menu(picker::menu(&[], "", "Caricamento…"), MenuCtx::ChatResume(id, Vec::new()), anchor.x, anchor.y);
+        if let Some((open, _)) = self.menu.as_mut() {
+            open.place_above(anchor);
+        }
+    }
+
+    /// Sessioni nuove (`Wake::Sessions`): riempie il menu di `/resume` che le aspettava, se è ancora
+    /// aperto.
+    pub(super) fn chat_resume_arrived(&mut self) {
+        let Some(wait) = self.chat_jobs.resume.take() else { return };
+        let open = matches!(&self.menu, Some((_, MenuCtx::ChatResume(id, list))) if *id == wait.pane && list.is_empty());
+        if !open {
+            return;
+        }
+        match self.sessions.scanned_since(&wait.cwd, wait.at) {
+            Some(list) => {
+                self.menu = None;
+                self.chat_resume_show(wait.pane, &wait.query, &list);
+                self.invalidate();
+            }
+            None => self.chat_jobs.resume = Some(wait),
+        }
+    }
+
+    fn chat_resume_show(&mut self, id: PaneId, query: &str, known: &[SessionInfo]) {
+        let Some(chat) = self.panes.get(&id).and_then(PaneState::chat) else { return };
         let (engine, anchor) = (chat.engine, chat.view.parts().composer);
         let current = chat.conversation.session().map(str::to_string);
-        let known = self.sessions.sessions(&p.cwd).map(|l| l.to_vec()).unwrap_or_else(|| sessions::in_folder(&p.cwd));
-        let mut list: Vec<SessionInfo> = known.into_iter().filter(|s| chat_engine(s.agent) == Some(engine) && Some(&s.id) != current.as_ref()).collect();
+        let mut list: Vec<SessionInfo> = known.iter().filter(|s| chat_engine(s.agent) == Some(engine) && Some(&s.id) != current.as_ref()).cloned().collect();
         list.sort_by_key(|s| std::cmp::Reverse(s.modified));
         list.truncate(SESSIONS);
         let entries: Vec<Entry> = list
@@ -188,6 +226,9 @@ impl App {
     /// Voce scelta in `/resume` (`index` = posizione più uno).
     pub(super) fn chat_resume_chosen(&mut self, id: PaneId, list: &[SessionInfo], index: u32) {
         let Some(mut s) = (index as usize).checked_sub(1).and_then(|i| list.get(i)).cloned() else { return };
+        if self.session_deleting(&s) {
+            return;
+        }
         s.active_pid = sessions::claude_holder(&s.id);
         if let Some(other) = self.session_pane(&s) {
             self.reveal(other);

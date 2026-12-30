@@ -71,6 +71,8 @@ struct PanesView {
     focus: PaneId,
     /// Tema delle conversazioni.
     chat_theme: &'static Theme,
+    /// Tema dei terminali: cornice e intestazione dei loro pane.
+    term_theme: &'static Theme,
     /// La tastiera è del pane con il focus, non dell'editor o di un pannello.
     keyboard: bool,
     multi: bool,
@@ -429,6 +431,7 @@ impl App {
             .collect();
         PanesView {
             chat_theme: self.chat_theme,
+            term_theme: self.terminal_theme,
             area,
             focus: tab.layout.focus,
             keyboard: self.ime_target(),
@@ -669,14 +672,15 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
     let (focus, multi, drop_pane) = (v.focus, v.multi, v.drop_pane);
     for (id, r) in rects {
         let Some(p) = panes.get(id) else { continue };
-        // Le conversazioni hanno un tema loro, cornice e intestazione comprese.
-        let t = if p.chat().is_some() { v.chat_theme } else { t };
+        // Conversazioni e terminali hanno un tema loro, cornice e intestazione comprese.
+        let _ = t;
+        let t = if p.chat().is_some() { v.chat_theme } else { v.term_theme };
         let name = names.iter().find(|(i, _)| i == id).map_or("shell", |(_, n)| n.as_str());
         let editing = renaming.as_ref().filter(|(i, _, _)| i == id).map(|(_, t, s)| (t.as_str(), *s));
         let deck_view = (Some(*id) == *deck).then(|| (deck_labels.as_slice(), deck_ids.iter().position(|p| p == id).unwrap_or(0)));
         // Stato dell'agente: pallino ed etichetta nell'intestazione, barretta in cima al pane.
         let state = v.states.iter().find(|(pid, _)| pid == id).and_then(|(_, c)| *c);
-        header::draw_frame(d, t, *r, style::pane_accent(*id == focus, multi), state);
+        header::draw_frame(d, t, *r, style::pane_accent(*id == focus, multi), state, p.term().map(|p| rgb(p.vt.bg)));
         // Conversazione: agente, poi titolo.
         let (name, title) = match p.chat() {
             Some(chat) => (chat.engine.name(), Some(name).filter(|n| *n != chat.engine.name())),

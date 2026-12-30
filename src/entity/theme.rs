@@ -707,6 +707,21 @@ pub const THEMES: &[Theme] = &[
             key: 0xaddb67, heading: 0x82aaff },
     },
     // ---- altri temi chiari ----
+    // Zinc: palette neutra in stile shadcn/ui (scala «zinc» di Tailwind), accento monocromo.
+    Theme {
+        name: "Zinc",
+        ui: UiTheme {
+            bg: 0x09090b, fg: 0xfafafa, base: 0x000000, mantle: 0x18181b, surface: 0x27272a,
+            muted: 0x71717a, accent: 0xe4e4e7, ok: 0x4ade80, warn: 0xfacc15, err: 0xf87171 },
+        terminal: TerminalTheme {
+            bg: 0x09090b, fg: 0xfafafa, cursor: 0xfafafa,
+            ansi: [0x27272a, 0xf87171, 0x4ade80, 0xfacc15, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xd4d4d8,
+                   0x52525b, 0xfca5a5, 0x86efac, 0xfde047, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xfafafa] },
+        syntax: SyntaxPalette {
+            keyword: 0xc084fc, ty: 0x67e8f9, string: 0x86efac, num: 0xfdba74, constant: 0xfdba74,
+            comment: 0x71717a, punct: 0xa1a1aa, func: 0x93c5fd, attr: 0xfde047, tag: 0xf87171,
+            key: 0x93c5fd, heading: 0x93c5fd },
+    },
     Theme {
         name: "Solarized Light",
         ui: UiTheme {
@@ -860,6 +875,20 @@ pub const THEMES: &[Theme] = &[
             keyword: 0x644ac9, ty: 0x036a96, string: 0x14710a, num: 0xa34d14, constant: 0xa34d14,
             comment: 0x6c664b, punct: 0x1f1f1f, func: 0x14710a, attr: 0xa34d14, tag: 0xcb3a2a,
             key: 0x036a96, heading: 0x644ac9 },
+    },
+    Theme {
+        name: "Zinc Light",
+        ui: UiTheme {
+            bg: 0xffffff, fg: 0x09090b, base: 0xf4f4f5, mantle: 0xfafafa, surface: 0xe4e4e7,
+            muted: 0x71717a, accent: 0x18181b, ok: 0x16a34a, warn: 0xca8a04, err: 0xdc2626 },
+        terminal: TerminalTheme {
+            bg: 0xffffff, fg: 0x18181b, cursor: 0x18181b,
+            ansi: [0x18181b, 0xdc2626, 0x16a34a, 0xca8a04, 0x2563eb, 0x9333ea, 0x0891b2, 0x71717a,
+                   0x52525b, 0xef4444, 0x22c55e, 0xeab308, 0x3b82f6, 0xa855f7, 0x06b6d4, 0xa1a1aa] },
+        syntax: SyntaxPalette {
+            keyword: 0x9333ea, ty: 0x0e7490, string: 0x15803d, num: 0xc2410c, constant: 0xc2410c,
+            comment: 0x71717a, punct: 0x52525b, func: 0x1d4ed8, attr: 0xa16207, tag: 0xdc2626,
+            key: 0x1d4ed8, heading: 0x1d4ed8 },
     },
 ];
 
@@ -1092,7 +1121,7 @@ mod tests {
         // Config senza chiavi nuove: terminale ed editor seguono l'app.
         let mut c = Config::default();
         let t = resolve_themes(&c);
-        assert_eq!(t.app.name, "Catppuccin Mocha");
+        assert_eq!(t.app.name, "Zinc");
         assert!(std::ptr::eq(t.terminal, t.app) && std::ptr::eq(t.editor, t.app));
         // Tema dell'app scelto: i due vuoti lo seguono.
         c.theme = "Dracula".into();

@@ -360,7 +360,7 @@ impl Renderer {
         let f = unsafe {
             let f = self
                 .dwrite
-                .CreateTextFormat(&HSTRING::from("Segoe UI"), None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(1.0), &HSTRING::from("en-us"))
+                .CreateTextFormat(&HSTRING::from(ui_ext::ui_family(&self.dwrite)), None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(1.0), &HSTRING::from("en-us"))
                 .ok()?;
             f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
             f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER).ok()?;
@@ -603,11 +603,11 @@ fn make_formats(dw: &IDWriteFactory, family: &str, pt: f32) -> Result<([IDWriteT
     Ok((formats, ui))
 }
 
-/// Font dell'interfaccia (Segoe UI 9 pt) moltiplicato per `k`.
+/// Font dell'interfaccia (corpo `FONT_BODY`) moltiplicato per `k`.
 fn ui_format_scaled(dw: &IDWriteFactory, k: f32) -> Result<IDWriteTextFormat> {
-    let size = 9.0 * 96.0 / 72.0 * k;
+    let size = crate::entity::style::FONT_BODY * k;
     let f = unsafe {
-        dw.CreateTextFormat(&HSTRING::from("Segoe UI"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))?
+        dw.CreateTextFormat(&HSTRING::from(ui_ext::ui_family(dw)), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))?
     };
     unsafe { f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)? };
     Ok(f)
@@ -1078,7 +1078,7 @@ impl Renderer {
         runs: &[TextRun],
     ) -> Option<(TextLayout, f32)> {
         use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_WRAP};
-        let fam = HSTRING::from(if family.is_empty() { self.font_family.as_str() } else { family });
+        let fam = HSTRING::from(if family.is_empty() { self.font_family.as_str() } else { ui_ext::resolve_family(&self.dwrite, family) });
         let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {

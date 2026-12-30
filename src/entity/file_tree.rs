@@ -2,13 +2,17 @@
 //! inserisce i figli subito dopo (lettura pigra), comprimerla li toglie. L'albero tiene anche la
 //! selezione (una o più voci, stile Esplora risorse): contiene solo righe visibili, quindi le voci
 //! sparite dal disco o nascoste da una cartella chiusa ne escono da sole.
+//!
+//! [`Tree`] non legge il disco: chi lo usa prepara una [`Request`], la fa eseguire a [`read`] su
+//! un thread (`boundary::ui::explorer::tree_load`) e consegna il risultato a [`Tree::apply`], che
+//! lo concilia con quello che l'utente ha aperto, chiuso o selezionato nel frattempo.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Cartelle mai mostrate.
 pub const HIDDEN: [&str; 3] = [".git", "target", "node_modules"];
-/// Limite di voci lette per cartella (cartelle enormi non bloccano la UI).
+/// Limite di voci lette per cartella.
 const MAX_ENTRIES: usize = 5000;
 /// Limite di righe totali raggiunto il quale «Espandi tutto» smette di aprire cartelle.
 const MAX_EXPAND_ALL: usize = 20_000;
@@ -20,6 +24,34 @@ pub struct Entry {
     pub depth: usize,
     pub dir: bool,
     pub expanded: bool,
+}
+
+/// Cosa leggere dal disco per l'albero.
+#[derive(Clone, Debug, Default)]
+pub struct Request {
+    pub root: PathBuf,
+    /// Cartelle da leggere (compresa la radice, se va riletta).
+    pub dirs: Vec<PathBuf>,
+    /// Legge anche la radice con tutte le sottocartelle, fino a `MAX_EXPAND_ALL` righe.
+    pub all: bool,
+}
+
+/// Contenuto delle cartelle lette da [`read`].
+#[derive(Debug, Default)]
+pub struct Listing {
+    pub root: PathBuf,
+    pub dirs: HashMap<PathBuf, Result<Vec<Entry>, String>>,
+}
+
+/// Cosa ha fatto [`Tree::press`] su una riga.
+#[derive(Debug, PartialEq)]
+pub enum Press {
+    /// È un file: da aprire.
+    File(PathBuf),
+    /// Cartella aperta: i figli sono da leggere.
+    Opened(PathBuf),
+    /// Cartella chiusa.
+    Closed(PathBuf),
 }
 
 #[derive(Default)]
@@ -45,67 +77,94 @@ impl Tree {
         self.clear_selection();
     }
 
-    /// Imposta la cartella radice (non fa nulla se è già quella).
-    pub fn set_root(&mut self, root: &Path) {
-        if self.root == root && (!self.entries.is_empty() || self.error.is_some()) {
-            return;
+    /// Cambia la cartella radice: le righe di quella di prima spariscono. Vero se è cambiata, e
+    /// allora la radice nuova va letta.
+    pub fn begin_root(&mut self, root: &Path) -> bool {
+        if self.root == root {
+            return false;
         }
+        self.clear();
         self.root = root.to_path_buf();
-        self.scroll = 0;
-        self.reload(&[]);
+        true
     }
 
-    /// Rilegge la radice mantenendo espanse le cartelle che lo erano.
-    pub fn refresh(&mut self) {
-        let expanded: Vec<PathBuf> = self.entries.iter().filter(|e| e.expanded).map(|e| e.path.clone()).collect();
-        self.reload(&expanded);
-    }
-
-    fn reload(&mut self, expanded: &[PathBuf]) {
-        self.entries.clear();
-        self.error = None;
-        if self.root.as_os_str().is_empty() {
-            self.error = Some("nessuna cartella".into());
+    /// Mette nell'albero le cartelle lette. Restano espanse le cartelle che lo sono adesso (non
+    /// quando è partita la lettura) e si aprono quelle indicate da `open`, se sono state lette.
+    /// Le cartelle non lette tengono i figli di prima. Una lettura di un'altra radice si scarta.
+    pub fn apply(&mut self, read: Listing, open: impl Fn(&Path) -> bool) {
+        if read.root != self.root {
             return;
         }
-        match read_children(&self.root, 0) {
-            Ok(children) => self.entries = children,
-            Err(e) => {
-                self.error = Some(format!("cartella non leggibile: {e}"));
-                return;
+        if let Some(Err(e)) = read.dirs.get(&self.root) {
+            self.error = Some(format!("cartella non leggibile: {e}"));
+            self.entries.clear();
+            self.scroll = 0;
+            self.prune_selection();
+            return;
+        }
+        self.error = None;
+        // Figli attuali di ogni cartella espansa: le righe sono in profondità, quindi basta una
+        // pila con gli antenati della riga corrente.
+        let mut kids: HashMap<PathBuf, Vec<Entry>> = HashMap::new();
+        let mut expanded: HashSet<PathBuf> = HashSet::new();
+        let mut path: Vec<(PathBuf, Vec<Entry>)> = vec![(self.root.clone(), Vec::new())];
+        for e in std::mem::take(&mut self.entries) {
+            while path.len() > e.depth + 1 {
+                kids.extend(path.pop());
+            }
+            let sub = e.expanded.then(|| e.path.clone());
+            if let Some((_, list)) = path.last_mut() {
+                list.push(e);
+            }
+            if let Some(p) = sub {
+                expanded.insert(p.clone());
+                path.push((p, Vec::new()));
             }
         }
-        // Riapre le cartelle espanse in ordine (i genitori vengono prima dei figli).
-        let mut i = 0;
-        while i < self.entries.len() {
-            if self.entries[i].dir && expanded.contains(&self.entries[i].path) {
-                self.expand(i);
-            }
-            i += 1;
+        kids.extend(path);
+        kids.extend(read.dirs.into_iter().map(|(d, r)| (d, r.unwrap_or_default())));
+        // Righe nuove, scendendo nelle cartelle espanse.
+        let mut stack = vec![kids.remove(&self.root).unwrap_or_default().into_iter()];
+        loop {
+            let depth = stack.len().saturating_sub(1);
+            let Some(top) = stack.last_mut() else { break };
+            let Some(mut e) = top.next() else {
+                stack.pop();
+                continue;
+            };
+            e.depth = depth;
+            e.expanded = e.dir && (expanded.contains(&e.path) || (kids.contains_key(&e.path) && open(&e.path)));
+            let sub = if e.expanded { kids.remove(&e.path) } else { None };
+            self.entries.push(e);
+            stack.extend(sub.map(Vec::into_iter));
         }
         self.scroll = self.scroll.min(self.entries.len().saturating_sub(1));
         self.prune_selection();
     }
 
-    /// Click su una riga: espande/comprime le cartelle. Restituisce il file se la riga è un file.
-    pub fn activate(&mut self, i: usize) -> Option<PathBuf> {
-        let e = self.entries.get(i)?;
+    /// Cartelle espanse, in ordine di riga (i genitori prima dei figli).
+    pub fn expanded_dirs(&self) -> Vec<PathBuf> {
+        self.entries.iter().filter(|e| e.expanded).map(|e| e.path.clone()).collect()
+    }
+
+    /// Riga di `path`.
+    pub fn row_of(&self, path: &Path) -> Option<usize> {
+        self.entries.iter().position(|e| e.path == path)
+    }
+
+    /// Click su una riga: una cartella si apre (i figli arrivano con la lettura) o si chiude.
+    pub fn press(&mut self, i: usize) -> Option<Press> {
+        let e = self.entries.get_mut(i)?;
+        let path = e.path.clone();
         if !e.dir {
-            return Some(e.path.clone());
+            return Some(Press::File(path));
         }
         if e.expanded {
             self.collapse(i);
-        } else {
-            self.expand(i);
+            return Some(Press::Closed(path));
         }
-        None
-    }
-
-    fn expand(&mut self, i: usize) {
-        let (path, depth) = (self.entries[i].path.clone(), self.entries[i].depth);
-        let children = read_children(&path, depth + 1).unwrap_or_default();
-        self.entries[i].expanded = true;
-        self.entries.splice(i + 1..i + 1, children);
+        e.expanded = true;
+        Some(Press::Opened(path))
     }
 
     fn collapse(&mut self, i: usize) {
@@ -116,60 +175,22 @@ impl Tree {
         self.prune_selection();
     }
 
+    /// Toglie le righe di `paths` (voci eliminate) con quello che contengono.
+    pub fn remove_rows(&mut self, paths: &[PathBuf]) {
+        let mut inside: Option<usize> = None;
+        self.entries.retain(|e| {
+            if inside.is_some_and(|d| e.depth > d) {
+                return false;
+            }
+            inside = paths.contains(&e.path).then_some(e.depth);
+            inside.is_none()
+        });
+        self.prune_selection();
+    }
+
     pub fn scroll_by(&mut self, rows: isize, visible: usize) {
         let max = self.entries.len().saturating_sub(visible.max(1));
         self.scroll = (self.scroll as isize + rows).clamp(0, max as isize) as usize;
-    }
-
-    // ---------- operazioni su file e cartelle ----------
-
-    /// Crea un file vuoto `dir/name`. Errore se il nome non è valido o se esiste già.
-    pub fn create_file(&mut self, dir: &Path, name: &str) -> Result<PathBuf, String> {
-        let name = valid_name(name)?;
-        let path = dir.join(name);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| crate::entity::i18n::fill("Impossibile creare il file:\n{}", &[&e.to_string()]))?;
-        self.refresh();
-        self.expand_path(dir);
-        Ok(path)
-    }
-
-    /// Crea la cartella `dir/name` e la espande. Errore se il nome non è valido o se esiste già.
-    pub fn create_dir(&mut self, dir: &Path, name: &str) -> Result<PathBuf, String> {
-        let name = valid_name(name)?;
-        let path = dir.join(name);
-        std::fs::create_dir(&path).map_err(|e| crate::entity::i18n::fill("Impossibile creare la cartella:\n{}", &[&e.to_string()]))?;
-        self.refresh();
-        self.expand_path(dir);
-        self.expand_path(&path);
-        Ok(path)
-    }
-
-    /// Rinomina `path` dentro la stessa cartella. Errore se il nome non è valido o se la
-    /// destinazione esiste (a parte il cambio di sole maiuscole/minuscole).
-    pub fn rename(&mut self, path: &Path, name: &str) -> Result<PathBuf, String> {
-        let name = valid_name(name)?;
-        let parent = path.parent().ok_or("cartella sconosciuta")?;
-        let target = parent.join(name);
-        let same = target.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase();
-        if target.as_path() != path && !same && target.exists() {
-            return Err(crate::entity::i18n::fill("Esiste già «{}».", &[name]));
-        }
-        std::fs::rename(path, &target).map_err(|e| crate::entity::i18n::fill("Impossibile rinominare:\n{}", &[&e.to_string()]))?;
-        self.refresh();
-        Ok(target)
-    }
-
-    /// Elimina `path`; le cartelle con tutto il loro contenuto.
-    pub fn delete(&mut self, path: &Path) -> Result<(), String> {
-        let meta = std::fs::symlink_metadata(path).map_err(|e| crate::entity::i18n::fill("Impossibile eliminare:\n{}", &[&e.to_string()]))?;
-        let r = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
-        r.map_err(|e| crate::entity::i18n::fill("Impossibile eliminare:\n{}", &[&e.to_string()]))?;
-        self.refresh();
-        Ok(())
     }
 
     /// Vero se fra i percorsi toccati (creati, eliminati, rinominati) ce n'è uno in una cartella
@@ -179,28 +200,18 @@ impl Tree {
         if self.root.as_os_str().is_empty() {
             return false;
         }
-        paths.iter().any(|p| {
-            p.parent().is_some_and(|parent| parent == self.root || self.entries.iter().any(|e| e.expanded && e.path == parent))
-        })
+        let open: HashSet<&Path> = self.entries.iter().filter(|e| e.expanded).map(|e| e.path.as_path()).collect();
+        paths.iter().any(|p| p.parent().is_some_and(|parent| parent == self.root || open.contains(parent)))
     }
 
-    /// Espande la cartella `path` se è già nell'albero ed è chiusa.
-    pub fn expand_path(&mut self, path: &Path) {
-        if let Some(i) = self.entries.iter().position(|e| e.path == path && e.dir && !e.expanded) {
-            self.expand(i);
-        }
-    }
-
-    /// Espande ricorsivamente tutte le cartelle sotto la radice (le `HIDDEN` non compaiono mai
-    /// nell'albero, quindi restano escluse). Si ferma quando l'albero raggiunge `MAX_EXPAND_ALL`
-    /// righe, per non bloccare la UI su alberi enormi.
-    pub fn expand_all(&mut self) {
-        let mut i = 0;
-        while i < self.entries.len() && self.entries.len() < MAX_EXPAND_ALL {
-            if self.entries[i].dir && !self.entries[i].expanded {
-                self.expand(i);
+    /// Segna espansa la cartella `path` se è una riga chiusa: vero se i figli sono da leggere.
+    pub fn mark_expanded(&mut self, path: &Path) -> bool {
+        match self.entries.iter_mut().find(|e| e.dir && !e.expanded && e.path == path) {
+            Some(e) => {
+                e.expanded = true;
+                true
             }
-            i += 1;
+            None => false,
         }
     }
 
@@ -214,18 +225,22 @@ impl Tree {
         self.prune_selection();
     }
 
-    /// Rende visibile `path`: espande le cartelle antenate e restituisce l'indice della riga.
-    /// `None` se `path` è fuori dalla radice o non è raggiungibile (es. dentro una cartella nascosta).
-    pub fn reveal(&mut self, path: &Path) -> Option<usize> {
+    /// Cartelle da aprire, dalla più esterna, perché `path` diventi una riga. `None` se `path` è
+    /// la radice o ne è fuori.
+    pub fn ancestors_of(&self, path: &Path) -> Option<Vec<PathBuf>> {
         let rel = path.strip_prefix(&self.root).ok()?;
-        let mut cur = self.root.clone();
         let mut comps: Vec<_> = rel.components().collect();
-        comps.pop();
-        for c in comps {
-            cur.push(c);
-            self.expand_path(&cur);
-        }
-        self.entries.iter().position(|e| e.path == path)
+        comps.pop()?;
+        let mut cur = self.root.clone();
+        Some(
+            comps
+                .into_iter()
+                .map(|c| {
+                    cur.push(c);
+                    cur.clone()
+                })
+                .collect(),
+        )
     }
 
     // ---------- selezione ----------
@@ -332,6 +347,38 @@ impl Tree {
     }
 }
 
+/// Crea un file vuoto `dir/name`. Errore se il nome non è valido o se esiste già.
+pub fn create_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = dir.join(valid_name(name)?);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| crate::entity::i18n::fill("Impossibile creare il file:\n{}", &[&e.to_string()]))?;
+    Ok(path)
+}
+
+/// Crea la cartella `dir/name`. Errore se il nome non è valido o se esiste già.
+pub fn create_dir(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = dir.join(valid_name(name)?);
+    std::fs::create_dir(&path).map_err(|e| crate::entity::i18n::fill("Impossibile creare la cartella:\n{}", &[&e.to_string()]))?;
+    Ok(path)
+}
+
+/// Rinomina `path` dentro la stessa cartella. Errore se il nome non è valido o se la
+/// destinazione esiste (a parte il cambio di sole maiuscole/minuscole).
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = valid_name(name)?;
+    let parent = path.parent().ok_or("cartella sconosciuta")?;
+    let target = parent.join(name);
+    let same = target.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase();
+    if target.as_path() != path && !same && target.exists() {
+        return Err(crate::entity::i18n::fill("Esiste già «{}».", &[name]));
+    }
+    std::fs::rename(path, &target).map_err(|e| crate::entity::i18n::fill("Impossibile rinominare:\n{}", &[&e.to_string()]))?;
+    Ok(target)
+}
+
 /// Nome di file/cartella valido (solo nome, niente percorso): restituisce il nome senza spazi
 /// ai lati.
 pub fn valid_name(name: &str) -> Result<&str, String> {
@@ -360,9 +407,43 @@ pub fn valid_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+/// Legge le cartelle di `req` (bloccante: va chiamata da un thread di lavoro). `go_on` falso
+/// interrompe la lettura, quando il risultato non serve più.
+pub fn read(req: &Request, go_on: &dyn Fn() -> bool) -> Listing {
+    let mut out = Listing { root: req.root.clone(), dirs: HashMap::new() };
+    if req.all {
+        // Dall'alto in basso come le righe: oltre il limite restano chiuse le ultime.
+        let mut rows = 0;
+        let mut todo = vec![req.root.clone()];
+        while let Some(d) = todo.pop() {
+            if !go_on() || rows >= MAX_EXPAND_ALL {
+                break;
+            }
+            let list = read_children(&d);
+            if let Ok(l) = &list {
+                rows += l.len();
+                todo.extend(l.iter().rev().filter(|e| e.dir).map(|e| e.path.clone()));
+            }
+            out.dirs.insert(d, list);
+        }
+    }
+    for d in &req.dirs {
+        // Con la radice non leggibile (condivisione sparita) le altre farebbero solo perdere tempo.
+        if !go_on() || matches!(out.dirs.get(&req.root), Some(Err(_))) {
+            break;
+        }
+        if !out.dirs.contains_key(d) {
+            out.dirs.insert(d.clone(), read_children(d));
+        }
+    }
+    out
+}
+
 /// Figli di una cartella: prima le cartelle, poi i file, in ordine alfabetico (senza maiuscole).
-fn read_children(dir: &Path, depth: usize) -> std::io::Result<Vec<Entry>> {
-    let mut out: Vec<Entry> = std::fs::read_dir(dir)?
+/// La profondità la mette [`Tree::apply`].
+fn read_children(dir: &Path) -> Result<Vec<Entry>, String> {
+    let mut out: Vec<Entry> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .take(MAX_ENTRIES)
         .filter_map(|e| {
@@ -373,11 +454,57 @@ fn read_children(dir: &Path, depth: usize) -> std::io::Result<Vec<Entry>> {
             if is_dir && HIDDEN.contains(&name.as_str()) {
                 return None;
             }
-            Some(Entry { path: e.path(), name, depth, dir: is_dir, expanded: false })
+            Some(Entry { path: e.path(), name, depth: 0, dir: is_dir, expanded: false })
         })
         .collect();
-    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
     Ok(out)
+}
+
+/// Letture immediate per i test: nell'app passano sempre da un thread.
+#[cfg(test)]
+impl Tree {
+    fn load(&mut self, dirs: Vec<PathBuf>, all: bool, open: impl Fn(&Path) -> bool) {
+        let listing = read(&Request { root: self.root.clone(), dirs, all }, &|| true);
+        self.apply(listing, open);
+    }
+
+    pub fn set_root(&mut self, root: &Path) {
+        if self.begin_root(root) {
+            self.refresh();
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        let mut dirs = vec![self.root.clone()];
+        dirs.extend(self.expanded_dirs());
+        self.load(dirs, false, |_| false);
+    }
+
+    pub fn activate(&mut self, i: usize) -> Option<PathBuf> {
+        match self.press(i)? {
+            Press::File(p) => return Some(p),
+            Press::Opened(p) => self.load(vec![p], false, |_| false),
+            Press::Closed(_) => {}
+        }
+        None
+    }
+
+    pub fn expand_path(&mut self, path: &Path) {
+        if self.mark_expanded(path) {
+            self.load(vec![path.to_path_buf()], false, |_| false);
+        }
+    }
+
+    pub fn expand_all(&mut self) {
+        self.load(Vec::new(), true, |_| true);
+    }
+
+    pub fn reveal(&mut self, path: &Path) -> Option<usize> {
+        let dirs = self.ancestors_of(path)?;
+        self.load(dirs.clone(), false, |p| dirs.iter().any(|d| d == p));
+        self.row_of(path)
+    }
 }
 
 #[cfg(test)]
@@ -462,36 +589,107 @@ mod tests {
     }
 
     #[test]
-    fn create_rename_delete() {
+    fn create_and_rename() {
+        let base = temp_tree();
+        let f = create_file(&base, " nuovo.txt ").unwrap();
+        assert_eq!(f, base.join("nuovo.txt"));
+        assert!(f.is_file());
+        // Nomi non validi o già esistenti: rifiutati.
+        assert!(create_file(&base, "a/b.txt").is_err());
+        assert!(create_file(&base, "nuovo.txt").is_err());
+        assert!(create_file(&base, "CON").is_err());
+        assert!(create_file(&base, "x.").is_err());
+        let d = create_dir(&base, "nuova").unwrap();
+        assert!(d.is_dir());
+        assert!(create_dir(&base, "nuova").is_err());
+        let inner = create_file(&d, "dentro.txt").unwrap();
+        let r = rename(&inner, "rinominato.txt").unwrap();
+        assert_eq!(r, d.join("rinominato.txt"));
+        assert!(r.exists() && !inner.exists());
+        // La destinazione esistente non viene sovrascritta.
+        create_file(&d, "altro.txt").unwrap();
+        assert!(rename(&r, "altro.txt").is_err());
+        assert!(r.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn names(t: &Tree) -> Vec<&str> {
+        t.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    /// Lettura partita con `dirs` e non ancora applicata.
+    fn reading(t: &Tree, dirs: Vec<PathBuf>, all: bool) -> Listing {
+        read(&Request { root: t.root.clone(), dirs, all }, &|| true)
+    }
+
+    /// Mentre si leggeva, l'utente ha chiuso, aperto e selezionato: vince quello che vede.
+    #[test]
+    fn late_listing_respects_what_the_user_did_meanwhile() {
+        let base = temp_tree();
+        std::fs::write(base.join("A_dir").join("dentro.txt"), "x").unwrap();
+        let (a, b) = (base.join("A_dir"), base.join("b_dir"));
+        let mut t = Tree::default();
+        t.set_root(&base);
+        t.activate(1); // apre b_dir
+        std::fs::write(base.join("nuovo.txt"), "x").unwrap();
+        let late = reading(&t, vec![base.clone(), b.clone()], false);
+        // Nel frattempo: chiude b_dir, apre A_dir (figli ancora da leggere), seleziona e scorre.
+        assert_eq!(t.press(1), Some(Press::Closed(b.clone())));
+        assert_eq!(t.press(0), Some(Press::Opened(a.clone())));
+        assert!(t.entries[0].expanded && names(&t) == ["A_dir", "b_dir", "a.md", "B.rs", "z.txt"]);
+        t.select_path(&base.join("z.txt"));
+        t.scroll = 2;
+        t.apply(late, |_| false);
+        assert_eq!(names(&t), ["A_dir", "b_dir", "a.md", "B.rs", "nuovo.txt", "z.txt"]);
+        assert!(t.entries[0].expanded && !t.entries[1].expanded);
+        assert_eq!((t.scroll, names_of(&t)), (2, vec!["z.txt".to_string()]));
+        // Arrivano i figli di A_dir: solo quella cartella cambia.
+        let l = reading(&t, vec![a], false);
+        t.apply(l, |_| false);
+        assert_eq!(names(&t), ["A_dir", "dentro.txt", "b_dir", "a.md", "B.rs", "nuovo.txt", "z.txt"]);
+        assert_eq!(t.entries[1].depth, 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn listing_of_another_root_is_discarded() {
         let base = temp_tree();
         let mut t = Tree::default();
         t.set_root(&base);
-        let f = t.create_file(&base, " nuovo.txt ").unwrap();
-        assert_eq!(f, base.join("nuovo.txt"));
-        assert!(t.entries.iter().any(|e| e.name == "nuovo.txt"));
-        // Nomi non validi o già esistenti: rifiutati.
-        assert!(t.create_file(&base, "a/b.txt").is_err());
-        assert!(t.create_file(&base, "nuovo.txt").is_err());
-        assert!(t.create_file(&base, "CON").is_err());
-        assert!(t.create_file(&base, "x.").is_err());
-        let d = t.create_dir(&base, "nuova").unwrap();
-        assert!(d.is_dir());
-        assert!(t.entries.iter().any(|e| e.name == "nuova" && e.expanded), "la cartella nuova si espande");
-        // Dentro una cartella espansa.
-        let inner = t.create_file(&d, "dentro.txt").unwrap();
-        assert!(t.entries.iter().any(|e| e.name == "dentro.txt"));
-        let r = t.rename(&inner, "rinominato.txt").unwrap();
-        assert_eq!(r, d.join("rinominato.txt"));
-        assert!(r.exists() && !inner.exists());
-        assert!(t.entries.iter().any(|e| e.name == "rinominato.txt"));
-        // La destinazione esistente non viene sovrascritta.
-        t.create_file(&d, "altro.txt").unwrap();
-        assert!(t.rename(&r, "altro.txt").is_err());
-        assert!(r.exists());
-        t.delete(&d).unwrap();
-        assert!(!d.exists() && !r.exists());
-        t.delete(&f).unwrap();
-        assert!(!f.exists());
+        let late = reading(&t, vec![base.clone()], false);
+        assert!(!t.begin_root(&base), "stessa radice: niente da rileggere");
+        assert!(t.begin_root(&base.join("b_dir")));
+        assert!(t.entries.is_empty() && t.error.is_none());
+        t.apply(late, |_| true);
+        assert!(t.entries.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn expand_all_can_skip_folders_and_stop() {
+        let base = temp_tree();
+        let mut t = Tree::default();
+        t.set_root(&base);
+        // b_dir chiusa dall'utente mentre si leggeva tutto: resta chiusa.
+        let l = reading(&t, Vec::new(), true);
+        t.apply(l, |p| p != base.join("b_dir"));
+        assert_eq!(names(&t), ["A_dir", "b_dir", "a.md", "B.rs", "z.txt"]);
+        assert!(t.entries[0].expanded && !t.entries[1].expanded);
+        // Lavoro abbandonato: non legge più niente.
+        assert!(read(&Request { root: base.clone(), dirs: vec![base.clone()], all: true }, &|| false).dirs.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn removed_rows_take_their_content_away() {
+        let base = temp_tree();
+        let mut t = Tree::default();
+        t.set_root(&base);
+        t.expand_all();
+        t.select_all();
+        t.remove_rows(&[base.join("b_dir"), base.join("a.md")]);
+        assert_eq!(names(&t), ["A_dir", "B.rs", "z.txt"]);
+        assert_eq!(t.selection_len(), 3);
         let _ = std::fs::remove_dir_all(&base);
     }
 

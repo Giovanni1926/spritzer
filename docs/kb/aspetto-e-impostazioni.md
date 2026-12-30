@@ -1,5 +1,9 @@
 # Aspetto e impostazioni
 
+L'interfaccia è a schede in stile shadcn/ui: pane, menu e pannelli hanno angoli arrotondati e
+bordi sottili su un fondo di un tono appena diverso; pulsanti a contorno (pieno solo quello
+principale), anello sfumato sul campo che ha il focus, testo da 13 DIP in Segoe UI Variable.
+
 ## Pannello impostazioni
 
 - `Ctrl+,`, `Ctrl+B ,` o l'ingranaggio. Schede «Generali», «Linux sandbox», «SSH», «SQL»
@@ -117,7 +121,9 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 
 ## Temi
 
-53 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ). In
+55 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ, e «Zinc» e «Zinc
+Light», neutri e monocromi in stile shadcn/ui). «Zinc» è il tema di una nuova installazione; chi
+ha già scelto un tema lo tiene. In
 Impostazioni › Aspetto ci sono quattro righe: «Tema dell'app», «Tema del terminale», «Tema
 dell'editor» e «Tema delle conversazioni».
 

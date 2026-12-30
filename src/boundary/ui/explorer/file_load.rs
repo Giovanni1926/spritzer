@@ -45,6 +45,8 @@ pub(super) struct DiffJob {
 #[derive(Debug)]
 pub(super) enum LoadError {
     Io(String),
+    /// Il file non esiste (o non è un file), con l'errore di lettura.
+    Missing(String),
     Binary,
 }
 
@@ -157,7 +159,7 @@ impl Loader {
 }
 
 fn run_editor(job: EditorJob) -> Result<EditorContent, LoadError> {
-    let bytes = std::fs::read(&job.path).map_err(|e| LoadError::Io(e.to_string()))?;
+    let bytes = std::fs::read(&job.path).map_err(|e| if job.path.is_file() { LoadError::Io(e.to_string()) } else { LoadError::Missing(e.to_string()) })?;
     let (decoded, auto) = match job.reopen {
         Some(enc) => {
             let auto = encoding::detect_encoding(&bytes, job.default).ok();
@@ -176,7 +178,7 @@ fn run_diff(job: DiffJob) -> diff::Data {
 
 fn load_error_message(err: &LoadError) -> String {
     match err {
-        LoadError::Io(e) => crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[e]),
+        LoadError::Io(e) | LoadError::Missing(e) => crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[e]),
         LoadError::Binary => crate::entity::i18n::tr("Il file sembra binario: non può essere aperto nell'editor.").to_string(),
     }
 }
@@ -263,6 +265,8 @@ impl Explorer {
                 }
             }
         });
+        // Tab ricordata dal workspace il cui file non c'è più: si chiude senza dire niente.
+        let restored = self.restored.iter().position(|r| *r == id).map(|i| self.restored.swap_remove(i)).is_some();
         match outcome {
             Some(EditorOutcome::Applied { reopen: Some((path, enc, auto)) }) => {
                 // Si ricorda solo se diversa da quella che il rilevamento darebbe al file.
@@ -286,7 +290,9 @@ impl Explorer {
                         self.blur();
                         self.drag = super::Drag::None;
                     }
-                    message(self.win, self.theme, &load_error_message(&err), MessageKind::Error);
+                    if !(restored && matches!(err, LoadError::Missing(_))) {
+                        message(self.win, self.theme, &load_error_message(&err), MessageKind::Error);
+                    }
                 }
             }
         }
@@ -432,12 +438,12 @@ mod tests {
         let errs: Vec<String> = done
             .into_iter()
             .map(|d| match d {
-                Done::Editor { result: Err(LoadError::Io(e)), .. } => format!("io:{e}"),
+                Done::Editor { result: Err(LoadError::Missing(e)), .. } => format!("manca:{e}"),
                 Done::Editor { result: Err(LoadError::Binary), .. } => "binary".into(),
                 _ => "ok".into(),
             })
             .collect();
-        assert!(errs.iter().any(|e| e.starts_with("io:")));
+        assert!(errs.iter().any(|e| e.starts_with("manca:")));
         assert!(errs.iter().any(|e| e == "binary"));
         let _ = std::fs::remove_dir_all(&dir);
     }

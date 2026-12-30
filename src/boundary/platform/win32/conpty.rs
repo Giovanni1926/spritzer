@@ -2,18 +2,20 @@
 //!
 //! Schema: due pipe anonime (input e output), `CreatePseudoConsole` sui loro estremi lato
 //! console, `CreateProcessW` con `STARTUPINFOEXW` e l'attributo `PSEUDOCONSOLE`. L'output si
-//! legge in un thread dedicato; un secondo thread aspetta la fine del processo. Tutti i
+//! legge in un thread dedicato; un secondo thread aspetta la fine del processo; un terzo scrive
+//! l'input, preso da una coda: chi scrive (il thread UI) non aspetta mai la console. Tutti i
 //! processi finiscono in un Job Object con `KILL_ON_JOB_CLOSE`: muoiono con spritzer anche se
 //! spritzer va in crash.
 
 use crate::control::pty::{Event, Inbox};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use windows::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
 use windows::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole};
 use windows::Win32::System::JobObjects::{
@@ -39,8 +41,14 @@ const TERM_ENV: [(&str, &str); 4] = [
 /// Variabili ereditate da togliere: indicherebbero ai programmi un terminale diverso.
 const DROP_ENV: [&str; 2] = ["WT_SESSION", "WT_PROFILE_ID"];
 
-/// Buffer della pipe di input: abbastanza grande per incollare testo senza bloccare la UI.
+/// Buffer della pipe di input.
 const INPUT_PIPE_SIZE: u32 = 128 * 1024;
+/// Input in coda oltre il quale un thread di lavoro che scrive (caricamento di file) aspetta che
+/// la console smaltisca: la coda non cresce quanto il file.
+const INPUT_HIGH_WATER: usize = 256 * 1024;
+/// Input in coda oltre il quale anche il thread UI viene rifiutato: una console che non legge più
+/// non deve far crescere la memoria senza fine.
+const INPUT_MAX_QUEUED: usize = 64 << 20;
 const READ_BUF: usize = 16 * 1024;
 /// Stack dei thread per pane: fanno solo I/O bloccante.
 const THREAD_STACK: usize = 64 * 1024;
@@ -104,11 +112,112 @@ pub struct Spawn<'a> {
     pub env: &'a [(&'a str, String)],
 }
 
+/// Stato della coda dell'input.
+#[derive(Default)]
+struct InputState {
+    chunks: VecDeque<Vec<u8>>,
+    /// Byte in coda, compreso il blocco che il thread sta scrivendo.
+    bytes: usize,
+    /// Pane chiuso o pipe rotta: non si accetta altro.
+    closed: bool,
+}
+
+/// Coda dell'input verso la pseudo console. `WriteFile` sulla pipe si ferma finché la console
+/// non legge (console occupata, programma fermo, testo incollato più grande del buffer): fatta
+/// dal thread UI bloccherebbe la finestra, quindi la fa un thread per pane che prende da qui.
+#[derive(Default)]
+struct InputQueue {
+    state: Mutex<InputState>,
+    /// C'è input da scrivere, o la coda è stata chiusa.
+    ready: Condvar,
+    /// La coda è scesa: chi aspettava spazio può riprovare.
+    space: Condvar,
+}
+
+impl InputQueue {
+    fn lock(&self) -> MutexGuard<'_, InputState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Accoda `bytes` nell'ordine di arrivo. Con `wait` (thread di lavoro) aspetta che la coda
+    /// scenda sotto [`INPUT_HIGH_WATER`]; senza (thread UI) non aspetta mai.
+    fn push(&self, bytes: &[u8], wait: bool) -> io::Result<()> {
+        // Chi smaltisce l'output scrive le risposte del terminale a ogni pezzo, quasi sempre
+        // vuote: niente lucchetto né risveglio del thread per quelle.
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let mut q = self.lock();
+        while wait && !q.closed && q.bytes > INPUT_HIGH_WATER {
+            q = self.space.wait(q).unwrap_or_else(|e| e.into_inner());
+        }
+        if q.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        if q.bytes + bytes.len() > INPUT_MAX_QUEUED {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "il programma non legge l'input"));
+        }
+        q.bytes += bytes.len();
+        q.chunks.push_back(bytes.to_vec());
+        drop(q);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    fn close(&self) {
+        self.lock().closed = true;
+        self.ready.notify_all();
+        self.space.notify_all();
+    }
+
+    /// Corpo del thread di scrittura: un blocco alla volta, finché la coda non viene chiusa o
+    /// la pipe si rompe (la console è stata chiusa).
+    fn run(&self, mut pipe: File) {
+        loop {
+            let mut q = self.lock();
+            while q.chunks.is_empty() && !q.closed {
+                q = self.ready.wait(q).unwrap_or_else(|e| e.into_inner());
+            }
+            let Some(chunk) = q.chunks.pop_front() else { return };
+            drop(q);
+            let ok = pipe.write_all(&chunk).is_ok();
+            let mut q = self.lock();
+            q.bytes = q.bytes.saturating_sub(chunk.len());
+            if !ok {
+                q.closed = true;
+                q.chunks.clear();
+                q.bytes = 0;
+            }
+            drop(q);
+            self.space.notify_all();
+            if !ok {
+                return;
+            }
+        }
+    }
+}
+
+/// Scrittore dell'input per un thread di lavoro che invia molti dati (caricamento di file): passa
+/// dalla stessa coda del thread UI, quindi l'ordine fra i due resta quello delle chiamate, e
+/// aspetta quando la console non smaltisce.
+pub struct Writer(Arc<InputQueue>);
+
+impl Write for Writer {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.push(buf, true)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Un processo nella sua pseudo console. Il drop termina il processo e chiude la console.
 pub struct Pty {
     hpc: HPCON,
     process: OwnedHandle,
-    input: File,
+    input: Arc<InputQueue>,
     pub pid: u32,
     /// Pane in chiusura: i thread scartano l'output invece di accodarlo.
     stop: Arc<AtomicBool>,
@@ -138,7 +247,12 @@ impl Pty {
         drop(owned(pi.hThread));
 
         let stop = Arc::new(AtomicBool::new(false));
-        let pty = Self { hpc, process, input: File::from(in_write), pid: pi.dwProcessId, stop: stop.clone() };
+        let input = Arc::new(InputQueue::default());
+        let pty = Self { hpc, process, input: input.clone(), pid: pi.dwProcessId, stop: stop.clone() };
+
+        // L'estremo di scrittura appartiene al thread: si chiude quando il thread finisce.
+        let pipe = File::from(in_write);
+        std::thread::Builder::new().name(format!("pty-write-{key}")).stack_size(THREAD_STACK).spawn(move || input.run(pipe))?;
 
         let mut output = File::from(out_read);
         let (q, s) = (inbox.clone(), stop.clone());
@@ -167,18 +281,20 @@ impl Pty {
         Ok(pty)
     }
 
-    /// Scrive input (tasti, incolla, risposte del terminale) al programma.
+    /// Accoda input (tasti, incolla, risposte del terminale) per il programma e ritorna subito:
+    /// lo scrive il thread del pane, nell'ordine delle chiamate. Errore se la console è chiusa
+    /// o se non legge più da così tanto che la coda è piena.
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty() {
             return Ok(());
         }
-        (&self.input).write_all(bytes)
+        self.input.push(bytes, false)
     }
 
-    /// Copia dell'estremo di scrittura, per un thread che invia molti dati (caricamento di file)
-    /// senza bloccare la UI.
-    pub fn input_writer(&self) -> io::Result<File> {
-        self.input.try_clone()
+    /// Scrittore per un thread che invia molti dati (caricamento di file): stessa coda di
+    /// [`Pty::write`], con attesa quando la console non smaltisce.
+    pub fn input_writer(&self) -> io::Result<Writer> {
+        Ok(Writer(self.input.clone()))
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -190,14 +306,21 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        // SAFETY: handle e console sono validi finché esiste `self`; dopo ClosePseudoConsole
-        // `hpc` non viene più usata. Il lettore continua a svuotare l'output, quindi la
-        // chiusura non può bloccarsi.
+        self.input.close();
+        // SAFETY: l'handle del processo è valido finché esiste `self`.
         unsafe {
             if WaitForSingleObject(raw(&self.process), 0) == WAIT_TIMEOUT {
                 let _ = TerminateProcess(raw(&self.process), 1);
             }
-            ClosePseudoConsole(self.hpc);
+        }
+        // `ClosePseudoConsole` può aspettare che conhost finisca (sulle versioni di Windows prima
+        // della 24H2 aspetta sempre): si chiude su un thread, così chiudere un pane o tutta la
+        // finestra non ferma la UI. Il lettore continua a svuotare l'output fino a EOF.
+        let hpc = self.hpc.0 as usize;
+        // SAFETY: `hpc` è valida e da qui in poi la usa solo questa chiamata, una volta sola.
+        let close = move || unsafe { ClosePseudoConsole(HPCON(hpc as _)) };
+        if std::thread::Builder::new().name("pty-close".into()).stack_size(THREAD_STACK).spawn(close).is_err() {
+            close();
         }
     }
 }
@@ -360,6 +483,43 @@ mod tests {
         assert_eq!(exited, Some(0));
         let text = String::from_utf8_lossy(&out);
         assert!(text.contains("spritzer-ok"), "{text:?}");
+    }
+
+    /// Scrivere molto più del buffer della pipe a un programma che non legge non ferma chi
+    /// scrive: l'input resta in coda e il pane si chiude lo stesso.
+    #[test]
+    fn write_never_blocks_the_caller() {
+        let inbox = Arc::new(Inbox::new(crate::control::input::Waker::default()));
+        let cwd = std::env::temp_dir();
+        let spec = Spawn { command_line: "cmd.exe /d /c ping -n 30 127.0.0.1", cwd: &cwd.to_string_lossy(), cols: 80, rows: 24, env: &[] };
+        let job = Job::new().ok();
+        let pty = Pty::spawn(&spec, job.as_ref(), inbox.clone(), 9).unwrap();
+        let block = vec![b'x'; 1 << 20];
+        let start = std::time::Instant::now();
+        for _ in 0..8 {
+            pty.write(&block).unwrap();
+        }
+        drop(pty);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    /// La coda tiene l'ordine, rifiuta dopo la chiusura e oltre il tetto.
+    #[test]
+    fn input_queue_order_and_limits() {
+        let q = InputQueue::default();
+        q.push(b"ab", false).unwrap();
+        q.push(b"cd", false).unwrap();
+        {
+            let s = q.lock();
+            assert_eq!(s.bytes, 4);
+            assert_eq!(s.chunks.iter().flatten().copied().collect::<Vec<u8>>(), b"abcd");
+        }
+        let big = vec![0u8; INPUT_MAX_QUEUED];
+        assert_eq!(q.push(&big, false).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        q.close();
+        assert_eq!(q.push(b"x", false).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        // Chi aspettava spazio si sblocca alla chiusura invece di restare fermo.
+        assert_eq!(q.push(b"x", true).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 
     /// Variabile che accende [`key_reader`] nel processo figlio.
