@@ -49,6 +49,11 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 ## Pane
 
 - Split verticale e orizzontale; il pane nuovo parte nella cartella del pane attivo.
+- Ogni pane è una scheda con gli angoli arrotondati, nel tema del terminale (intestazione
+  compresa), staccata dal fondo della finestra.
+- Un programma che stampa senza sosta non ferma la finestra: l'output si smaltisce a piccoli
+  giri e tasti e mouse passano sempre avanti. Lo stesso per un programma che non legge l'input:
+  ciò che scrivi resta in coda senza bloccare.
 - Focus con le frecce o con un click, ridimensionamento con `Alt`/`Ctrl`+frecce o trascinando i
   divisori, zoom, scambio, chiusura.
 - «Scambia» (`Ctrl+B o`, menu dell'intestazione compreso) resta come prima. Due terminali

@@ -1,9 +1,11 @@
 //! Osservatore di una cartella (e delle sue sottocartelle): `ReadDirectoryChangesW` in I/O
 //! sovrapposto su un thread dedicato, fermato da un evento. Riporta i percorsi creati,
 //! eliminati o rinominati (non le modifiche al contenuto dei file: all'albero non servono).
+//! Avvio e arresto non aspettano nulla: la cartella si apre nel thread (su una condivisione non
+//! raggiungibile ci vogliono secondi) e chi smette di osservare non attende che finisca.
 
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
+use std::sync::Arc;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
@@ -17,93 +19,92 @@ use windows::core::{HSTRING, PCWSTR};
 /// Dimensione del buffer delle notifiche (oltre, il sistema segnala «troppe modifiche»).
 const BUF_BYTES: usize = 64 * 1024;
 
+/// Evento di stop: lo tengono [`Watch`] e il thread, e l'handle si chiude con l'ultimo dei due.
+struct Stop(isize);
+
+impl Stop {
+    fn handle(&self) -> HANDLE {
+        HANDLE(self.0 as _)
+    }
+}
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        // SAFETY: nessun altro ha più l'handle.
+        unsafe {
+            let _ = CloseHandle(self.handle());
+        }
+    }
+}
+
 /// Cartella osservata: il thread si ferma quando l'oggetto viene distrutto.
 pub struct Watch {
-    stop: isize,
-    thread: Option<JoinHandle<()>>,
+    stop: Arc<Stop>,
 }
 
 /// Osserva `dir` e le sue sottocartelle. `on_change` riceve, per ogni lotto, i percorsi
 /// toccati; `None` quando le notifiche sono andate perse (buffer pieno): va riletto tutto.
-/// `None` se la cartella non si può aprire.
-pub fn watch(dir: &Path, mut on_change: Box<dyn FnMut(Option<Vec<PathBuf>>) + Send>) -> Option<Watch> {
+/// Torna subito: la cartella la apre il thread, e se non ci riesce non arriva nessuna notifica.
+/// Dopo la distruzione di [`Watch`] può arrivare ancora il lotto che era in consegna.
+/// `None` se non si può avviare il thread.
+pub fn watch(dir: &Path, on_change: Box<dyn FnMut(Option<Vec<PathBuf>>) + Send>) -> Option<Watch> {
     let root = dir.to_path_buf();
-    // SAFETY: chiamate Win32 con argomenti validi; gli handle si chiudono nel thread o in Drop.
-    let (handle, stop, event) = unsafe {
-        let handle = CreateFileW(
-            &HSTRING::from(dir.as_os_str()),
+    // SAFETY: evento anonimo; l'handle lo chiude `Stop`.
+    let stop = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.ok()?;
+    let stop = Arc::new(Stop(stop.0 as isize));
+    let seen = stop.clone();
+    std::thread::Builder::new().name("fswatch".into()).stack_size(64 * 1024).spawn(move || run(&root, &seen, on_change)).ok()?;
+    Some(Watch { stop })
+}
+
+/// Corpo del thread: apre la cartella e consegna i lotti finché non arriva lo stop.
+fn run(root: &Path, stop: &Stop, mut on_change: Box<dyn FnMut(Option<Vec<PathBuf>>) + Send>) {
+    // SAFETY: chiamate Win32 con argomenti validi; gli handle si chiudono in fondo.
+    let (handle, event) = unsafe {
+        let Ok(handle) = CreateFileW(
+            &HSTRING::from(root.as_os_str()),
             FILE_LIST_DIRECTORY.0,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             None,
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
             None,
-        )
-        .ok()?;
-        let Ok(stop) = CreateEventW(None, true, false, PCWSTR::null()) else {
-            let _ = CloseHandle(handle);
-            return None;
+        ) else {
+            return;
         };
         let Ok(event) = CreateEventW(None, true, false, PCWSTR::null()) else {
             let _ = CloseHandle(handle);
-            let _ = CloseHandle(stop);
-            return None;
+            return;
         };
-        (handle.0 as isize, stop.0 as isize, event.0 as isize)
+        (handle, event)
     };
-    // La prima lettura parte qui, prima di restituire: le modifiche fatte subito dopo
-    // `watch` non vanno perse. Buffer e OVERLAPPED stanno sul heap (indirizzi stabili) e
-    // passano al thread.
+    // Buffer e OVERLAPPED stanno sul heap (indirizzi stabili).
     let mut io = Box::new(Io { buf: vec![0u32; BUF_BYTES / 4], ov: OVERLAPPED::default() });
-    let armed = arm(HANDLE(handle as _), HANDLE(event as _), &mut io);
-    let thread = armed.then(|| {
-        std::thread::Builder::new()
-            .name("fswatch".into())
-            .stack_size(64 * 1024)
-            .spawn(move || {
-                let (handle, stop, event) = (HANDLE(handle as _), HANDLE(stop as _), HANDLE(event as _));
-                let mut io = io;
-                loop {
-                    let woke = unsafe { WaitForMultipleObjects(&[event, stop], false, INFINITE) };
-                    let mut bytes = 0u32;
-                    if woke != WAIT_OBJECT_0 {
-                        // Stop (o errore): si annulla la lettura e si attende che il sistema lasci il buffer.
-                        unsafe {
-                            let _ = CancelIoEx(handle, Some(&io.ov));
-                            let _ = GetOverlappedResult(handle, &io.ov, &mut bytes, true);
-                        }
-                        break;
-                    }
-                    if unsafe { GetOverlappedResult(handle, &io.ov, &mut bytes, false) }.is_err() {
-                        break;
-                    }
-                    let batch = (bytes > 0).then(|| parse(&io.buf, bytes as usize, &root));
-                    // Si riarma prima di consegnare, per non perdere le modifiche nel frattempo.
-                    let again = arm(handle, event, &mut io);
-                    on_change(batch);
-                    if !again {
-                        break;
-                    }
-                }
-                unsafe {
-                    let _ = CloseHandle(handle);
-                    let _ = CloseHandle(event);
-                }
-            })
-            .ok()
-    });
-    let thread = thread.flatten();
-    if thread.is_none() {
-        // SAFETY: il thread non è partito: si annulla l'eventuale lettura e si chiudono gli handle.
-        unsafe {
-            let _ = CancelIoEx(HANDLE(handle as _), None);
-            let _ = CloseHandle(HANDLE(handle as _));
-            let _ = CloseHandle(HANDLE(event as _));
-            let _ = CloseHandle(HANDLE(stop as _));
+    let mut armed = arm(handle, event, &mut io);
+    while armed {
+        // Lo stop per primo: con notifiche continue l'altro evento sarebbe sempre pronto.
+        let woke = unsafe { WaitForMultipleObjects(&[stop.handle(), event], false, INFINITE) };
+        let mut bytes = 0u32;
+        if woke.0 != WAIT_OBJECT_0.0 + 1 {
+            // Stop (o errore): si annulla la lettura e si attende che il sistema lasci il buffer.
+            unsafe {
+                let _ = CancelIoEx(handle, Some(&io.ov));
+                let _ = GetOverlappedResult(handle, &io.ov, &mut bytes, true);
+            }
+            break;
         }
-        return None;
+        if unsafe { GetOverlappedResult(handle, &io.ov, &mut bytes, false) }.is_err() {
+            break;
+        }
+        let batch = (bytes > 0).then(|| parse(&io.buf, bytes as usize, root));
+        // Si riarma prima di consegnare, per non perdere le modifiche nel frattempo.
+        armed = arm(handle, event, &mut io);
+        on_change(batch);
     }
-    Some(Watch { stop, thread })
+    unsafe {
+        let _ = CloseHandle(handle);
+        let _ = CloseHandle(event);
+    }
 }
 
 /// Buffer delle notifiche e stato dell'operazione sovrapposta di una lettura.
@@ -111,9 +112,6 @@ struct Io {
     buf: Vec<u32>,
     ov: OVERLAPPED,
 }
-
-// SAFETY: `Io` passa al thread di lavoro una volta sola e da lì non si sposta più.
-unsafe impl Send for Io {}
 
 /// Avvia una lettura delle modifiche (sovrapposta, completata da `event`). Falso se fallisce.
 fn arm(handle: HANDLE, event: HANDLE, io: &mut Io) -> bool {
@@ -160,16 +158,9 @@ fn parse(buf: &[u32], len: usize, root: &Path) -> Vec<PathBuf> {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        let stop = HANDLE(self.stop as _);
-        // SAFETY: l'evento resta valido finché il thread non è terminato.
+        // SAFETY: l'evento resta valido finché esiste `self.stop`. Il thread finisce da solo.
         unsafe {
-            let _ = SetEvent(stop);
-        }
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        unsafe {
-            let _ = CloseHandle(stop);
+            let _ = SetEvent(self.stop.handle());
         }
     }
 }

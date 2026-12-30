@@ -373,6 +373,8 @@ pub struct Worktree {
     pub detached: bool,
     pub locked: bool,
     pub prunable: bool,
+    /// La cartella non c'è più: lo controlla il thread git, così il menu non tocca il disco.
+    pub missing: bool,
 }
 
 impl Worktree {
@@ -498,7 +500,10 @@ struct State {
     want_status: bool,
     /// Cartelle dei workspace (branch nella sidebar).
     dirs: Vec<String>,
-    /// Risultati.
+    /// Cartella del workspace attivo (worktree del menu `▾`).
+    workspace: String,
+    /// Risultati. I worktree sono legati alla cartella per cui sono stati letti.
+    worktrees: (String, Vec<Worktree>),
     branches: HashMap<String, BranchInfo>,
     status: Option<Arc<RepoStatus>>,
     /// Controllo immediato richiesto (cartella cambiata, azione sul repository).
@@ -519,21 +524,23 @@ impl Monitor {
         Self { shared: Arc::default(), waker, started: false }
     }
 
-    /// Da chiamare a ogni disegno: cartella del pane attivo, se serve lo stato completo e
-    /// cartelle dei workspace di cui mostrare il branch. Economico se nulla cambia.
-    pub fn sync(&mut self, focus: &str, want_status: bool, dirs: Vec<String>) {
+    /// Da chiamare a ogni disegno: cartella del pane attivo, se serve lo stato completo, cartella
+    /// del workspace attivo (worktree) e cartelle dei workspace di cui mostrare il branch.
+    /// Economico se nulla cambia.
+    pub fn sync(&mut self, focus: &str, want_status: bool, workspace: &str, dirs: Vec<String>) {
         let (lock, cv) = &*self.shared;
         let mut s = lock.lock().unwrap();
-        if s.focus != focus || s.want_status != want_status || s.dirs != dirs {
-            if s.focus != focus || (want_status && !s.want_status) {
+        if s.focus != focus || s.want_status != want_status || s.workspace != workspace || s.dirs != dirs {
+            if s.focus != focus || s.workspace != workspace || (want_status && !s.want_status) {
                 s.kick = true;
             }
             s.focus = focus.to_string();
             s.want_status = want_status;
+            s.workspace = workspace.to_string();
             s.dirs = dirs;
             cv.notify_all();
         }
-        let idle = s.dirs.is_empty() && (!s.want_status || s.focus.is_empty());
+        let idle = s.idle();
         drop(s);
         if !idle && !self.started {
             self.started = true;
@@ -555,6 +562,13 @@ impl Monitor {
         self.shared.0.lock().unwrap().branches.get(dir).cloned()
     }
 
+    /// Worktree del repository di `dir` dall'ultima lettura del thread (nessun processo): vuoto
+    /// se `dir` non è la cartella del workspace attivo, non è un repository o non è ancora letta.
+    pub fn worktrees(&self, dir: &str) -> Vec<Worktree> {
+        let s = self.shared.0.lock().unwrap();
+        if s.worktrees.0 == dir { s.worktrees.1.clone() } else { Vec::new() }
+    }
+
     /// Stato della cartella del pane attivo, se è in un repository.
     pub fn status(&self) -> Option<Arc<RepoStatus>> {
         self.shared.0.lock().unwrap().status.clone()
@@ -569,10 +583,35 @@ impl Drop for Monitor {
     }
 }
 
+impl State {
+    /// Niente da osservare: il thread attende senza timeout.
+    fn idle(&self) -> bool {
+        self.dirs.is_empty() && self.workspace.is_empty() && (!self.want_status || self.focus.is_empty())
+    }
+}
+
+/// Impronta dei worktree di un repository: cambia quando uno nasce, sparisce, si sposta o cambia
+/// branch. Solo letture di file, così `git worktree list` parte solo quando serve.
+fn worktree_stamp(common_dir: &Path) -> String {
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let mut stamp = read(common_dir.join("HEAD"));
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(common_dir.join("worktrees")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    dirs.sort();
+    for d in dirs {
+        let gitdir = read(d.join("gitdir"));
+        let there = Path::new(gitdir.trim()).exists();
+        let locked = d.join("locked").exists();
+        stamp.push_str(&format!("\0{}|{}|{gitdir}|{there}|{locked}", d.display(), read(d.join("HEAD"))));
+    }
+    stamp
+}
+
 fn worker(shared: Shared, waker: Waker) {
     let (lock, cv) = &*shared;
     // Repository di ogni cartella vista (None = non è un repository: si riprova dopo RECHECK).
     let mut repos: HashMap<String, (Option<Repo>, Instant)> = HashMap::new();
+    // Ultimo elenco dei worktree per cartella comune, con la sua impronta.
+    let mut lists: HashMap<PathBuf, (String, Vec<Worktree>)> = HashMap::new();
     let mut repo_of = |dir: &str| -> Option<Repo> {
         let fresh = repos.get(dir).is_some_and(|(r, at)| r.is_some() || at.elapsed() < RECHECK);
         if !fresh {
@@ -581,15 +620,15 @@ fn worker(shared: Shared, waker: Waker) {
         repos[dir].0.clone()
     };
     loop {
-        let (focus, want_status, dirs) = {
+        let (focus, want_status, workspace, dirs) = {
             let mut s = lock.lock().unwrap();
             let mut timed_out = false;
             loop {
                 if s.quit {
                     return;
                 }
-                // Niente da osservare (sidebar ed explorer nascosti): si attende senza timeout.
-                let idle = s.dirs.is_empty() && (!s.want_status || s.focus.is_empty());
+                // Niente da osservare (nessuna cartella): si attende senza timeout.
+                let idle = s.idle();
                 if !idle && (s.kick || timed_out) {
                     break;
                 }
@@ -602,8 +641,24 @@ fn worker(shared: Shared, waker: Waker) {
                 }
             }
             s.kick = false;
-            (s.focus.clone(), s.want_status, s.dirs.clone())
+            (s.focus.clone(), s.want_status, s.workspace.clone(), s.dirs.clone())
         };
+
+        // Prima i worktree: il menu `▾` non deve aspettare un `git status` lungo.
+        let mut found = Vec::new();
+        if let Some(r) = (!workspace.is_empty()).then(|| repo_of(&workspace)).flatten() {
+            let stamp = worktree_stamp(&r.common_dir);
+            if lists.get(&r.common_dir).is_none_or(|(s, _)| *s != stamp)
+                && let Ok(list) = worktrees(&r.root)
+            {
+                lists.insert(r.common_dir.clone(), (stamp, list));
+            }
+            found = lists.get(&r.common_dir).map(|(_, l)| l.clone()).unwrap_or_default();
+            for w in &mut found {
+                w.missing = !w.path.is_dir();
+            }
+        }
+        lock.lock().unwrap().worktrees = (workspace, found);
 
         let mut branches = HashMap::new();
         for d in &dirs {
@@ -637,6 +692,98 @@ fn worker(shared: Shared, waker: Waker) {
         if changed {
             waker.wake(Wake::Git);
         }
+    }
+}
+
+// ---------- lavori lunghi sui worktree ----------
+
+/// Esito di un lavoro di [`Jobs`].
+#[derive(Debug)]
+pub enum Done {
+    /// Nuovo worktree: radice principale e cartella creata; `None` = `cwd` non è un repository.
+    Added { branch: String, result: Option<Result<(PathBuf, PathBuf), String>> },
+    /// Il worktree di un workspace chiuso è senza modifiche?
+    Checked { dir: String, tag: WorktreeTag, clean: Result<bool, String> },
+    Removed { dir: String, result: Result<(), String> },
+}
+
+/// Comandi git lenti, ognuno su un thread suo: l'esito si prende con [`Jobs::take`] al risveglio.
+pub struct Jobs {
+    done: Arc<Mutex<std::collections::VecDeque<Done>>>,
+    waker: Waker,
+}
+
+impl Jobs {
+    pub fn new(waker: Waker) -> Self {
+        Self { done: Arc::default(), waker }
+    }
+
+    /// Prossimo esito arrivato.
+    pub fn take(&self) -> Option<Done> {
+        self.done.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+    }
+
+    /// Esegue `work` su un thread; se non parte, l'esito è `failed`.
+    fn run(&self, wake: Wake, work: impl FnOnce() -> Done + Send + 'static, failed: impl FnOnce(String) -> Done) {
+        let (done, waker) = (self.done.clone(), self.waker.clone());
+        let spawned = std::thread::Builder::new().name("git-job".into()).spawn(move || {
+            let res = work();
+            done.lock().unwrap_or_else(|e| e.into_inner()).push_back(res);
+            waker.wake(wake);
+        });
+        if let Err(e) = spawned {
+            self.done.lock().unwrap_or_else(|e| e.into_inner()).push_back(failed(e.to_string()));
+            self.waker.wake(wake);
+        }
+    }
+
+    /// `git worktree add` del branch nella cartella proposta accanto al repository di `cwd`.
+    pub fn add(&self, cwd: PathBuf, branch: String) {
+        let b = branch.clone();
+        self.run(
+            Wake::Git,
+            move || {
+                let result = repo(&cwd).map(|r| {
+                    let main = r.main_root();
+                    let path = default_worktree_path(&main, &b);
+                    worktree_add(&main, &path, &b).map(|()| (main, path))
+                });
+                Done::Added { branch: b, result }
+            },
+            |e| Done::Added { branch, result: Some(Err(e)) },
+        );
+    }
+
+    pub fn check(&self, dir: String, tag: WorktreeTag) {
+        let (d, t) = (dir.clone(), tag.clone());
+        self.run(
+            Wake::GitRemovals,
+            move || {
+                let clean = is_clean(Path::new(&d));
+                Done::Checked { dir: d, tag: t, clean }
+            },
+            |e| Done::Checked { dir, tag, clean: Err(e) },
+        );
+    }
+
+    pub fn remove(&self, repo_dir: PathBuf, dir: String) {
+        let d = dir.clone();
+        self.run(
+            Wake::GitRemovals,
+            move || {
+                // I processi del workspace possono impiegare un attimo a liberare la cartella.
+                let mut result = worktree_remove(&repo_dir, Path::new(&d));
+                for _ in 0..3 {
+                    if result.is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                    result = worktree_remove(&repo_dir, Path::new(&d));
+                }
+                Done::Removed { dir: d, result }
+            },
+            |e| Done::Removed { dir, result: Err(e) },
+        );
     }
 }
 
@@ -821,6 +968,68 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         assert!(repo(&plain).is_none_or(|r| path_key(&r.root) != path_key(&main)));
         let _ = std::fs::remove_dir_all(&base);
     }
+    /// I lavori su thread e l'elenco dei worktree del thread di aggiornamento.
+    #[test]
+    fn worktree_jobs_and_monitor_cache() {
+        if !git_available() {
+            eprintln!("git non disponibile: test saltato");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("spritzer-git-jobs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let main = base.join("proj");
+        std::fs::create_dir_all(&main).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "test@example.invalid"],
+            &["config", "user.name", "test"],
+            &["config", "commit.gpgsign", "false"],
+            &["commit", "-q", "--allow-empty", "-m", "primo"],
+        ] {
+            git(&main, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = Waker::new(move |w| {
+            let _ = tx.send(w);
+        });
+        let jobs = Jobs::new(waker.clone());
+        let wait = |wake: Wake| {
+            while rx.recv_timeout(Duration::from_secs(60)).expect("risveglio") != wake {}
+            jobs.take().expect("esito")
+        };
+
+        jobs.add(main.clone(), "prova".into());
+        let Done::Added { result: Some(Ok((root, path))), .. } = wait(Wake::Git) else { panic!("worktree non creato") };
+        assert_eq!(path_key(&path), path_key(&default_worktree_path(&root, "prova")));
+        jobs.add(main.clone(), "prova".into());
+        assert!(matches!(wait(Wake::Git), Done::Added { result: Some(Err(_)), .. }), "cartella già presente");
+
+        let ws = main.to_string_lossy().into_owned();
+        let mut monitor = Monitor::new(waker.clone());
+        assert!(monitor.worktrees(&ws).is_empty(), "prima della lettura");
+        monitor.sync("", false, &ws, Vec::new());
+        let until = |monitor: &Monitor, ok: &dyn Fn(&[Worktree]) -> bool| {
+            let start = Instant::now();
+            while !ok(&monitor.worktrees(&ws)) {
+                assert!(start.elapsed() < Duration::from_secs(60), "elenco non aggiornato");
+                std::thread::sleep(Duration::from_millis(20));
+                monitor.kick();
+            }
+        };
+        until(&monitor, &|l| l.len() == 2 && l.iter().all(|w| !w.missing));
+        assert!(monitor.worktrees("altra").is_empty(), "elenco di un'altra cartella");
+
+        let dir = path.to_string_lossy().into_owned();
+        jobs.check(dir.clone(), WorktreeTag::default());
+        assert!(matches!(wait(Wake::GitRemovals), Done::Checked { clean: Ok(true), .. }));
+        jobs.remove(main.clone(), dir);
+        assert!(matches!(wait(Wake::GitRemovals), Done::Removed { result: Ok(()), .. }));
+        assert!(!path.exists());
+        until(&monitor, &|l| l.len() == 1);
+        drop(monitor);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// Diff di file non UTF-8: Windows-1252 e UTF-16 LE con BOM mostrano «café», e un cambio
     /// di sola codifica (UTF-8 → UTF-16) non produce differenze.
     #[test]

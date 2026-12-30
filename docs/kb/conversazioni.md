@@ -8,6 +8,11 @@ alto, il campo per scrivere in basso.
 - `Ctrl+B g`, «Nuova conversazione» nel menu `▾` o nel launcher (`Ctrl+B Spazio`). La scorciatoia
   si cambia in `config.toml` con l'azione `new-chat`.
 - Si apre nella cartella del workspace.
+- Una sessione ripresa (da «Sessioni», da `/resume`, da un terminale o al riavvio dell'app) si
+  legge senza fermare la finestra: il pane mostra «Caricamento…», ciò che scrivi intanto nel
+  campo resta e si può inviare appena la lettura finisce.
+- Quando un agente deve chiudersi prima di ripartire (variabili `$env` cambiate, passaggio al
+  terminale) la finestra non aspetta: il messaggio parte appena il processo vecchio è finito.
 - L'agente di una conversazione parte con il primo messaggio. In una cartella fidata, se Spritzer
   non ne conosce ancora i modelli (nemmeno dopo la lettura fatta all'avvio, vedi
   [Modello, ragionamento e permessi](#modello-ragionamento-e-permessi)), parte appena si apre una

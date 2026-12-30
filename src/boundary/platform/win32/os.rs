@@ -164,6 +164,12 @@ pub fn process_tree(root: u32) -> Vec<u32> {
     tree_pids(root, &process_pairs())
 }
 
+/// Come [`process_tree`] per ognuna delle radici, con una sola istantanea dei processi.
+pub fn process_trees(roots: &[u32]) -> Vec<Vec<u32>> {
+    let pairs = process_pairs();
+    roots.iter().map(|root| tree_pids(*root, &pairs)).collect()
+}
+
 /// Riga di comando di un processo (`NtQueryInformationProcess(ProcessCommandLineInformation)`),
 /// vuota se il processo non è leggibile.
 fn process_cmdline(pid: u32) -> String {
@@ -581,5 +587,7 @@ mod tests {
         assert_eq!(tree.first(), Some(&me));
         assert!(tree.contains(&child.id()), "il figlio è nell'albero");
         assert!(process_tree(u32::MAX - 2).is_empty(), "processo inesistente");
+        let trees = process_trees(&[u32::MAX - 2, me]);
+        assert!(trees[0].is_empty() && trees[1].first() == Some(&me), "un albero per radice, nell'ordine");
     }
 }

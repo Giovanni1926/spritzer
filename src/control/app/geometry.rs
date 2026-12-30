@@ -320,22 +320,21 @@ mod tests {
     use super::*;
     use crate::entity::layout::Axis;
 
-    /// Margine di 4 attorno all'area e spazio di 4 fra i pane: due pane affiancati in uno spazio
-    /// largo 1000 perdono 8 + 4 DIP in larghezza, e la griglia dei terminali (colonne = (w − 4) /
-    /// cella) perde solo quei DIP.
+    /// Margine di 6 attorno all'area e spazio di 6 fra i pane: due pane affiancati in uno spazio
+    /// largo 1000 perdono 12 + 6 DIP in larghezza, e la griglia dei terminali perde solo quei DIP.
     #[test]
     fn margin_and_gap_around_panes() {
         let slot = Rect::new(230.0, 28.0, 1000.0, 600.0);
         let a = pane_area_in(slot);
-        assert_eq!((a.x, a.y, a.w, a.h), (234.0, 32.0, 992.0, 592.0));
+        assert_eq!((a.x, a.y, a.w, a.h), (236.0, 34.0, 988.0, 588.0));
         let mut l = Layout::new(PaneId(1));
         l.split(PaneId(1), Axis::Vertical, PaneId(2));
         let rs = l.rects(a, GAP);
         assert_eq!(rs.len(), 2);
         let (r1, r2) = (rs[0].1, rs[1].1);
-        assert_eq!(r2.x - (r1.x + r1.w), 4.0, "spazio fra i pane");
-        assert_eq!(r1.w + r2.w, 1000.0 - 8.0 - 4.0);
-        assert_eq!((r1.x, r2.x + r2.w), (slot.x + 4.0, slot.x + slot.w - 4.0));
+        assert_eq!(r2.x - (r1.x + r1.w), 6.0, "spazio fra i pane");
+        assert_eq!(r1.w + r2.w, 1000.0 - 12.0 - 6.0);
+        assert_eq!((r1.x, r2.x + r2.w), (slot.x + 6.0, slot.x + slot.w - 6.0));
         // Uno spazio più stretto del margine non dà rettangoli negativi.
         let tiny = pane_area_in(Rect::new(0.0, 0.0, 5.0, 3.0));
         assert_eq!((tiny.w, tiny.h), (0.0, 0.0));

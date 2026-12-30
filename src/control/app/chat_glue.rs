@@ -11,10 +11,14 @@
 //! Il processo dell'agente parte al primo messaggio, non all'apertura del pane: riaprire l'app con
 //! molte conversazioni non avvia nulla. Prima lo avviano solo gesti dell'utente che hanno bisogno
 //! dei suoi elenchi ([`App::chat_warm`]).
+//!
+//! Chiudere un agente può durare qualche secondo e la stessa sessione non può stare in due processi.
+//! La UI non aspetta: ciò che ha bisogno della fine resta in [`After`] e riparte al risveglio che la
+//! segnala ([`App::chat_rested`]).
 
 use super::panes::{PaneBody, PaneState};
 use super::{App, GAP};
-use crate::boundary::system::agent_chat::{self, ChatSession, SessionMcp, StartOptions};
+use crate::boundary::system::agent_chat::{self, ChatSession, Closing, SessionMcp, StartOptions};
 use crate::boundary::system::chat_store::{ChatFile, Unsaved};
 use crate::boundary::system::trust;
 use crate::boundary::ui::chat::View;
@@ -35,6 +39,14 @@ use std::time::{Duration, Instant};
 /// Agente di una conversazione nuova, finché non lo si sceglie all'apertura (#253).
 pub(super) const DEFAULT_ENGINE: Engine = Engine::Claude;
 const TAKEN: &str = "Questa conversazione è aperta in un'altra finestra di Spritzer: continua lì";
+/// Il pane passa al terminale appena l'agente si è chiuso (#255).
+pub(super) const LEAVING: &str = "L'agente si sta chiudendo: fra poco qui si apre il terminale";
+/// Riprende gli eventi rimasti dopo un giro troppo lungo ([`App::chat_wake`]). Un timer lascia passare
+/// tastiera e mouse; un altro risveglio no, perché i messaggi della finestra passano davanti.
+pub(super) const DRAIN_TIMER: usize = 0x4348;
+const DRAIN_PAUSE_MS: u32 = 10;
+/// Quanto può durare un giro di eventi.
+const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Scorrimento per uno scatto della rotella (120 unità), in DIP.
 const WHEEL_STEP: f32 = 60.0;
 
@@ -45,6 +57,27 @@ pub(super) enum ChatLink {
     Delegate { parent: PaneId, run: String, agent: String, task: String },
     /// Pane che segue un subagente della conversazione `parent`: `step` è il passo che l'ha avviato.
     Subagent { parent: PaneId, step: String },
+}
+
+/// Ciò che aspetta la fine dell'agente che si sta chiudendo.
+#[derive(Default)]
+struct After {
+    /// Per l'agente nuovo: il messaggio del turno già aperto e i comandi fuori turno.
+    commands: Vec<ChatCommand>,
+    /// L'agente nuovo parte anche senza niente da mandare ([`App::chat_warm`]).
+    warm: bool,
+    /// Il pane diventa il terminale con questo programma.
+    terminal: Option<Program>,
+}
+
+impl After {
+    fn is_empty(&self) -> bool {
+        self.commands.is_empty() && !self.warm && self.terminal.is_none()
+    }
+}
+
+fn is_send(c: &ChatCommand) -> bool {
+    matches!(c, ChatCommand::Send { .. })
 }
 
 /// Conversazione aperta in un pane.
@@ -63,8 +96,9 @@ pub(super) struct ChatPane {
     pub(super) link: ChatLink,
     /// Eventi visti all'ultimo controllo e da quando non ne arrivano: per spegnere l'agente a riposo.
     quiet: Option<(u64, Instant)>,
-    /// Agente messo a riposo che si sta ancora chiudendo.
-    resting: Option<std::thread::JoinHandle<()>>,
+    /// Agente che si sta ancora chiudendo.
+    resting: Option<Closing>,
+    after: After,
     /// Ultimo errore di scrittura, da mostrare.
     unsaved: Option<String>,
     /// Impronta delle variabili «$env» con cui è partito l'agente.
@@ -79,7 +113,7 @@ impl ChatPane {
     pub(super) fn open(engine: Engine, mut file: ChatFile, events: Vec<Recorded>) -> Self {
         let (conversation, added) = Conversation::restore(events);
         file.hold(added);
-        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, quiet: None, resting: None, unsaved: None, env_fp: 0, env_told: 0 }
+        Self { engine, conversation, session: None, view: View::default(), start: Default::default(), file, link: ChatLink::Normal, quiet: None, resting: None, after: After::default(), unsaved: None, env_fp: 0, env_told: 0 }
     }
 
     /// Pane che mostra la conversazione di un delegato: il processo e i messaggi stanno nel hub
@@ -105,6 +139,7 @@ impl ChatPane {
             link: ChatLink::Delegate { parent, run, agent, task },
             quiet: None,
             resting: None,
+            after: After::default(),
             env_fp: 0,
             env_told: 0,
             unsaved: None,
@@ -148,12 +183,15 @@ impl ChatPane {
 
     /// Cambia agente a una conversazione senza messaggi. `false` se non cambia niente.
     pub(super) fn choose(&mut self, engine: Engine) -> bool {
-        if engine == self.engine || !self.conversation.entries().is_empty() {
+        if engine == self.engine || !self.conversation.entries().is_empty() || self.leaving() {
             return false;
         }
         self.engine = engine;
         self.file.restart(engine);
+        // La conversazione nuova non riprende la sessione di quella di prima: niente da aspettare.
         self.session = None;
+        self.resting = None;
+        self.after = After::default();
         self.conversation = Conversation::default();
         self.start = Default::default();
         true
@@ -162,15 +200,23 @@ impl ChatPane {
     /// Ferma l'agente senza mandargli altro: il turno in corso risulta interrotto e la coda resta
     /// ferma (la cartella non è più fidata).
     pub(super) fn shut(&mut self, now: u64) {
+        self.cut_turn(now);
+        if let Some(s) = self.session.take() {
+            self.resting = Some(s.stop_later());
+        }
+    }
+
+    /// Chiude come interrotto il turno in corso, senza aspettare l'agente: ciò che era pronto per lui
+    /// non parte e la coda resta ferma.
+    fn cut_turn(&mut self, now: u64) {
+        self.after.commands.clear();
+        self.after.warm = false;
         if self.turn_open() {
             let stop = self.conversation.interrupt();
             self.file.append(stop.events);
             let ended = self.conversation.apply(ChatEvent::TurnEnded { end: TurnEnd::Interrupted }, now);
             self.file.append(ended.events);
             self.save();
-        }
-        if let Some(s) = self.session.take() {
-            s.stop();
         }
     }
 
@@ -226,17 +272,14 @@ impl ChatPane {
         true
     }
 
-    /// Spegne l'agente in un thread a parte; [`Self::await_rest`] ne aspetta la fine.
+    /// Spegne l'agente in un thread a parte; [`Self::closing`] dice se ha finito.
     fn close_session(&mut self) {
+        let Some(session) = self.session.take() else { return };
         // Una sessione senza messaggi finisce con il suo agente.
-        if self.session.as_ref().is_some_and(|s| s.unused()) {
+        if session.unused() {
             self.conversation.forget_session();
         }
-        let session = self.session.take();
-        let close = move || {
-            session.map(ChatSession::finish);
-        };
-        self.resting = std::thread::Builder::new().name("chat-rest".into()).stack_size(128 << 10).spawn(close).ok();
+        self.resting = Some(session.finish_later());
     }
 
     /// Le variabili sono cambiate da quando l'agente è partito: lo spegne, così riparte con quelle
@@ -247,25 +290,68 @@ impl ChatPane {
         }
     }
 
-    /// Aspetta che l'agente messo a riposo sia chiuso: la stessa sessione non può stare in due
-    /// processi. Di solito è finito da un pezzo.
-    fn await_rest(&mut self) {
-        if let Some(t) = self.resting.take() {
-            let _ = t.join();
+    /// L'agente di prima si sta ancora chiudendo, o ciò che ne aspettava la fine non è ancora
+    /// ripartito: per adesso non se ne può avviare un altro.
+    pub(super) fn closing(&mut self) -> bool {
+        if self.after.is_empty() && self.resting.as_ref().is_some_and(|c| c.outcome().is_some()) {
+            self.resting = None;
         }
+        self.resting.is_some()
     }
 
-    /// Chiude l'agente e aspetta che sia finito (#255). `false` se è ancora vivo.
-    pub(super) fn stop_agent(&mut self) -> bool {
-        self.await_rest();
-        self.session.take().is_none_or(ChatSession::finish)
+    /// Il pane sta per diventare un terminale.
+    pub(super) fn leaving(&self) -> bool {
+        self.after.terminal.is_some()
     }
 
-    /// Comando fuori turno per il motore acceso. `false` se non c'è.
-    pub(super) fn aside(&mut self, text: String) -> bool {
-        let Some(session) = &self.session else { return false };
-        session.command(ChatCommand::Aside { text });
+    /// Chiude l'agente per continuare nel terminale con `program` (#255). Il lavoro in corso si
+    /// interrompe subito. `false` se non c'è nessun agente da aspettare: il terminale può partire.
+    pub(super) fn leave(&mut self, program: Program, now: u64) -> bool {
+        self.cut_turn(now);
+        self.close_session();
+        if !self.closing() {
+            return false;
+        }
+        self.after.terminal = Some(program);
         true
+    }
+
+    /// Tiene da parte ciò che è per l'agente nuovo finché quello di prima non ha finito. Modello,
+    /// livello e modalità non servono: l'agente nuovo parte con quelli della conversazione.
+    fn hold(&mut self, outcome: Outcome, now: u64) {
+        self.file.append(outcome.events);
+        let mut commands = outcome.commands;
+        if commands.contains(&ChatCommand::Interrupt) {
+            // Il messaggio non è ancora partito e nessun agente può confermare: il turno si chiude
+            // qui. Con «Invia ora» ne comincia subito un altro.
+            self.after.commands.retain(|c| !is_send(c));
+            let ended = self.conversation.apply(ChatEvent::TurnEnded { end: TurnEnd::Interrupted }, now);
+            self.file.append(ended.events);
+            commands = ended.commands;
+        }
+        self.after.commands.extend(commands.into_iter().filter(is_send));
+    }
+
+    /// Chiusura finita: ciò che l'aspettava, e se il processo è finito davvero.
+    fn take_rested(&mut self) -> Option<(After, bool)> {
+        let ended = self.resting.as_ref()?.outcome()?;
+        self.resting = None;
+        Some((std::mem::take(&mut self.after), ended))
+    }
+
+    /// Comando fuori turno per il motore acceso, o per quello che sta per partire. `false` se non
+    /// c'è.
+    pub(super) fn aside(&mut self, text: String) -> bool {
+        let command = ChatCommand::Aside { text };
+        if let Some(session) = &self.session {
+            session.command(command);
+            return true;
+        }
+        let waits = self.closing();
+        if waits {
+            self.after.commands.push(command);
+        }
+        waits
     }
 
     /// Avvia l'agente senza mandare niente, perché dichiari i suoi elenchi. Se non parte l'errore
@@ -283,11 +369,11 @@ impl ChatPane {
 
     /// Unico punto da cui passa ciò che succede nella conversazione: `outcome.events` si salvano,
     /// `outcome.commands` vanno al motore, che `open` avvia se serve. Se non parte, l'errore resta
-    /// nel registro e il turno si chiude.
-    fn settle(&mut self, outcome: Outcome, now: u64, open: impl Fn(&Conversation) -> Result<ChatSession, ChatError>) {
+    /// nel registro e il turno si chiude. Gli eventi restano da scrivere con [`Self::save_due`].
+    fn run(&mut self, outcome: Outcome, now: u64, open: impl Fn(&Conversation) -> Result<ChatSession, ChatError>) {
         self.file.append(outcome.events);
         let mut commands = outcome.commands;
-        while self.session.is_none() && commands.iter().any(|c| matches!(c, ChatCommand::Send { .. })) {
+        while self.session.is_none() && commands.iter().any(is_send) {
             // Prima il file: se la conversazione va avanti altrove l'agente non deve ripartire qui.
             let taken = !self.save();
             let opened = if taken {
@@ -310,7 +396,18 @@ impl ChatPane {
         if let Some(s) = &self.session {
             commands.into_iter().for_each(|c| s.command(c));
         }
-        // I pezzi di testo arrivano a decine al secondo: li scrive il timer delle bozze.
+    }
+
+    /// [`Self::run`] e la scrittura di ciò che è successo.
+    #[cfg(test)]
+    fn settle(&mut self, outcome: Outcome, now: u64, open: impl Fn(&Conversation) -> Result<ChatSession, ChatError>) {
+        self.run(outcome, now, open);
+        self.save_due();
+    }
+
+    /// Scrive i messaggi in attesa, se non sono solo pezzi di testo: quelli arrivano a decine al
+    /// secondo e li scrive il timer delle bozze.
+    fn save_due(&mut self) {
         if !self.file.only_pieces() {
             self.save();
         }
@@ -430,16 +527,44 @@ impl App {
         self.panes.get_mut(&id)?.chat_mut()
     }
 
-    /// Eventi dei motori (`Wake::Chat`).
+    /// Eventi dei motori (`Wake::Chat`), un giro breve alla volta: tastiera e mouse non aspettano.
+    pub(super) fn chat_wake(&mut self) {
+        // Fra un giro e l'altro riprende il timer, non i risvegli arrivati intanto.
+        if !self.chat_paused {
+            self.chat_drain(Some(DRAIN_BUDGET));
+        }
+    }
+
+    /// Fine della pausa fra due giri ([`DRAIN_TIMER`]).
+    pub(super) fn chat_drain_tick(&mut self) {
+        self.win.kill_timer(DRAIN_TIMER);
+        self.chat_paused = false;
+        self.chat_drain(Some(DRAIN_BUDGET));
+    }
+
+    /// Applica tutti gli eventi arrivati: per chi sta per chiudere un agente.
     pub(super) fn drain_chats(&mut self) {
-        let now = now_ms();
+        self.chat_drain(None);
+    }
+
+    /// Applica gli eventi arrivati, al più per `limit`; gli altri tornano in coda per il timer.
+    fn chat_drain(&mut self, limit: Option<Duration>) {
+        let (start, now) = (Instant::now(), now_ms());
         let mut touched: Vec<PaneId> = Vec::new();
         let mut touched_commands: Vec<PaneId> = Vec::new();
-        for (key, event) in self.chat_inbox.drain() {
+        let mut events = self.chat_inbox.drain().into_iter();
+        while limit.is_none_or(|l| start.elapsed() < l)
+            && let Some((key, event)) = events.next()
+        {
             let id = PaneId(key);
             // Pane chiuso nel frattempo: non interessa più a nessuno.
             let Some(chat) = self.chat_mut(id) else { continue };
             if matches!(event, ChatEvent::Exited { .. }) {
+                // È quello che si sta chiudendo, uscito da solo un attimo prima: il messaggio che
+                // aspetta la sua fine è per il prossimo.
+                if chat.resting.is_some() {
+                    continue;
+                }
                 // Al prossimo messaggio il processo riparte e riprende la sessione.
                 chat.session = None;
             }
@@ -451,7 +576,8 @@ impl App {
             if commands && !touched_commands.contains(&id) {
                 touched_commands.push(id);
             }
-            self.chat_settle(id, outcome);
+            // Sul disco si va una volta sola, a fine giro.
+            self.chat_settle(id, outcome, false);
             if interrupted {
                 self.delegate_interrupt_pane(id);
             }
@@ -462,18 +588,78 @@ impl App {
                 touched.push(id);
             }
         }
+        let rest: Vec<(u32, ChatEvent)> = events.collect();
+        let more = !rest.is_empty();
+        if more {
+            self.chat_inbox.put_back(rest);
+            self.chat_paused = true;
+            self.win.set_timer(DRAIN_TIMER, DRAIN_PAUSE_MS);
+        }
         for id in touched {
+            self.chat_save_due(id);
             // Comandi e capacità arrivati mentre il menu è aperto.
             if touched_commands.contains(&id) || self.chat_mut(id).is_some_and(|c| c.view.menu.popup.is_some()) {
                 self.chat_menu_sync(id);
             }
             self.chat_changed(id);
         }
+        // Prima tutti gli eventi dell'agente che si è chiuso: non sono di quello che parte adesso.
+        if !more {
+            self.chat_rested();
+        }
         self.chat_models_arrived();
         self.chat_watch_idle();
         // Un file toccato dal delegante può essere in comune con il delegato (#263).
         self.delegate_sync();
         self.subagents_follow();
+    }
+
+    /// Gli agenti che si stavano chiudendo hanno finito: riparte ciò che li aspettava. Un pane chiuso
+    /// nel frattempo non è più qui.
+    fn chat_rested(&mut self) {
+        let ready: Vec<(PaneId, After, bool)> = self
+            .panes
+            .iter_mut()
+            .filter_map(|(id, p)| {
+                let (after, ended) = p.chat_mut()?.take_rested()?;
+                (!after.is_empty()).then_some((*id, after, ended))
+            })
+            .collect();
+        for (id, after, ended) in ready {
+            if let Some(program) = after.terminal {
+                self.chat_terminal_ready(id, program, ended);
+                continue;
+            }
+            if after.commands.iter().any(is_send) {
+                self.chat_settle(id, Outcome { commands: after.commands, ..Default::default() }, true);
+            } else {
+                self.chat_warm_rested(id, after.commands);
+            }
+            self.chat_changed(id);
+        }
+    }
+
+    /// Avvio rimandato di [`Self::chat_warm`], con i comandi fuori turno che lo aspettavano.
+    fn chat_warm_rested(&mut self, id: PaneId, asides: Vec<ChatCommand>) {
+        let ours = self.chat_warm(id);
+        let Some(chat) = self.chat_mut(id) else { return };
+        if let Some(session) = &chat.session {
+            asides.into_iter().for_each(|c| session.command(c));
+        } else {
+            // Ciò che non è partito torna nel campo, se intanto non ci si è scritto altro.
+            let text = asides.into_iter().find_map(|c| if let ChatCommand::Aside { text } = c { Some(text) } else { None });
+            if let Some(text) = text {
+                if !chat.view.composer.has_content() {
+                    chat.view.composer.insert(&text);
+                }
+                if ours {
+                    self.status_msg = tr("L'agente non è partito").to_string();
+                }
+            }
+        }
+        // Il menu `/` può ora aspettare i comandi di questo agente.
+        self.chat_menu_forget(id);
+        self.chat_menu_sync(id);
     }
 
     /// Il timer del riposo gira solo se c'è un agente acceso, anche un delegato (#288).
@@ -551,19 +737,36 @@ impl App {
         self.invalidate();
     }
 
-    /// Manda al motore i comandi di `outcome`, avviandolo se serve.
-    fn chat_settle(&mut self, id: PaneId, mut outcome: Outcome) {
-        let sends = outcome.commands.iter().any(|c| matches!(c, ChatCommand::Send { .. }));
-        let env = self.panes.get(&id).and_then(PaneState::chat).map(|c| {
+    /// Manda al motore i comandi di `outcome`, avviandolo se serve; se quello di prima si sta ancora
+    /// chiudendo aspettano la sua fine. Senza `save` la scrittura tocca a chi chiama
+    /// ([`Self::chat_save_due`]).
+    fn chat_settle(&mut self, id: PaneId, mut outcome: Outcome, save: bool) {
+        let sends = outcome.commands.iter().any(is_send);
+        // L'impronta costa e serve solo a chi manda qualcosa.
+        let env = self.panes.get(&id).and_then(PaneState::chat).filter(|_| sends).map(|c| {
             let t = Target::of_engine(c.engine);
             (t, self.config.agent_env.fingerprint(t, &agent_env::process_env))
         });
+        if let Some((_, fp)) = env
+            && let Some(chat) = self.chat_mut(id)
+        {
+            chat.retire_stale_env(fp);
+        }
+        if let Some(chat) = self.chat_mut(id).filter(|c| c.session.is_none())
+            && chat.closing()
+        {
+            // Alla fine si ripassa di qui: variabili, contesto e sessione aperta altrove si guardano
+            // allora.
+            chat.hold(outcome, now_ms());
+            if save {
+                self.chat_save_due(id);
+            }
+            return;
+        }
         // Il modello riceve l'elenco delle variabili col primo messaggio della conversazione e
         // quando cambiano. Un comando con la barra resta com'è: lo riceverà il messaggio dopo.
         let mut told = None;
-        if sends && let Some((target, fp)) = env && let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
-            chat.retire_stale_env(fp);
-            chat.await_rest();
+        if let Some((target, fp)) = env && let Some(chat) = self.panes.get_mut(&id).and_then(PaneState::chat_mut) {
             let first = chat.conversation.entries().iter().filter(|e| matches!(e.kind, EntryKind::User(_))).count() <= 1;
             if first || chat.env_told != fp {
                 let message = outcome.commands.iter_mut().find_map(|c| match c {
@@ -585,7 +788,7 @@ impl App {
         let Some(chat) = p.chat_mut() else { return };
         let engine = chat.engine;
         let fresh = chat.session.is_none();
-        chat.settle(outcome, now_ms(), |conv| match &elsewhere {
+        chat.run(outcome, now_ms(), |conv| match &elsewhere {
             Some(e) => Err(e.clone()),
             None => {
                 let options = start_options(engine, conv, config, &cwd, trust::path().as_deref(), mcp.clone());
@@ -600,6 +803,15 @@ impl App {
                 chat.env_told = fp;
             }
         }
+        if save {
+            self.chat_save_due(id);
+        }
+    }
+
+    /// Scrive ciò che è successo nella conversazione e dice se non ci riesce.
+    fn chat_save_due(&mut self, id: PaneId) {
+        let Some(chat) = self.chat_mut(id) else { return };
+        chat.save_due();
         if let Some(e) = chat.take_unsaved() {
             self.status_msg = fill("messaggi della conversazione non salvati: {}", &[&e]);
         }
@@ -607,13 +819,20 @@ impl App {
 
     /// Avvia l'agente del pane `id` senza mandare niente, per conoscere modelli, comandi e capacità
     /// (#248, #249). Solo per un gesto dell'utente, mai all'apertura del pane. `false`, con il
-    /// motivo nella barra di stato, se la sessione è già aperta altrove.
+    /// motivo nella barra di stato, se la sessione è già aperta altrove. Se quello di prima si sta
+    /// ancora chiudendo parte appena ha finito.
     pub(super) fn chat_warm(&mut self, id: PaneId) -> bool {
         if self.panes.get(&id).and_then(PaneState::chat).is_some_and(ChatPane::is_delegate) {
             return false;
         }
-        if let Some(chat) = self.chat_mut(id) {
-            chat.await_rest();
+        if self.chat_mut(id).is_some_and(ChatPane::closing) {
+            if !self.chat_may_send(id) {
+                return false;
+            }
+            if let Some(chat) = self.chat_mut(id) {
+                chat.after.warm = true;
+            }
+            return true;
         }
         if let Some(e) = self.chat_elsewhere(id) {
             self.status_msg = e.message;
@@ -646,12 +865,12 @@ impl App {
     /// Azione dell'utente sulla conversazione del pane `id` (messaggio, interruzione, risposta a
     /// una richiesta, modello…): la applica, la manda al motore e aggiorna ciò che si vede.
     pub(super) fn chat_act(&mut self, id: PaneId, act: impl FnOnce(&mut Conversation, u64) -> Outcome) {
-        if self.is_delegate_pane(id) {
+        if self.is_delegate_pane(id) || self.chat_wait(id) {
             return;
         }
         let Some(chat) = self.chat_mut(id) else { return };
         let outcome = act(&mut chat.conversation, now_ms());
-        self.chat_settle(id, outcome);
+        self.chat_settle(id, outcome, true);
         self.chat_changed(id);
     }
 
@@ -691,7 +910,7 @@ impl App {
 
     /// La conversazione è cambiata: stato (con suoni e lampeggio della taskbar), titolo, barra
     /// consumo e ridisegno.
-    fn chat_changed(&mut self, id: PaneId) {
+    pub(super) fn chat_changed(&mut self, id: PaneId) {
         if self.is_delegate_pane(id) {
             self.invalidate();
             return;
@@ -1024,6 +1243,103 @@ mod tests {
         c.shut(3);
         assert!(!c.turn_open() && !c.running());
         assert_eq!(c.conversation.queue().iter().map(|q| q.message.text.as_str()).collect::<Vec<_>>(), ["due"]);
+    }
+
+    type End = std::sync::Arc<std::sync::OnceLock<bool>>;
+
+    /// Conversazione il cui agente si sta chiudendo; la fine la decide la prova.
+    fn resting() -> (ChatPane, End) {
+        let (closing, end) = Closing::by_hand();
+        let mut c = chat();
+        c.resting = Some(closing);
+        (c, end)
+    }
+
+    fn waiting(after: &After) -> Vec<&str> {
+        after.commands.iter().map(|c| match c {
+            ChatCommand::Send { message } => message.text.as_str(),
+            ChatCommand::Aside { text } => text.as_str(),
+            c => panic!("comando inutile per l'agente nuovo: {c:?}"),
+        }).collect()
+    }
+
+    /// Il messaggio mandato mentre l'agente di prima si chiude aspetta la sua fine; il secondo va in
+    /// coda come con un agente al lavoro.
+    #[test]
+    fn il_messaggio_aspetta_la_fine_dell_agente_di_prima() {
+        let (mut c, end) = resting();
+        assert!(c.closing());
+        let out = c.conversation.send(UserMessage::text("uno"), 1);
+        c.hold(out, 1);
+        let out = c.conversation.set_model("grande", 2);
+        c.hold(out, 2);
+        let out = c.conversation.send(UserMessage::text("due"), 3);
+        c.hold(out, 3);
+        assert!(c.aside("/btw e allora?".into()));
+        assert_eq!((c.state(), c.conversation.queue().len()), (Some("working"), 1));
+        assert!(c.take_rested().is_none(), "non ha ancora finito");
+        end.set(true).unwrap();
+        assert!(c.closing(), "finito, ma chi aspettava non è ancora ripartito");
+        let (after, ended) = c.take_rested().unwrap();
+        assert!(ended && !after.warm && after.terminal.is_none());
+        assert_eq!(waiting(&after), ["uno", "/btw e allora?"]);
+        assert!(!c.closing() && c.take_rested().is_none(), "si riparte una volta sola");
+    }
+
+    /// Fermato prima di partire: nessun agente può confermare, il turno si chiude da sé.
+    #[test]
+    fn interrompere_un_messaggio_che_aspetta() {
+        let (mut c, end) = resting();
+        let out = c.conversation.send(UserMessage::text("uno"), 1);
+        c.hold(out, 1);
+        let out = c.conversation.send(UserMessage::text("due"), 2);
+        c.hold(out, 2);
+        let next = c.conversation.queue()[0].message.id.clone();
+        // «Invia ora»: il secondo prende il posto del primo.
+        let out = c.conversation.send_queued_now(&next, 3);
+        c.hold(out, 3);
+        assert!(c.turn_open());
+        assert_eq!(waiting(&c.after), ["due"]);
+        let out = c.conversation.interrupt();
+        c.hold(out, 4);
+        assert!(!c.turn_open() && c.after.is_empty());
+        end.set(true).unwrap();
+        assert!(!c.closing());
+    }
+
+    /// Verso il terminale: il lavoro si interrompe subito, il terminale aspetta la fine dell'agente.
+    #[test]
+    fn il_terminale_aspetta_la_fine_dell_agente() {
+        assert!(!chat().leave(Program::Claude, 1), "senza agente non c'è niente da aspettare");
+        let (mut c, end) = resting();
+        let out = c.conversation.send(UserMessage::text("uno"), 1);
+        c.hold(out, 1);
+        assert!(c.leave(Program::Claude, 2));
+        assert!(c.leaving() && !c.turn_open());
+        assert!(!c.choose(Engine::Codex));
+        // La fiducia ritirata ferma l'agente, non il passaggio.
+        c.shut(3);
+        end.set(false).unwrap();
+        let (after, ended) = c.take_rested().unwrap();
+        assert!(!ended && after.commands.is_empty(), "l'agente non si è chiuso: lo si dice");
+        assert_eq!(after.terminal, Some(Program::Claude));
+        assert!(!c.leaving());
+    }
+
+    /// Senza fiducia, o con un altro agente, ciò che aspettava non parte più.
+    #[test]
+    fn cio_che_aspettava_si_scarta() {
+        let (mut c, _end) = resting();
+        let out = c.conversation.send(UserMessage::text("uno"), 1);
+        c.hold(out, 1);
+        c.after.warm = true;
+        c.shut(2);
+        assert!(!c.turn_open() && c.after.is_empty() && c.closing());
+
+        let (mut c, _end) = resting();
+        c.after.warm = true;
+        assert!(c.choose(Engine::Codex));
+        assert!(!c.closing() && c.after.is_empty(), "la conversazione nuova non riprende quella sessione");
     }
 
     /// Il delegante ha chiuso il turno lasciando deleghe in corso (#286): chiudere la chat chiede

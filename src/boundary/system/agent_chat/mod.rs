@@ -32,7 +32,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 /// Riga più lunga accettata (un'immagine in base64 ci sta): oltre si scarta.
@@ -52,6 +52,8 @@ const GOODBYE: Duration = Duration::from_millis(500);
 const SMALL_STACK: usize = 64 * 1024;
 /// Stack del lettore, che interpreta il JSON (annidato) e traduce gli eventi.
 const READER_STACK: usize = 1 << 20;
+/// Stack di chi chiude un agente: l'ultimo saluto passa dall'adattatore.
+const CLOSE_STACK: usize = 128 * 1024;
 
 // ---------- adattatori ----------
 
@@ -208,7 +210,7 @@ fn require_trust(options: &StartOptions) -> Result<(), ChatError> {
 
 // ---------- sessioni nate altrove ----------
 
-/// Parte finale di un transcript che si legge al massimo: si legge al click, sul thread UI.
+/// Parte finale di un transcript che si legge al massimo.
 const MAX_TRANSCRIPT: u64 = 16 << 20;
 
 /// L'agente ha un motore che riprende in conversazione una sessione nata nel terminale.
@@ -283,6 +285,13 @@ impl ChatInbox {
     /// Prende tutto ciò che è in coda.
     pub fn drain(&self) -> Vec<(u32, ChatEvent)> {
         lock(&self.queue).drain(..).collect()
+    }
+
+    /// Rimette davanti gli eventi presi e non ancora applicati. Non sveglia la UI: chi li rimette sa
+    /// quando riprenderli.
+    pub fn put_back(&self, rest: Vec<(u32, ChatEvent)>) {
+        let mut q = lock(&self.queue);
+        rest.into_iter().rev().for_each(|e| q.push_front(e));
     }
 }
 
@@ -382,6 +391,39 @@ impl Shared {
         tail.extend_from_slice(bytes);
         let extra = tail.len().saturating_sub(MAX_STDERR);
         tail.drain(..extra);
+    }
+}
+
+/// Agente che si sta chiudendo su un thread a parte. La stessa sessione non può stare in due
+/// processi: chi vuole riprenderla aspetta [`Self::outcome`], che arriva insieme al risveglio della
+/// coda degli eventi della sessione.
+pub struct Closing(Arc<OnceLock<bool>>);
+
+impl Closing {
+    /// `None` finché la chiusura è in corso, poi se il processo è finito davvero.
+    pub fn outcome(&self) -> Option<bool> {
+        self.0.get().copied()
+    }
+
+    /// Chiusura che finisce quando lo decide la prova.
+    #[cfg(test)]
+    pub fn by_hand() -> (Self, Arc<OnceLock<bool>>) {
+        let outcome = Arc::new(OnceLock::new());
+        (Self(outcome.clone()), outcome)
+    }
+}
+
+/// Dice com'è andata una chiusura e sveglia la UI. Lo fa il drop, così la fine arriva anche se il
+/// thread non parte o va in panic: chi aspetta non resta fermo per sempre.
+struct Ending {
+    outcome: Arc<OnceLock<bool>>,
+    inbox: Arc<ChatInbox>,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let _ = self.outcome.set(false);
+        self.inbox.waker.wake(self.inbox.wake);
     }
 }
 
@@ -539,6 +581,30 @@ impl ChatSession {
         self.proc.wait(Some(GRACE));
         self.proc.kill_tree();
         self.proc.wait(Some(GRACE)).is_some()
+    }
+
+    /// Come [`Self::finish`], su un thread a parte: la UI non aspetta.
+    pub fn finish_later(self) -> Closing {
+        self.close_later(Self::finish)
+    }
+
+    /// Come [`Self::stop`], ma aspetta la fine su un thread a parte. Il processo muore subito.
+    pub fn stop_later(self) -> Closing {
+        self.shared.closed.store(true, Ordering::Relaxed);
+        self.proc.kill_tree();
+        self.close_later(|s| s.proc.wait(Some(GRACE)).is_some())
+    }
+
+    fn close_later(self, close: fn(Self) -> bool) -> Closing {
+        let ending = Ending { outcome: Arc::default(), inbox: self.shared.inbox.clone() };
+        let closing = Closing(ending.outcome.clone());
+        let run = move || {
+            let ended = close(self);
+            let _ = ending.outcome.set(ended);
+        };
+        // Se il thread non parte il drop della sessione la chiude lo stesso.
+        let _ = std::thread::Builder::new().name("chat-rest".into()).stack_size(CLOSE_STACK).spawn(run);
+        closing
     }
 }
 
@@ -772,6 +838,30 @@ mod tests {
         assert!(inbox.drain().is_empty(), "chiusa da noi: nessun evento");
     }
 
+    /// La chiusura su un thread a parte torna subito e sveglia la UI a processo finito, non prima.
+    #[test]
+    fn closing_later_does_not_wait_and_wakes_at_the_end() {
+        for kill in [false, true] {
+            let (tx, woken) = channel();
+            let tx = Mutex::new(tx);
+            let inbox = Arc::new(ChatInbox::new(Waker::new(move |k| {
+                let _ = lock(&tx).send(k);
+            })));
+            let s = ChatSession::start(7, &launch("ping -n 60 127.0.0.1 >nul"), Box::new(Mirror), None, inbox.clone()).unwrap();
+            let proc = s.proc.clone();
+            let start = Instant::now();
+            let closing = if kill { s.stop_later() } else { s.finish_later() };
+            assert!(start.elapsed() < GRACE, "la UI non aspetta");
+            if !kill {
+                assert_eq!(closing.outcome(), None, "ha ancora il tempo per salvare");
+            }
+            assert_eq!(woken.recv_timeout(Duration::from_secs(15)), Ok(Wake::Chat));
+            assert_eq!(closing.outcome(), Some(true));
+            assert!(proc.wait(Some(Duration::ZERO)).is_some());
+            assert!(inbox.drain().is_empty(), "chiusa da noi: nessun evento");
+        }
+    }
+
     #[test]
     fn a_panic_in_the_adapter_becomes_an_error() {
         let inbox = Arc::new(ChatInbox::new(Waker::default()));
@@ -860,6 +950,14 @@ mod tests {
         assert_eq!(inbox.drain(), [(1, text("a", "xy")), (1, text("b", "zw")), (2, text("b", "!"))]);
         inbox.push(1, vec![ChatEvent::TurnStarted]);
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+        // Ciò che non si è fatto in tempo ad applicare torna davanti, in ordine e senza risvegli.
+        let taken = inbox.drain();
+        inbox.push(3, vec![ChatEvent::TurnStarted]);
+        inbox.put_back([taken, vec![(1, text("c", "k"))]].concat());
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
+        assert_eq!(inbox.drain(), [(1, ChatEvent::TurnStarted), (1, text("c", "k")), (3, ChatEvent::TurnStarted)]);
+        wakes.store(2, Ordering::Relaxed);
 
         // Coda dei delegati: sveglia con Wake::Delegate.
         let got = wakes.clone();

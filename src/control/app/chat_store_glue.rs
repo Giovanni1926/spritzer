@@ -2,18 +2,19 @@
 //! (`src/boundary/system/chat_store.rs`), ripresa in conversazione di una sessione della sezione
 //! SESSIONI e sessione tenuta in un solo posto alla volta.
 //!
-//! Aprire non avvia nulla: l'agente riparte, e riprende la sua sessione, con il primo messaggio.
-//! Ogni strada passa da [`App::chat_put`], anche con l'id di un pane che c'è già: per tornare dal
-//! terminale alla chat (`chat_terminal_glue.rs`) bastano i messaggi di [`session_events`] nello
-//! stesso pane.
+//! Aprire non avvia nulla: l'agente riparte, e riprende la sua sessione, con il primo messaggio. Una
+//! conversazione con dei messaggi si legge in un thread, e intanto nel pane c'è un segnaposto
+//! (`chat_load_glue.rs`).
 
 use super::App;
 use super::chat_glue::{ChatPane, now_ms};
+use super::chat_load_glue::{Placeholder, SessionRead, Task, read_saved, read_session};
 use super::panes::{PaneBody, PaneState};
 use crate::boundary::system::agent_chat;
 use crate::boundary::system::chat_store::{self, ChatFile};
 use crate::boundary::system::sessions::{self, SessionInfo, agent_key};
 use crate::boundary::system::usage::Agent;
+use crate::boundary::ui::chat::composer::Composer;
 use crate::control::workspace::Program;
 use crate::entity::chat::{ChatError, ChatEvent, Engine, EntryKind, ErrorKind, Recorded, missed};
 use crate::entity::i18n::{fill, tr};
@@ -43,18 +44,21 @@ pub(super) fn session_events(saved: &[Recorded], history: Vec<Recorded>, session
 impl App {
     // ---------- apertura ----------
 
-    /// Conversazione nel pane `id`: quella salvata in `file`, o una nuova.
+    /// Conversazione nel pane `id`: una nuova, o quella salvata in `file`, che si legge in un thread.
     pub(super) fn chat_open_pane(&mut self, id: PaneId, cwd: String, engine: Engine, file: Option<&str>) {
         let dir = chat_store::dir();
         // Un layout modificato a mano può nominare lo stesso file due volte.
         let open = |f: &str| {
             self.panes.values().any(|p| p.chat().is_some_and(|c| c.file.id() == Some(f)) || p.back.as_ref().is_some_and(|b| b.file.as_deref() == Some(f)))
         };
-        let (file, events) = match file.filter(|f| !open(f)) {
-            Some(f) => ChatFile::open(dir, f, engine),
-            None => (ChatFile::create(dir, engine), Vec::new()),
+        let Some(file) = file.filter(|f| !open(f)).map(str::to_string) else {
+            return self.chat_put(id, cwd, engine, ChatFile::create(dir, engine), Vec::new());
         };
-        self.chat_put(id, cwd, engine, file, events);
+        let draft = self.chat_take_restored(id);
+        let mut composer = Composer::default();
+        composer.insert(&draft.text);
+        let p = Placeholder { engine, cwd, program: Program::Chat(engine), file: file.clone(), session: None, composer, edit: draft.edit, restored: true };
+        self.chat_load(id, p, move || read_saved(dir, &file, engine));
     }
 
     /// Mette nel pane `id` la conversazione con questi eventi, già in `file`, e la sua bozza.
@@ -114,31 +118,44 @@ impl App {
     }
 
     /// All'avvio, letto il layout: cancella i messaggi delle conversazioni chiuse da tempo. `open`
-    /// sono i file dei pane da riaprire.
+    /// sono i file dei pane da riaprire. Se il thread non parte ci penserà il prossimo avvio.
     pub(super) fn chat_purge(&self, open: HashSet<String>) {
         if let Some(dir) = chat_store::dir() {
-            chat_store::purge(&dir, &open, SystemTime::now());
+            let purge = move || chat_store::purge(&dir, &open, SystemTime::now());
+            let _ = std::thread::Builder::new().name("chat-purge".into()).spawn(purge);
         }
     }
 
     // ---------- sessioni ----------
 
-    /// Conversazione salvata che continua la sessione.
+    /// Conversazione salvata che continua la sessione. Non legge il disco.
     pub(super) fn session_chat(&self, s: &SessionInfo) -> Option<String> {
-        chat_store::find(&chat_store::dir()?, chat_engine(s.agent)?, &s.id)
+        chat_store::known(chat_engine(s.agent)?, &s.id)
     }
 
-    /// Apre la sessione in una conversazione nuova. Chi chiama ha già escluso che sia aperta in un
-    /// pane.
+    /// Motore con cui aprire la sessione in conversazione, e i messaggi che Spritzer ne ha già.
+    /// `None` se non si può.
+    fn session_target(&self, s: &SessionInfo) -> Option<(Engine, Option<String>)> {
+        // I messaggi salvati da Spritzer bastano: l'agente riprende la sessione dal suo id.
+        let saved = self.session_chat(s);
+        let engine = chat_engine(s.agent).filter(|e| agent_chat::resumes(*e) || saved.is_some())?;
+        Some((engine, saved)).filter(|_| !self.session_deleting(s))
+    }
+
+    /// Apre la sessione in una conversazione nuova: il pane compare subito, i messaggi quando sono
+    /// letti. Chi chiama ha già escluso che sia aperta in un pane.
     pub(super) fn open_session_chat(&mut self, s: &SessionInfo) {
-        let Some((engine, file, events, notice)) = self.session_content(s) else { return };
+        let Some((engine, saved)) = self.session_target(s) else { return };
+        // La stessa conversazione può essere in un pane che non ne sa ancora la sessione.
+        let holds = |p: &PaneState| p.doing(Task::Load) && p.chat().is_some_and(|c| c.file.id() == saved.as_deref());
+        if saved.is_some() && let Some(id) = self.panes.iter().find(|(_, p)| holds(p)).map(|(id, _)| *id) {
+            self.reveal(id);
+            return;
+        }
         self.new_pane_at(Some(s.cwd.clone()), true, |app, id, cwd| {
-            app.chat_put(id, cwd.to_string(), engine, file, events);
+            app.session_load(id, cwd.to_string(), engine, saved, s, Composer::default());
             Ok(())
         });
-        if let Some(n) = notice {
-            self.status_msg = n;
-        }
     }
 
     /// Come [`Self::open_session_chat`], ma al posto della conversazione senza messaggi del pane
@@ -147,66 +164,33 @@ impl App {
         if self.panes.get(&id).and_then(PaneState::chat).is_none_or(|c| !c.conversation.entries().is_empty()) {
             return;
         }
-        let Some((engine, file, events, notice)) = self.session_content(s) else { return };
+        let Some((engine, saved)) = self.session_target(s) else { return };
         let Some(old) = self.chat_mut(id) else { return };
-        let (text, attached) = (old.view.composer.text(), old.view.composer.attached.list());
+        let composer = std::mem::take(&mut old.view.composer);
         self.chat_closed(id);
-        self.chat_put(id, s.cwd.clone(), engine, file, events);
-        if let Some(chat) = self.chat_mut(id) {
-            if !text.is_empty() {
-                chat.view.composer.insert(&text);
-            }
-            attached.into_iter().for_each(|a| chat.view.composer.attached.add(a));
-        }
-        if let Some(n) = notice {
-            self.status_msg = n;
-        }
+        self.session_load(id, s.cwd.clone(), engine, saved, s, composer);
         self.update_title();
         self.save();
         self.chat_draft_later();
         self.invalidate();
     }
 
-    /// Messaggi con cui aprire la sessione (quelli salvati, se ne ha, più quelli scambiati nel
-    /// terminale), il loro file e l'eventuale avviso.
-    fn session_content(&mut self, s: &SessionInfo) -> Option<(Engine, ChatFile, Vec<Recorded>, Option<String>)> {
-        // I messaggi salvati da Spritzer bastano: l'agente riprende la sessione dal suo id.
-        let saved = self.session_chat(s);
-        let engine = chat_engine(s.agent).filter(|e| agent_chat::resumes(*e) || saved.is_some())?;
-        let mut notice = None;
-        let (history, cut) = agent_chat::history(engine, &s.path, &s.cwd).unwrap_or_else(|e| {
-            notice = Some(fill("messaggi della sessione non letti: {}", &[&e.to_string()]));
-            (Vec::new(), false)
-        });
-        let dir = chat_store::dir();
-        let (mut file, mut events) = match saved {
-            Some(id) => ChatFile::open(dir, &id, engine),
-            None => (ChatFile::create(dir, engine), Vec::new()),
-        };
-        if cut && events.is_empty() {
-            notice = Some(tr("Sessione molto lunga: qui ci sono solo gli ultimi messaggi").to_string());
-        }
-        let new = session_events(&events, history, &s.id, self.session_display_name(s));
-        file.append(new.clone());
-        events.extend(new);
-        if s.active_pid.is_some() {
-            notice = Some(tr("La sessione è aperta in un terminale fuori da Spritzer: chiudila lì e riprova").to_string());
-        }
-        Some((engine, file, events, notice))
-    }
-
-    /// La sessione è stata eliminata: via anche i messaggi che ne teneva Spritzer.
-    pub(super) fn forget_session_chat(&mut self, s: &SessionInfo) {
-        while let (Some(dir), Some(id)) = (chat_store::dir(), self.session_chat(s)) {
-            if chat_store::remove(&dir, &id).is_err() {
-                return;
-            }
-        }
+    /// Segnaposto della sessione `s` nel pane `id`, finché se ne leggono i messaggi.
+    fn session_load(&mut self, id: PaneId, cwd: String, engine: Engine, saved: Option<String>, s: &SessionInfo, composer: Composer) {
+        let file = saved.unwrap_or_else(chat_store::new_id);
+        let title = self.session_display_name(s);
+        let session = Some((s.id.clone(), title.clone()));
+        let p = Placeholder { engine, cwd, program: Program::Chat(engine), file: file.clone(), session, composer, edit: None, restored: false };
+        let read = SessionRead { engine, file, session: s.clone(), title };
+        self.chat_load(id, p, move || read_session(chat_store::dir(), read));
     }
 
     /// Perché l'agente di `id` non può partire adesso: la sua sessione è già usata altrove, in un
     /// pane o in un terminale fuori da Spritzer.
     pub(super) fn chat_elsewhere(&self, id: PaneId) -> Option<ChatError> {
+        if self.chat_loading(id) {
+            return Some(ChatError::new(ErrorKind::Other, tr("Caricamento…")));
+        }
         let chat = self.panes.get(&id)?.chat().filter(|c| !c.running())?;
         let session = chat.conversation.session()?;
         let pid = if chat.engine == Engine::Claude { sessions::claude_holder(session) } else { None };

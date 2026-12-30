@@ -16,7 +16,12 @@ use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::form::{BROWSE, Button, Field, Id, Item, Kind, Style, Tone, check_color, check_number, check_port, check_required, parse_color};
 use crate::control::workspace::Program;
 use crate::entity::i18n::{fill, tr};
+use crate::control::input::Waker;
 use crate::entity::sql::{Auth, CliStatus, DriverSource, DriverState, Engine, PROFILES, SqlConnection, driver_choices, join_options, password_attr, split_options, sqlite_file_title, valid_version};
+
+/// Letture e comandi lenti della scheda, su thread.
+#[path = "sql_settings_jobs.rs"]
+mod jobs;
 
 /// Stato della scheda.
 #[derive(Default)]
@@ -25,6 +30,10 @@ pub(super) struct SqlUi {
     /// Driver ODBC installati, riletti quando si apre la scheda (o l'errore di `SQLDrivers`).
     drivers: Vec<String>,
     drivers_err: Option<String>,
+    /// Driver, DSN e stato dell'MCP sono arrivati almeno una volta.
+    loaded: bool,
+    /// Lavori in corso su thread.
+    jobs: jobs::Jobs,
     /// La connessione selezionata ha una password salvata (letta quando la si seleziona).
     has_password: bool,
     /// Collegamento con un DSN di Windows invece che con un driver (scelto nel modulo).
@@ -140,17 +149,65 @@ fn auth_code(a: Auth) -> &'static str {
 }
 
 impl App {
-    fn sql_read_drivers(&mut self) {
-        match runner::drivers() {
+    /// Rilegge driver ODBC, DSN e registrazioni MCP su un thread (l'enumerazione ODBC può essere
+    /// lenta): l'esito arriva con `Wake::Sql`.
+    fn sql_read_system(&mut self) {
+        let waker: Waker = self.win.waker();
+        self.sql_ui.jobs.read(waker, || jobs::System {
+            drivers: runner::drivers(),
+            dsns: runner::data_sources(),
+            mcp: sql_mcp::status(&sql_mcp::Paths::from_env()),
+        });
+    }
+
+    fn sql_system_arrived(&mut self, data: jobs::System, mcp_fresh: bool) {
+        let before = std::mem::take(&mut self.sql_ui.drivers);
+        let was_loaded = std::mem::replace(&mut self.sql_ui.loaded, true);
+        match data.drivers {
             Ok(d) => (self.sql_ui.drivers, self.sql_ui.drivers_err) = (d, None),
             Err(e) => (self.sql_ui.drivers, self.sql_ui.drivers_err) = (Vec::new(), Some(e)),
         }
-    }
-
-    fn sql_read_dsns(&mut self) {
-        match runner::data_sources() {
+        match data.dsns {
             Ok(d) => (self.sql_ui.dsns, self.sql_ui.dsns_err) = (d, None),
             Err(e) => (self.sql_ui.dsns, self.sql_ui.dsns_err) = (Vec::new(), Some(e)),
+        }
+        if mcp_fresh {
+            self.sql_ui.mcp = data.mcp;
+        }
+        // Se un'installazione sostituisce una versione della stessa serie l'elenco non cambia:
+        // `installing` resta acceso (rileggere i driver a ogni ritorno costa poco) fino a un
+        // cambio dell'elenco o a quando si riapre la scheda.
+        if !self.sql_ui.installing || !was_loaded || self.sql_ui.drivers == before {
+            return;
+        }
+        self.sql_ui.installing = false;
+        if self.sql_ui.dl_pkg.is_some()
+            && let Some((_, c)) = self.sql_conn()
+        {
+            let engine = c.engine();
+            let new = self.sql_ui.drivers.iter().find(|d| Engine::from_driver(d) == engine && !before.contains(d)).cloned();
+            if let Some(d) = new.or_else(|| engine.best_driver(&self.sql_ui.drivers).cloned()) {
+                self.sql_apply(F_DRIVER, &d);
+                self.status_msg = fill("Driver «{}» installato e scelto per la connessione.", &[&d]);
+            }
+        }
+    }
+
+    /// Lavori della scheda finiti.
+    fn sql_jobs_arrived(&mut self) {
+        while let Some(done) = self.sql_ui.jobs.next() {
+            match done {
+                jobs::Arrived::System { data, mcp_fresh, again } => {
+                    self.sql_system_arrived(data, mcp_fresh);
+                    if again {
+                        self.sql_read_system();
+                    }
+                }
+                jobs::Arrived::Mcp { line, status } => {
+                    self.status_msg = line;
+                    self.sql_ui.mcp = status;
+                }
+            }
         }
     }
 
@@ -174,37 +231,15 @@ impl App {
     /// La finestra torna attiva: dopo un'installazione si rileggono i driver e, se la connessione
     /// selezionata non ne ha uno adatto, prende quello appena installato.
     pub(super) fn sql_focus_back(&mut self) {
-        if !self.sql_ui.installing {
-            return;
+        if self.sql_ui.installing {
+            self.sql_read_system();
         }
-        // Se un'installazione sostituisce una versione della stessa serie l'elenco non cambia:
-        // `installing` resta acceso (rileggere i driver a ogni ritorno costa poco) fino a un
-        // cambio dell'elenco o a quando si riapre la scheda.
-        let before = self.sql_ui.drivers.clone();
-        self.sql_read_drivers();
-        if self.sql_ui.drivers == before {
-            return;
-        }
-        self.sql_ui.installing = false;
-        if self.sql_ui.dl_pkg.is_some()
-            && let Some((_, c)) = self.sql_conn()
-        {
-            let engine = c.engine();
-            let new = self.sql_ui.drivers.iter().find(|d| Engine::from_driver(d) == engine && !before.contains(d)).cloned();
-            if let Some(d) = new.or_else(|| engine.best_driver(&self.sql_ui.drivers).cloned()) {
-                self.sql_apply(F_DRIVER, &d);
-                self.status_msg = fill("Driver «{}» installato e scelto per la connessione.", &[&d]);
-            }
-        }
-        self.invalidate();
     }
 
     /// La scheda «SQL» diventa visibile: rilegge i driver installati.
     pub(super) fn sql_page_opened(&mut self) {
-        self.sql_read_drivers();
-        self.sql_read_dsns();
-        self.sql_ui.mcp = sql_mcp::status(&sql_mcp::Paths::from_env());
         self.sql_ui.installing = false;
+        self.sql_read_system();
         let n = self.config.sql.connections.len();
         let keep = match self.sql_ui.ui.sel() {
             Sel::Conn(i) => i < n,
@@ -325,6 +360,7 @@ impl App {
             Item::Section("Driver ODBC installati (64 bit)".into()),
         ];
         match &self.sql_ui.drivers_err {
+            _ if !self.sql_ui.loaded => v.push(Item::Note { text: tr("Lettura dei driver ODBC…").to_string(), tone: Tone::Busy, copy: None }),
             Some(e) => v.push(Item::Note { text: fill("Driver ODBC: {}", &[e]), tone: Tone::Err, copy: Some(C_TEST) }),
             None if self.sql_ui.drivers.is_empty() => {
                 v.push(Item::Note { text: tr("Nessun driver ODBC installato: installa il driver a 64 bit del tuo database.").to_string(), tone: Tone::Muted, copy: None })
@@ -334,7 +370,7 @@ impl App {
                 v.push(Item::Buttons(self.sql_ui.drivers.iter().enumerate().map(|(j, d)| Button::new(B_DRIVER + j as Id, d, Style::Normal)).collect()));
             }
         }
-        if self.sql_ui.drivers_err.is_none() {
+        if self.sql_ui.loaded && self.sql_ui.drivers_err.is_none() {
             let missing: Vec<Button> = INSTALLABLE
                 .iter()
                 .enumerate()
@@ -351,11 +387,17 @@ impl App {
         v.push(Item::Note { text: tr("Server MCP che fa interrogare agli agenti le connessioni provate (idonee alla CLI), anche con Spritzer chiuso. Punta a spritzer-sql.exe accanto a spritzer.exe.").to_string(), tone: Tone::Muted, copy: None });
         for (j, a) in sql_mcp::Agent::ALL.iter().enumerate() {
             let on = self.sql_ui.mcp[j];
-            let text = fill("{}: {}", &[a.label(), tr(if on { "registrato" } else { "non registrato" })]);
-            v.push(Item::Note { text, tone: if on { Tone::Ok } else { Tone::Muted }, copy: None });
+            let busy = self.sql_ui.jobs.mcp_busy();
+            let (state, tone) = match busy {
+                Some((b, add)) if b == *a => (if add { "registrazione in corso…" } else { "rimozione in corso…" }, Tone::Busy),
+                _ if !self.sql_ui.loaded => ("lettura in corso…", Tone::Busy),
+                _ if on => ("registrato", Tone::Ok),
+                _ => ("non registrato", Tone::Muted),
+            };
+            v.push(Item::Note { text: fill("{}: {}", &[a.label(), tr(state)]), tone, copy: None });
             v.push(Item::Buttons(vec![
-                Button::new(B_MCP_ADD + j as Id, &fill("Registra in {}", &[a.label()]), Style::Normal),
-                Button::new(B_MCP_REMOVE + j as Id, "Rimuovi", Style::Normal).enabled(on),
+                Button::new(B_MCP_ADD + j as Id, &fill("Registra in {}", &[a.label()]), Style::Normal).enabled(busy.is_none()),
+                Button::new(B_MCP_REMOVE + j as Id, "Rimuovi", Style::Normal).enabled(on && busy.is_none()),
             ]));
         }
         let exe = sql_mcp::exe_path().display().to_string();
@@ -415,7 +457,7 @@ impl App {
             let name = c.dsn.trim();
             let warn = match &self.sql_ui.dsns_err {
                 Some(e) => Some(fill("DSN di Windows: {}", &[e])),
-                None if !name.is_empty() && !all.iter().any(|d| d.name.eq_ignore_ascii_case(name)) => Some(tr("DSN non trovato su questo PC").to_string()),
+                None if self.sql_ui.loaded && !name.is_empty() && !all.iter().any(|d| d.name.eq_ignore_ascii_case(name)) => Some(tr("DSN non trovato su questo PC").to_string()),
                 None => None,
             };
             v.push(Item::Field(
@@ -429,7 +471,7 @@ impl App {
         } else {
             let d = c.driver.trim();
             let builtin = d.is_empty() && matches!(engine, Engine::Oracle | Engine::Sqlite);
-            let missing = !d.is_empty() && self.sql_ui.drivers_err.is_none() && !self.sql_ui.drivers.iter().any(|i| i.eq_ignore_ascii_case(d));
+            let missing = !d.is_empty() && self.sql_ui.loaded && self.sql_ui.drivers_err.is_none() && !self.sql_ui.drivers.iter().any(|i| i.eq_ignore_ascii_case(d));
             let warn = if self.sql_ui.dl_pkg.is_some() {
                 None
             } else if missing {
@@ -756,20 +798,29 @@ impl App {
             self.status_msg = fill("spritzer-sql.exe non trovato accanto a spritzer.exe ({}): niente da registrare.", &[&exe.display().to_string()]);
             return;
         }
-        let paths = sql_mcp::Paths::from_env();
-        self.status_msg = match sql_mcp::register(agent, &paths, &exe.display().to_string(), &sql_mcp::run_claude) {
-            Ok(line) | Err(line) => line,
-        };
-        self.sql_ui.mcp = sql_mcp::status(&paths);
+        let exe = exe.display().to_string();
+        self.sql_mcp_start(agent, true, move |paths| sql_mcp::register(agent, paths, &exe, &sql_mcp::run_claude));
     }
 
     /// «Rimuovi»: toglie l'MCP dall'agente.
     fn sql_mcp_remove(&mut self, agent: sql_mcp::Agent) {
-        let paths = sql_mcp::Paths::from_env();
-        self.status_msg = match sql_mcp::unregister(agent, &paths, &sql_mcp::run_claude) {
-            Ok(line) | Err(line) => line,
-        };
-        self.sql_ui.mcp = sql_mcp::status(&paths);
+        self.sql_mcp_start(agent, false, move |paths| sql_mcp::unregister(agent, paths, &sql_mcp::run_claude));
+    }
+
+    /// Registrazione o rimozione su un thread (`claude mcp` può metterci secondi): una alla volta.
+    fn sql_mcp_start(&mut self, agent: sql_mcp::Agent, add: bool, run: impl FnOnce(&sql_mcp::Paths) -> Result<String, String> + Send + 'static) {
+        let waker: Waker = self.win.waker();
+        let started = self.sql_ui.jobs.mcp(waker, agent, add, move || {
+            let paths = sql_mcp::Paths::from_env();
+            let line = match run(&paths) {
+                Ok(line) | Err(line) => line,
+            };
+            (line, sql_mcp::status(&paths))
+        });
+        if started {
+            let state = tr(if add { "registrazione in corso…" } else { "rimozione in corso…" });
+            self.status_msg = fill("{}: {}", &[agent.label(), state]);
+        }
     }
 
     /// «Nuova» (o un driver installato): connessione con il driver indicato o il primo, nel
@@ -833,8 +884,9 @@ impl App {
         self.sql_save();
     }
 
-    /// Esiti delle prove di connessione (`Wake::Sql`).
+    /// Esiti delle prove di connessione e dei lavori della scheda (`Wake::Sql`).
     pub(super) fn sql_tests_arrived(&mut self) {
+        self.sql_jobs_arrived();
         for (name, res) in runner::take_tests() {
             let (tone, text) = match res {
                 Ok(dbms) if dbms.is_empty() => (Tone::Ok, tr("Connessione riuscita.").to_string()),

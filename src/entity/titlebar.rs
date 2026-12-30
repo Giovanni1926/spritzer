@@ -256,11 +256,11 @@ mod tests {
         assert_eq!(env_text_x(f.env), 1269.0);
     }
 
-    /// Tab all'inizio dell'area dei pane: colonna di sinistra più il margine di 4.
+    /// Tab all'inizio dell'area dei pane: colonna di sinistra più il margine di 6.
     #[test]
     fn tabs_start_after_left_column() {
-        assert_eq!(f().tabs_x, 234.0);
-        assert_eq!(fixed(1600.0, 0.0, 40.0).tabs_x, 4.0);
+        assert_eq!(f().tabs_x, 236.0);
+        assert_eq!(fixed(1600.0, 0.0, 40.0).tabs_x, 6.0);
     }
 
     /// Tab da 96 a 200, alte 28 con 4 sopra e sotto; «×» 18×18 in fondo, nome fra glifo e «×».

@@ -35,6 +35,7 @@ mod chat_delegate_glue;
 mod chat_glue;
 pub use chat_delegate_glue::{DelegateHub, Notice, ParentView};
 mod chat_input_glue;
+mod chat_load_glue;
 mod chat_log_glue;
 mod chat_menu_glue;
 mod chat_monk_glue;
@@ -110,8 +111,17 @@ const MIN_FRAME: Duration = Duration::from_millis(8);
 /// Con output continuo WM_PAINT (priorità bassa) può restare indietro: oltre questo tempo
 /// senza frame si disegna subito.
 const MAX_FRAME_GAP: Duration = Duration::from_millis(50);
+/// Con output in coda e frame costosi l'intervallo fra due frame cresce, ma mai oltre questo.
+const MAX_BACKLOG_FRAME_GAP: Duration = Duration::from_millis(200);
 /// Timer del prossimo frame quando l'output arriva più in fretta di `MIN_FRAME`.
 const FRAME_TIMER: usize = 0x5F01;
+/// Tempo massimo di un giro di smaltimento dell'output dei pane: oltre, il resto torna in coda.
+const DRAIN_BUDGET: Duration = Duration::from_millis(12);
+/// Eventi dei pane presi dalla coda in un colpo: il tetto di tempo si controlla fra un lotto e l'altro.
+const DRAIN_BATCH: usize = 16;
+/// Timer del prossimo giro di smaltimento dei pane quando c'è input in attesa: un timer arriva dopo
+/// tasti e mouse, un risveglio accodato gli passerebbe davanti.
+const PTY_DRAIN_TIMER: usize = 0x5F02;
 /// Timer delle letture dello schermo per lo stato "attende input" (src/entity/term/prompt.rs).
 const TIMER_PROMPT: usize = 0x5350;
 /// Timer di auto-refresh per l'analisi delle sessioni SQL (`sql_sessions_view.rs`).
@@ -182,6 +192,8 @@ struct App {
     inbox: Arc<Inbox>,
     /// Eventi delle conversazioni con gli agenti (src/control/app/chat_glue.rs).
     chat_inbox: Arc<ChatInbox>,
+    /// Conversazioni e sessioni che si stanno leggendo (src/control/app/chat_load_glue.rs).
+    chat_jobs: chat_load_glue::ChatJobs,
     /// Delega a un agente del progetto (#261): ponte MCP, token e sessioni dei delegati.
     delegate: chat_delegate_glue::DelegateHub,
     /// La barra consumo mostra i dati di una conversazione (la striscia toglie spazio ai pane).
@@ -246,6 +258,8 @@ struct App {
     chat_known_commands: crate::boundary::system::chat_models::Commands,
     /// Il timer che spegne gli agenti a riposo è acceso.
     chat_idle_on: bool,
+    /// Eventi delle conversazioni rimasti in coda: li riprende il timer (src/control/app/chat_glue.rs).
+    chat_paused: bool,
     /// Tema dell'editor (sintassi): da `editor_theme`, oppure `theme` se vuoto/sconosciuto.
     editor_theme: &'static Theme,
     /// Pannello impostazioni aperto: riga selezionata.
@@ -350,6 +364,12 @@ struct App {
     sql_mon_ms: Option<u32>,
     /// Periodo del timer del lampeggio del cursore (`None` = fermo).
     blink_ms: Option<u32>,
+    /// Smaltimento dell'output dei pane rimandato a `PTY_DRAIN_TIMER` (c'era input in attesa).
+    drain_deferred: bool,
+    /// Fine dell'ultimo giro di smaltimento dell'output dei pane.
+    last_drain: std::time::Instant,
+    /// Durata dell'ultimo frame disegnato mentre arrivava output (dirada i frame se costano).
+    frame_cost: Duration,
     /// Micro-animazioni (#104): tracce attive, impostazione di Windows e timer dei fotogrammi.
     pub(super) anim: anim_glue::AppAnim,
     pub(super) anim_timer_on: bool,
@@ -482,7 +502,7 @@ impl App {
     /// git, sessioni, file system, aggiornamenti, invii).
     fn on_wake(&mut self, w: Wake) -> Reply {
         match w {
-            Wake::Pty => self.drain_inbox(),
+            Wake::Pty => self.on_pty_wake(),
             Wake::Browser => self.on_browser_wake(),
             Wake::Usage => {
                 self.chat_cost_usage_changed();
@@ -508,15 +528,29 @@ impl App {
                 self.invalidate();
             }
             Wake::Files => {
-                self.explorer.on_files_done();
-                self.relayout();
+                let done = self.explorer.on_files_done();
+                // Una lettura dell'albero cambia solo le sue righe: basta ridisegnare.
+                if self.explorer.on_tree_loads() {
+                    self.invalidate();
+                }
+                if done {
+                    self.relayout();
+                }
+                // Esito di un annulla o ripeti nell'albero.
+                if let Some(msg) = self.explorer.take_status() {
+                    self.status_msg = msg;
+                    self.invalidate();
+                }
             }
             w @ (Wake::Index | Wake::Search) => self.finders_wake(w),
             Wake::Git => self.on_git(false),
             Wake::GitRemovals => self.on_git(true),
             Wake::Sessions => self.on_sessions(),
             Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
-            Wake::Chat => self.drain_chats(),
+            Wake::Chat => {
+                self.chat_jobs_arrived();
+                self.chat_wake();
+            }
             Wake::Delegate => self.delegate_wake(),
             // File caricati in background (editor o diff): si applicano e si ridisegna.
             Wake::Editor => {
@@ -560,13 +594,19 @@ impl App {
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
-                } else if self.explorer.on_fs_change(&self.fswatch.take()) {
-                    self.invalidate();
+                } else {
+                    // Il ridisegno arriva con la lettura (`Wake::Files`).
+                    self.explorer.on_fs_change(&self.fswatch.take());
                 }
             }
             FRAME_TIMER => {
                 self.win.kill_timer(FRAME_TIMER);
                 self.invalidate();
+            }
+            PTY_DRAIN_TIMER => {
+                self.win.kill_timer(PTY_DRAIN_TIMER);
+                self.drain_deferred = false;
+                self.drain_inbox();
             }
             BLINK_TIMER => {
                 if !crate::boundary::ui::blink::tick() {
@@ -588,6 +628,7 @@ impl App {
             selection::SEL_TIMER => self.selection_tick(),
             chat_find_glue::CHAT_SEL_TIMER => self.chat_select_tick(),
             chat_glue::IDLE_TIMER => self.chat_idle_tick(),
+            chat_glue::DRAIN_TIMER => self.chat_drain_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),

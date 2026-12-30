@@ -16,7 +16,7 @@ use crate::entity::text::encoding::Encoding;
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 /// Larghezza predefinita della colonna di sinistra (DIP).
-pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
+pub const DEFAULT_SIDEBAR_W: f32 = 244.0;
 /// Soglia predefinita sotto la quale il materiale incollato non perde dati (#214).
 pub const DEFAULT_PROMPT_REDUCE_MIN_TOKENS: u64 = 1_000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -352,7 +352,7 @@ pub struct Template {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: "Catppuccin Mocha".into(),
+            theme: "Zinc".into(),
             terminal_theme: String::new(),
             editor_theme: String::new(),
             chat_theme: String::new(),

@@ -1,7 +1,7 @@
 //! Pane: I/O (`PaneIo`) e stato (`PaneState`), avvio, split, chiusura, background, riquadro e deck,
 //! posto di un nuovo pane, output dei terminali (`drain_inbox`), stato del prompt e titolo.
 
-use super::{App, FRAME_TIMER, GAP, INITIAL_SIZE, MAX_FRAME_GAP, MIN_FRAME, MIN_NEW_COLS, MIN_NEW_ROWS, START_FAIL, TIMER_PROMPT, host_threads, sandbox_mount, start_failure};
+use super::{App, DRAIN_BATCH, DRAIN_BUDGET, MAX_BACKLOG_FRAME_GAP, PTY_DRAIN_TIMER, FRAME_TIMER, GAP, INITIAL_SIZE, MAX_FRAME_GAP, MIN_FRAME, MIN_NEW_COLS, MIN_NEW_ROWS, START_FAIL, TIMER_PROMPT, host_threads, sandbox_mount, start_failure};
 use crate::boundary::platform::{clipboard, sound};
 use crate::boundary::platform::pty::{Pty, Spawn};
 use crate::boundary::platform::sandbox::{self, Sandbox};
@@ -614,6 +614,28 @@ impl App {
         }
     }
 
+    /// Risveglio dei lettori dei pane. Con output continuo i risvegli si susseguono e, essendo
+    /// messaggi accodati, passano davanti a tasti e mouse: se c'è input in attesa e si è appena
+    /// smaltito, il giro si rimanda a `PTY_DRAIN_TIMER`, che arriva dopo l'input.
+    pub(super) fn on_pty_wake(&mut self) {
+        if self.drain_deferred {
+            return;
+        }
+        if self.win.input_pending() && self.last_drain.elapsed() < MAX_FRAME_GAP {
+            self.defer_drain();
+        } else {
+            self.drain_inbox();
+        }
+    }
+
+    fn defer_drain(&mut self) {
+        self.drain_deferred = true;
+        self.win.set_timer(PTY_DRAIN_TIMER, 1);
+    }
+
+    /// Smaltisce l'output e le uscite dei processi dei pane, al più per `DRAIN_BUDGET`: il resto
+    /// torna in testa alla coda e si riprende al giro dopo, così un pane che scrive senza sosta
+    /// non ferma la finestra.
     pub(super) fn drain_inbox(&mut self) {
         let focus = self.tabs[self.active].layout.focus;
         let mut title_dirty = false;
@@ -621,7 +643,20 @@ impl App {
         let mut prompt_due = false;
         let mut start_error = None;
         let mut back_to_chat = Vec::new();
-        for (key, ev) in self.inbox.drain() {
+        let started = std::time::Instant::now();
+        // A piccoli lotti: la coda può avere decine di migliaia di pezzi e non va spostata tutta.
+        let mut batch = self.inbox.take(DRAIN_BATCH).into_iter();
+        loop {
+            let Some((key, ev)) = batch.next() else {
+                if started.elapsed() >= DRAIN_BUDGET {
+                    break;
+                }
+                batch = self.inbox.take(DRAIN_BATCH).into_iter();
+                if batch.len() == 0 {
+                    break;
+                }
+                continue;
+            };
             let id = PaneId(key);
             match ev {
                 PtyEvent::Output(data) => {
@@ -702,8 +737,29 @@ impl App {
                 }
             }
         }
+        // Resto del giro: subito se nessuno aspetta, altrimenti dopo tasti e mouse.
+        self.inbox.put_back(batch);
+        let more = !self.inbox.is_empty();
+        if more {
+            if self.win.input_pending() {
+                self.defer_drain();
+            } else {
+                self.inbox.rewake();
+            }
+        }
+        self.last_drain = std::time::Instant::now();
+        // Con altro output in coda il frame si prepara solo quando è ora di disegnarlo: preparare
+        // le righe a ogni giro costerebbe più dell'output stesso.
+        // Finché la coda non si svuota i frame si diradano se disegnarli costa: al più un quinto
+        // del tempo va al disegno, il resto all'output.
+        let gap = MAX_FRAME_GAP.max(self.frame_cost * 4).min(MAX_BACKLOG_FRAME_GAP);
+        let frame_due = self.renderer.since_last_frame() >= gap && !self.win.is_minimized();
+        let draw = !more || frame_due;
         // Solo i pane visibili preparano le righe da disegnare; gli altri al cambio tab.
         for id in self.tabs[self.active].layout.panes() {
+            if !draw {
+                break;
+            }
             if let Some(p) = self.panes.get_mut(&id) {
                 p.refresh();
             }
@@ -725,9 +781,13 @@ impl App {
         // Eco di un tasto dopo una pausa: subito. Output continuo: al più un frame ogni
         // MIN_FRAME, il resto si accorpa nel frame successivo.
         let age = self.renderer.since_last_frame();
-        if age >= MAX_FRAME_GAP && !self.win.is_minimized() {
+        if !draw {
+            // Il giro dopo è già in arrivo e porta il frame.
+        } else if age >= MAX_FRAME_GAP && !self.win.is_minimized() {
             // Disegna adesso (paint convalida la finestra): niente attesa dietro altri messaggi.
+            let t = std::time::Instant::now();
             self.paint();
+            self.frame_cost = t.elapsed();
         } else if age >= MIN_FRAME {
             self.invalidate();
         } else {
@@ -915,11 +975,13 @@ pub(super) struct PaneState {
     pub(super) env_fp: Option<(crate::entity::agent_env::Target, u64)>,
     /// Terminale aperto da una conversazione: ci si torna (src/control/app/chat_terminal_glue.rs).
     pub(super) back: Option<Box<Back>>,
+    /// Lavoro in corso per il pane in un altro thread (src/control/app/chat_load_glue.rs).
+    pub(super) job: Option<super::chat_load_glue::PaneJob>,
 }
 
 impl PaneState {
     pub(super) fn new(body: PaneBody, program: Program, cwd: String, env_fp: Option<(crate::entity::agent_env::Target, u64)>) -> Self {
-        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp, back: None }
+        Self { body, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp, back: None, job: None }
     }
 
     pub(super) fn term(&self) -> Option<&TermPane> {

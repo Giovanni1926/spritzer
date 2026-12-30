@@ -453,7 +453,7 @@ impl Explorer {
         self.rekey();
         if !self.visible {
             self.visible = true;
-            self.tree.refresh();
+            self.refresh_tree();
         }
         self.focus = true;
         self.drag = Drag::None;
@@ -510,7 +510,7 @@ impl Explorer {
         self.rekey();
         if !self.visible {
             self.visible = true;
-            self.tree.refresh();
+            self.refresh_tree();
         }
         self.focus = true;
         self.drag = Drag::None;

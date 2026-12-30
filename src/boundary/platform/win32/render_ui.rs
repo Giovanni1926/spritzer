@@ -31,6 +31,30 @@ thread_local! {
     static FORMATS: RefCell<HashMap<(u32, Kind), IDWriteTextFormat>> = RefCell::default();
     /// Famiglia delle icone risolta una volta: Segoe Fluent Icons se c'è, altrimenti MDL2.
     static ICON_FAMILY: RefCell<Option<&'static str>> = const { RefCell::new(None) };
+    /// Famiglia del testo dell'interfaccia risolta una volta.
+    static UI_FAMILY: RefCell<Option<&'static str>> = const { RefCell::new(None) };
+}
+
+/// Nome con cui il resto dell'app chiede il font dell'interfaccia.
+const UI_FAMILY_NAME: &str = "Segoe UI";
+
+/// Font dell'interfaccia: Segoe UI Variable (Windows 11, taglio «Text», disegnato per i corpi
+/// piccoli e più nitido di Segoe UI) se c'è, altrimenti Segoe UI.
+pub(super) fn ui_family(dw: &IDWriteFactory) -> &'static str {
+    UI_FAMILY.with(|f| {
+        *f.borrow_mut().get_or_insert_with(|| {
+            if font_face(dw, "Segoe UI Variable Text", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL).is_some() {
+                "Segoe UI Variable Text"
+            } else {
+                UI_FAMILY_NAME
+            }
+        })
+    })
+}
+
+/// Famiglia da usare per `family`: chi chiede «Segoe UI» riceve il font dell'interfaccia.
+pub(super) fn resolve_family<'a>(dw: &IDWriteFactory, family: &'a str) -> &'a str {
+    if family == UI_FAMILY_NAME { ui_family(dw) } else { family }
 }
 
 fn icon_family(dw: &IDWriteFactory) -> &'static str {
@@ -51,8 +75,8 @@ fn format(dw: &IDWriteFactory, size: f32, kind: Kind) -> Option<IDWriteTextForma
         return Some(f);
     }
     let (family, weight) = match kind {
-        Kind::Regular => ("Segoe UI", DWRITE_FONT_WEIGHT_NORMAL),
-        Kind::Semibold => ("Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD),
+        Kind::Regular => (ui_family(dw), DWRITE_FONT_WEIGHT_NORMAL),
+        Kind::Semibold => (ui_family(dw), DWRITE_FONT_WEIGHT_SEMI_BOLD),
         Kind::Icon => (icon_family(dw), DWRITE_FONT_WEIGHT_NORMAL),
     };
     // SAFETY: creazione di un formato DirectWrite con stringhe locali alla chiamata.

@@ -84,6 +84,70 @@ impl Inbox {
         items
     }
 
+    /// Scarta gli eventi in coda del pane `key`: il pane è stato chiuso e il suo id sta per
+    /// tornare in uso, e l'uscita del vecchio processo non deve arrivare al nuovo.
+    pub fn discard(&self, key: u32) {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut freed = 0;
+        q.items.retain(|(k, ev)| {
+            if *k != key {
+                return true;
+            }
+            if let Event::Output(d) = ev {
+                freed += d.len();
+            }
+            false
+        });
+        q.bytes = q.bytes.saturating_sub(freed);
+        drop(q);
+        self.space.notify_all();
+    }
+
+    /// Prende al più `max` eventi dalla testa della coda e sblocca i lettori in attesa. La UI
+    /// smaltisce così l'output a piccoli lotti dentro un tetto di tempo (src/control/app/panes.rs):
+    /// ciò che resta in coda non si sposta.
+    pub fn take(&self, max: usize) -> Vec<(u32, Event)> {
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let n = max.min(q.items.len());
+        let items: Vec<(u32, Event)> = q.items.drain(..n).collect();
+        let bytes: usize = items.iter().map(|(_, ev)| if let Event::Output(d) = ev { d.len() } else { 0 }).sum();
+        q.bytes = q.bytes.saturating_sub(bytes);
+        drop(q);
+        if n > 0 {
+            self.space.notify_all();
+        }
+        items
+    }
+
+    /// Rimette in testa alla coda, nell'ordine in cui erano, gli eventi di un lotto preso con
+    /// [`Inbox::take`] e non smaltito (tetto di tempo scaduto a metà lotto).
+    pub fn put_back(&self, items: impl IntoIterator<Item = (u32, Event)>) {
+        let items: Vec<(u32, Event)> = items.into_iter().collect();
+        if items.is_empty() {
+            return;
+        }
+        let bytes: usize = items.iter().map(|(_, ev)| if let Event::Output(d) = ev { d.len() } else { 0 }).sum();
+        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if q.closed {
+            return;
+        }
+        q.bytes += bytes;
+        for it in items.into_iter().rev() {
+            q.items.push_front(it);
+        }
+    }
+
+    /// Vero se in coda non c'è nulla.
+    pub fn is_empty(&self) -> bool {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).items.is_empty()
+    }
+
+    /// Chiede alla UI un altro giro di smaltimento: i lettori svegliano solo quando la coda passa
+    /// da vuota a non vuota, e chi lascia eventi in coda deve chiederlo da sé.
+    pub fn rewake(&self) {
+        self.waker.wake(Wake::Pty);
+    }
+
     /// Chiusura dell'app: da qui in poi gli eventi si scartano e nessun lettore resta bloccato.
     pub fn close(&self) {
         self.queue.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
@@ -128,6 +192,37 @@ mod tests {
         assert!(inbox.drain().is_empty());
         inbox.close();
         inbox.push(1, Event::Exited(3), &live);
+        assert!(inbox.drain().is_empty());
+    }
+
+    /// Gli eventi rimessi in coda tornano davanti a quelli arrivati dopo, nello stesso ordine.
+    #[test]
+    fn put_back_keeps_order_before_new_events() {
+        let inbox = Inbox::new(Waker::default());
+        let stop = AtomicBool::new(false);
+        for i in 0..4u8 {
+            inbox.push(1, Event::Output(vec![i]), &stop);
+        }
+        // A lotti: il primo evento, poi due di cui uno torna in coda.
+        assert!(!inbox.is_empty());
+        assert!(matches!(inbox.take(1).as_slice(), [(1, Event::Output(d))] if d == &[0]));
+        let mut items = inbox.take(2);
+        let rest = items.split_off(1);
+        inbox.push(1, Event::Output(vec![9]), &stop);
+        inbox.put_back(rest);
+        let bytes: Vec<u8> = inbox.drain().into_iter().map(|(_, ev)| if let Event::Output(d) = ev { d[0] } else { 255 }).collect();
+        assert_eq!(bytes, [2, 3, 9]);
+        assert!(inbox.is_empty() && inbox.take(4).is_empty());
+        // Gli eventi di un pane chiuso si tolgono senza toccare quelli degli altri.
+        inbox.push(1, Event::Output(vec![1]), &stop);
+        inbox.push(2, Event::Output(vec![2]), &stop);
+        inbox.push(1, Event::Exited(0), &stop);
+        inbox.discard(1);
+        let left = inbox.drain();
+        assert!(matches!(left.as_slice(), [(2, Event::Output(d))] if d == &[2]));
+        // Dopo la chiusura non rientra più niente.
+        inbox.close();
+        inbox.put_back(vec![(1, Event::Exited(0))]);
         assert!(inbox.drain().is_empty());
     }
 

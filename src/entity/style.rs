@@ -3,7 +3,7 @@
 //!
 //! È la traduzione di `docs/studi/estetica/stile.js` (studio in `docs/studi/STUDIO-ESTETICA.md`):
 //! ogni disegno legge da qui raggi, spaziature, altezze e colori intermedi, così non ci sono
-//! valori magici sparsi. I 53 temi di `theme.rs` non cambiano: i livelli intermedi (`raised`,
+//! valori magici sparsi. I 55 temi di `theme.rs` non cambiano: i livelli intermedi (`raised`,
 //! `hover_*`, `border`, …) si calcolano con [`mix`] a partire da `bg`, `fg`, `base`, `mantle`,
 //! `surface`, `muted` e `accent`, quindi anche un tema aggiunto domani li ha già tutti.
 //!
@@ -19,13 +19,13 @@ use crate::entity::theme::{Theme, contrast, mix};
 // ---------------------------------------------------------------------------------------------
 
 /// Pulsanti, campi, righe selezionate, tab del riquadro, voci dei menu, tooltip.
-pub const RADIUS_CONTROL: f32 = 4.0;
+pub const RADIUS_CONTROL: f32 = 6.0;
 /// Menu a comparsa, popover, tab della barra del titolo, selettore del workspace.
-pub const RADIUS_POPUP: f32 = 6.0;
+pub const RADIUS_POPUP: f32 = 8.0;
 /// Modali: impostazioni, launcher, Cerca file, scorciatoie, consumo, coda delle indicizzazioni.
-pub const RADIUS_MODAL: f32 = 8.0;
+pub const RADIUS_MODAL: f32 = 12.0;
 /// Angoli dei pane.
-pub const RADIUS_PANE: f32 = 4.0;
+pub const RADIUS_PANE: f32 = 6.0;
 
 // ---------------------------------------------------------------------------------------------
 // Griglia delle spaziature (multipli di 4)
@@ -42,9 +42,9 @@ pub const SP_24: f32 = 24.0;
 /// Margine orizzontale del testo nelle colonne.
 pub const COLUMN_PAD_X: f32 = 12.0;
 /// Rientro delle righe selezionate (arrotondate) nelle colonne.
-pub const ROW_INSET: f32 = 4.0;
+pub const ROW_INSET: f32 = 6.0;
 /// Larghezza delle colonne sinistra e destra.
-pub const COLUMN_W: f32 = 230.0;
+pub const COLUMN_W: f32 = 244.0;
 /// Griglia delle colonne: la freccia (o il pallino) sta in una fascia da [`COLUMN_ARROW_W`] che
 /// comincia al margine del testo, e nomi e titoli con la freccia cominciano tutti a
 /// [`COLUMN_TEXT_X`], in ogni sezione.
@@ -88,8 +88,8 @@ pub const CLOSE_HOVER_GLYPH: u32 = 0xffffff;
 // ---------------------------------------------------------------------------------------------
 
 /// Spazio fra i pane e margine dell'area dei pane (colore `canvas`).
-pub const PANE_GAP: f32 = 4.0;
-pub const PANE_MARGIN: f32 = 4.0;
+pub const PANE_GAP: f32 = 6.0;
+pub const PANE_MARGIN: f32 = 6.0;
 /// Rientro minimo del contenuto dentro il pane, su ogni lato (più del raggio a 45°).
 pub const PANE_INSET: f32 = 2.0;
 /// Respiro del testo del terminale dentro il pane: ai lati è lo stesso rientro del nome
@@ -241,12 +241,12 @@ impl TabLook {
 // Tipografia (#99): Segoe UI per l'interfaccia, in DIP
 // ---------------------------------------------------------------------------------------------
 
-/// Corpo del testo (9 pt).
-pub const FONT_BODY: f32 = 12.0;
+/// Corpo del testo.
+pub const FONT_BODY: f32 = 13.0;
 /// Etichette di sezione (Semibold, senza maiuscolo forzato: #99) e testo secondario.
-pub const FONT_SMALL: f32 = 11.0;
+pub const FONT_SMALL: f32 = 12.0;
 /// Titoli delle modali (Semibold).
-pub const FONT_TITLE: f32 = 14.0;
+pub const FONT_TITLE: f32 = 15.0;
 
 // ---------------------------------------------------------------------------------------------
 // Pannelli interni (#100)
@@ -256,12 +256,15 @@ pub const FONT_TITLE: f32 = 14.0;
 pub const INPUT_H: f32 = 28.0;
 /// Pulsante dei moduli.
 pub const BUTTON_H: f32 = 28.0;
-/// Anello del focus attorno al campo.
-pub const FOCUS_RING_W: f32 = 1.0;
+/// Anello del focus attorno al campo: largo e sfumato ([`FOCUS_RING_ALPHA`]), col bordo del
+/// campo in `accent` pieno.
+pub const FOCUS_RING_W: f32 = 2.0;
+/// Opacità dell'anello del focus (`accent`, o `err` sui campi in errore).
+pub const FOCUS_RING_ALPHA: f32 = 0.4;
 /// Interruttore e suo pomello.
 pub const SWITCH_W: f32 = 36.0;
 pub const SWITCH_H: f32 = 18.0;
-pub const SWITCH_KNOB: f32 = 12.0;
+pub const SWITCH_KNOB: f32 = 14.0;
 /// Titolo e piede dei pannelli.
 pub const PANEL_TITLE_H: f32 = 48.0;
 pub const PANEL_FOOTER_H: f32 = 48.0;
@@ -280,7 +283,7 @@ pub const SETTINGS_TAB_GAP: f32 = 4.0;
 /// Spazio orizzontale attorno all'etichetta di una pillola (metà per lato).
 pub const SETTINGS_TAB_PAD: f32 = 24.0;
 /// Margine del pomello dentro l'interruttore.
-pub const SWITCH_KNOB_INSET: f32 = 3.0;
+pub const SWITCH_KNOB_INSET: f32 = 2.0;
 /// Spazio fra l'interruttore e la scritta «Sì»/«No».
 pub const SWITCH_LABEL_GAP: f32 = 10.0;
 /// Riga d'elenco a due righe (titolo e descrizione) nelle colonne dei pannelli.
@@ -566,6 +569,8 @@ pub const MIN_HOVER_RAISED: f64 = 1.06;
 pub const MIN_SELECTED: f64 = 1.05;
 /// Bordo `border` dei pane contro il fondo `chrome`.
 pub const MIN_BORDER_CHROME: f64 = 1.04;
+/// `chrome` contro `pane`: le schede dei pane si staccano dal fondo.
+pub const MIN_CHROME_PANE: f64 = 1.02;
 /// `hover_pane` su `pane`: minimo Tokyo Night Day 1,091.
 pub const MIN_HOVER_PANE: f64 = 1.06;
 
@@ -577,21 +582,29 @@ pub const MIN_HOVER_PANE: f64 = 1.06;
 const RAISED_K_DARK: f32 = 0.06;
 /// Quota di bianco in `raised` nei temi chiari.
 const RAISED_K_LIGHT: f32 = 0.7;
+/// Quota di `fg` nel fondo di barre, colonne e spazio fra i pane (`chrome`): nei temi scuri è
+/// un po' più chiaro dei pane, nei chiari un po' più grigio, così i pane sono schede staccate
+/// dal fondo.
+const CHROME_K_DARK: f32 = 0.045;
+const CHROME_K_LIGHT: f32 = 0.04;
+/// Quota di `fg` su `chrome` per la selezione dei temi in cui `surface` non si stacca abbastanza.
+const SELECTED_K: f32 = 0.10;
 
 /// Livelli di superficie e toni intermedi di un tema, tutti 0xRRGGBB.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tones {
     pub dark: bool,
-    /// Fondo della finestra fra pane e colonne: lo stesso `bg` di tutto il resto, così
-    /// l'interfaccia è una superficie sola (niente fasce più scure).
+    /// Fondo della finestra fra pane e colonne: lo stesso tono di `chrome`, su cui i pane
+    /// stanno come schede.
     pub canvas: u32,
-    /// Barra del titolo, colonne, barra di stato: `bg`, come i pane.
+    /// Barra del titolo, colonne, barra di stato, barre degli strumenti: `bg` spostato di poco
+    /// verso `fg`.
     pub chrome: u32,
     /// Terminale, editor e intestazione dei pane (`bg`).
     pub pane: u32,
     /// Menu, popup, modali, tooltip.
     pub raised: u32,
-    /// Riga o tab selezionata (`surface`).
+    /// Riga o tab selezionata: `surface`, o `chrome` verso `fg` dove `surface` non si stacca.
     pub selected: u32,
     /// Sfondo sotto il mouse sulle barre e colonne, sui pane e sui popup.
     pub hover_chrome: u32,
@@ -628,17 +641,21 @@ impl Tones {
         let d = ui.is_dark();
         let raised = if d { mix(ui.bg, ui.fg, raised_k(t)) } else { mix(ui.bg, 0xffffff, RAISED_K_LIGHT) };
         let hover = |under: u32| mix(under, ui.fg, if d { 0.08 } else { 0.07 });
+        let chrome = mix(ui.bg, ui.fg, if d { CHROME_K_DARK } else { CHROME_K_LIGHT });
+        // La selezione si deve vedere sulle colonne, sui pane e sotto il mouse delle colonne.
+        let apart = |c: u32| contrast(c, chrome) >= MIN_SELECTED && contrast(c, ui.bg) >= MIN_SELECTED;
+        let selected = if apart(ui.surface) { ui.surface } else { mix(chrome, ui.fg, SELECTED_K) };
         Self {
             dark: d,
-            canvas: ui.bg,
-            chrome: ui.bg,
+            canvas: chrome,
+            chrome,
             pane: ui.bg,
             raised,
-            selected: ui.surface,
-            hover_chrome: hover(ui.bg),
+            selected,
+            hover_chrome: hover(chrome),
             hover_pane: hover(ui.bg),
             hover_raised: hover(raised),
-            border: mix(ui.bg, ui.fg, if d { 0.12 } else { 0.16 }),
+            border: mix(ui.bg, ui.fg, if d { 0.14 } else { 0.16 }),
             border_strong: mix(ui.bg, ui.fg, if d { 0.22 } else { 0.26 }),
             accent_soft: mix(ui.bg, ui.accent, if d { 0.22 } else { 0.16 }),
             disabled: mix(ui.muted, ui.bg, 0.4),
@@ -691,7 +708,8 @@ pub fn secondary(t: &Theme) -> u32 {
     {
         return c;
     }
-    let c = [ui.bg, Tones::of(t).raised, ui.surface].into_iter().fold(ui.muted, |c, under| ensure_contrast(c, ui.fg, under, MIN_SECONDARY));
+    let o = Tones::of(t);
+    let c = [ui.bg, o.chrome, o.raised, o.selected].into_iter().fold(ui.muted, |c, under| ensure_contrast(c, ui.fg, under, MIN_SECONDARY));
     LAST.set(Some((key, c)));
     c
 }
@@ -784,10 +802,10 @@ mod tests {
         assert!(v >= min, "{name}: {what} {v:.3} < {min}");
     }
 
-    /// Soglie della sezione 1 dello studio, su tutti i 53 temi.
+    /// Soglie della sezione 1 dello studio, su tutti i 55 temi.
     #[test]
     fn contrast_thresholds_on_all_themes() {
-        assert_eq!(THEMES.len(), 53);
+        assert_eq!(THEMES.len(), 55);
         for t in THEMES {
             let ui = &t.ui;
             let o = Tones::of(t);
@@ -808,7 +826,8 @@ mod tests {
         for t in THEMES {
             let ui = &t.ui;
             let o = Tones::of(t);
-            assert_eq!((o.chrome, o.canvas), (o.pane, o.pane), "{}: fondo non omogeneo", t.name);
+            assert_eq!(o.chrome, o.canvas, "{}: barre e fondo diversi", t.name);
+            check(t.name, "chrome/pane", contrast(o.chrome, o.pane), MIN_CHROME_PANE);
             check(t.name, "selected/chrome", contrast(o.selected, o.chrome), MIN_SELECTED);
             check(t.name, "selected/pane", contrast(o.selected, o.pane), MIN_SELECTED);
             check(t.name, "border/chrome", contrast(o.border, o.chrome), MIN_BORDER_CHROME);
@@ -848,10 +867,12 @@ mod tests {
         let ui = &m.ui;
         let o = Tones::of(m);
         assert!(o.dark);
-        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (ui.bg, ui.bg, ui.bg, ui.surface));
+        let chrome = mix(ui.bg, ui.fg, 0.045);
+        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (chrome, chrome, ui.bg, ui.surface));
         assert_eq!(o.raised, mix(ui.bg, ui.fg, 0.06));
-        assert_eq!(o.hover_chrome, mix(ui.bg, ui.fg, 0.08));
-        assert_eq!(o.border, mix(ui.bg, ui.fg, 0.12));
+        assert_eq!(o.hover_chrome, mix(chrome, ui.fg, 0.08));
+        assert_eq!(o.hover_pane, mix(ui.bg, ui.fg, 0.08));
+        assert_eq!(o.border, mix(ui.bg, ui.fg, 0.14));
         assert_eq!(o.border_strong, mix(ui.bg, ui.fg, 0.22));
         assert_eq!(o.accent_soft, mix(ui.bg, ui.accent, 0.22));
         assert_eq!(o.disabled, mix(ui.muted, ui.bg, 0.4));
@@ -861,6 +882,7 @@ mod tests {
         let o = Tones::of(l);
         assert!(!o.dark);
         assert_eq!(o.raised, mix(ui.bg, 0xffffff, 0.7));
+        assert_eq!(o.chrome, mix(ui.bg, ui.fg, 0.04));
         assert_eq!(o.hover_pane, mix(ui.bg, ui.fg, 0.07));
         assert_eq!(o.border, mix(ui.bg, ui.fg, 0.16));
         assert_eq!(o.border_strong, mix(ui.bg, ui.fg, 0.26));
@@ -964,8 +986,8 @@ mod tests {
     fn switch_knob_positions() {
         let off = switch_knob(100.0, 50.0, false);
         let on = switch_knob(100.0, 50.0, true);
-        assert_eq!(off, Rect::new(103.0, 53.0, 12.0, 12.0));
-        assert_eq!(on, Rect::new(121.0, 53.0, 12.0, 12.0));
+        assert_eq!(off, Rect::new(102.0, 52.0, 14.0, 14.0));
+        assert_eq!(on, Rect::new(120.0, 52.0, 14.0, 14.0));
         assert_eq!(on.x + on.w + SWITCH_KNOB_INSET, 100.0 + SWITCH_W);
     }
 
@@ -979,7 +1001,7 @@ mod tests {
     #[test]
     fn focus_ring_wraps_the_box() {
         let r = focus_ring(Rect::new(10.0, 10.0, 100.0, INPUT_H));
-        assert_eq!(r, Rect::new(9.0, 9.0, 102.0, INPUT_H + 2.0));
+        assert_eq!(r, Rect::new(8.0, 8.0, 104.0, INPUT_H + 4.0));
     }
 
     /// Pillole alte 28, centrate nel titolo da 48 (10 sopra e sotto), una dopo l'altra a 4 DIP.
@@ -1014,7 +1036,7 @@ mod tests {
     /// Altezze della struttura sulla griglia di 4 (righe da 24, sezioni da 32).
     #[test]
     fn structure_heights_follow_study() {
-        assert_eq!((STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, COLUMN_W), (24.0, 32.0, 24.0, 44.0, 36.0, 230.0));
+        assert_eq!((STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, COLUMN_W), (24.0, 32.0, 24.0, 44.0, 36.0, 244.0));
         for h in [STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, HEADER_H] {
             assert_eq!(h % 4.0, 0.0, "{h}");
         }
@@ -1025,7 +1047,7 @@ mod tests {
 
     #[test]
     fn rows_are_inset_on_both_sides() {
-        assert_eq!(row_rect(0.0, 230.0, 50.0, ROW_H), Rect::new(4.0, 50.0, 222.0, ROW_H));
+        assert_eq!(row_rect(0.0, 230.0, 50.0, ROW_H), Rect::new(6.0, 50.0, 218.0, ROW_H));
         assert_eq!(row_rect(10.0, 6.0, 0.0, 22.0).w, 0.0);
         // Il riquadro arrotondato copre il filo `border` (1 DIP) sul lato della colonna.
         const { assert!(ROW_INSET > BORDER_W && ROW_INSET >= RADIUS_CONTROL) };
@@ -1034,8 +1056,8 @@ mod tests {
     /// Selettore del workspace: riquadro rientrato di 6 ai lati e 2 sopra e sotto (36 → 32).
     #[test]
     fn ws_box_inset() {
-        assert_eq!(ws_box(Rect::new(0.0, 58.0, 230.0, WS_SEL_H)), Rect::new(4.0, 60.0, 222.0, 32.0));
-        assert_eq!(ws_box(Rect::new(0.0, 0.0, 4.0, 2.0)), Rect::new(4.0, 2.0, 0.0, 0.0));
+        assert_eq!(ws_box(Rect::new(0.0, 58.0, 230.0, WS_SEL_H)), Rect::new(6.0, 60.0, 218.0, 32.0));
+        assert_eq!(ws_box(Rect::new(0.0, 0.0, 4.0, 2.0)), Rect::new(6.0, 2.0, 0.0, 0.0));
     }
 
     /// Indicatore in fondo alla tab, sul tratto dritto (rientro ≥ raggio), mai più largo.
@@ -1078,7 +1100,8 @@ mod tests {
         for t in THEMES {
             let ui = &t.ui;
             let c = secondary(t);
-            for (what, under) in [("bg", ui.bg), ("raised", Tones::of(t).raised), ("surface", ui.surface)] {
+            let o = Tones::of(t);
+            for (what, under) in [("bg", ui.bg), ("chrome", o.chrome), ("raised", o.raised), ("selected", o.selected)] {
                 let v = contrast(c, under);
                 assert!(v >= MIN_SECONDARY || c == ui.fg, "{}: secondary/{what} {v:.2}", t.name);
             }
@@ -1104,7 +1127,7 @@ mod tests {
     /// Raggi, ombre e velo per tipo di superficie (sezione 5 dello studio).
     #[test]
     fn surfaces_follow_study() {
-        assert_eq!((Surface::Popup.radius(), Surface::Tooltip.radius(), Surface::Modal.radius()), (6.0, 4.0, 8.0));
+        assert_eq!((Surface::Popup.radius(), Surface::Tooltip.radius(), Surface::Modal.radius()), (8.0, 6.0, 12.0));
         assert_eq!(Surface::Popup.shadow(), &SHADOW_POPUP);
         assert_eq!(Surface::Tooltip.shadow(), &SHADOW_POPUP);
         assert_eq!(Surface::Modal.shadow(), &SHADOW_MODAL);

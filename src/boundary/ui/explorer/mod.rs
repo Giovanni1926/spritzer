@@ -36,6 +36,7 @@ mod sql_table_popup;
 pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
+mod tree_load;
 pub use symbol_link::SymbolClick;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
@@ -507,6 +508,8 @@ pub fn context_menu(target: &ContextTarget) -> Menu {
 pub struct Explorer {
     pub visible: bool,
     tree: tree::Tree,
+    /// Letture dell'albero sul thread di lavoro (`tree_load.rs`).
+    tree_loads: tree_load::TreeLoader,
     editor: Option<Editor>,
     /// Visualizzatore di un'immagine aperta dall'albero (al posto dell'editor).
     image: Option<ImageViewer>,
@@ -560,8 +563,8 @@ pub struct Explorer {
     row_drag: Option<file_ops::RowDrag>,
     /// Voci dell'albero trascinate fuori dalla finestra (`file_ops::drop_files`).
     dragged_out: Option<Vec<PathBuf>>,
-    /// L'incolla in corso viene da «Taglia»: a fine spostamento gli appunti si svuotano.
-    clear_clip: bool,
+    /// Eliminazioni e annullamenti al lavoro su un thread (`file_ops.rs`).
+    ops: file_ops::Ops,
     /// Cronologia delle operazioni sui file dell'albero annullabili con Ctrl+Z.
     undo_stack: Vec<crate::entity::file_ops::UndoEntry>,
     /// Operazioni annullate, rifacibili con Ctrl+Y o Ctrl+Maiusc+Z.
@@ -634,6 +637,9 @@ pub struct Explorer {
     waker: crate::control::input::Waker,
     /// Caricamenti in background della finestra di testo, dei diff e delle riaperture.
     loads: file_load::Loader,
+    /// Caricamenti di tab ricordate dal workspace: se il file non c'è più la tab si chiude senza
+    /// messaggi.
+    restored: Vec<u64>,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -649,6 +655,7 @@ impl Explorer {
         Self {
             visible,
             tree: tree::Tree::default(),
+            tree_loads: Default::default(),
             editor: None,
             image: None,
             pdf: None,
@@ -676,7 +683,7 @@ impl Explorer {
             tree_focus: false,
             row_drag: None,
             dragged_out: None,
-            clear_clip: false,
+            ops: Default::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             status: None,
@@ -710,6 +717,7 @@ impl Explorer {
             float_ops: Vec::new(),
             waker: Default::default(),
             loads: file_load::Loader::default(),
+            restored: Vec::new(),
         }
     }
 
@@ -751,7 +759,7 @@ impl Explorer {
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
         if self.visible {
-            self.tree.refresh();
+            self.refresh_tree();
         } else {
             self.blur();
         }
@@ -766,9 +774,7 @@ impl Explorer {
     /// Espande l'albero fino a `path` (una cartella o un file) e lo seleziona. Il pannello va
     /// reso visibile da chi chiama. Niente se `path` è fuori dalla radice dell'albero.
     pub fn select_path(&mut self, path: &Path) {
-        if path.is_dir() {
-            self.tree.expand_path(path);
-        }
+        self.expand_in_tree(path);
         self.reveal_in_tree(path);
     }
 
@@ -945,9 +951,9 @@ impl Explorer {
                 self.drag = Drag::Form;
                 self.capture();
             }
-            FormOut::Refresh => self.tree.refresh(),
+            FormOut::Refresh => self.refresh_tree(),
             FormOut::Open(p) => {
-                self.tree.refresh();
+                self.refresh_tree();
                 self.open(&p);
             }
         }
@@ -1350,10 +1356,10 @@ impl Explorer {
     pub fn sync(&mut self, cwd: &str) {
         if cwd.is_empty() {
             if !self.tree.root.as_os_str().is_empty() {
-                self.tree.clear();
+                self.clear_tree();
             }
         } else if self.visible {
-            self.tree.set_root(Path::new(cwd));
+            self.set_tree_root(Path::new(cwd));
         }
     }
 
@@ -1368,13 +1374,11 @@ impl Explorer {
     }
 
     /// File o cartelle cambiati sul disco (`crate::boundary::system::fswatch`): rilegge
-    /// l'albero se toccano una cartella visibile. Vero se va ridisegnato.
-    pub fn on_fs_change(&mut self, changes: &crate::boundary::system::fswatch::Changes) -> bool {
-        if !self.visible || !(changes.overflow || self.tree.affected(&changes.paths)) {
-            return false;
+    /// l'albero se toccano una cartella visibile.
+    pub fn on_fs_change(&mut self, changes: &crate::boundary::system::fswatch::Changes) {
+        if self.visible && (changes.overflow || self.tree.affected(&changes.paths)) {
+            self.refresh_tree();
         }
-        self.tree.refresh();
-        true
     }
 
     /// Chiude tutte le tab (chi chiama ha già chiesto se salvare: `confirm_all`) e le righe in
@@ -1447,9 +1451,13 @@ impl Explorer {
         self.reattach_all();
         self.rekey_all();
         let (todo, active) = crate::entity::doc_tabs::restore_plan(&self.all_keys(), set);
+        // I file mancanti li scopre un thread (qui le domande al disco bloccherebbero la finestra
+        // su una condivisione che non risponde): i testi col loro caricamento, gli altri qui.
+        let others: Vec<PathBuf> = todo.iter().filter(|d| matches!(d.kind, DocKind::Image | DocKind::Pdf | DocKind::Diff)).map(|d| d.path.clone()).collect();
         for d in todo {
             self.restore_doc(d, root);
         }
+        self.close_missing(others);
         if let Some(k) = active {
             self.reveal_tab(&k);
         }
@@ -2151,7 +2159,8 @@ impl Explorer {
         d.pop_clip();
     }
 
-    /// Riapre un documento ricordato (se il file esiste ancora) in una tab, con la sua vista.
+    /// Riapre un documento ricordato in una tab, con la sua vista. Se il file non esiste più la
+    /// tab si chiude da sola appena si sa.
     /// `root` è la cartella del workspace.
     fn restore_doc(&mut self, doc: &OpenDoc, root: &Path) {
         if doc.kind == DocKind::Console {
@@ -2161,9 +2170,6 @@ impl Explorer {
                 e.set_view_state(&doc.view);
                 self.push_tab(Doc::Editor(Box::new(e)));
             }
-            return;
-        }
-        if !doc.path.is_file() {
             return;
         }
         match doc.kind {
@@ -2187,7 +2193,8 @@ impl Explorer {
             }
             kind => {
                 self.open(&doc.path);
-                if let Some(e) = self.editor.as_mut() {
+                if let Some(e) = self.editor.as_mut().filter(|e| e.path == doc.path) {
+                    self.restored.extend(e.load_id());
                     e.root = Some(root.to_path_buf()).filter(|r| !r.as_os_str().is_empty());
                     let wanted = match kind {
                         DocKind::Console => None,
@@ -2213,7 +2220,7 @@ impl Explorer {
         // Solo se riguarda la cartella dell'albero; se i file toccati cambiano si rilegge l'albero
         // (i file nuovi compaiono senza premere ⟳).
         if git_section::update(&mut self.git, repo, &self.tree.root) && self.visible {
-            self.tree.refresh();
+            self.refresh_tree();
         }
     }
 
@@ -2307,9 +2314,10 @@ impl Explorer {
                 name.push_str(".http");
             }
         }
-        let res = if c.folder { self.tree.create_dir(&c.dir, &name) } else { self.tree.create_file(&c.dir, &name) };
+        let res = if c.folder { tree::create_dir(&c.dir, &name) } else { tree::create_file(&c.dir, &name) };
         match res {
             Ok(path) => {
+                self.refresh_tree_opening([c.dir.as_path()].into_iter().chain(c.folder.then_some(path.as_path())));
                 if let Some(text) = c.template
                     && let Err(e) = std::fs::write(&path, text)
                 {
@@ -2355,8 +2363,11 @@ impl Explorer {
         if !keys.is_empty() && !self.confirm_keys(&keys) {
             return;
         }
-        match self.tree.rename(&r.path, &name) {
-            Ok(target) => self.rebase_docs(&r.path, &target),
+        match tree::rename(&r.path, &name) {
+            Ok(target) => {
+                self.rebase_docs(&r.path, &target);
+                self.refresh_tree();
+            }
             Err(err) => {
                 message(self.win, self.theme, &err, MessageKind::Warning);
             }
@@ -2366,54 +2377,20 @@ impl Explorer {
     /// Elimina `paths` (voci dell'albero, già senza i figli di cartelle dell'elenco) dopo una sola
     /// conferma: per una voce col suo nome, per più voci col loro numero.
     pub(super) fn delete_entries(&mut self, paths: &[PathBuf]) {
-        let Some(q) = crate::entity::file_ops::delete_question(paths, Path::is_dir) else { return };
+        // Quelle già in eliminazione su un thread non si eliminano due volte.
+        let paths: Vec<PathBuf> = paths.iter().filter(|p| !self.is_deleting(p)).cloned().collect();
+        // Il tipo si sa dalle righe, senza chiederlo al disco.
+        let is_dir = |p: &Path| self.tree.row_of(p).map_or_else(|| p.is_dir(), |i| self.tree.entries[i].dir);
+        let Some(q) = crate::entity::file_ops::delete_question(&paths, is_dir) else { return };
         if message(self.win, self.theme, &q, MessageKind::YesNo) != Answer::Yes {
             return;
         }
         // Le tab dei file che stanno per sparire salvano (o scartano) prima, poi si chiudono.
-        let keys: Vec<Vec<TabKey>> = paths.iter().map(|p| self.keys_inside(p)).collect();
-        let all: Vec<TabKey> = keys.iter().flatten().cloned().collect();
+        let all: Vec<TabKey> = paths.iter().flat_map(|p| self.keys_inside(p)).collect();
         if !all.is_empty() && !self.confirm_keys(&all) {
             return;
         }
-        self.remove_entries(paths, keys);
-    }
-
-    /// Elimina dal disco `paths` e chiude le tab (`keys[i]` per `paths[i]`) dei file eliminati;
-    /// gli errori arrivano in un solo avviso, le voci riuscite restano eliminate. Le voci vanno
-    /// nei backup temporanei della sessione, così Ctrl+Z può rimetterle a posto.
-    fn remove_entries(&mut self, paths: &[PathBuf], keys: Vec<Vec<TabKey>>) {
-        let mut errors = Vec::new();
-        let mut gone = Vec::new();
-        let mut forward = Vec::new();
-        let mut name = String::new();
-        for (p, k) in paths.iter().zip(keys) {
-            match crate::boundary::system::file_ops::backup_move(p) {
-                Ok(backup) => {
-                    if name.is_empty() {
-                        name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    }
-                    forward.push(crate::entity::file_ops::Step::Move { from: p.clone(), to: backup });
-                    gone.extend(k);
-                }
-                Err(err) => errors.push(crate::entity::i18n::fill("Impossibile eliminare:\n{}", &[&err.to_string()])),
-            }
-        }
-        if !forward.is_empty() {
-            let count = forward.len();
-            self.record_history(crate::entity::file_ops::UndoEntry::new(crate::entity::file_ops::OpKind::Delete, name, count, forward));
-            self.tree.refresh();
-        }
-        if !gone.is_empty() {
-            self.remove_keys(&gone);
-            if !self.editor_open() {
-                self.blur();
-            }
-            self.drag = Drag::None;
-        }
-        if !errors.is_empty() {
-            message(self.win, self.theme, &errors.join("\n"), MessageKind::Warning);
-        }
+        self.remove_entries(&paths);
     }
 
     /// Riga dell'albero sotto il punto.
@@ -2534,25 +2511,12 @@ impl Explorer {
 
     fn tree_button_click(&mut self, i: usize) {
         match i {
-            0 => self.tree.expand_all(),
-            1 => self.tree.collapse_all(),
+            0 => self.expand_all_tree(),
+            1 => self.collapse_all_tree(),
             _ => {
                 let Some(p) = self.document_path() else { return };
                 self.reveal_in_tree(&p);
             }
-        }
-    }
-
-    /// Rende visibile `p` nell'albero (espande le cartelle antenate), lo seleziona e lo porta
-    /// in vista.
-    fn reveal_in_tree(&mut self, p: &Path) {
-        if let Some(row) = self.tree.reveal(p) {
-            self.tree.select_path(p);
-            let rows = self.visible_rows();
-            if row < self.tree.scroll || row >= self.tree.scroll + rows {
-                self.tree.scroll = row.saturating_sub(rows / 2);
-            }
-            self.tree.scroll_by(0, rows);
         }
     }
 
@@ -2568,7 +2532,7 @@ impl Explorer {
 
     fn open_local_target(&mut self, t: &crate::entity::text::md_link::LocalTarget) {
         if t.is_dir {
-            self.tree.expand_path(&t.path);
+            self.expand_in_tree(&t.path);
             self.reveal_in_tree(&t.path);
         } else {
             self.open(&t.path);
@@ -2952,7 +2916,7 @@ impl Explorer {
             return self.click_editor(er, x, y);
         }
         if self.refresh_button().contains(x, y) {
-            self.tree.refresh();
+            self.refresh_tree();
             return true;
         }
         if let Some(i) = self.tree_button_at(x, y) {
@@ -2973,6 +2937,7 @@ impl Explorer {
         }
         if let Some(i) = self.row_at(x, y) {
             self.tree_focus = true;
+            self.tree_loads.forget_after();
             // Ctrl+click aggiunge o toglie la voce, Shift+click estende dalla voce attiva (con Ctrl
             // in aggiunta): le cartelle non si aprono e i file non si aprono.
             // Su una voce già selezionata il cambio di selezione aspetta il rilascio: se la
@@ -2998,7 +2963,7 @@ impl Explorer {
             }
             self.tree.select_only(i);
             let was_dir = self.tree.entries[i].dir;
-            let open = self.tree.activate(i);
+            let open = self.activate_row(i);
             let rows = self.visible_rows();
             self.tree.scroll_by(0, rows);
             // Da qui un movimento oltre la soglia trascina la voce; un file si apre al rilascio.
@@ -3007,6 +2972,7 @@ impl Explorer {
         }
         if self.list_rect().contains(x, y) {
             self.tree_focus = true;
+            self.tree_loads.forget_after();
             self.tree.clear_selection();
         }
         let gr = self.git_rect();
@@ -4078,7 +4044,7 @@ impl Explorer {
             }
             return false;
         }
-        self.tree.refresh();
+        self.refresh_tree();
         true
     }
 
@@ -4234,7 +4200,8 @@ impl Explorer {
         if let Some(err) = &self.tree.error {
             d.etext(err, c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(crate::entity::style::secondary(t)));
         } else if self.tree.entries.is_empty() {
-            d.etext("(cartella vuota)", c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(crate::entity::style::secondary(t)));
+            let text = if self.tree_loads.is_loading() { "Caricamento…" } else { "(cartella vuota)" };
+            d.etext(text, c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(crate::entity::style::secondary(t)));
         }
         let open = self.document_path();
         let hovered_row = hover.and_then(|(x, y)| self.row_at(x, y));
@@ -4311,6 +4278,10 @@ impl Explorer {
                     name_color = col;
                 }
                 right -= es(16.0);
+            }
+            // Eliminazione in corso: la riga resta, spenta, finché la voce non è sparita dal disco.
+            if self.is_deleting(&e.path) {
+                name_color = hex(t.muted).with_alpha(0.5);
             }
             d.etext(&e.name, tx, structure::row_text_y(y, row_h()), (right - tx).max(0.0), row_h(), name_color);
         }

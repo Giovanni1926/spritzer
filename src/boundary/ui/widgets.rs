@@ -28,9 +28,9 @@ pub struct FieldLook {
     pub error: bool,
 }
 
-/// Riquadro di un campo di testo o di un elenco a discesa: raggio 4, fondo `pane`, bordo
-/// `borderStrong`; con il focus bordo `accent` più un anello di 1 DIP `accent`; con un errore
-/// bordo `err`.
+/// Riquadro di un campo di testo o di un elenco a discesa: raggio dei controlli, fondo `pane`,
+/// bordo `borderStrong`; con il focus bordo `accent` più l'anello sfumato [`ring`]; con un errore
+/// bordo `err` (e anello `err` se ha anche il focus).
 pub fn field_box(d: &mut Draw, t: &Theme, r: Rect, look: FieldLook) {
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
@@ -45,15 +45,16 @@ pub fn field_box(d: &mut Draw, t: &Theme, r: Rect, look: FieldLook) {
         o.border_strong
     };
     d.outline_round(r.x, r.y, r.w, r.h, rad, hex(border), 1.0);
-    if look.focused || look.error {
+    if look.focused {
         ring(d, r, rad, hex(border));
     }
 }
 
-/// Anello di 1 DIP attorno al riquadro `r` (fuori dal suo bordo).
-fn ring(d: &mut Draw, r: Rect, radius: f32, c: Color) {
+/// Anello del focus attorno al riquadro `r` (fuori dal suo bordo): largo
+/// [`style::FOCUS_RING_W`], del colore `c` attenuato a [`style::FOCUS_RING_ALPHA`].
+pub fn ring(d: &mut Draw, r: Rect, radius: f32, c: Color) {
     let g = style::focus_ring(r);
-    d.outline_round(g.x, g.y, g.w, g.h, radius + style::FOCUS_RING_W, c, style::FOCUS_RING_W);
+    d.outline_round(g.x, g.y, g.w, g.h, radius + style::FOCUS_RING_W, c.with_alpha(c.a * style::FOCUS_RING_ALPHA), style::FOCUS_RING_W);
 }
 
 /// `ChevronDown` da 10 DIP centrato nella zona `r` (elenchi a discesa).
@@ -97,23 +98,27 @@ pub const BUTTON_ICON_GAP: f32 = 6.0;
 fn button_look(d: &mut Draw, t: &Theme, r: Rect, style: Style, enabled: bool, hover: bool, focused: bool) -> (Color, bool) {
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
+    // Principale: pieno `accent`. Normale: contorno su fondo `pane` (come i campi), che sotto il
+    // mouse si riempie. Distruttiva: contorno e testo `err` su un velo `err`.
     let (bg, border, fg, semibold) = match style {
-        Style::Primary if enabled => (t.accent, t.accent, o.on_accent, true),
-        Style::Danger if enabled => (o.raised, o.border_strong, t.err, false),
-        _ if enabled => (o.raised, o.border_strong, t.fg, false),
-        _ => (o.raised, o.border, o.disabled, false),
+        Style::Primary if enabled => (hex(t.accent), t.accent, o.on_accent, true),
+        Style::Danger if enabled => (hex(mix(o.pane, t.err, 0.10)), mix(o.border_strong, t.err, 0.45), t.err, false),
+        _ if enabled => (hex(o.pane), o.border_strong, t.fg, false),
+        _ => (hex(o.pane).with_alpha(0.5), o.border, o.disabled, false),
     };
-    d.fill_round(r.x, r.y, r.w, r.h, rad, hex(bg));
+    d.fill_round(r.x, r.y, r.w, r.h, rad, bg);
     if enabled {
         // Hover in dissolvenza (#104): tinta sovrapposta al fondo base.
         let tint = match style {
-            Style::Primary => hex(o.on_accent).with_alpha(0.12),
-            Style::Danger => hex(t.err).with_alpha(0.18),
+            Style::Primary => hex(o.on_accent).with_alpha(0.14),
+            Style::Danger => hex(t.err).with_alpha(0.14),
             Style::Normal => hex(o.hover_raised),
         };
         d.fill_hover(hover, r.x, r.y, r.w, r.h, rad, tint);
     }
-    d.outline_round(r.x, r.y, r.w, r.h, rad, hex(if focused { t.accent } else { border }), 1.0);
+    if style != Style::Primary || !enabled || focused {
+        d.outline_round(r.x, r.y, r.w, r.h, rad, hex(if focused { t.accent } else { border }), 1.0);
+    }
     if focused {
         ring(d, r, rad, hex(t.accent));
     }
@@ -154,18 +159,25 @@ fn button_content(d: &mut Draw, t: &Theme, r: Rect, glyph_code: Option<char>, la
     }
 }
 
-/// Interruttore 36×18 con il pista in (`x`, `y`): spento pista `selected` e pomello `muted`,
-/// acceso pista `accent` e pomello `onAccent`. Il focus è un anello `accent`, l'hover uno
-/// `borderStrong`.
+/// Interruttore 36×18 con il pista in (`x`, `y`): spento pista `borderStrong` (più marcata sotto
+/// il mouse) e pomello chiaro, acceso pista `accent` e pomello `onAccent`. Il focus è l'anello
+/// sfumato [`ring`].
 pub fn switch(d: &mut Draw, t: &Theme, x: f32, y: f32, on: bool, focused: bool, hover: bool) {
     let o = style::tones(t);
     let (w, h) = (style::SWITCH_W, style::SWITCH_H);
-    d.fill_round(x, y, w, h, h / 2.0, hex(if on { t.accent } else { o.selected }));
+    let track = match (on, hover) {
+        (true, false) => t.accent,
+        (true, true) => mix(t.accent, o.on_accent, 0.12),
+        (false, false) => o.border_strong,
+        (false, true) => mix(o.border_strong, t.fg, 0.18),
+    };
+    d.fill_round(x, y, w, h, h / 2.0, hex(track));
     let k = style::switch_knob(x, y, on);
-    d.fill_round(k.x, k.y, k.w, k.h, k.h / 2.0, hex(if on { o.on_accent } else { t.muted }));
-    if focused || hover {
-        let g = 2.0;
-        d.outline_round(x - g, y - g, w + 2.0 * g, h + 2.0 * g, h / 2.0 + g, hex(if focused { t.accent } else { o.border_strong }), 1.0);
+    // Pomello: sempre il tono più lontano dalla pista (bianco nei temi chiari, `fg` negli scuri).
+    let knob = if on { o.on_accent } else if o.dark { t.fg } else { 0xffffff };
+    d.fill_round(k.x, k.y, k.w, k.h, k.h / 2.0, hex(knob));
+    if focused {
+        ring(d, Rect::new(x, y, w, h), h / 2.0, hex(t.accent));
     }
 }
 
@@ -194,28 +206,33 @@ pub fn panel_footer(d: &mut Draw, t: &Theme, r: Rect, foot_h: f32) {
     d.fill(r.x + 1.0, r.y + r.h - foot_h, (r.w - 2.0).max(0.0), 1.0, hex(style::tones(t).border));
 }
 
-/// Scheda a pillola (schede delle impostazioni): raggio 6, `selected` l'attiva, `hoverRaised`
-/// sotto il mouse; testo `fg` sull'attiva e `muted` sulle altre.
+/// Scheda a pillola (schede delle impostazioni): l'attiva è una piastrina `selected` col bordo
+/// `border` e il testo `fg` Semibold; le altre hanno il testo secondario e `hoverRaised` sotto
+/// il mouse.
 pub fn pill_tab(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hover: bool) {
     let o = style::tones(t);
+    let rad = style::RADIUS_CONTROL;
     if active {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.selected));
+        d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.selected));
+        d.outline_round(r.x, r.y, r.w, r.h, rad, hex(o.border_strong).with_alpha(0.6), 1.0);
     } else {
-        d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.hover_raised));
+        d.fill_hover(hover, r.x, r.y, r.w, r.h, rad, hex(o.hover_raised));
     }
-    let lw = d.r.ui_text_width(label);
-    d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w, 20.0, hex(if active { t.fg } else { style::secondary(t) }));
+    let lw = d.r.ui_text_width_as(label, style::FONT_BODY, active);
+    let c = hex(if active || hover { t.fg } else { style::secondary(t) });
+    d.ui_text_as(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w, 20.0, c, style::FONT_BODY, active);
 }
 
-/// Fondo di una riga d'elenco: raggio 4; selezionata `selected` con la barretta d'accento da
-/// 2 DIP (`muted` se l'elenco non ha la tastiera), sotto il mouse `hoverRaised`.
+/// Fondo di una riga d'elenco: raggio dei controlli; selezionata `selected` (con un filo
+/// `accent` attorno se l'elenco ha la tastiera), sotto il mouse `hoverRaised`.
 pub fn list_row(d: &mut Draw, t: &Theme, r: Rect, sel: bool, focused: bool, hover: bool) {
     let o = style::tones(t);
     if sel {
         d.fill_hover(false, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
         d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.selected));
-        let a = style::list_accent(r);
-        d.fill_round(a.x, a.y, a.w, a.h, a.w / 2.0, hex(if focused { t.accent } else { t.muted }));
+        if focused {
+            d.outline_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(t.accent).with_alpha(0.55), 1.0);
+        }
     } else {
         d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
     }
@@ -245,7 +262,7 @@ pub fn slider(d: &mut Draw, t: &Theme, rail: Rect, frac: f32, hover: bool, focus
     let thumb = Rect::new(tx - r, cy - r, 2.0 * r, 2.0 * r);
     if focused {
         let g = style::focus_ring(thumb);
-        d.outline_round(g.x, g.y, g.w, g.h, r + style::FOCUS_RING_W, hex(t.accent), style::FOCUS_RING_W);
+        d.outline_round(g.x, g.y, g.w, g.h, r + style::FOCUS_RING_W, hex(t.accent).with_alpha(style::FOCUS_RING_ALPHA), style::FOCUS_RING_W);
     }
     d.fill_round(thumb.x, thumb.y, thumb.w, thumb.h, r, hex(knob));
 }
@@ -295,14 +312,14 @@ pub fn rule(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32) {
 #[allow(clippy::too_many_arguments)]
 pub fn checkbox(d: &mut Draw, t: &Theme, x: f32, y: f32, s: f32, checked: bool, hover: bool, enabled: bool) {
     let o = style::tones(t);
-    let rad = style::RADIUS_CONTROL;
+    let rad = (s * 0.25).min(style::RADIUS_CONTROL);
     let k = if enabled { 1.0 } else { 0.45 };
     if checked {
         d.fill_round(x, y, s, s, rad, hex(t.accent).with_alpha(k));
         d.polyline(&[(x + s * 0.24, y + s * 0.52), (x + s * 0.43, y + s * 0.71), (x + s * 0.77, y + s * 0.31)], hex(o.on_accent), Some(1.6));
     } else {
         d.fill_round(x, y, s, s, rad, hex(o.pane).with_alpha(k));
-        d.outline_round(x, y, s, s, rad, hex(if hover { t.accent } else { style::secondary(t) }).with_alpha(k), 1.0);
+        d.outline_round(x, y, s, s, rad, hex(if hover { t.accent } else { mix(o.border_strong, t.fg, 0.3) }).with_alpha(k), 1.0);
     }
 }
 

@@ -2,7 +2,7 @@
 //! [`Recorded`] per riga, solo in aggiunta. Il file sta solo su questo computer.
 //!
 //! - L'id lo sceglie Spritzer e sta in `layout.json` accanto al pane. Accanto ai messaggi c'è
-//!   `<id>.json` con la sessione dell'agente ([`find`]): dalla sezione Sessioni si torna alla chat.
+//!   `<id>.json` con la sessione dell'agente ([`known`]): dalla sezione Sessioni si torna alla chat.
 //! - Un'ultima riga tronca (app chiusa di colpo) si ignora, e la riga dopo comincia da capo.
 //! - Scrive uno solo alla volta: dal primo evento il file resta aperto e gli altri possono solo
 //!   leggerlo. Se intanto l'ha scritto un'altra finestra di Spritzer ([`Unsaved::Taken`]) la
@@ -12,11 +12,12 @@
 use crate::boundary::platform::os::open_exclusive;
 use crate::entity::chat::{AgentOptions, ChatEvent, Engine, Recorded, SlashCommand};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Quanto restano i messaggi di una conversazione chiusa.
@@ -35,7 +36,8 @@ fn valid_id(id: &str) -> bool {
     id.split_once('-').is_some_and(|(a, b)| hex(a) && hex(b))
 }
 
-fn new_id() -> String {
+/// Id di una conversazione nuova.
+pub fn new_id() -> String {
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     // Le chiavi di `RandomState` sono casuali e diverse a ogni chiamata.
     let mut h = RandomState::new().build_hasher();
@@ -128,6 +130,12 @@ impl ChatFile {
         file.meta_due = file.session.is_some() && read_meta(&dir, id).map(|m| m.session) != file.session;
         file.at = Some((dir, id.to_string()));
         (file, events)
+    }
+
+    /// File di una conversazione salvata che si sta ancora leggendo altrove: se ne sa solo l'id.
+    /// Non ci si deve scrivere.
+    pub fn unread(dir: Option<PathBuf>, id: &str, engine: Engine) -> Self {
+        Self { at: dir.filter(|_| valid_id(id)).map(|d| (d, id.to_string())), engine: engine.id(), ..Self::default() }
     }
 
     /// Id da salvare in `layout.json`.
@@ -250,34 +258,155 @@ impl ChatFile {
         let meta = Meta { v: VERSION, engine: self.engine.to_string(), session: session.clone() };
         let tmp = dir.join(format!("{id}.json.tmp"));
         std::fs::write(&tmp, serde_json::to_vec(&meta).map_err(io::Error::other)?)?;
-        std::fs::rename(tmp, dir.join(format!("{id}.json")))
+        std::fs::rename(tmp, dir.join(format!("{id}.json")))?;
+        if self::dir().as_deref() == Some(dir) {
+            index().put(id, meta);
+        }
+        Ok(())
     }
 
     /// La conversazione si chiude: i 30 giorni cominciano adesso.
     pub fn close(&mut self) {
         let _ = self.flush();
         let Some((dir, id)) = &self.at else { return };
-        let file = self.file.take().or_else(|| File::options().write(true).open(messages(dir, id)).ok());
-        if let Some(f) = file {
-            let _ = f.set_modified(SystemTime::now());
+        match self.file.take() {
+            Some(f) => {
+                let _ = f.set_modified(SystemTime::now());
+            }
+            None => touch(dir, id),
         }
     }
 }
 
-/// Conversazione salvata che continua la sessione `session` dell'agente; la più recente, se ce n'è
-/// più di una.
-pub fn find(dir: &Path, engine: Engine, session: &str) -> Option<String> {
-    let ids = std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".json")?.to_string()));
-    ids.filter(|id| valid_id(id) && read_meta(dir, id).is_some_and(|m| m.engine == engine.id() && m.session == session))
-        .filter_map(|id| Some((modified(&messages(dir, &id))?, id)))
+/// La conversazione `id`, non aperta, si chiude adesso: ricominciano i suoi 30 giorni.
+pub fn touch(dir: &Path, id: &str) {
+    if valid_id(id)
+        && let Ok(f) = File::options().write(true).open(messages(dir, id))
+    {
+        let _ = f.set_modified(SystemTime::now());
+    }
+}
+
+// ---------- sessione → conversazione ----------
+
+/// Una conversazione salvata, per sapere quale sessione continua.
+#[derive(Clone, Debug)]
+struct Saved {
+    /// Ultima modifica di `<id>.json` quando lo si è letto; `None` = da rileggere.
+    read: Option<SystemTime>,
+    meta: Meta,
+    /// Ultima modifica dei messaggi; `None` = non ci sono.
+    modified: Option<SystemTime>,
+}
+
+type Chats = HashMap<String, Saved>;
+
+/// Conversazioni salvate, in memoria: rileggere la cartella a ogni domanda fermerebbe la finestra.
+#[derive(Default)]
+struct Index {
+    chats: Chats,
+    /// Cresce a ogni modifica fatta da qui: una lettura cominciata prima è superata.
+    changes: u64,
+}
+
+impl Index {
+    fn put(&mut self, id: &str, meta: Meta) {
+        self.chats.insert(id.to_string(), Saved { read: None, meta, modified: Some(SystemTime::now()) });
+        self.changes += 1;
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.chats.remove(id);
+        self.changes += 1;
+    }
+}
+
+static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(Mutex::default);
+
+fn index() -> MutexGuard<'static, Index> {
+    INDEX.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Legge la cartella; dei file già in `old` e non cambiati non riapre `<id>.json`.
+fn scan(dir: &Path, old: &Chats) -> Chats {
+    let Ok(list) = std::fs::read_dir(dir) else { return Chats::new() };
+    let (mut metas, mut messages) = (Vec::new(), HashMap::new());
+    for e in list.flatten() {
+        let name = e.file_name();
+        let Some((id, ext)) = name.to_str().and_then(|n| n.split_once('.')).filter(|(id, _)| valid_id(id)) else { continue };
+        let modified = e.metadata().ok().and_then(|m| m.modified().ok());
+        match (ext, modified) {
+            ("json", at) => metas.push((id.to_string(), at)),
+            ("jsonl", Some(at)) => {
+                messages.insert(id.to_string(), at);
+            }
+            _ => {}
+        }
+    }
+    metas
+        .into_iter()
+        .filter_map(|(id, read)| {
+            let meta = match old.get(&id) {
+                Some(o) if read.is_some() && o.read == read => o.meta.clone(),
+                _ => read_meta(dir, &id)?,
+            };
+            let modified = messages.get(&id).copied();
+            Some((id, Saved { read, meta, modified }))
+        })
+        .collect()
+}
+
+/// Conversazione che continua la sessione `session` dell'agente; la più recente, se ce n'è più di
+/// una.
+fn best(chats: &Chats, engine: Engine, session: &str) -> Option<String> {
+    chats
+        .iter()
+        .filter(|(_, s)| s.meta.engine == engine.id() && s.meta.session == session)
+        .filter_map(|(id, s)| Some((s.modified?, id)))
         .max()
-        .map(|(_, id)| id)
+        .map(|(_, id)| id.clone())
+}
+
+/// Aggiorna l'elenco in memoria con ciò che c'è in `dir`. Legge il disco: non dal thread UI.
+pub fn refresh_index(dir: &Path) {
+    // Se intanto una conversazione è cambiata da qui si rilegge: poche volte, poi ci pensa la
+    // scansione dopo.
+    for _ in 0..3 {
+        let (old, changes) = {
+            let i = index();
+            (i.chats.clone(), i.changes)
+        };
+        let new = scan(dir, &old);
+        let mut i = index();
+        if i.changes == changes {
+            i.chats = new;
+            return;
+        }
+    }
+}
+
+/// Conversazione salvata che continua la sessione `session` dell'agente, secondo l'ultima lettura
+/// della cartella ([`refresh_index`]) e ciò che si è scritto dopo. Non tocca il disco.
+pub fn known(engine: Engine, session: &str) -> Option<String> {
+    best(&index().chats, engine, session)
+}
+
+/// Cancella tutte le conversazioni che continuano la sessione, che non esiste più. Legge il disco:
+/// non dal thread UI.
+pub fn forget(dir: &Path, engine: Engine, session: &str) {
+    let chats = scan(dir, &Chats::new());
+    for (id, _) in chats.iter().filter(|(_, s)| s.meta.engine == engine.id() && s.meta.session == session) {
+        let _ = remove(dir, id);
+    }
 }
 
 /// Cancella i messaggi di una conversazione chiusa.
 pub fn remove(dir: &Path, id: &str) -> io::Result<()> {
     if !valid_id(id) {
         return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if self::dir().as_deref() == Some(dir) {
+        index().remove(id);
     }
     let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
     std::fs::remove_file(messages(dir, id))
@@ -338,6 +467,10 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
         }
+    }
+
+    fn find(dir: &Path, engine: Engine, session: &str) -> Option<String> {
+        best(&scan(dir, &Chats::new()), engine, session)
     }
 
     #[test]
@@ -523,6 +656,60 @@ mod tests {
         f.close();
         remove(&t.0, &id).unwrap();
         assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rileggendo_la_cartella_si_aprono_solo_i_file_cambiati() {
+        let t = Temp::new("indice");
+        let mut f = t.create();
+        let id = f.id().unwrap().to_string();
+        f.append([session("s-1"), user("uno")]);
+        f.flush().unwrap();
+        let mut old = scan(&t.0, &Chats::new());
+        // Un contenuto diverso in memoria resta: il file non è stato riaperto.
+        old.get_mut(&id).unwrap().meta.session = "in-memoria".into();
+        let new = scan(&t.0, &old);
+        assert_eq!((best(&new, Engine::Claude, "in-memoria"), best(&new, Engine::Claude, "s-1")), (Some(id.clone()), None));
+        // Scritta da qui dopo la lettura: si riapre.
+        let mut index = Index { chats: new, changes: 0 };
+        index.put(&id, Meta { v: VERSION, engine: "claude".into(), session: "s-2".into() });
+        assert_eq!((best(&index.chats, Engine::Claude, "s-2"), index.changes), (Some(id.clone()), 1));
+        assert_eq!(best(&scan(&t.0, &index.chats), Engine::Claude, "s-1"), Some(id.clone()));
+        index.remove(&id);
+        assert_eq!(best(&index.chats, Engine::Claude, "s-2"), None);
+    }
+
+    #[test]
+    fn eliminata_la_sessione_spariscono_tutte_le_sue_conversazioni() {
+        let t = Temp::new("dimentica");
+        for s in ["s-1", "s-1", "s-2"] {
+            let mut f = t.create();
+            f.append([session(s), user("uno")]);
+            f.flush().unwrap();
+        }
+        forget(&t.0, Engine::Claude, "s-1");
+        assert_eq!(find(&t.0, Engine::Claude, "s-1"), None);
+        assert!(find(&t.0, Engine::Claude, "s-2").is_some());
+        assert_eq!(std::fs::read_dir(&t.0).unwrap().count(), 2);
+    }
+
+    /// Il segnaposto di una conversazione che si sta leggendo non deve poter rovinare il file.
+    #[test]
+    fn un_file_non_ancora_letto_non_si_sovrascrive() {
+        let t = Temp::new("segnaposto");
+        let mut f = t.create();
+        let id = f.id().unwrap().to_string();
+        f.append([user("uno")]);
+        f.flush().unwrap();
+        drop(f);
+        let before = t.text(&id);
+        let mut u = ChatFile::unread(Some(t.0.clone()), &id, Engine::Claude);
+        assert_eq!(u.id(), Some(id.as_str()));
+        u.append([user("due")]);
+        assert!(matches!(u.flush(), Err(Unsaved::Taken)));
+        u.close();
+        assert_eq!(t.text(&id), before);
+        assert!(ChatFile::unread(Some(t.0.clone()), "..\\x", Engine::Claude).id().is_none());
     }
 
     #[test]

@@ -57,6 +57,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             renderer,
             inbox: Arc::new(Inbox::new(waker.clone())),
             chat_inbox: Arc::new(ChatInbox::new(waker.clone())),
+            chat_jobs: Default::default(),
             delegate: super::chat_delegate_glue::DelegateHub::new(waker.clone()),
             chat_usage_shown: false,
             chat_input: chat_input_glue::ChatInput::load(),
@@ -66,6 +67,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             chat_models: Default::default(),
             chat_known_commands: chat_models::load(chat_models::commands_path().as_deref()),
             chat_idle_on: false,
+            chat_paused: false,
             chat_theme: themes.chat,
             job: Job::new().ok(),
             tabs: vec![Tab::new("1".into(), Layout::new(PaneId(0)), String::new())],
@@ -145,6 +147,9 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,
             blink_ms: None,
+            drain_deferred: false,
+            last_drain: std::time::Instant::now(),
+            frame_cost: std::time::Duration::ZERO,
             anim: anim_glue::AppAnim::new(),
             anim_timer_on: false,
             welcome: crate::boundary::ui::welcome::Welcome::default(),
@@ -160,6 +165,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
         app.explorer.set_waker(waker.clone());
+        crate::boundary::system::file_ops::cleanup_stale_backups();
         app.start();
         // Comando da riga di comando: dopo il ripristino della sessione salvata.
         if let Some(l) = &launch {

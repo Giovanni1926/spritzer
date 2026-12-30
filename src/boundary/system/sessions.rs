@@ -15,15 +15,16 @@
 //! Di ogni file si leggono solo testa e coda ([`EDGE`]), con cache per (dimensione, mtime). La
 //! scansione gira nel thread `sessions` ([`Lister`]), che sveglia la UI con `Wake::Sessions`.
 
+use super::chat_store;
 use super::usage::{self, Agent};
 use crate::control::input::{Wake, Waker};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Byte letti all'inizio e alla fine di un file di sessione.
 const EDGE: u64 = 64 * 1024;
@@ -35,6 +36,8 @@ const MAX_PER_AGENT: usize = 50;
 const MAX_CODEX_FILES: usize = 400;
 /// Intervallo fra due scansioni con la sezione aperta.
 const POLL: Duration = Duration::from_secs(5);
+/// Una scansione più vecchia di così si rifà prima di proporre che cosa riprendere.
+const FRESH: Duration = Duration::from_secs(10);
 /// Lunghezza massima del titolo.
 const TITLE_MAX: usize = 120;
 
@@ -652,21 +655,6 @@ fn list_with(cwd: &str, cache: &mut Cache, alive: &dyn Fn(u32) -> bool) -> Vec<S
     v
 }
 
-/// Sessioni della cartella `cwd`, lette adesso.
-pub fn in_folder(cwd: &str) -> Vec<SessionInfo> {
-    let running = crate::boundary::platform::os::running_pids();
-    list_with(cwd, &mut Cache::default(), &|pid| running.contains(&pid))
-}
-
-/// Ultime `max` sessioni di Claude Code della cartella `cwd`, dalla più recente. Legge soltanto
-/// i transcript, non avvia nulla (schermata «Nuova conversazione», #253).
-pub fn recent_claude(cwd: &str, max: usize) -> Vec<SessionInfo> {
-    let mut v = usage::claude_home().map(|h| scan_claude(&h, cwd, &mut Cache::default(), &|_| true)).unwrap_or_default();
-    v.sort_by_key(|s| std::cmp::Reverse(s.modified));
-    v.truncate(max);
-    v
-}
-
 /// Sessione di Claude Code usata da uno dei processi `pids` (l'albero dei processi di un pane),
 /// da `<home>\sessions\<pid>.json`.
 pub fn claude_session_of(pids: &[u32]) -> Option<String> {
@@ -680,19 +668,30 @@ pub fn claude_holder(id: &str) -> Option<u32> {
     claude_active(&usage::claude_home()?, &|pid| running.contains(&pid)).remove(id)
 }
 
-/// Sessione più recente di `agent` (`"claude"`, `"codex"`, …) nella cartella `cwd` modificata da
-/// `since` (secondi Unix) in poi: quella di un pane avviato a quell'ora. Scansione sul posto.
-pub fn latest_session(agent: &str, cwd: &str, since: i64) -> Option<String> {
-    list_with(cwd, &mut Cache::default(), &|_| true)
-        .into_iter()
-        .filter(|s| agent_key(s.agent) == agent && s.modified >= since)
-        .max_by_key(|s| s.modified)
-        .map(|s| s.id)
+/// Ricerche di fila fuori dal thread UI: ogni cartella si legge una volta sola.
+#[derive(Default)]
+pub struct Finder {
+    cache: Cache,
+    folders: HashMap<String, Vec<SessionInfo>>,
 }
 
-/// La sessione `id` di `agent` nella cartella `cwd`. Scansione sul posto.
-pub fn find(agent: &str, id: &str, cwd: &str) -> Option<SessionInfo> {
-    list_with(cwd, &mut Cache::default(), &|_| true).into_iter().find(|s| agent_key(s.agent) == agent && s.id == id)
+impl Finder {
+    fn folder(&mut self, cwd: &str) -> &[SessionInfo] {
+        let cache = &mut self.cache;
+        self.folders.entry(cwd.to_string()).or_insert_with(|| list_with(cwd, cache, &|_| true))
+    }
+
+    /// Sessione più recente di `agent` (`"claude"`, `"codex"`, …) nella cartella `cwd` modificata da
+    /// `since` (secondi Unix) in poi: quella di un pane avviato a quell'ora.
+    pub fn latest(&mut self, agent: &str, cwd: &str, since: i64) -> Option<String> {
+        let list = self.folder(cwd).iter().filter(|s| agent_key(s.agent) == agent && s.modified >= since);
+        list.max_by_key(|s| s.modified).map(|s| s.id.clone())
+    }
+
+    /// La sessione `id` di `agent` nella cartella `cwd`.
+    pub fn find(&mut self, agent: &str, id: &str, cwd: &str) -> Option<SessionInfo> {
+        self.folder(cwd).iter().find(|s| agent_key(s.agent) == agent && s.id == id).cloned()
+    }
 }
 
 /// Ora attuale in secondi Unix.
@@ -702,19 +701,72 @@ pub fn now_secs() -> i64 {
 
 // ---------- thread ----------
 
+/// Elenco di una cartella e quando ne è cominciata la lettura.
+struct Scan {
+    at: Instant,
+    list: Arc<Vec<SessionInfo>>,
+}
+
 #[derive(Default)]
 struct State {
     cwd: String,
     want: bool,
     kick: bool,
     quit: bool,
-    /// Cartella e sessioni dell'ultima scansione.
-    result: Option<(String, Arc<Vec<SessionInfo>>)>,
+    /// Cartelle chieste con [`Lister::ask`], ancora da leggere.
+    asked: VecDeque<String>,
+    /// Ultima scansione di ogni cartella.
+    results: HashMap<String, Scan>,
+}
+
+/// Che cosa deve fare adesso il thread.
+#[derive(Debug, PartialEq)]
+enum Next {
+    /// Leggere la cartella; `asked` = qualcuno aspetta l'esito, anche se è uguale a prima.
+    Scan { cwd: String, asked: bool },
+    /// Aspettare la prossima scansione periodica.
+    Poll,
+    /// Aspettare che serva qualcosa.
+    Idle,
+    Quit,
+}
+
+impl State {
+    fn next(&mut self) -> Next {
+        if self.quit {
+            return Next::Quit;
+        }
+        if let Some(cwd) = self.asked.pop_front() {
+            return Next::Scan { cwd, asked: true };
+        }
+        if !self.want || self.cwd.is_empty() {
+            return Next::Idle;
+        }
+        if std::mem::take(&mut self.kick) {
+            return Next::Scan { cwd: self.cwd.clone(), asked: false };
+        }
+        Next::Poll
+    }
+
+    /// Tiene l'esito di una scansione cominciata a `at`. `true` se la UI va svegliata.
+    fn store(&mut self, cwd: String, asked: bool, at: Instant, list: Vec<SessionInfo>) -> bool {
+        match self.results.get_mut(&cwd) {
+            Some(old) if *old.list == list => {
+                old.at = at;
+                asked
+            }
+            _ => {
+                self.results.insert(cwd, Scan { at, list: Arc::new(list) });
+                true
+            }
+        }
+    }
 }
 
 type Shared = Arc<(Mutex<State>, Condvar)>;
 
-/// Thread che tiene aggiornate le sessioni della cartella del workspace.
+/// Thread che tiene aggiornate le sessioni della cartella del workspace e legge, una volta per
+/// richiesta, quelle di altre cartelle. La cache dei file è una sola per tutti.
 pub struct Lister {
     shared: Shared,
     waker: Waker,
@@ -737,10 +789,15 @@ impl Lister {
             cv.notify_all();
         }
         drop(s);
-        if want && !cwd.is_empty() && !self.started {
-            self.started = true;
+        if want && !cwd.is_empty() {
+            self.start();
+        }
+    }
+
+    fn start(&mut self) {
+        if !self.started {
             let (shared, waker) = (self.shared.clone(), self.waker.clone());
-            let _ = std::thread::Builder::new().name("sessions".into()).spawn(move || worker(shared, waker));
+            self.started = std::thread::Builder::new().name("sessions".into()).spawn(move || worker(shared, waker)).is_ok();
         }
     }
 
@@ -751,10 +808,32 @@ impl Lister {
         cv.notify_all();
     }
 
-    /// Sessioni dell'ultima scansione, se riguarda `cwd`.
+    /// Legge una volta la cartella `cwd`, anche con la sezione chiusa. L'esito arriva con
+    /// `Wake::Sessions`: [`Self::scanned_since`] dice se è già quello chiesto.
+    pub fn ask(&mut self, cwd: &str) {
+        let (lock, cv) = &*self.shared;
+        let mut s = lock.lock().unwrap();
+        if !s.asked.iter().any(|c| c == cwd) {
+            s.asked.push_back(cwd.to_string());
+            cv.notify_all();
+        }
+        drop(s);
+        self.start();
+    }
+
+    /// Sessioni dell'ultima scansione di `cwd`, se c'è stata.
     pub fn sessions(&self, cwd: &str) -> Option<Arc<Vec<SessionInfo>>> {
-        let s = self.shared.0.lock().unwrap();
-        s.result.as_ref().filter(|(c, _)| c == cwd).map(|(_, v)| v.clone())
+        self.shared.0.lock().unwrap().results.get(cwd).map(|s| s.list.clone())
+    }
+
+    /// Come [`Self::sessions`], solo se la scansione è cominciata da `at` in poi.
+    pub fn scanned_since(&self, cwd: &str, at: Instant) -> Option<Arc<Vec<SessionInfo>>> {
+        self.shared.0.lock().unwrap().results.get(cwd).filter(|s| s.at >= at).map(|s| s.list.clone())
+    }
+
+    /// Come [`Self::sessions`], solo se la scansione è di poco fa.
+    pub fn fresh(&self, cwd: &str) -> Option<Arc<Vec<SessionInfo>>> {
+        self.shared.0.lock().unwrap().results.get(cwd).filter(|s| s.at.elapsed() < FRESH).map(|s| s.list.clone())
     }
 }
 
@@ -770,35 +849,29 @@ fn worker(shared: Shared, waker: Waker) {
     let (lock, cv) = &*shared;
     let mut cache = Cache::default();
     loop {
-        let cwd = {
+        let (cwd, asked) = {
             let mut s = lock.lock().unwrap();
             loop {
-                if s.quit {
-                    return;
-                }
-                if s.want && !s.cwd.is_empty() && s.kick {
-                    break;
-                }
-                if !s.want || s.cwd.is_empty() {
-                    s = cv.wait(s).unwrap();
-                    continue;
-                }
-                let (g, t) = cv.wait_timeout(s, POLL).unwrap();
-                s = g;
-                if t.timed_out() {
-                    break;
+                match s.next() {
+                    Next::Quit => return,
+                    Next::Scan { cwd, asked } => break (cwd, asked),
+                    Next::Idle => s = cv.wait(s).unwrap(),
+                    Next::Poll => {
+                        let (g, t) = cv.wait_timeout(s, POLL).unwrap();
+                        s = g;
+                        s.kick |= t.timed_out();
+                    }
                 }
             }
-            s.kick = false;
-            s.cwd.clone()
         };
+        let at = Instant::now();
+        // Prima delle sessioni: chi le vede sa già quali hanno una conversazione salvata.
+        if let Some(dir) = chat_store::dir() {
+            chat_store::refresh_index(&dir);
+        }
         let running: HashSet<u32> = crate::boundary::platform::os::running_pids();
         let list = list_with(&cwd, &mut cache, &|pid| running.contains(&pid));
-        let mut s = lock.lock().unwrap();
-        let changed = s.result.as_ref().is_none_or(|(c, v)| *c != cwd || **v != list);
-        if changed {
-            s.result = Some((cwd, Arc::new(list)));
-            drop(s);
+        if lock.lock().unwrap().store(cwd, asked, at, list) {
             waker.wake(Wake::Sessions);
         }
     }
@@ -813,6 +886,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn info(id: &str, modified: i64) -> SessionInfo {
+        SessionInfo { agent: Agent::Claude, id: id.into(), title: id.into(), cwd: "C:\\p".into(), modified, active_pid: None, path: PathBuf::new() }
+    }
+
+    #[test]
+    fn il_thread_serve_prima_chi_aspetta() {
+        let mut s = State { cwd: "C:\\ws".into(), kick: true, ..Default::default() };
+        assert_eq!(s.next(), Next::Idle, "sezione chiusa e niente di chiesto");
+        s.asked.push_back("C:\\p".into());
+        assert_eq!(s.next(), Next::Scan { cwd: "C:\\p".into(), asked: true }, "anche con la sezione chiusa");
+        s.want = true;
+        assert_eq!(s.next(), Next::Scan { cwd: "C:\\ws".into(), asked: false });
+        assert_eq!(s.next(), Next::Poll);
+        s.quit = true;
+        assert_eq!(s.next(), Next::Quit);
+    }
+
+    #[test]
+    fn la_scansione_chiesta_sveglia_anche_se_uguale() {
+        let mut lister = Lister::new(Waker::default());
+        let before = Instant::now();
+        let store = |l: &mut Lister, cwd: &str, asked, list| l.shared.0.lock().unwrap().store(cwd.into(), asked, Instant::now(), list);
+        assert!(store(&mut lister, "C:\\p", false, vec![info("a", 1)]));
+        assert!(!store(&mut lister, "C:\\p", false, vec![info("a", 1)]), "uguale: nessuno la aspetta");
+        let asked_at = Instant::now();
+        assert!(lister.scanned_since("C:\\p", before).is_some() && lister.scanned_since("C:\\p", asked_at).is_none());
+        assert!(store(&mut lister, "C:\\p", true, vec![info("a", 1)]), "chi aspetta va svegliato");
+        assert_eq!(lister.scanned_since("C:\\p", asked_at).map(|l| l.len()), Some(1));
+        // Ogni cartella ha il suo elenco.
+        assert!(store(&mut lister, "C:\\q", true, Vec::new()));
+        assert_eq!((lister.sessions("C:\\p").map(|l| l.len()), lister.fresh("C:\\q").map(|l| l.len())), (Some(1), Some(0)));
+        assert!(lister.sessions("C:\\altra").is_none());
+    }
+
+    #[test]
+    fn le_ricerche_leggono_la_cartella_una_volta() {
+        let mut f = Finder::default();
+        f.folders.insert("C:\\p".into(), vec![info("vecchia", 10), info("nuova", 30), info("media", 20)]);
+        assert_eq!(f.latest("claude", "C:\\p", 15).as_deref(), Some("nuova"));
+        assert_eq!((f.latest("claude", "C:\\p", 31), f.latest("codex", "C:\\p", 0)), (None, None));
+        assert_eq!(f.find("claude", "media", "C:\\p").map(|s| s.modified), Some(20));
+        assert_eq!(f.find("codex", "media", "C:\\p"), None);
     }
 
     /// Prova manuale sui file veri: `SPRITZER_SESSIONS_CWD=<cartella> cargo test real_listing -- --ignored --nocapture`.

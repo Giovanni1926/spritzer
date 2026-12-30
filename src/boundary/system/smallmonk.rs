@@ -24,7 +24,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
 use std::time::Instant;
 
 /// Messaggio che manda il testo al processo e i messaggi dell'analista al motore.
@@ -152,7 +151,6 @@ pub struct Analyst {
     results: Arc<Mutex<Vec<(u64, Result<String, String>)>>>,
     state: Arc<Mutex<State>>,
     next_id: AtomicU64,
-    join: Option<JoinHandle<()>>,
 }
 
 impl Analyst {
@@ -185,8 +183,9 @@ impl Analyst {
             active: None,
             want_warm: false,
         };
-        let join = std::thread::Builder::new().name("smallmonk".into()).stack_size(256 << 10).spawn(move || worker.run()).ok();
-        Self { tx, results, state, next_id: AtomicU64::new(1), join }
+        // Se il thread non parte le richieste falliscono da sole: il canale non ha più chi riceve.
+        let _ = std::thread::Builder::new().name("smallmonk".into()).stack_size(256 << 10).spawn(move || worker.run());
+        Self { tx, results, state, next_id: AtomicU64::new(1) }
     }
 
     /// Chiede di tenere pronto il processo (primo click sul monaco).
@@ -226,12 +225,11 @@ impl Analyst {
         *lock(&self.state)
     }
 
-    /// Spegne il processo e il thread dell'analista; alla chiusura di Spritzer.
+    /// Spegne il processo e il thread dell'analista, senza aspettarli: alla chiusura di Spritzer la
+    /// finestra è ancora a vista. Se l'app finisce prima, il processo muore lo stesso: è in un Job
+    /// Object che si chiude con l'app ([`Job`]).
     pub fn shutdown(&mut self) {
         let _ = self.tx.send(Message::Command(Command::Shutdown));
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
     }
 
     fn push_failure(&self, id: u64, why: String) {
@@ -859,6 +857,30 @@ mod tests {
         a.shutdown();
         let _ = std::fs::remove_dir_all(folder);
         let _ = std::fs::remove_file(file);
+    }
+
+    /// Chi spegne l'analista non aspetta il suo thread, nemmeno se è fermo ad avviare il processo.
+    #[test]
+    fn shutdown_does_not_wait_for_the_process() {
+        let folder = temp_folder("spegnimento");
+        let (entered, wait_open) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let (entered, held) = (Mutex::new(entered), Mutex::new(held));
+        let opener: Opener = Arc::new(
+            move |_key: u32, _engine: Engine, _options: &StartOptions, _job: Option<&Job>, _inbox: Arc<ChatInbox>| {
+                let _ = lock(&entered).send(());
+                let _ = lock(&held).recv();
+                Err(ChatError::new(ErrorKind::Process, "spento"))
+            },
+        );
+        let mut a = Analyst::with_parts(Waker::default(), Ok(folder.clone()), Settings::default(), Timings::default(), opener);
+        a.warm();
+        wait_open.recv_timeout(Duration::from_secs(10)).unwrap();
+        // Con il thread fermo un'attesa non finirebbe mai.
+        a.shutdown();
+        drop(a);
+        drop(release);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
