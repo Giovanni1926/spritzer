@@ -23,7 +23,7 @@ use super::App;
 use super::chat_glue::{ChatPane, IDLE, can_rest};
 use super::panes::{PaneBody, PaneState};
 use reopen::{NO_SESSION, ReopenError, UNTRUSTED_RESUME};
-use crate::boundary::cli::mcp::delegate::{BridgeCommand, BridgeEvent, DelegateServer, SlotInfo};
+use crate::boundary::cli::mcp::delegate::{BridgeCommand, BridgeEvent, CallReply, DelegateServer, SlotInfo};
 use crate::boundary::cli::mcp::SUBCOMMAND as MCP_SUBCOMMAND;
 use crate::boundary::platform::pty::Job;
 use crate::boundary::platform::sound;
@@ -304,7 +304,7 @@ struct DelegateRun {
     peers: Vec<PeerConflict>,
     /// Chiamate MCP che aspettano il resoconto. Chi ha smesso di aspettare resta qui finché un
     /// invio non fallisce.
-    waiters: Vec<Sender<BridgeEvent>>,
+    waiters: Vec<CallReply>,
     last_result: Option<String>,
     /// L'ultimo resoconto come l'ha chiuso [`finalize_run`], per riconoscerne uno nuovo.
     closed_as: Option<String>,
@@ -477,12 +477,12 @@ fn start_failure(agent: &ProjectAgent, err: &ChatError, verb: &str) -> (String, 
     (text, notice)
 }
 
-fn reply_done(reply: Sender<BridgeEvent>, text: impl Into<String>, is_error: bool) {
+fn reply_done(reply: CallReply, text: impl Into<String>, is_error: bool) {
     let _ = reply.send(BridgeEvent::Done { text: text.into(), is_error });
 }
 
-/// Manda un resoconto a una chiamata. `false` se non aspettava più.
-fn send_report(reply: &Sender<BridgeEvent>, text: &str) -> bool {
+/// Manda un resoconto a una chiamata. `false` se non aspettava più o il ponte si è scollegato.
+fn send_report(reply: &CallReply, text: &str) -> bool {
     reply.send(BridgeEvent::Done { text: text.to_string(), is_error: false }).is_ok()
 }
 
@@ -841,7 +841,7 @@ impl DelegateHub {
         token: String,
         name: String,
         args: &Value,
-        reply: Sender<BridgeEvent>,
+        reply: CallReply,
         config: &Config,
         job: Option<&Job>,
         parents: &mut dyn FnMut(u32) -> Option<ParentView>,
@@ -874,7 +874,7 @@ impl DelegateHub {
         target: &delegation::DelegateTarget,
         task: &str,
         wait: bool,
-        reply: Sender<BridgeEvent>,
+        reply: CallReply,
         config: &Config,
         job: Option<&Job>,
         parents: &mut dyn FnMut(u32) -> Option<ParentView>,
@@ -998,7 +998,7 @@ impl DelegateHub {
         pane: u32,
         id: &str,
         text: &str,
-        reply: Sender<BridgeEvent>,
+        reply: CallReply,
         config: &Config,
         job: Option<&Job>,
         parents: &mut dyn FnMut(u32) -> Option<ParentView>,
@@ -1053,7 +1053,7 @@ impl DelegateHub {
         run.waiters.push(reply);
     }
 
-    fn call_list(&mut self, pane: u32, reply: Sender<BridgeEvent>, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
+    fn call_list(&mut self, pane: u32, reply: CallReply, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
         let Some(parent) = parents(pane) else {
             reply_done(reply, "La conversazione delegante non è più aperta.", true);
             return;
@@ -1067,7 +1067,7 @@ impl DelegateHub {
 
     /// `id` non è di una delega in memoria: se è nelle schede salvate se ne restituisce il
     /// resoconto, altrimenti si elencano quelle valide.
-    fn reply_past(&self, pane: u32, id: &str, reply: Sender<BridgeEvent>, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
+    fn reply_past(&self, pane: u32, id: &str, reply: CallReply, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
         let past = parents(pane).map(|p| p.past).unwrap_or_default();
         match past.iter().find(|c| c.id == id) {
             Some(card) => reply_done(reply, delegation::format_past(card), false),
@@ -1075,7 +1075,7 @@ impl DelegateHub {
         }
     }
 
-    fn call_result(&mut self, pane: u32, id: &str, reply: Sender<BridgeEvent>, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
+    fn call_result(&mut self, pane: u32, id: &str, reply: CallReply, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
         if self.run(pane, id).is_none() {
             return self.reply_past(pane, id, reply, parents);
         }
@@ -1090,7 +1090,7 @@ impl DelegateHub {
         }
     }
 
-    fn call_stop(&mut self, pane: u32, id: &str, reply: Sender<BridgeEvent>, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
+    fn call_stop(&mut self, pane: u32, id: &str, reply: CallReply, parents: &mut dyn FnMut(u32) -> Option<ParentView>) {
         if self.run(pane, id).is_none() {
             return self.reply_past(pane, id, reply, parents);
         }
@@ -1793,7 +1793,7 @@ mod tests {
             let (tx, rx) = channel();
             let parent = self.parent.clone();
             let mut notices = Vec::new();
-            self.hub.handle_call("t".into(), name.into(), &args, tx, &Config::default(), None, &mut |_| Some(parent.clone()), &mut notices);
+            self.hub.handle_call("t".into(), name.into(), &args, CallReply::new(tx), &Config::default(), None, &mut |_| Some(parent.clone()), &mut notices);
             assert!(notices.is_empty());
             rx
         }
@@ -2436,6 +2436,90 @@ mod tests {
         drop(b.delegate("uno"));
         b.events(vec![("d1", said("Fatto.")), ("d1", END)]);
         assert_eq!(b.wake(&turn_closed()).map(|m| m.reports), Some(1));
+    }
+
+    #[test]
+    fn invia_ora_lascia_le_deleghe_al_lavoro_e_non_silenziose() {
+        use super::super::chat_glue::stops_delegates;
+        let mut b = Bench::new("invia-ora-deleghe");
+        b.launch("uno");
+        b.launch("due");
+        let mut parent = turn_open();
+        parent.send(UserMessage::text("nuovo"), 2);
+        let queued = parent.queue()[0].message.id.clone();
+        let out = parent.send_queued_now(&queued, 3);
+        assert_eq!(out.commands, [ChatCommand::Interrupt]);
+        let event = ChatEvent::TurnEnded { end: TurnEnd::Interrupted };
+        let stop = stops_delegates(&event, parent.sending_now());
+        let out = parent.apply(event, 4);
+        assert!(out.commands.iter().any(|cmd| matches!(cmd, ChatCommand::Send { message } if message.text == "nuovo")));
+        if stop {
+            b.hub.interrupt(1);
+        }
+        assert!(!stop);
+        assert_eq!(b.statuses(), pairs(&[("d1", DelegateStatus::Running), ("d2", DelegateStatus::Running)]));
+        assert!(b.stopped().is_empty());
+        assert_eq!(b.hub.run(1, "d1").unwrap().wake, ReportWake::Wakes);
+
+        b.events(vec![("d1", said("Fatto.")), ("d1", END)]);
+        assert!(b.wake(&parent).is_none(), "aspetta anche l'altra delega e la fine del turno");
+        b.events(vec![("d2", END)]);
+        assert!(b.wake(&parent).is_none(), "il delegante sta ancora lavorando al messaggio nuovo");
+        parent.apply(END, 5);
+        let m = b.wake(&parent).expect("i resoconti arrivano al delegante");
+        assert!(m.reports == 2 && m.text.contains("Fatto."), "{}", m.text);
+    }
+
+    #[test]
+    fn esc_e_stop_fermano_le_deleghe_e_esc_dopo_invia_ora_vince() {
+        use super::super::chat_glue::stops_delegates;
+        use DelegateStatus::{Interrupted, Running};
+        let mut b = Bench::new("stop-deleghe");
+        b.launch("uno");
+        b.launch("due");
+        assert!(b.hub.stop_ui(1, "d1"));
+        assert_eq!(b.statuses(), pairs(&[("d1", Interrupted), ("d2", Running)]));
+        b.hub.interrupt(1);
+        assert_eq!(b.statuses(), pairs(&[("d1", Interrupted), ("d2", Interrupted)]));
+        assert_eq!(b.stopped().len(), 2);
+
+        let mut b = Bench::new("esc-dopo-invia-ora");
+        b.launch("uno");
+        let mut parent = turn_open();
+        parent.send(UserMessage::text("nuovo"), 2);
+        let queued = parent.queue()[0].message.id.clone();
+        let out = parent.send_queued_now(&queued, 3);
+        assert_eq!(out.commands, [ChatCommand::Interrupt]);
+        parent.interrupt();
+        assert!(!parent.sending_now());
+        let event = ChatEvent::TurnEnded { end: TurnEnd::Interrupted };
+        assert!(stops_delegates(&event, parent.sending_now()));
+        let out = parent.apply(event, 4);
+        assert!(!out.commands.iter().any(|cmd| matches!(cmd, ChatCommand::Send { .. })));
+        b.hub.interrupt(1);
+        assert_eq!(b.statuses(), pairs(&[("d1", Interrupted)]));
+        assert_eq!(b.hub.run(1, "d1").unwrap().wake, ReportWake::Silent);
+        assert_eq!(b.wake(&turn_closed()), None, "Esc non risveglia");
+    }
+
+    #[test]
+    fn un_attesa_annullata_non_ferma_la_delega_ne_segna_letto_il_resoconto() {
+        let mut b = Bench::new("attesa-annullata");
+        let waiting = b.call("delegate", json!({ "engine": "opencode", "model": "uno", "task": "x" }));
+        assert_eq!(got(&waiting).started.as_deref(), Some("d1"));
+        drop(waiting);
+        assert_eq!(b.statuses(), pairs(&[("d1", DelegateStatus::Running)]));
+        b.events(vec![("d1", said("Fatto."))]);
+        assert_eq!(b.statuses(), pairs(&[("d1", DelegateStatus::Running)]), "la delega continua");
+        b.events(vec![("d1", END)]);
+        assert_eq!(b.statuses(), pairs(&[("d1", DelegateStatus::Finished)]));
+        assert!(b.stopped().is_empty());
+        let run = b.hub.run(1, "d1").unwrap();
+        assert!(!run.report_read, "nessuno ha ricevuto il resoconto");
+        assert_eq!(run.wake, ReportWake::Wakes);
+        let m = b.wake(&turn_closed()).expect("il risveglio lo consegna");
+        assert!(m.reports == 1 && m.text.contains("Fatto."), "{}", m.text);
+        assert!(b.hub.run(1, "d1").unwrap().report_read);
     }
 
     #[test]

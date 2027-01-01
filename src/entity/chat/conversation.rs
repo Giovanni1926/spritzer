@@ -379,6 +379,13 @@ impl Conversation {
         self.interrupting
     }
 
+    /// «Invia ora» ha chiesto di mandare un messaggio appena il turno si chiude: il prossimo
+    /// `TurnEnded` interrotto è suo, non un gesto esplicito dell'utente. Da leggere prima di
+    /// applicare l'evento, che lo consuma.
+    pub fn sending_now(&self) -> bool {
+        self.send_next.is_some()
+    }
+
     /// Inizio del ragionamento in corso, se l'ultima cosa che l'agente fa è ragionare.
     pub fn thinking_since(&self) -> Option<u64> {
         match self.entries.last() {

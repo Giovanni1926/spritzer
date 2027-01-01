@@ -25,9 +25,10 @@ use crate::boundary::ui::chat::composer::{Button, Move};
 use crate::boundary::ui::chat::input::Part;
 use crate::boundary::ui::chat::queue::RowPart;
 use crate::control::input::CursorKind;
+use crate::entity::chat::agents::{self, AgentKind};
 use crate::entity::chat::monk::{ChoiceAct, MonkAction, NoteAct};
 use crate::entity::chat::options::Setting;
-use crate::entity::chat::{Attachment, Draft, Drafts, UserMessage};
+use crate::entity::chat::{Attachment, Conversation, Draft, Drafts, Outcome, UserMessage};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::keymap::Chord;
 use crate::entity::keys::{VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
@@ -36,6 +37,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 const VK_BACK: u16 = 0x08;
+/// «Invia ora» rimandato a fine turno perché un subagente del motore sta lavorando.
+const SEND_WAITS_SUBAGENTS: &str = "Il messaggio parte a fine turno, per non fermare i subagenti: Esc li ferma";
 /// Scrittura delle bozze dopo una modifica.
 pub(super) const DRAFT_TIMER: usize = 0x4344;
 const DRAFT_DELAY_MS: u32 = 500;
@@ -135,6 +138,25 @@ fn key(c: Chord) -> Option<Key> {
 /// Messaggio da mandare con ciò che è scritto nel campo.
 fn message(text: String, attachments: Vec<Attachment>) -> UserMessage {
     UserMessage { attachments, ..UserMessage::text(text) }
+}
+
+/// C'è un subagente del motore al lavoro: interrompere il turno lo ucciderebbe.
+fn engine_subagent_working(conv: &Conversation) -> bool {
+    agents::list(conv).iter().any(|a| a.kind == AgentKind::Subagent && a.state.busy())
+}
+
+/// «Invia ora» non interrompe il turno se un subagente del motore è al lavoro.
+fn send_now_waits(conv: &Conversation) -> bool {
+    conv.turn_started().is_some() && engine_subagent_working(conv)
+}
+
+/// «Invia ora» sulla conversazione: `None` se il messaggio resta in coda perché un subagente del
+/// motore è al lavoro; altrimenti l'esito da mandare al motore.
+fn send_now(conv: &mut Conversation, id: &str, now: u64) -> Option<Outcome> {
+    if send_now_waits(conv) {
+        return None;
+    }
+    Some(conv.send_queued_now(id, now))
 }
 
 /// Bozza di una conversazione: ciò che l'utente ha scritto e non è ancora partito.
@@ -292,6 +314,31 @@ impl App {
         self.invalidate();
     }
 
+    /// Riga di stato per «Invia ora» rimandato dai subagenti del motore.
+    fn chat_send_now_note(&mut self) {
+        self.status_msg = tr(SEND_WAITS_SUBAGENTS).to_string();
+        self.invalidate();
+    }
+
+    /// «Invia ora»: se un subagente del motore è al lavoro il messaggio resta in coda e la riga
+    /// di stato lo spiega; altrimenti interrompe il turno e manda subito. `true` se è partito.
+    fn chat_send_now(&mut self, id: PaneId, msg: &str) -> bool {
+        let mut waiting = false;
+        self.chat_act(id, |c, at| match send_now(c, msg, at) {
+            Some(out) => out,
+            None => {
+                waiting = true;
+                Outcome::default()
+            }
+        });
+        if waiting {
+            self.chat_send_now_note();
+            false
+        } else {
+            true
+        }
+    }
+
     // ---------- invio, coda e interruzione ----------
 
     /// Manda ciò che è scritto nel campo, o salva il messaggio in coda che si sta riscrivendo. Con
@@ -308,10 +355,7 @@ impl App {
             // Rinunciando al limite di costo il testo resta nel campo, ancora in modifica.
             let Some(edited) = self.chat_save_edit(id) else { return };
             if now && self.chat_may_send(id) {
-                if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
-                    self.delegate_interrupt_pane(id);
-                }
-                self.chat_act(id, |c, at| c.send_queued_now(&edited, at));
+                self.chat_send_now(id, &edited);
             }
             return;
         }
@@ -345,11 +389,12 @@ impl App {
             self.chat_budget_record(id, cost.as_ref(), None, &text);
             self.chat_remember(id);
             if busy && now {
-                self.delegate_interrupt_pane(id);
-                self.chat_act(id, |c, at| {
-                    let last = c.queue().last().map(|q| q.message.id.clone()).unwrap_or_default();
-                    c.send_queued_now(&last, at)
-                });
+                let last = self
+                    .chat_mut(id)
+                    .and_then(|c| c.conversation.queue().last().map(|q| q.message.id.clone()));
+                if let Some(last) = last {
+                    self.chat_send_now(id, &last);
+                }
             }
         } else if (!busy || now)
             && let Some(first) = chat.conversation.queue().first().map(|q| q.message.id.clone())
@@ -438,12 +483,18 @@ impl App {
         self.delegate_resume();
     }
 
-    /// «Invia ora»: interrompe l'agente, se lavora, e manda subito il messaggio.
+    /// «Invia ora»: interrompe il turno dell'agente, se lavora, e manda subito il messaggio. Le
+    /// deleghe in corso continuano; con un subagente del motore al lavoro il messaggio resta in
+    /// coda e parte a fine turno.
     fn chat_queue_now(&mut self, id: PaneId, msg: &str) {
         if !self.chat_may_send(id) {
             return;
         }
         if self.chat_mut(id).is_some_and(|c| c.view.composer.editing() == Some(msg)) && self.chat_save_edit(id).is_none() {
+            return;
+        }
+        if self.panes.get(&id).and_then(PaneState::chat).is_some_and(|c| send_now_waits(&c.conversation)) {
+            self.chat_send_now_note();
             return;
         }
         let queued = self.chat_mut(id).and_then(|c| c.conversation.queue().iter().find(|q| q.message.id == msg).map(|q| q.message.text.clone()));
@@ -452,12 +503,10 @@ impl App {
             // Prima di mandarlo: finché è in coda si ricorda che è approvato.
             self.chat_budget_record(id, cost.as_ref(), Some(msg), &text);
         }
-        if self.chat_mut(id).is_some_and(|c| c.conversation.turn_started().is_some()) {
-            self.delegate_interrupt_pane(id);
-        }
-        self.chat_act(id, |c, at| c.send_queued_now(msg, at));
-        if let Some(chat) = self.chat_mut(id) {
-            chat.view.log.scroll_to_end();
+        if self.chat_send_now(id, msg) {
+            if let Some(chat) = self.chat_mut(id) {
+                chat.view.log.scroll_to_end();
+            }
         }
     }
 
@@ -786,6 +835,41 @@ mod tests {
         assert_eq!(click_count(last, t + ms(200), (12.0, 9.0), ms(500), 4.0), 2);
         assert_eq!(click_count(last, t + ms(600), (10.0, 10.0), ms(500), 4.0), 1);
         assert_eq!(click_count(last, t + ms(200), (30.0, 10.0), ms(500), 4.0), 1);
+    }
+
+    /// Con un subagente del motore al lavoro «Invia ora» non interrompe il turno: il messaggio
+    /// resta in coda e parte a fine turno.
+    #[test]
+    fn invia_ora_con_un_subagente_lascia_il_messaggio_in_coda() {
+        use crate::entity::chat::{ChatCommand, ChatEvent, PermissionMode, Step, StepKind, TurnEnd};
+        let mut c = Conversation::new(PermissionMode::Ask);
+        c.send(UserMessage::text("uno"), 1);
+        c.send(UserMessage::text("due"), 2);
+        let queued = c.queue()[0].message.id.clone();
+        let subagent = ChatEvent::Step {
+            step: Step { id: "s1".into(), kind: StepKind::Task, title: "esplora".into(), ..Default::default() },
+        };
+        c.apply(subagent, 3);
+        assert!(send_now_waits(&c));
+        assert!(send_now(&mut c, &queued, 4).is_none(), "resta in coda");
+        assert!(!c.is_interrupting(), "nessuna interruzione al motore");
+        assert_eq!(c.turn_started(), Some(1), "il turno continua");
+        assert_eq!(c.queue().iter().map(|q| q.message.text.as_str()).collect::<Vec<_>>(), ["due"]);
+        let out = c.apply(ChatEvent::TurnEnded { end: TurnEnd::Completed }, 5);
+        assert!(out.commands.iter().any(|cmd| matches!(cmd, ChatCommand::Send { message } if message.text == "due")));
+    }
+
+    #[test]
+    fn invia_ora_senza_subagenti_interrompe_il_turno() {
+        use crate::entity::chat::{ChatCommand, PermissionMode};
+        let mut c = Conversation::new(PermissionMode::Ask);
+        c.send(UserMessage::text("uno"), 1);
+        c.send(UserMessage::text("due"), 2);
+        let queued = c.queue()[0].message.id.clone();
+        assert!(!send_now_waits(&c));
+        let out = send_now(&mut c, &queued, 3).expect("parte subito");
+        assert_eq!(out.commands, [ChatCommand::Interrupt]);
+        assert!(c.is_interrupting());
     }
 
     /// Chiudere e riaprire Spritzer: testo, coda e messaggio in modifica ci sono ancora.
