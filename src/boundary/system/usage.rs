@@ -384,11 +384,36 @@ impl MsgUsage {
 pub struct ClaudeSession {
     by_id: HashMap<String, (String, MsgUsage)>,
     last_model: String,
-    last: Option<MsgUsage>,
-    /// Prompt della prima risposta del thread principale.
-    base: Option<u64>,
+    /// Del thread principale.
+    context: ClaudeContext,
     /// Caratteri del primo messaggio utente (prima della prima risposta).
     first_msg_chars: u64,
+}
+
+/// Contesto di un thread di Claude Code, seguendo il suo transcript.
+#[derive(Default)]
+pub(crate) struct ClaudeContext {
+    /// Prompt della prima risposta: istruzioni, strumenti e primo messaggio.
+    base: Option<u64>,
+    used: Option<u64>,
+}
+
+impl ClaudeContext {
+    pub(crate) fn reply(&mut self, u: &MsgUsage) {
+        self.base.get_or_insert(u.prompt());
+        self.used = Some(u.prompt() + u.output);
+    }
+
+    /// Conversazione riassunta: fino alla risposta dopo resta una stima. `postTokens` conta i soli
+    /// messaggi, senza istruzioni e strumenti; alcune versioni non lo scrivono.
+    pub(crate) fn compacted(&mut self, boundary: &Value) {
+        let left = self.base.unwrap_or(0) + boundary["compactMetadata"]["postTokens"].as_u64().unwrap_or(0);
+        self.used = self.used.map(|u| u.min(left));
+    }
+
+    pub(crate) fn used(&self) -> Option<u64> {
+        self.used
+    }
 }
 
 /// Stima i token del primo messaggio (prosa) con i rapporti calibrati.
@@ -409,7 +434,7 @@ type Stamped = (i64, StatusLine);
 
 impl ClaudeSession {
     pub fn feed_line(&mut self, line: &str) {
-        if self.base.is_none()
+        if self.context.base.is_none()
             && self.first_msg_chars == 0
             && line.contains("\"user\"")
             && let Ok(v) = serde_json::from_str::<Value>(line)
@@ -417,6 +442,15 @@ impl ClaudeSession {
         {
             if v["isMeta"].as_bool() != Some(true) && v["isSidechain"].as_bool() != Some(true) {
                 self.first_msg_chars = text_chars(&v["message"]["content"]);
+            }
+            return;
+        }
+        if line.contains("\"compact_boundary\"") {
+            if let Ok(v) = serde_json::from_str::<Value>(line)
+                && v["subtype"] == "compact_boundary"
+                && v["isSidechain"] != true
+            {
+                self.context.compacted(&v);
             }
             return;
         }
@@ -442,8 +476,7 @@ impl ClaudeSession {
         self.by_id.insert(id, (model.to_string(), usage));
         if v["isSidechain"].as_bool() != Some(true) {
             self.last_model = model.to_string();
-            self.last = Some(usage);
-            self.base.get_or_insert(usage.prompt());
+            self.context.reply(&usage);
         }
     }
 
@@ -462,11 +495,9 @@ impl ClaudeSession {
             }
         }
         s.cost_usd = (priced && !self.by_id.is_empty()).then_some(cost);
-        if let Some(u) = self.last {
-            s.context_tokens = u.prompt() + u.output;
-        }
+        s.context_tokens = self.context.used().unwrap_or(0);
         s.context_window = Some(claude_price(&self.last_model).map_or(200_000, |p| p.context));
-        s.base_tokens = self.base.unwrap_or(0);
+        s.base_tokens = self.context.base.unwrap_or(0);
         s.first_msg_tokens = estimate_tokens(self.first_msg_chars);
         s.requests = self.by_id.len() as u64;
         s
@@ -582,6 +613,9 @@ struct ClaudeTracker {
     cc_cache: HashMap<PathBuf, (SystemTime, StatusLine)>,
     /// Stime lente da ricalcolare di rado: (cwd, quando, token memoria, autocompact da config).
     slow: Option<(String, Instant, u64, Option<u64>)>,
+    /// Modello e finestra dell'ultima sessione di ogni pane (pid della shell): dopo `/clear` quella
+    /// nuova non ha ancora un transcript che li dica.
+    last_model: HashMap<u32, (String, u64)>,
 }
 
 impl ClaudeTracker {
@@ -598,7 +632,9 @@ impl ClaudeTracker {
             Some(PaneSession::Pending) => {
                 self.tail = None;
                 self.session = ClaudeSession::default();
-                return self.account_limits(cwd);
+                let limits = self.account_limits(cwd);
+                let Some((model, window)) = pid.and_then(|p| self.last_model.get(&p)) else { return limits };
+                return Some(Snapshot { model: model.clone(), context_window: Some(*window), ..limits.unwrap_or_default() });
             }
             None => pane_session.and_then(crate::boundary::cli::statusline::pane_transcript).or_else(|| claude_transcript(cwd))?,
         };
@@ -625,6 +661,9 @@ impl ClaudeTracker {
         if let Some(dir) = crate::boundary::cli::statusline::cc_dir() {
             let (own, newest) = self.read_cc(&dir, &session_id, cwd);
             apply_statusline(&mut s, own.as_ref().map(|(t, sl)| (sl, *t)), newest.as_ref().map(|(t, sl)| (sl, *t)), now);
+        }
+        if let (Some(pid), Some(window), false) = (pid, s.window(), s.model.is_empty()) {
+            self.last_model.insert(pid, (s.model.clone(), window));
         }
         Some(s)
     }
@@ -2376,6 +2415,21 @@ mod tests {
         assert_eq!(snap.context_window, Some(1_000_000));
         // 30*4 + 150*20 + 1000*0.20 + 1000*4*2 = 120 + 3000 + 200 + 8000 = 11320 / 1e6
         assert!((snap.cost_usd.unwrap() - 0.01132).abs() < 1e-9);
+    }
+
+    #[test]
+    fn claude_context_shrinks_when_compacted() {
+        let mut s = ClaudeSession::default();
+        let answer = |id: &str, tokens: u64| format!(r#"{{"type":"assistant","message":{{"id":"{id}","model":"claude-opus-5-5","usage":{{"input_tokens":{tokens},"output_tokens":10}}}}}}"#);
+        s.feed_line(&answer("m1", 30_000));
+        s.feed_line(&answer("m2", 300_000));
+        s.feed_line(r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":300010,"postTokens":25000}}"#);
+        assert_eq!(s.snapshot().context_tokens, 55_000);
+        s.feed_line(&answer("m3", 56_000));
+        assert_eq!(s.snapshot().context_tokens, 56_010, "la risposta dopo dice quello vero");
+        // Versioni che non dicono quanto resta: almeno istruzioni e strumenti.
+        s.feed_line(r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":56010}}"#);
+        assert_eq!(s.snapshot().context_tokens, 30_000);
     }
 
     #[test]

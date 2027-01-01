@@ -55,10 +55,10 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   giri e tasti e mouse passano sempre avanti. Lo stesso per un programma che non legge l'input:
   ciò che scrivi resta in coda senza bloccare.
 - Focus con le frecce o con un click, ridimensionamento con `Alt`/`Ctrl`+frecce o trascinando i
-  divisori, zoom, scambio, chiusura.
+  divisori, zoom, scambio, spostamento, chiusura.
 - «Scambia» (`Ctrl+B o`, menu dell'intestazione compreso) resta come prima. Due terminali
   qualsiasi della pagina si scambiano anche dal menu («Scambia con…») o trascinando
-  l'intestazione di uno sull'altro: i riquadri (split e dimensioni) restano come sono, cambiano
+  l'intestazione di uno al centro dell'altro: i riquadri (split e dimensioni) restano come sono, cambiano
   solo i terminali che contengono, il focus va al terminale scelto o trascinato e la disposizione
   si salva in `layout.json`. Con un solo pane in pagina, con un pane in zoom o se sono lo stesso
   non succede nulla.
@@ -67,14 +67,23 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   il focus va a quello del menu. Voce disattivata con un solo pane in pagina o in zoom; i
   terminali in background non compaiono.
 - Trascinamento dell'intestazione (non sui pulsanti «–», «×», «⟳» né sulle piccole tab del
-  riquadro): parte oltre 5 DIP; un'etichetta col nome segue il mouse, la destinazione (pane o tab)
-  si evidenzia col colore d'accento e il cursore diventa quello di spostamento. Rilasciato su un
-  altro pane si scambia col focus al trascinato; rilasciato sullo stesso pane, fuori dai pane
-  (barra, explorer, editor) o con `Esc` annulla. Click, doppio click (rinomina), menu e pulsanti
+  riquadro), uguale per terminali e conversazioni: parte oltre 5 DIP; un'etichetta col nome segue
+  il mouse e il cursore diventa quello di spostamento. Su un altro pane decide il punto:
+  - vicino a un bordo (entro il 30% del riquadro; negli angoli vince il bordo più vicino) il
+    trascinato si mette a sinistra, a destra, sopra o sotto. Lascia il suo posto al vicino, il pane
+    di destinazione si divide a metà e le proporzioni degli altri restano;
+  - al centro i due si scambiano.
+
+  Il focus va al trascinato e la disposizione si salva. L'etichetta dice cosa succederà
+  («Sinistra», «Destra», «Sopra», «Sotto», «Scambia») e il posto che il pane prenderà si evidenzia
+  col colore d'accento. Se da quel lato uno dei due scenderebbe sotto 40 colonne o 8 righe, vale
+  lo scambio; se il trascinato è già lì non cambia niente. Rilasciato sullo stesso pane, fuori dai
+  pane (barra, explorer, editor) o con `Esc` annulla. Click, doppio click (rinomina), menu e pulsanti
   restano come prima. Con un solo pane in pagina, zoom o browser aperto il trascinamento non
   parte.
-- Rilascio sul riquadro dei terminali in background: si scambia col terminale mostrato nel
-  riquadro e il riquadro (con le sue piccole tab) si sposta con lui.
+- Rilascio al centro del riquadro dei terminali in background: si scambia col terminale mostrato
+  nel riquadro e il riquadro (con le sue piccole tab) si sposta con lui. Ai bordi vale come per gli
+  altri pane.
 - Rilascio su una tab in background della barra in alto: la tab si evidenzia; rilasciandola, il
   pane trascinato va in background al posto di quella tab e il terminale della tab prende il suo
   riquadro in pagina col focus. Rilascio sulla tab di un terminale già in pagina: scambio col suo
@@ -105,8 +114,9 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   agenti sono cambiate, «⟳» arancione. Si cliccano su tutta l'altezza dell'intestazione.
 - Il riquadro dei terminali in background mostra nell'intestazione delle pillole arrotondate: quella
   del terminale mostrato ha il fondo di selezione, le altre solo il nome in grigio.
-- Mentre si trascina una voce dell'albero o l'intestazione di un pane, il pane di destinazione ha
-  un contorno d'accento di 3 DIP con gli stessi angoli arrotondati.
+- Mentre si trascina una voce dell'albero, il pane di destinazione ha un contorno d'accento di 3 DIP
+  con gli stessi angoli arrotondati; trascinando l'intestazione di un pane il contorno è sul posto
+  che prenderà.
 - Il cursore del mouse cambia secondo la zona: I-beam sul testo, mano su tab e pulsanti, frecce
   sui divisori.
 

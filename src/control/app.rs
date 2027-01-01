@@ -198,6 +198,8 @@ struct App {
     delegate: chat_delegate_glue::DelegateHub,
     /// La barra consumo mostra i dati di una conversazione (la striscia toglie spazio ai pane).
     chat_usage_shown: bool,
+    /// Limiti e finestre saputi da tutte le conversazioni (src/boundary/ui/chat/usage.rs).
+    chat_usage: crate::boundary::ui::chat::usage::Known,
     /// Campi per scrivere delle conversazioni: click, bozze (src/control/app/chat_input_glue.rs).
     chat_input: chat_input_glue::ChatInput,
     /// Ortografia nel campo delle conversazioni (#277, src/control/app/chat_spell_glue.rs).

@@ -170,6 +170,8 @@ enum Asked {
     Effort,
     Mode,
     Interrupt,
+    /// Token nel contesto adesso, quando nessuna risposta li dice.
+    Context,
 }
 
 /// Uso di uno strumento, fino al suo risultato.
@@ -236,6 +238,8 @@ struct Claude {
     /// Codice d'errore dell'ultima risposta.
     api_error: String,
     has_status: bool,
+    /// Conversazione riassunta, e nessuna risposta dopo.
+    compacted: bool,
     blocks: Blocks,
     uses: HashMap<String, ToolUse>,
     /// Lavori in secondo piano non ancora finiti (id del passo) e sveglie: finirebbero con il
@@ -298,6 +302,7 @@ impl Claude {
             spoke: false,
             api_error: String::new(),
             has_status: false,
+            compacted: false,
             blocks: Blocks::default(),
             uses: HashMap::new(),
             background: HashSet::new(),
@@ -323,6 +328,10 @@ impl Claude {
         let id = format!("s{}", self.asked);
         io.send.push(json!({ "type": "control_request", "request_id": id, "request": request }));
         self.replies.push((id, what));
+    }
+
+    fn ask_context(&mut self, io: &mut Io) {
+        self.ask(Asked::Context, json!({ "subtype": "get_context_usage" }), io);
     }
 
     /// La conversazione non può andare avanti: da qui ogni messaggio riceve questo errore.
@@ -365,6 +374,7 @@ impl Claude {
                 }
                 // Ogni modello ha i suoi livelli di ragionamento.
                 self.ask(Asked::Settings, json!({ "subtype": "get_settings" }), io);
+                self.ask_context(io);
             }
             Asked::Effort => self.ask(Asked::Settings, json!({ "subtype": "get_settings" }), io),
             Asked::Mode if failed => {
@@ -378,6 +388,14 @@ impl Claude {
                 }
             }
             Asked::Interrupt => {}
+            // Solo i token: la finestra che dà qui può essere quella della compattazione, non quella
+            // del modello. Le versioni che non conoscono la richiesta rispondono con un errore.
+            Asked::Context => {
+                let used = data["totalTokens"].as_u64().filter(|t| *t > 0);
+                if used.is_some() {
+                    io.events.push(ChatEvent::Usage { usage: Usage { context_used: used, ..Usage::default() } });
+                }
+            }
         }
     }
 
@@ -429,6 +447,7 @@ impl Claude {
             self.set_mode(self.mode, io);
         }
         self.ask(Asked::Settings, json!({ "subtype": "get_settings" }), io);
+        self.ask_context(io);
         self.learn_skills(io);
         self.apply_deferred(io);
         for message in std::mem::take(&mut self.held) {
@@ -525,6 +544,10 @@ impl Claude {
         if usage != Usage::default() {
             io.events.push(ChatEvent::Usage { usage });
         }
+        // `/compact` non ha una risposta che dica quanto contesto resta.
+        if std::mem::take(&mut self.compacted) {
+            self.ask_context(io);
+        }
 
         let failed = msg["is_error"] == true;
         let aborted = failed && (self.interrupting || text(msg, "terminal_reason").starts_with("aborted"));
@@ -612,6 +635,11 @@ impl Claude {
                     context_used: (context > 0).then_some(context + output),
                     ..Usage::default()
                 };
+                if usage.context_used.is_some() {
+                    // Più recente di una domanda ancora senza risposta.
+                    self.compacted = false;
+                    self.replies.retain(|(_, what)| !matches!(what, Asked::Context));
+                }
                 io.events.push(ChatEvent::Usage { usage });
             }
             _ => {}
@@ -967,7 +995,10 @@ impl Claude {
                 }
                 self.status((msg["status"] == "compacting").then_some("Riassumo la conversazione"), io);
             }
-            "compact_boundary" => self.status(None, io),
+            "compact_boundary" => {
+                self.compacted = true;
+                self.status(None, io);
+            }
             "api_retry" => self.status(Some("Il servizio non risponde: riprovo"), io),
             "task_progress" => {
                 let id = text(msg, "tool_use_id");

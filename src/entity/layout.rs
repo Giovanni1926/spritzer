@@ -40,6 +40,10 @@ pub enum Node {
 
 const MIN_RATIO: f32 = 0.05;
 
+/// Parte del riquadro, da ciascun bordo, in cui il rilascio di un pane trascinato lo mette da
+/// quel lato; il resto è il centro (scambio).
+pub const DROP_EDGE_FRAC: f32 = 0.3;
+
 /// Layout di una tab: albero, pane con focus ed eventuale zoom.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
@@ -279,6 +283,63 @@ impl Layout {
         swap_ids(&mut self.root, a, b);
         true
     }
+
+    /// Sposta `dragged` dal lato `side` di `target`: la foglia trascinata esce (il fratello ne
+    /// prende il posto, come in [`Layout::close`]), `target` si divide a metà e il focus va a
+    /// `dragged`. Le proporzioni degli altri split restano. False (nulla cambia) se `dragged ==
+    /// target`, se uno dei due non è in pagina, con un pane in zoom o se `dragged` è già il
+    /// fratello di `target` da quel lato.
+    pub fn move_pane(&mut self, dragged: PaneId, target: PaneId, side: Dir) -> bool {
+        if dragged == target || self.zoomed || !self.contains(dragged) || !self.contains(target) {
+            return false;
+        }
+        let axis = match side {
+            Dir::Left | Dir::Right => Axis::Vertical,
+            Dir::Up | Dir::Down => Axis::Horizontal,
+        };
+        let first = matches!(side, Dir::Left | Dir::Up);
+        let pair = if first { (dragged, target) } else { (target, dragged) };
+        if has_pair(&self.root, axis, pair) {
+            return false;
+        }
+        remove_leaf(&mut self.root, dragged);
+        replace_leaf(&mut self.root, target, &mut |leaf| {
+            let (mut a, mut b) = (Box::new(Node::Leaf(dragged)), Box::new(leaf));
+            if !first {
+                std::mem::swap(&mut a, &mut b);
+            }
+            Node::Split { axis, ratio: 0.5, a, b }
+        });
+        self.focus = dragged;
+        true
+    }
+
+    /// Riquadro che `dragged` avrà in `area` rilasciato dal lato `side` di `target` (quello di
+    /// adesso, se è già lì). `None` se lo spostamento non si può fare o se lascia `dragged` o
+    /// `target` più piccoli di `min_w` × `min_h`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_preview(&self, dragged: PaneId, target: PaneId, side: Dir, area: Rect, gap: f32, min_w: f32, min_h: f32) -> Option<Rect> {
+        if dragged == target || self.zoomed || !self.contains(dragged) || !self.contains(target) {
+            return None;
+        }
+        let mut after = self.clone();
+        let moved = after.move_pane(dragged, target, side);
+        let rects = after.rects(area, gap);
+        let rect_of = |id| rects.iter().find(|(p, _)| *p == id).map(|(_, r)| *r);
+        let (d, t) = (rect_of(dragged)?, rect_of(target)?);
+        let fits = |r: Rect| r.w >= min_w && r.h >= min_h;
+        (!moved || (fits(d) && fits(t))).then_some(d)
+    }
+}
+
+/// Lato del riquadro `r` scelto rilasciando un pane nel punto (x, y): il bordo più vicino in
+/// proporzione, se entro [`DROP_EDGE_FRAC`]; `None` al centro.
+pub fn drop_side(r: Rect, x: f32, y: f32) -> Option<Dir> {
+    [(Dir::Left, (x - r.x) / r.w), (Dir::Right, (r.x + r.w - x) / r.w), (Dir::Up, (y - r.y) / r.h), (Dir::Down, (r.y + r.h - y) / r.h)]
+        .into_iter()
+        .filter(|(_, d)| *d < DROP_EDGE_FRAC)
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(side, _)| side)
 }
 
 fn overlap(a: f32, al: f32, b: f32, bl: f32) -> bool {
@@ -340,6 +401,12 @@ fn remove_leaf(n: &mut Node, id: PaneId) -> bool {
         }
         None => remove_leaf(a, id) || remove_leaf(b, id),
     }
+}
+
+/// C'è uno split lungo `axis` con per figli proprio le due foglie `pair`, in quest'ordine.
+fn has_pair(n: &Node, axis: Axis, pair: (PaneId, PaneId)) -> bool {
+    let Node::Split { axis: x, a, b, .. } = n else { return false };
+    (*x == axis && matches!((&**a, &**b), (Node::Leaf(p), Node::Leaf(q)) if (*p, *q) == pair)) || has_pair(a, axis, pair) || has_pair(b, axis, pair)
 }
 
 fn split_rect(area: Rect, axis: Axis, ratio: f32, gap: f32) -> (Rect, Rect, Rect) {
@@ -669,6 +736,80 @@ mod tests {
         assert!(!zoomed.swap_panes(P1, P2));
         assert_eq!(zoomed, before);
         assert_eq!(zoomed.panes(), vec![P1, P2, P3]);
+    }
+
+    #[test]
+    fn move_pane_to_each_side() {
+        let leaf = |p| Box::new(Node::Leaf(p));
+        for (side, axis, a, b) in [
+            (Dir::Left, Axis::Vertical, P3, P1),
+            (Dir::Right, Axis::Vertical, P1, P3),
+            (Dir::Up, Axis::Horizontal, P3, P1),
+            (Dir::Down, Axis::Horizontal, P1, P3),
+        ] {
+            // [P1 | [P2 / P3]]: P3 esce (P2 prende tutta la colonna) e si affianca a P1.
+            let mut l = three();
+            l.set_ratio(&[], 0.3);
+            l.focus = P1;
+            assert!(l.move_pane(P3, P1, side));
+            assert_eq!(l.focus, P3);
+            let want = Node::Split { axis, ratio: 0.5, a: leaf(a), b: leaf(b) };
+            assert_eq!(l.root, Node::Split { axis: Axis::Vertical, ratio: 0.3, a: Box::new(want), b: leaf(P2) });
+        }
+    }
+
+    #[test]
+    fn move_pane_ignores_same_missing_single_zoomed_or_already_there() {
+        let mut l = three();
+        l.set_ratio(&[true], 0.3);
+        let before = l.clone();
+        assert!(!l.move_pane(P1, P1, Dir::Left));
+        assert!(!l.move_pane(P1, PaneId(99), Dir::Left));
+        assert!(!l.move_pane(PaneId(99), P1, Dir::Left));
+        // P2 è già sopra P3, e P3 sotto P2: le proporzioni non si toccano.
+        assert!(!l.move_pane(P2, P3, Dir::Up));
+        assert!(!l.move_pane(P3, P2, Dir::Down));
+        assert_eq!(l, before);
+        // Dal lato opposto invece si sposta.
+        assert!(l.move_pane(P2, P3, Dir::Down));
+        assert_eq!(l.panes(), vec![P1, P3, P2]);
+        assert!(!Layout::new(P1).move_pane(P1, P2, Dir::Left));
+        let mut zoomed = three();
+        zoomed.toggle_zoom();
+        let before = zoomed.clone();
+        assert!(!zoomed.move_pane(P1, P2, Dir::Left));
+        assert_eq!(zoomed, before);
+    }
+
+    #[test]
+    fn move_preview_is_the_resulting_rect_or_none_if_too_small() {
+        let l = three();
+        // P1 sotto P2: tolto P1, la colonna di destra prende tutta la larghezza.
+        assert_eq!(l.move_preview(P1, P2, Dir::Down, AREA, 0.0, 50.0, 10.0), Some(Rect::new(0.0, 13.0, 100.0, 12.0)));
+        // Affiancati: la misura è sul layout che risulta (100 di larghezza, non i 50 di adesso).
+        assert!(l.move_preview(P1, P2, Dir::Left, AREA, 0.0, 50.0, 25.0).is_some());
+        assert_eq!(l.move_preview(P1, P2, Dir::Left, AREA, 0.0, 51.0, 25.0), None);
+        assert_eq!(l.move_preview(P1, P2, Dir::Down, AREA, 0.0, 50.0, 13.0), None);
+        // Già lì: il riquadro di adesso, qualunque sia il minimo.
+        assert_eq!(l.move_preview(P2, P3, Dir::Up, AREA, 0.0, 90.0, 90.0), Some(Rect::new(50.0, 0.0, 50.0, 25.0)));
+        assert_eq!(l.move_preview(P2, P2, Dir::Up, AREA, 0.0, 1.0, 1.0), None);
+        assert_eq!(l, three());
+    }
+
+    #[test]
+    fn drop_side_picks_nearest_edge_or_center() {
+        let r = Rect::new(100.0, 50.0, 200.0, 100.0);
+        assert_eq!(drop_side(r, 200.0, 100.0), None);
+        assert_eq!(drop_side(r, 110.0, 100.0), Some(Dir::Left));
+        assert_eq!(drop_side(r, 290.0, 100.0), Some(Dir::Right));
+        assert_eq!(drop_side(r, 200.0, 55.0), Some(Dir::Up));
+        assert_eq!(drop_side(r, 200.0, 145.0), Some(Dir::Down));
+        // Il bordo delle zone, al 30%.
+        assert_eq!(drop_side(r, 159.0, 100.0), Some(Dir::Left));
+        assert_eq!(drop_side(r, 161.0, 100.0), None);
+        // Negli angoli decide la distanza in proporzione, non in DIP.
+        assert_eq!(drop_side(r, 130.0, 60.0), Some(Dir::Up));
+        assert_eq!(drop_side(r, 120.0, 70.0), Some(Dir::Left));
     }
 
     /// Più alto che largo: impilati; più largo o quadrato: affiancati.

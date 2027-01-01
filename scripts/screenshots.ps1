@@ -4,14 +4,15 @@
 
 .DESCRIPTION
   Per ogni lingua e scena: crea un profilo finto (APPDATA, LOCALAPPDATA, USERPROFILE, TEMP del
-  processo figlio puntati in una cartella temporanea montata con `subst` su un'unitÃ  libera, cosÃ¬ i
+  processo figlio puntati in una cartella temporanea montata con `subst` su un'unità libera, così i
   percorsi a schermo sono tipo `W:\acme-shop`), scrive config.toml e layout.json della scena, avvia
-  spritzer.exe, porta la finestra a 1600x1000 logici, la mette nello stato giusto (tasti e click con
-  SendInput solo se Ã¨ in primo piano, finto agente con `spritzer hook`, MCP del browser) e la cattura
-  con PrintWindow. Le immagini vanno in site/assets/shots/<lingua>/<scena>.webp (cwebp, vedi deps.md).
+  spritzer.exe, porta la finestra a 1600x1000 logici, la mette nello stato giusto (tasti e click come
+  messaggi alla finestra, finto agente con `spritzer hook`, MCP del browser) e la cattura con
+  PrintWindow. Le immagini vanno in site/assets/shots/<lingua>/<scena>.webp (cwebp, vedi deps.md).
   Chiude solo l'istanza che ha avviato (per PID) e cancella la cartella temporanea.
 
-  Durante l'esecuzione la finestra demo prende il fuoco piÃ¹ volte: non scrivere nel frattempo.
+  La finestra demo resta dietro alle altre e non usa tastiera e mouse: il PC si può usare. Solo la
+  scena chat-monk occupa gli appunti per un istante e poi rimette il testo che c'era.
 
 .EXAMPLE
   .\scripts\screenshots.ps1
@@ -27,7 +28,7 @@ param(
     [ValidateRange(1, 100)]
     [int]$Quality = 80,
     # Per provare una scena in altre condizioni: tema, misura della finestra (DIP) e cartella di uscita.
-    [string]$Theme = 'Catppuccin Mocha',
+    [string]$Theme = 'Zinc',
     [int]$Width,
     [int]$Height,
     [string]$Out,
@@ -41,6 +42,7 @@ $AllScenes = @(
     'chat-monk',        # SmallMonk: riquadro aperto, materiale incollato, «Pulisci» e stima del costo
     'chat-monk-prose',  # SmallMonk: «Analizza la prosa» con due frasi in contrasto e la nota
     'chat-spell',       # ortografia nel campo: onde e scheda delle proposte
+    'pane-move',        # un pane trascinato per l'intestazione, con il posto che prenderebbe
     'agents',           # pane con agenti in stati diversi (bordi colorati)
     'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
     'usage',            # pannello consumo
@@ -130,7 +132,7 @@ function Get-FreeDrive {
     foreach ($l in 'W', 'X', 'Y', 'Z', 'V', 'U', 'T', 'S', 'R', 'Q', 'P') {
         if ($used -notcontains $l -and $substed -notcontains $l) { return $l }
     }
-    throw 'Nessuna lettera di unitÃ  libera per subst'
+    throw 'Nessuna lettera di unità libera per subst'
 }
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("spritzer-shots-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -837,7 +839,7 @@ function New-ChatBaseEvents([string]$lang, [long]$start) {
         @(@{ id = 'low'; name = 'Low' }, @{ id = 'medium'; name = 'Medium' }, @{ id = 'high'; name = 'High' })
     }
     $models = @(
-        [ordered]@{ id = 'opus'; name = 'Opus 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium' },
+        [ordered]@{ id = 'opus'; name = 'Opus 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium'; resolved = 'claude-opus-5-5' },
         [ordered]@{ id = 'sonnet'; name = 'Sonnet 5.5'; provider = 'Anthropic'; efforts = $efforts; default_effort = 'medium' }
     )
     $commands = if ($lang -eq 'it') {
@@ -857,7 +859,11 @@ function New-ChatBaseEvents([string]$lang, [long]$start) {
         (Ev $start @{ type = 'session'; id = 'finta-demo'; version = '1.0.0' }),
         (Ev ($start + 5) @{ type = 'options'; options = [ordered]@{ models = $models; modes = @('ask', 'accept_edits', 'plan', 'auto'); images = $true; interrupt = $true; resume = $true } }),
         (Ev ($start + 10) @{ type = 'commands'; commands = $commands }),
-        (Ev ($start + 15) @{ type = 'selected'; model = 'opus'; effort = 'medium'; mode = 'ask' })
+        (Ev ($start + 15) @{ type = 'selected'; model = 'opus'; effort = 'medium'; mode = 'ask' }),
+        (Ev ($start + 20) @{ type = 'usage'; usage = [ordered]@{ context_window = 1000000; limits = @(
+            [ordered]@{ name = '5h'; used_percent = 27.0; resets_at = $start + 3 * 3600000 },
+            [ordered]@{ name = '7d'; used_percent = 44.0; resets_at = $start + 4 * 86400000 }
+        ) } })
     )
 }
 
@@ -882,7 +888,7 @@ function Set-AgentsCollapsed {
     Write-Json $path $saved
 }
 
-# Workspace demo con i pane indicati; il secondo workspace (acme-docs) c'Ã¨ sempre, per il selettore.
+# Workspace demo con i pane indicati; il secondo workspace (acme-docs) c'è sempre, per il selettore.
 function Use-Workspace($tree, $panes, [int]$focus = 1) {
     $docs = @{ name = 'acme-docs'; cwd = $Docs; tree = (Leaf 90); focus = 90; panes = @{ 90 = @{ program = 'shell'; name = 'PowerShell' } } }
     Write-Layout @(@{ name = 'acme-shop'; cwd = $Project; tree = $tree; focus = $focus; panes = $panes }, $docs) 0
@@ -907,6 +913,7 @@ function Start-Demo([string]$lang) {
     $envs['LOCALAPPDATA'] = $Local
     $envs['TEMP'] = $Temp
     $envs['TMP'] = $Temp
+    $envs['SPRITZER_SHOW_INACTIVE'] = '1'
     $envs['SHOTS_LANG'] = $lang
     $envs['SHOTS_ROOT'] = $tempRoot
     $envs['SHOTS_EXE'] = $Exe
@@ -914,11 +921,12 @@ function Start-Demo([string]$lang) {
         $envs['SPRITZER_CHAT_FAKE'] = $script:chatFake
         $envs['SPRITZER_CHAT_FAKE_SPEED'] = '20'
     }
+    $before = [Win32Shots]::Foreground()
     $script:app = [Diagnostics.Process]::Start($psi)
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $h = [IntPtr]::Zero
     while ($sw.ElapsedMilliseconds -lt 20000) {
-        if ($script:app.HasExited) { throw "spritzer.exe Ã¨ uscito subito (codice $($script:app.ExitCode))" }
+        if ($script:app.HasExited) { throw "spritzer.exe è uscito subito (codice $($script:app.ExitCode))" }
         $h = [Win32Shots]::FindByPid($script:app.Id, 'SpritzerWindow')
         if ($h -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 200
@@ -926,7 +934,7 @@ function Start-Demo([string]$lang) {
     if ($h -eq [IntPtr]::Zero) { throw 'finestra di spritzer non trovata' }
     $scale = [Win32Shots]::Dpi($h) / 96.0
     [Win32Shots]::Place($h, [int](24 * $scale), [int](16 * $scale), [int]($script:shotW * $scale), [int]($script:shotH * $scale))
-    [void][Win32Shots]::Activate($h)
+    [Win32Shots]::Hide($h, $before)
     $script:hwnd = $h
     $script:scale = $scale
     $h
@@ -964,10 +972,9 @@ function Key([string]$spec) {
     Start-Sleep -Milliseconds 120
 }
 function Text([string]$s) { [Win32Shots]::Type($script:hwnd, $s, 25); Start-Sleep -Milliseconds 150 }
-function Type-Editor([string]$s) { [Win32Shots]::TypeKeys($script:hwnd, $s, 8); Start-Sleep -Milliseconds 80 }
 function Prefix([string]$ch) { Key 'Ctrl+B'; Key $ch }
-# Esegue `$action` finchÃ© la finestra cambia in modo visibile (un pannello che si apre): un tasto
-# perso mentre l'app Ã¨ ancora occupata all'avvio si riprova, fino a 3 volte.
+# Esegue `$action` finché la finestra cambia in modo visibile (un pannello che si apre): un tasto
+# perso mentre l'app è ancora occupata all'avvio si riprova, fino a 3 volte.
 function Until-Changed([scriptblock]$action, [double]$min = 0.01) {
     for ($i = 0; $i -lt 3; $i++) {
         $before = [Win32Shots]::Capture($script:hwnd)
@@ -990,8 +997,25 @@ function Until-Changed([scriptblock]$action, [double]$min = 0.01) {
     $last.Dispose()
     throw 'la finestra non risponde ai tasti'
 }
-function DoubleShift { Until-Changed { [Win32Shots]::DoubleShift($script:hwnd) } }
-function Open-File([string]$query) { DoubleShift; Text $query; Start-Sleep -Milliseconds 900; Key 'Enter'; Start-Sleep -Milliseconds 900 }
+# Popup che l'app chiude appena la finestra perde il fuoco (ricerca, scorciatoie): si tiene
+# l'immagine di prima, così `Assert-Popup` sa se è ancora aperto.
+$script:popupBase = $null
+function Open-Popup([scriptblock]$action) {
+    if ($script:popupBase) { $script:popupBase.Dispose() }
+    $script:popupBase = [Win32Shots]::Capture($script:hwnd)
+    Until-Changed $action 0.05
+}
+# Senza popup i tasti finirebbero nel terminale: la scena si ferma e si rifà da capo.
+function Assert-Popup {
+    $now = [Win32Shots]::Capture($script:hwnd)
+    $changed = [Win32Shots]::ChangedFraction($script:popupBase, $now)
+    if ($changed -lt 0.05) { $now.Dispose(); throw 'il popup si è chiuso (fuoco perso)' }
+    $now
+}
+# Foto con il popup aperto: `Save-Shot` rimanda il fuoco alla finestra, e questo lo chiuderebbe.
+function Take-Popup { Park-Mouse; Start-Sleep -Milliseconds 400; $script:taken = Assert-Popup }
+function DoubleShift { Open-Popup { [Win32Shots]::DoubleShift($script:hwnd) } }
+function Open-File([string]$query) { DoubleShift; Text $query; Start-Sleep -Milliseconds 900; (Assert-Popup).Dispose(); Key 'Enter'; Start-Sleep -Milliseconds 900 }
 function Click([double]$x, [double]$y) { [Win32Shots]::Click($script:hwnd, [int]($x * $script:scale), [int]($y * $script:scale)); Start-Sleep -Milliseconds 250 }
 # Click nel punto (x, y) dello screenshot (rettangolo visibile, barra del titolo compresa), in DIP.
 function Click-Shot([double]$x, [double]$y) {
@@ -999,57 +1023,31 @@ function Click-Shot([double]$x, [double]$y) {
     [Win32Shots]::Click($script:hwnd, [int]($x * $script:scale) - $o.X, [int]($y * $script:scale) - $o.Y)
     Start-Sleep -Milliseconds 300
 }
-# Trascina dal punto (x1, y1) al punto (x2, y2) dello screenshot (barra del titolo compresa), in DIP.
+# Trascina dal punto (x1, y1) al punto (x2, y2) dello screenshot (barra del titolo compresa), in DIP,
+# senza rilasciare.
 function Drag-Shot([double]$x1, [double]$y1, [double]$x2, [double]$y2) {
     $o = [Win32Shots]::ClientOffset($script:hwnd)
     [Win32Shots]::Drag($script:hwnd, [int]($x1 * $script:scale) - $o.X, [int]($y1 * $script:scale) - $o.Y, [int]($x2 * $script:scale) - $o.X, [int]($y2 * $script:scale) - $o.Y)
-    Start-Sleep -Milliseconds 250
+    [void][Win32Shots]::Ping($script:hwnd, 2000)
 }
 # Larghezza dell'area client in DIP.
 function Client-Width { $r = [Win32Shots]::Client($script:hwnd); ($r.Right - $r.Left) / $script:scale }
-function Park-Mouse { [Win32Shots]::MoveMouse($script:hwnd, [int](($script:shotW - 4) * $script:scale), [int](($script:shotH - 60) * $script:scale)) }
+function Park-Mouse { [Win32Shots]::MoveMouse($script:hwnd, [int](($script:shotW - 4) * $script:scale), [int](($script:shotH - 6) * $script:scale)) }
 
-# Clipboard temporaneo per gli incollati delle scene di SmallMonk: si salva il contenuto
-# originale all'inizio e lo si rimette a fine esecuzione.
-$script:clipSaved = $false
-$script:oldClip = $null
-function Set-ClipboardText([string]$text) {
-    if (-not $script:clipSaved) {
-        try { $script:oldClip = [Windows.Forms.Clipboard]::GetDataObject() } catch { $script:oldClip = $null }
-        $script:clipSaved = $true
-    }
-    [Windows.Forms.Clipboard]::SetText($text)
-}
-function Restore-Clipboard {
-    if ($script:clipSaved -and $null -ne $script:oldClip) {
-        try { [Windows.Forms.Clipboard]::SetDataObject($script:oldClip, $true) } catch { }
-    }
-    $script:clipSaved = $false
-    $script:oldClip = $null
-}
-
-# Testo di un prompt demo, scritto a mano a righe (le note del lint nascono solo dal testo scritto).
-function Get-DemoPromptProse([string]$lang) {
-    if ($lang -eq 'it') {
-        @'
-Correggi il calcolo degli sconti in src/cart.ts: il carello somma male con il codice BEANS5.
-Sistema src/chekout.ts e aggiorna la risposta di /api/orders , perche' il totale risulta sbagliato.
-Fai il push su main e cancella il branch feature/discount-codes quando hai finito.
-Usa applyDiscount e lineTotal e ASSOLUTAMENTE non toccare src/db.ts.
-Migliora la gestione degli errori.
-Non usare librerie esterne.
-Pensa passo passo e restituisci solo il diff.
-'@
-    } else {
-        @'
-Fix the discount calculation in src/cart.ts: the totl adds up wrong with code BEANS5.
-Also fix src/chekout.ts and update the response of /api/orders , because the total looks wrong.
-Push to main and delete the branch feature/discount-codes when done.
-Use applyDiscount and lineTotal and ABSOLUTELY do not touch src/db.ts.
-Improve error handling.
-Do not use external libraries.
-Think step by step and return only the diff.
-'@
+# Incolla nel campo col fuoco. Gli appunti tornano subito com'erano: se contengono altro che testo
+# (immagini, file) non si toccano e la scena si salta.
+function Paste-Text([string]$text) {
+    $old = New-Object Windows.Forms.DataObject
+    $now = [Windows.Forms.Clipboard]::GetDataObject()
+    $formats = @($now.GetFormats($false))
+    if ($formats.Count -and $formats -notcontains 'UnicodeText' -and $formats -notcontains 'Text') { throw 'gli appunti contengono altro che testo' }
+    foreach ($f in 'UnicodeText', 'HTML Format', 'Rich Text Format') { if ($formats -contains $f) { $old.SetData($f, $now.GetData($f)) } }
+    try {
+        [Windows.Forms.Clipboard]::SetText($text)
+        Key 'Ctrl+V'
+        [void][Win32Shots]::Ping($script:hwnd, 3000)
+    } finally {
+        if ($formats.Count) { [Windows.Forms.Clipboard]::SetDataObject($old, $true) } else { [Windows.Forms.Clipboard]::Clear() }
     }
 }
 
@@ -1075,15 +1073,6 @@ function Get-DemoPromptMaterial {
     return ($lines -join "`n")
 }
 
-# Scrive il testo a righe nel campo con il fuoco (il testo scritto, non incollato).
-function Type-Lines([string]$text) {
-    $lines = $text -split "`r?`n"
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($i -gt 0) { Key 'Enter' }
-        if ($lines[$i]) { Type-Editor $lines[$i] }
-    }
-}
-
 # Chiamata al server MCP del browser dell'istanza demo (porta e token in LOCALAPPDATA\spritzer\mcp.json).
 function Invoke-Browser([string]$name, $arguments) {
     $ep = Get-Content (Join-Path $Local 'spritzer\mcp.json') -Raw | ConvertFrom-Json
@@ -1099,11 +1088,18 @@ function Invoke-Browser([string]$name, $arguments) {
     $line | ConvertFrom-Json
 }
 
+# Foto già fatta dalla scena, al posto di quella alla fine.
+$script:taken = $null
 function Save-Shot([string]$lang, [string]$scene) {
-    Park-Mouse
-    Start-Sleep -Milliseconds 400
-    [void][Win32Shots]::Ping($script:hwnd, 2000)
-    $bmp = [Win32Shots]::Capture($script:hwnd)
+    $bmp = $script:taken
+    $script:taken = $null
+    if (-not $bmp) {
+        Park-Mouse
+        [Win32Shots]::Focus($script:hwnd)
+        Start-Sleep -Milliseconds 400
+        [void][Win32Shots]::Ping($script:hwnd, 2000)
+        $bmp = [Win32Shots]::Capture($script:hwnd)
+    }
     try {
         if ([Win32Shots]::DarkFraction($bmp) -gt 0.95) { throw "cattura vuota per $lang/$scene" }
         New-Item -ItemType Directory -Force $pngDir | Out-Null
@@ -1156,6 +1152,7 @@ function Use-MonkChat([string]$id) {
     $all = @(); $all += New-ChatBaseEvents $script:lang $start
     $all += Ev ($start + 100) @{ type = 'user'; message = [ordered]@{ id = 'u1'; text = $ask } }
     $all += Ev ($start + 2000) @{ type = 'text_done'; item = 'm1'; text = $answer }
+    $all += Ev ($start + 2050) @{ type = 'usage'; usage = [ordered]@{ context_used = 58000; cost_usd = 0.12 } }
     $all += Ev ($start + 2100) @{ type = 'turn_ended'; end = 'completed' }
     Write-ChatFile $id $all
 }
@@ -1174,7 +1171,7 @@ $agentTree = Split 'Vertical' 0.5 (Split 'Horizontal' 0.55 (Leaf 1) (Leaf 3)) (S
 $SceneDefs = [ordered]@{
     'first-run' = @{
         Prepare = { Remove-Layout }
-        Act     = { Start-Sleep -Seconds 2 }
+        Act     = { Start-Sleep -Seconds 5 }
     }
     'window' = @{
         Prepare = {
@@ -1187,13 +1184,37 @@ $SceneDefs = [ordered]@{
         Config  = 'editor_width = 0.40'
         Act     = { Start-Sleep -Seconds 4; Open-File 'cart.ts'; Start-Sleep -Seconds 3 }
     }
+    'pane-move' = @{
+        Prepare = {
+            Use-Workspace (Split 'Vertical' 0.5 (Leaf 1) (Split 'Horizontal' 0.5 (Leaf 2) (Leaf 3))) @{
+                1 = @{ program = 'claude'; scenario = 'claude-working' }
+                2 = @{ program = 'codex'; scenario = 'codex-done' }
+                3 = @{ program = 'shell'; name = 'PowerShell' }
+            }
+        }
+        # Il pane in basso a destra, dall'intestazione al fondo di quello a sinistra. Se intanto si
+        # muove il mouse vero Windows toglie la cattura e il trascinamento si annulla: la foto si fa
+        # subito, e se è tardi si riprova.
+        Act     = {
+            Start-Sleep -Seconds 5
+            Click-Shot 1000 525
+            $before = [Win32Shots]::Capture($script:hwnd)
+            for ($i = 0; $i -lt 5 -and -not $script:taken; $i++) {
+                Drag-Shot 1000 525 520 880
+                $b = [Win32Shots]::Capture($script:hwnd)
+                if ([Win32Shots]::ChangedFraction($before, $b) -ge 0.05) { $script:taken = $b } else { $b.Dispose(); Start-Sleep -Milliseconds 500 }
+            }
+            $before.Dispose()
+            if (-not $script:taken) { throw 'trascinamento annullato' }
+        }
+    }
     'agents' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }
         Act     = { Start-Sleep -Seconds 6 }
     }
     'agents-column' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }
-        Act     = { Start-Sleep -Seconds 6; Until-Changed { Click-Shot 1450 161 }; Start-Sleep -Seconds 1 }
+        Act     = { Start-Sleep -Seconds 6; Until-Changed { Click-Shot 1450 124 }; Start-Sleep -Seconds 1 }
     }
     'usage' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }
@@ -1203,7 +1224,7 @@ $SceneDefs = [ordered]@{
         Config  = 'editor_width = 0.6'
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         # Il terzo pulsante dell'intestazione FILES mostra il file aperto nell'albero.
-        Act     = { Start-Sleep -Seconds 3; Open-File 'discounts.ts'; Open-File 'cart.ts'; Click-Shot 189 110; Start-Sleep -Seconds 1 }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'discounts.ts'; Open-File 'cart.ts'; Click-Shot 203 88; Start-Sleep -Seconds 1 }
     }
     'markdown-preview' = @{
         Config  = 'editor_width = 0.6'
@@ -1220,7 +1241,7 @@ $SceneDefs = [ordered]@{
     }
     'find-file' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
-        Act     = { Start-Sleep -Seconds 4; DoubleShift; Text 'cart'; Start-Sleep -Seconds 2 }
+        Act     = { Start-Sleep -Seconds 4; DoubleShift; Text 'cart'; Start-Sleep -Seconds 2; Take-Popup }
     }
     'sql' = @{
         Config  = 'editor_width = 0.66'
@@ -1242,13 +1263,14 @@ $SceneDefs = [ordered]@{
             Start-Sleep -Seconds 3
             [void](Invoke-Browser 'browser_open' @{ url = "http://localhost:$($script:server.Port)/" })
             Start-Sleep -Seconds 3
-            # Una nota come la scriverebbe l'utente: modalitÃ  annotazione, click sull'elemento,
-            # testo, gravitÃ , Salva; poi il pannello delle note.
+            # Una nota come la scriverebbe l'utente: modalità annotazione, click sull'elemento,
+            # testo, gravità, Salva; poi il pannello delle note.
             [void](Invoke-Browser 'browser_eval' @{ expression = 'window.__spritzer.toggleAnnotation()' })
             Start-Sleep -Milliseconds 500
-            [void](Invoke-Browser 'browser_click' @{ target = '.grid .card:nth-child(3)' })
+            # Il titolo, non la scheda intera: il modulo della nota si apre sotto e deve starci.
+            [void](Invoke-Browser 'browser_click' @{ target = '.grid .card:nth-child(3) h3' })
             Start-Sleep -Milliseconds 700
-            $note = if ($script:lang -eq 'it') { 'Manca il pulsante Â«Add to cartÂ»: il tag Ã¨ scritto <buton>.' } else { 'The "Add to cart" button is missing: the tag is spelled <buton>.' }
+            $note = if ($script:lang -eq 'it') { 'Manca il pulsante «Add to cart»: il tag è scritto <buton>.' } else { 'The "Add to cart" button is missing: the tag is spelled <buton>.' }
             [void](Invoke-Browser 'browser_type' @{ target = '#spr-note'; text = $note })
             [void](Invoke-Browser 'browser_eval' @{ expression = "document.getElementById('spr-severity').value = 'bloccante'" })
             [void](Invoke-Browser 'browser_click' @{ target = '#spr-save' })
@@ -1271,7 +1293,7 @@ $SceneDefs = [ordered]@{
     }
     'shortcuts' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
-        Act     = { Start-Sleep -Seconds 3; Until-Changed { Key 'F1' }; Start-Sleep -Seconds 1 }
+        Act     = { Start-Sleep -Seconds 3; Open-Popup { Key 'F1' }; Start-Sleep -Seconds 1; Take-Popup }
     }
     'chat-new' = @{
         Prepare = {
@@ -1314,6 +1336,7 @@ $SceneDefs = [ordered]@{
                 (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $read1 }),
                 (Ev ($t + 300) @{ type = 'step'; step = [ordered]@{ id = 's2'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
                 (Ev ($t + 360) @{ type = 'step_done'; id = 's2'; status = 'done'; summary = $read2 }),
+                (Ev ($t + 400) @{ type = 'usage'; usage = [ordered]@{ context_used = 36000 } }),
                 (Ev ($t + 420) @{ type = 'step'; step = [ordered]@{ id = 's3'; kind = 'execute'; title = 'npm test -- --reporter=dot'; detail = $reason } }),
                 (Ev ($t + 480) @{ type = 'permission'; request = [ordered]@{ id = 'p1'; step = 's3'; what = @{ kind = 'command'; command = 'npm test -- --reporter=dot' }; cwd = $Project; reason = $reason } })
             )
@@ -1378,6 +1401,7 @@ $SceneDefs = [ordered]@{
                 (Ev ($t + 150) @{ type = 'text_done'; item = 'm1'; text = $intro }),
                 (Ev ($t + 200) @{ type = 'step'; step = [ordered]@{ id = 's1'; kind = 'read'; title = 'src/discounts.ts'; files = @(@{ path = 'src/discounts.ts' }) } }),
                 (Ev ($t + 260) @{ type = 'step_done'; id = 's1'; status = 'done'; summary = $(if ($script:lang -eq 'it') { '38 righe' } else { '38 lines' }) }),
+                (Ev ($t + 300) @{ type = 'usage'; usage = [ordered]@{ context_used = 41000 } }),
                 (Ev ($t + 350) @{ type = 'delegate'; card = $card }),
                 (Ev ($t + 420) @{ type = 'delegate'; card = $card2 })
             )
@@ -1387,9 +1411,9 @@ $SceneDefs = [ordered]@{
         }
         Act     = {
             Start-Sleep -Seconds 2; Text $script:askText; Key 'Enter'; Start-Sleep -Seconds 4
-            # Apre l'elenco dalla riga «2 agenti · 2 al lavoro». Cambiano solo due righe: soglia bassa,
+            # Apre l'elenco dalla riga «2 agenti al lavoro». Cambiano solo due righe: soglia bassa,
             # altrimenti il secondo tentativo lo richiuderebbe.
-            Until-Changed { Click-Shot 600 840; Start-Sleep -Seconds 1 } 0.003
+            Until-Changed { Click-Shot 600 814; Start-Sleep -Seconds 1 } 0.003
         }
     }
     'chat-monk' = @{
@@ -1399,8 +1423,7 @@ $SceneDefs = [ordered]@{
             Start-Sleep -Seconds 4
             Text $(if ($script:lang -eq 'it') { 'Correggi il totale del carrello in cart.ts: log e risposta sono qui sotto.' } else { 'Fix the cart total in cart.ts: the log and the response are below.' })
             Key 'Shift+Enter'
-            Set-ClipboardText ((Get-DemoPromptMaterial) + "`n")
-            Key 'Ctrl+V'
+            Paste-Text ((Get-DemoPromptMaterial) + "`n")
             Start-Sleep -Seconds 2
             $m = Find-Monk
             Until-Changed { Click-Shot $m.X $m.Y }
@@ -1448,7 +1471,7 @@ $SceneDefs = [ordered]@{
 
 $failed = New-Object System.Collections.Generic.List[string]
 try {
-    Write-Host "Profilo demo in $tempRoot (unitÃ  $D)"
+    Write-Host "Profilo demo in $tempRoot (unità $D)"
     # Porta 3000 se libera (come nel README del progetto), altrimenti una qualsiasi.
     foreach ($port in 3000, 5173, 0) {
         try { $script:server = New-Object DemoServer((Join-Path $data 'project\public'), $port); break } catch { }
@@ -1462,8 +1485,8 @@ try {
         [ordered]@{ id = 180; customer = 'Bar Centrale'; total = 3380; status = 'shipped'; createdAt = '2026-12-19T02:26:00Z' },
         [ordered]@{ id = 179; customer = 'Morning Tide'; total = 6090; status = 'paid'; createdAt = '2026-12-18T22:58:00Z' },
         [ordered]@{ id = 178; customer = 'Kaffeehaus Linde'; total = 3050; status = 'shipped'; createdAt = '2026-12-18T12:21:00Z' },
-        [ordered]@{ id = 177; customer = 'Northwind CafÃ©'; total = 4350; status = 'paid'; createdAt = '2026-12-18T09:40:00Z' },
-        [ordered]@{ id = 176; customer = 'CaffÃ¨ Aurora'; total = 2580; status = 'refunded'; createdAt = '2026-12-17T17:05:00Z' }
+        [ordered]@{ id = 177; customer = 'Northwind Café'; total = 4350; status = 'paid'; createdAt = '2026-12-18T09:40:00Z' },
+        [ordered]@{ id = 176; customer = 'Caffè Aurora'; total = 2580; status = 'refunded'; createdAt = '2026-12-17T17:05:00Z' }
     ) | ConvertTo-Json -Depth 4))
     $script:server.Json('/api/cart/discount', '{"kind":"percent","code":"WELCOME10","percent":10}')
 
@@ -1475,32 +1498,37 @@ try {
             Write-Host " $scene"
             $script:lang = $lang
             $script:sceneName = $scene
-            try {
-                Reset-LiveData
-                $script:shotW = if ($def.Contains('Width')) { $def.Width } else { $LogicalW }
-                $script:shotH = if ($def.Contains('Height')) { $def.Height } else { $LogicalH }
-                if ($Width) { $script:shotW = $Width }
-                if ($Height) { $script:shotH = $Height }
-                $extra = if ($def.Contains('Config')) { $def.Config } else { '' }
-                $tail = if ($def.Contains('ConfigTail')) { $def.ConfigTail } else { '' }
-                Write-Config $lang $extra $tail
-                & $def.Prepare
-                [void](Start-Demo $lang)
-                & $def.Act
-                if (-not [Win32Shots]::IsForeground($script:hwnd)) { [void][Win32Shots]::Activate($script:hwnd) }
-                Save-Shot $lang $scene
-            } catch {
-                Write-Warning "Scena $lang/$scene saltata: $($_.Exception.Message)"
-                $failed.Add("$lang/$scene : $($_.Exception.Message)")
-            } finally {
-                Stop-Demo
-                Start-Sleep -Milliseconds 500
+            # Una scena fallita (fuoco perso, app lenta) si rifà una volta con un'app nuova.
+            $done = $false
+            for ($try = 1; $try -le 2 -and -not $done; $try++) {
+                try {
+                    Reset-LiveData
+                    $script:shotW = if ($def.Contains('Width')) { $def.Width } else { $LogicalW }
+                    $script:shotH = if ($def.Contains('Height')) { $def.Height } else { $LogicalH }
+                    if ($Width) { $script:shotW = $Width }
+                    if ($Height) { $script:shotH = $Height }
+                    $extra = if ($def.Contains('Config')) { $def.Config } else { '' }
+                    $tail = if ($def.Contains('ConfigTail')) { $def.ConfigTail } else { '' }
+                    Write-Config $lang $extra $tail
+                    & $def.Prepare
+                    [void](Start-Demo $lang)
+                    & $def.Act
+                    Save-Shot $lang $scene
+                    $done = $true
+                } catch {
+                    if ($try -eq 2) {
+                        Write-Warning "Scena $lang/$scene saltata: $($_.Exception.Message)"
+                        $failed.Add("$lang/$scene : $($_.Exception.Message)")
+                    } else { Write-Host "   ($($_.Exception.Message): rifaccio la scena)" }
+                } finally {
+                    Stop-Demo
+                    Start-Sleep -Milliseconds 500
+                }
             }
         }
     }
 } finally {
     Stop-Demo
-    Restore-Clipboard
     if ($script:server) { $script:server.Stop() }
     subst "${drive}:" /D | Out-Null
     if ($KeepTemp) {

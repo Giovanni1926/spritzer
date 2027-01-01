@@ -26,6 +26,22 @@ il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
   barretta «usato / finestra» con la percentuale. Se la finestra non è nota si mostrano solo i
   token usati, senza barretta né percentuale.
 - Claude Code e Codex: contesto, costi, limiti.
+- La barra segue tutto ciò che cambia il contesto, non solo i messaggi:
+  - conversazione nuova, `/clear` e `/new`: contesto a zero sulla finestra del modello, costo
+    azzerato; i limiti restano perché sono dell'account;
+  - `/compact` e compattazione automatica: il contesto che resta dopo il riassunto;
+  - cambio di modello: la finestra del modello nuovo;
+  - sessione ripresa: il contesto dell'ultima risposta.
+- Nelle conversazioni la barra c'è sempre, anche prima del primo messaggio. I limiti sono gli
+  ultimi detti in una qualunque conversazione con lo stesso agente; quelli di un periodo già
+  ricominciato spariscono. Claude Code dice quanto contesto occupa anche quando parte, dopo
+  `/compact` e quando cambia il modello. Con gli altri agenti vale ciò che comunicano loro, e la
+  finestra di un modello mai usato può mancare fino alla prima risposta.
+- Claude Code in un terminale: dopo `/compact` e fino alla risposta seguente il contesto è una
+  stima (istruzioni e strumenti, più ciò che resta dei messaggi). Dopo `/clear` è zero, sulla
+  finestra dell'ultimo modello usato in quel pane.
+- Codex, opencode e Copilot CLI in un terminale scrivono la sessione nuova solo al primo messaggio:
+  dopo il loro `/new` la barra resta su quella di prima fino ad allora.
 - opencode: contesto, modello `provider/id`, token della sessione senza la cache (input, output e
   ragionamento), cache a parte e costo registrato dalla sessione. La sessione segue il pane: se
   opencode è stato avviato con `--session` si usa quella, altrimenti la più recente della

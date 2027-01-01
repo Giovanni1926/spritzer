@@ -13,7 +13,7 @@ use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
 use crate::entity::i18n::tr;
-use crate::entity::layout::{self, Axis, Layout, PaneId};
+use crate::entity::layout::{self, Axis, Dir, Layout, PaneId, Rect};
 use crate::entity::onboarding::HintEvent;
 use crate::entity::term::osc::Report;
 use crate::entity::term::pane::VtPane;
@@ -377,6 +377,24 @@ impl App {
         self.save();
     }
 
+    /// Mette `dragged` dal lato `side` di `target` nella pagina attiva, col focus (vedi
+    /// [`Layout::move_pane`]). Salva il layout.
+    pub(super) fn move_pane(&mut self, dragged: PaneId, target: PaneId, side: Dir) {
+        if !self.tabs[self.active].layout.move_pane(dragged, target, side) {
+            return;
+        }
+        self.set_focus(dragged);
+        self.relayout();
+        self.save();
+    }
+
+    /// Riquadro che `dragged` avrebbe dal lato `side` di `target`, se ci sta (vedi
+    /// [`Layout::move_preview`]).
+    pub(super) fn move_preview(&self, dragged: PaneId, target: PaneId, side: Dir) -> Option<Rect> {
+        let (min_w, min_h) = self.min_pane_size();
+        self.tabs[self.active].layout.move_preview(dragged, target, side, self.pane_area(), GAP, min_w, min_h)
+    }
+
     /// Verso dello split per affiancare un terminale a `target`: accanto se il riquadro è più
     /// largo che alto, sotto altrimenti.
     pub(super) fn split_axis(&self, target: PaneId) -> Axis {
@@ -479,9 +497,13 @@ impl App {
     pub(super) fn split_fits(&self, target: PaneId, axis: Axis) -> bool {
         let layout = &self.tabs[self.active].layout;
         let Some((_, r)) = layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target) else { return true };
-        let min_w = header::FRAME_W + MIN_NEW_COLS * self.renderer.cell_w;
-        let min_h = header::FRAME_H + MIN_NEW_ROWS * self.renderer.cell_h;
+        let (min_w, min_h) = self.min_pane_size();
         layout::split_fits(r, axis, GAP, min_w, min_h)
+    }
+
+    /// Riquadro più piccolo ammesso dividendo: `MIN_NEW_COLS` × `MIN_NEW_ROWS` con la cornice.
+    fn min_pane_size(&self) -> (f32, f32) {
+        (header::FRAME_W + MIN_NEW_COLS * self.renderer.cell_w, header::FRAME_H + MIN_NEW_ROWS * self.renderer.cell_h)
     }
 
     pub(super) fn remove_pane(&mut self, id: PaneId) {

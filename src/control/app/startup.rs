@@ -60,6 +60,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             chat_jobs: Default::default(),
             delegate: super::chat_delegate_glue::DelegateHub::new(waker.clone()),
             chat_usage_shown: false,
+            chat_usage: Default::default(),
             chat_input: chat_input_glue::ChatInput::load(),
             chat_spell: Default::default(),
             chat_prose: Default::default(),

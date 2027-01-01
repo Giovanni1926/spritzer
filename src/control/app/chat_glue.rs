@@ -24,7 +24,7 @@ use crate::boundary::system::trust;
 use crate::boundary::ui::chat::View;
 use crate::boundary::ui::chat::log::Scene;
 use crate::boundary::ui::chat::composer::Composing;
-use crate::boundary::ui::chat::usage::{UsageBar, has_usage};
+use crate::boundary::ui::chat::usage::UsageBar;
 use crate::boundary::ui::header;
 use crate::control::workspace::Program;
 use crate::entity::agent_env::{self, Target};
@@ -579,7 +579,15 @@ impl App {
             // Prima di applicarlo: `apply` consuma `send_next` quando «Invia ora» fa partire il
             // messaggio in coda.
             let stop_delegates = stops_delegates(&event, chat.conversation.sending_now());
+            // I limiti valgono da quando sono detti; un altro consumo non rende attuali i suoi.
+            let usage_at = match &event {
+                ChatEvent::Usage { usage } => Some(if usage.limits.is_empty() { 0 } else { now }),
+                _ => None,
+            };
             let outcome = chat.conversation.apply(event, now);
+            if let (Some(at), Some(chat)) = (usage_at, self.panes.get(&id).and_then(PaneState::chat)) {
+                self.chat_usage.learn(chat.engine, &chat.conversation, at);
+            }
             // I comandi appena arrivati aprono anche un menu che non c'era.
             if commands && !touched_commands.contains(&id) {
                 touched_commands.push(id);
@@ -1000,9 +1008,9 @@ impl App {
 
     // ---------- barra consumo ----------
 
-    /// La barra consumo ha qualcosa da mostrare per la conversazione con il focus.
+    /// La barra consumo è di una conversazione: c'è anche prima della prima risposta, a zero.
     pub(super) fn chat_has_usage(&self) -> bool {
-        self.config.usage_bar && self.focused_chat().is_some_and(|c| has_usage(&c.conversation))
+        self.config.usage_bar && self.focused_chat().is_some()
     }
 
     /// Barra consumo della conversazione con il focus.
@@ -1011,7 +1019,7 @@ impl App {
             return None;
         }
         let chat = self.focused_chat()?;
-        Some(UsageBar::new(self.usage_slot(), chat.engine, &chat.conversation, now_ms()))
+        Some(UsageBar::new(self.usage_slot(), chat.engine, &chat.conversation, &self.chat_usage, self.chat_catalog.get(&chat.engine), now_ms()))
     }
 
     /// La striscia compare o sparisce: gli altri terminali della pagina cambiano altezza.

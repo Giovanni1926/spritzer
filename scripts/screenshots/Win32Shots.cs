@@ -1,6 +1,7 @@
 // Helper Win32 per scripts/screenshots.ps1 (Add-Type, C# 5 di Windows PowerShell 5.1):
-// trova la finestra di spritzer per PID, la porta in primo piano a dimensione fissa, le manda
-// tasti e click con SendInput solo se e' lei in primo piano, e la cattura con PrintWindow.
+// trova la finestra di spritzer per PID, la mette in fondo alle altre a dimensione fissa, le manda
+// tasti e click come messaggi (tastiera, mouse e fuoco veri restano a chi usa il PC) e la cattura
+// con PrintWindow.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -13,19 +14,6 @@ public static class Win32Shots
 {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct INPUT { public uint type; public InputUnion u; }
-    [StructLayout(LayoutKind.Explicit)]
-    struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
-    [StructLayout(LayoutKind.Sequential)]
-    struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
 
     delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
 
@@ -42,23 +30,21 @@ public static class Win32Shots
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char ch);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr result);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT r, int size);
 
-    const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
-    const uint KEYEVENTF_KEYUP = 2, KEYEVENTF_UNICODE = 4, KEYEVENTF_EXTENDEDKEY = 1;
-    const uint MOUSEEVENTF_LEFTDOWN = 2, MOUSEEVENTF_LEFTUP = 4;
+    const uint WM_ACTIVATE = 0x06, WM_SETFOCUS = 0x07, WM_NCACTIVATE = 0x86, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_CHAR = 0x102;
+    const uint WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202;
     const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
-    const uint SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
+    const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
     const uint PW_RENDERFULLCONTENT = 2;
 
     /// Coordinate fisiche anche per questo processo (PowerShell non e' DPI-aware).
@@ -122,67 +108,52 @@ public static class Win32Shots
         }
     }
 
-    public static bool IsForeground(IntPtr h) { return GetForegroundWindow() == h; }
+    /// Finestra attiva adesso, da passare a `Hide`.
+    public static IntPtr Foreground() { return GetForegroundWindow(); }
 
-    /// Mette la finestra in primo piano (con il trucco di AttachThreadInput se Windows lo nega).
-    public static bool Activate(IntPtr h)
+    /// Mette la finestra in fondo alle altre, ridando il fuoco a `previous` se l'ha preso.
+    public static void Hide(IntPtr h, IntPtr previous)
     {
-        for (int i = 0; i < 10; i++)
-        {
-            if (GetForegroundWindow() == h) return true;
-            IntPtr fg = GetForegroundWindow();
-            uint dummy;
-            uint fgThread = GetWindowThreadProcessId(fg, out dummy);
-            uint me = GetCurrentThreadId();
-            bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
-            // Un Alt premuto e rilasciato sblocca SetForegroundWindow per questo processo.
-            KeyRaw(0x12, false); KeyRaw(0x12, true);
-            BringWindowToTop(h);
-            SetForegroundWindow(h);
-            if (attached) AttachThreadInput(me, fgThread, false);
-            Thread.Sleep(150);
-        }
-        return GetForegroundWindow() == h;
+        SetWindowPos(h, new IntPtr(1), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+        if (GetForegroundWindow() == h && previous != IntPtr.Zero) SetForegroundWindow(previous);
+        Focus(h);
     }
 
-    static INPUT Kbd(ushort vk, ushort scan, uint flags)
+    /// Dice alla finestra di avere il fuoco: si disegna come quella in uso.
+    public static void Focus(IntPtr h)
     {
-        INPUT i = new INPUT();
-        i.type = INPUT_KEYBOARD;
-        i.u.ki.wVk = vk;
-        i.u.ki.wScan = scan;
-        i.u.ki.dwFlags = flags;
-        return i;
+        PostMessage(h, WM_ACTIVATE, new IntPtr(1), IntPtr.Zero);
+        PostMessage(h, WM_SETFOCUS, IntPtr.Zero, IntPtr.Zero);
+        PostMessage(h, WM_NCACTIVATE, new IntPtr(1), IntPtr.Zero);
     }
 
-    static void KeyRaw(ushort vk, bool up)
+    static void Press(IntPtr h, ushort vk)
     {
-        INPUT[] a = new INPUT[] { Kbd(vk, 0, up ? KEYEVENTF_KEYUP : 0) };
-        SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
+        PostMessage(h, WM_KEYDOWN, new IntPtr(vk), new IntPtr(1));
+        PostMessage(h, WM_KEYUP, new IntPtr(vk), new IntPtr(unchecked((int)0xC0000001)));
     }
 
-    static bool Extended(ushort vk)
-    {
-        return (vk >= 0x21 && vk <= 0x2E) || vk == 0x5B || vk == 0x5C || vk == 0x6F || vk == 0x90;
-    }
+    static IntPtr At(int x, int y) { return new IntPtr((y << 16) | (x & 0xFFFF)); }
 
-    static void Guard(IntPtr h)
-    {
-        if (GetForegroundWindow() != h && !Activate(h))
-            throw new InvalidOperationException("la finestra di spritzer non e' in primo piano: input annullato");
-    }
-
-    /// Accordo: modificatori (VK) tenuti premuti mentre si preme `vk`.
+    /// Accordo: modificatori (VK) premuti mentre si preme `vk`, solo per il thread della finestra.
     public static void Chord(IntPtr h, ushort[] mods, ushort vk)
     {
-        Guard(h);
-        List<INPUT> l = new List<INPUT>();
-        foreach (ushort m in mods) l.Add(Kbd(m, 0, 0));
-        uint ext = Extended(vk) ? KEYEVENTF_EXTENDEDKEY : 0;
-        l.Add(Kbd(vk, 0, ext));
-        l.Add(Kbd(vk, 0, ext | KEYEVENTF_KEYUP));
-        for (int i = mods.Length - 1; i >= 0; i--) l.Add(Kbd(mods[i], 0, KEYEVENTF_KEYUP));
-        SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+        if (mods.Length == 0) { Press(h, vk); return; }
+        uint pid, thread = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
+        if (!AttachThreadInput(me, thread, true)) throw new InvalidOperationException("tasti non mandati alla finestra di spritzer");
+        try
+        {
+            byte[] before = new byte[256], keys = new byte[256];
+            GetKeyboardState(before);
+            before.CopyTo(keys, 0);
+            foreach (ushort m in mods) keys[m] = 0x80;
+            SetKeyboardState(keys);
+            Press(h, vk);
+            Ping(h, 2000);
+            Thread.Sleep(100);
+            SetKeyboardState(before);
+        }
+        finally { AttachThreadInput(me, thread, false); }
     }
 
     /// Testo come caratteri Unicode (WM_CHAR), un carattere alla volta.
@@ -190,32 +161,7 @@ public static class Win32Shots
     {
         foreach (char c in text)
         {
-            Guard(h);
-            INPUT[] a = new INPUT[] { Kbd(0, c, KEYEVENTF_UNICODE), Kbd(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP) };
-            SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
-            if (delayMs > 0) Thread.Sleep(delayMs);
-        }
-    }
-
-    /// Testo come tasti veri (codici virtuali della tastiera corrente, Maiusc compreso).
-    /// Serve dove l'editor consuma il tasto della lettera e poi aspetta il WM_CHAR: Type con
-    /// KEYEVENTF_UNICODE lì non funziona, perché il tasto VK_PACKET viene consumato.
-    public static void TypeKeys(IntPtr h, string text, int delayMs)
-    {
-        foreach (char c in text)
-        {
-            short scan = VkKeyScan(c);
-            if (scan == -1) continue;
-            ushort vk = (ushort)(scan & 0xFF);
-            bool shift = (scan & 0x100) != 0;
-            Guard(h);
-            List<INPUT> l = new List<INPUT>();
-            if (shift) l.Add(Kbd(0x10, 0, 0));
-            uint ext = Extended(vk) ? KEYEVENTF_EXTENDEDKEY : 0;
-            l.Add(Kbd(vk, 0, ext));
-            l.Add(Kbd(vk, 0, ext | KEYEVENTF_KEYUP));
-            if (shift) l.Add(Kbd(0x10, 0, KEYEVENTF_KEYUP));
-            SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+            PostMessage(h, WM_CHAR, new IntPtr(c), new IntPtr(1));
             if (delayMs > 0) Thread.Sleep(delayMs);
         }
     }
@@ -223,48 +169,28 @@ public static class Win32Shots
     /// Click sinistro nel punto (x, y) dell'area client, in pixel fisici.
     public static void Click(IntPtr h, int x, int y)
     {
-        Guard(h);
-        POINT p = new POINT();
-        p.X = x; p.Y = y;
-        ClientToScreen(h, ref p);
-        SetCursorPos(p.X, p.Y);
+        MoveMouse(h, x, y);
         Thread.Sleep(60);
-        INPUT down = new INPUT(); down.type = INPUT_MOUSE; down.u.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-        INPUT up = new INPUT(); up.type = INPUT_MOUSE; up.u.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+        PostMessage(h, WM_LBUTTONDOWN, new IntPtr(1), At(x, y));
+        PostMessage(h, WM_LBUTTONUP, IntPtr.Zero, At(x, y));
     }
 
-    /// Trascina con il tasto sinistro dal punto (x1, y1) al punto (x2, y2) dell'area client, in pixel fisici.
+    /// Trascina con il tasto sinistro dal punto (x1, y1) al punto (x2, y2) dell'area client, in pixel
+    /// fisici, senza rilasciare.
     public static void Drag(IntPtr h, int x1, int y1, int x2, int y2)
     {
-        Guard(h);
-        POINT a = new POINT(); a.X = x1; a.Y = y1;
-        ClientToScreen(h, ref a);
-        SetCursorPos(a.X, a.Y);
-        Thread.Sleep(80);
-        INPUT down = new INPUT(); down.type = INPUT_MOUSE; down.u.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-        SendInput(1, new INPUT[] { down }, Marshal.SizeOf(typeof(INPUT)));
-        Thread.Sleep(120);
+        MoveMouse(h, x1, y1);
+        PostMessage(h, WM_LBUTTONDOWN, new IntPtr(1), At(x1, y1));
         for (int i = 1; i <= 12; i++)
         {
-            int sx = a.X + (x2 - x1) * i / 12;
-            int sy = a.Y + (y2 - y1) * i / 12;
-            SetCursorPos(sx, sy);
-            Thread.Sleep(35);
+            Thread.Sleep(15);
+            PostMessage(h, WM_MOUSEMOVE, new IntPtr(1), At(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12));
         }
-        Thread.Sleep(120);
-        INPUT up = new INPUT(); up.type = INPUT_MOUSE; up.u.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        SendInput(1, new INPUT[] { up }, Marshal.SizeOf(typeof(INPUT)));
     }
 
-    /// Sposta il mouse nel punto (x, y) dell'area client (per togliere hover e tooltip).
-    public static void MoveMouse(IntPtr h, int x, int y)
-    {
-        POINT p = new POINT();
-        p.X = x; p.Y = y;
-        ClientToScreen(h, ref p);
-        SetCursorPos(p.X, p.Y);
-    }
+    /// Sposta il mouse della finestra nel punto (x, y) dell'area client (anche per togliere hover e
+    /// tooltip).
+    public static void MoveMouse(IntPtr h, int x, int y) { PostMessage(h, WM_MOUSEMOVE, IntPtr.Zero, At(x, y)); }
 
     /// Origine dell'area client rispetto al rettangolo visibile della finestra.
     public static POINT ClientOffset(IntPtr h)
@@ -331,12 +257,12 @@ public static class Win32Shots
         return n == 0 ? 0 : (double)changed / n;
     }
 
-    /// Doppio Shift in un solo SendInput: le due pressioni arrivano entro la finestra di 300 ms.
+    /// Doppio Shift, entro la finestra di 300 ms.
     public static void DoubleShift(IntPtr h)
     {
-        Guard(h);
-        INPUT[] a = new INPUT[] { Kbd(0x10, 0, 0), Kbd(0x10, 0, KEYEVENTF_KEYUP), Kbd(0x10, 0, 0), Kbd(0x10, 0, KEYEVENTF_KEYUP) };
-        SendInput(4, a, Marshal.SizeOf(typeof(INPUT)));
+        Press(h, 0x10);
+        Thread.Sleep(100);
+        Press(h, 0x10);
     }
 
     /// Rettangolo dei pixel di colore `rgb` (scarto `tolerance` per canale) dalla riga `minY` in giu';

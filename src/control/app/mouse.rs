@@ -650,9 +650,11 @@ impl App {
     /// spostamento), poi destinazione ed etichetta seguono il mouse.
     fn pane_drag_move(&mut self, x: f32, y: f32) {
         let (can, rects, tabs) = (self.pane_drag_can_start(), self.pane_drag_rects(), self.pane_drag_tabs());
-        let Some(d) = self.pane_drag.as_mut() else { return };
-        let was = d.active;
-        if d.moved(x, y, can, &rects, &tabs) {
+        let Some(mut d) = self.pane_drag.take() else { return };
+        let (was, id) = (d.active, d.id);
+        let redraw = d.moved(x, y, can, &rects, &tabs, &|target, side| self.move_preview(id, target, side).is_some());
+        self.pane_drag = Some(d);
+        if redraw {
             if !was {
                 self.header_hover = None;
                 self.win.show_cursor(CursorKind::Move);
@@ -661,8 +663,9 @@ impl App {
         }
     }
 
-    /// Rilascio: se il trascinamento era partito e il mouse è su un altro terminale della pagina
-    /// (anche tramite la sua tab) i due si scambiano; su una tab in background il trascinato va in
+    /// Rilascio: se il trascinamento era partito e il mouse è su un altro terminale della pagina,
+    /// al centro (o sulla sua tab) i due si scambiano e vicino a un bordo il trascinato si mette
+    /// da quel lato; su una tab in background il trascinato va in
     /// background al suo posto e il terminale della tab prende il suo riquadro, col focus.
     /// Altrimenti non succede nulla.
     fn pane_drag_release(&mut self, x: f32, y: f32) {
@@ -672,9 +675,11 @@ impl App {
         if !d.active {
             return;
         }
-        d.moved(x, y, true, &rects, &tabs);
+        let id = d.id;
+        d.moved(x, y, true, &rects, &tabs, &|target, side| self.move_preview(id, target, side).is_some());
         match d.release() {
             Some(DropAction::SwapPane(a, b)) => self.swap_panes(a, b),
+            Some(DropAction::MovePane { dragged, target, side }) => self.move_pane(dragged, target, side),
             Some(DropAction::BackgroundTab { dragged, tab }) => self.swap_pane_with(dragged, tab),
             None => {}
         }

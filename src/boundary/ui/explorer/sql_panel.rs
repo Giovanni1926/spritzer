@@ -870,9 +870,9 @@ impl SqlPanel {
         // Larghezza del pulsante con glifo e etichetta: non meno di quella di prima.
         let btn = |label: &str, semibold: bool, min: f32| d.map_or(min, |dr| widgets::button_icon_w(dr, label, semibold).max(min));
         add(BarBtn::Connection, w.min(bar.w * 0.4), label.to_string());
-        add(BarBtn::Run, btn("Esegui", true, 76.0), "Esegui".into());
-        add(BarBtn::RunAll, btn("Tutto", true, 70.0), "Tutto".into());
-        add(BarBtn::Cancel, btn("Annulla", false, 82.0), "Annulla".into());
+        add(BarBtn::Run, btn(tr("Esegui"), true, 76.0), tr("Esegui").into());
+        add(BarBtn::RunAll, btn(tr("Tutto"), true, 70.0), tr("Tutto").into());
+        add(BarBtn::Cancel, btn(tr("Annulla"), false, 82.0), tr("Annulla").into());
         if !self.autocommit {
             add(BarBtn::Commit, btn("Commit", false, 82.0), "Commit".into());
             add(BarBtn::Rollback, btn("Rollback", false, 92.0), "Rollback".into());

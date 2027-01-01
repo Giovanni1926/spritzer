@@ -623,6 +623,58 @@ fn status_is_shown_only_while_it_lasts() {
     assert_eq!(c.chat.status(), None);
 }
 
+/// Il contesto si chiede quando nessuna risposta lo dice: all'avvio, dopo `/compact` e col modello
+/// cambiato.
+#[test]
+fn the_context_is_asked_when_no_answer_tells_it() {
+    fn asked(c: &mut Chat) -> Option<String> {
+        let sent = std::mem::take(&mut c.sent);
+        let r = sent.iter().find(|m| m["request"]["subtype"] == "get_context_usage")?;
+        Some(r["request_id"].as_str().unwrap().to_string())
+    }
+    fn tell(c: &mut Chat, id: &str, tokens: u64) {
+        let response = json!({ "subtype": "success", "request_id": id, "response": { "totalTokens": tokens, "rawMaxTokens": 400_000 } });
+        c.message(json!({ "type": "control_response", "response": response }));
+    }
+    let delta = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta", "usage": { "input_tokens": 90_000, "output_tokens": 10 } } });
+    let result = json!({ "type": "result", "subtype": "success", "result": "" });
+
+    let mut c = Chat::new(&options());
+    c.message(presentation());
+    let id = asked(&mut c).expect("all'avvio");
+    tell(&mut c, &id, 27_000);
+    assert_eq!((c.chat.usage().context_used, c.chat.usage().context_window), (Some(27_000), None));
+    c.user("ciao");
+    c.message(delta.clone());
+    c.message(result.clone());
+    assert_eq!(c.chat.usage().context_used, Some(90_010));
+    assert!(asked(&mut c).is_none(), "la risposta l'ha già detto");
+
+    c.user("/compact");
+    c.message(json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "post_tokens": 7_827 } }));
+    c.message(result.clone());
+    let id = asked(&mut c).expect("dopo /compact");
+    tell(&mut c, &id, 28_720);
+    assert_eq!(c.chat.usage().context_used, Some(28_720));
+
+    // Compattazione automatica: il turno va avanti e la risposta dopo dice già tutto.
+    c.user("ancora");
+    c.message(json!({ "type": "system", "subtype": "compact_boundary" }));
+    c.message(delta);
+    c.message(result);
+    assert!(asked(&mut c).is_none());
+
+    let out = c.chat.set_model("sonnet", 0);
+    c.act(out);
+    c.reply("set_model", json!({ "model": "sonnet" }));
+    let id = asked(&mut c).expect("col modello nuovo");
+    // Una domanda a cui non si è ancora risposto è superata dalla prima risposta del modello.
+    c.user("e adesso");
+    c.message(json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta", "usage": { "input_tokens": 500, "output_tokens": 1 } } }));
+    tell(&mut c, &id, 3);
+    assert_eq!(c.chat.usage().context_used, Some(501));
+}
+
 // ---------- strumenti ----------
 
 #[test]

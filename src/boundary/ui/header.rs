@@ -401,7 +401,7 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
 }
 
 /// Terminale trascinato per l'intestazione: velo e bordo col colore d'accento (3 DIP, con il
-/// raggio `radius`) sulla destinazione `target` (il terminale con cui si scambierebbe).
+/// raggio `radius`) su `target` (il terminale con cui si scambierebbe, o il posto che prenderebbe).
 pub fn draw_drop_target(d: &mut Draw, t: &Theme, target: Rect, radius: f32) {
     d.fill_round(target.x, target.y, target.w, target.h, radius, hex(t.accent).with_alpha(0.15));
     d.outline_round(target.x, target.y, target.w, target.h, radius, hex(t.accent), style::DROP_OUTLINE_W);
