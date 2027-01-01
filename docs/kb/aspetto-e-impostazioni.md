@@ -144,8 +144,8 @@ dell'editor» e «Tema delle conversazioni».
   (`theme`, `terminal_theme`, `editor_theme` o `chat_theme`) col nome del tema; «Segui il tema
   dell'app» lascia vuota la chiave di terminale, editor o conversazioni.
 
-In `config.toml` il tema dell'app si sceglie con `theme` (un nome sconosciuto ricade sul
-predefinito, Catppuccin Mocha). Le chiavi `terminal_theme`, `editor_theme` e `chat_theme` vuote
+In `config.toml` il tema dell'app si sceglie con `theme` (senza la chiave è Zinc; un nome
+sconosciuto ricade su Catppuccin Mocha). Le chiavi `terminal_theme`, `editor_theme` e `chat_theme` vuote
 seguono il tema dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il
 tema dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
 

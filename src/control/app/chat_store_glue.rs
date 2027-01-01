@@ -64,6 +64,8 @@ impl App {
     /// Mette nel pane `id` la conversazione con questi eventi, già in `file`, e la sua bozza.
     pub(super) fn chat_put(&mut self, id: PaneId, cwd: String, engine: Engine, file: ChatFile, events: Vec<Recorded>) {
         let mut chat = ChatPane::open(engine, file, events);
+        let last = chat.conversation.entries().last().map_or(0, |e| e.at);
+        self.chat_usage.learn(engine, &chat.conversation, last);
         self.chat_restore_draft(id, &mut chat);
         // Lo stato di prima si vede subito, ma non suona: non è successo adesso.
         let state = chat.state().map(str::to_string);

@@ -648,6 +648,10 @@ impl Conversation {
             ChatEvent::Options { options } => self.options = options,
             ChatEvent::Commands { commands } => self.commands = commands,
             ChatEvent::Selected { model, effort, mode } => {
+                // La finestra del contesto è del modello di prima.
+                if model.is_some() && self.model.is_some() && model != self.model {
+                    self.usage.context_window = None;
+                }
                 self.model = model.or(self.model.take());
                 self.effort = effort.or(self.effort.take());
                 self.mode = mode.unwrap_or(self.mode);
@@ -1432,6 +1436,13 @@ mod tests {
         c.apply(ChatEvent::Usage { usage: Usage { context_used: Some(10), context_window: Some(100), ..Default::default() } }, 0);
         c.apply(ChatEvent::Usage { usage: Usage { context_used: Some(20), ..Default::default() } }, 0);
         assert_eq!((c.usage().context_used, c.usage().context_window), (Some(20), Some(100)));
+        // La finestra è del modello: detto il primo nome resta, cambiandolo no.
+        let model = |m: &str| ChatEvent::Selected { model: Some(m.into()), effort: None, mode: None };
+        c.apply(model("a"), 0);
+        c.apply(model("a"), 0);
+        assert_eq!(c.usage().context_window, Some(100));
+        c.apply(model("b"), 0);
+        assert_eq!((c.usage().context_used, c.usage().context_window), (Some(20), None));
         c.apply(ChatEvent::Session { id: Some("a".into()), title: Some("Titolo".into()), version: None }, 0);
         c.apply(ChatEvent::Session { id: None, title: None, version: Some("2.1".into()) }, 0);
         assert_eq!((c.session(), c.title().as_deref(), c.agent_version()), (Some("a"), Some("Titolo"), Some("2.1")));

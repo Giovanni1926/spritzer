@@ -89,8 +89,9 @@ struct PanesView {
     upload_view: Option<(PaneId, String, f32)>,
     env_outdated: Vec<PaneId>,
     drop_pane: Option<PaneId>,
-    /// Terminale su cui si rilascerebbe quello trascinato per l'intestazione (scambio).
-    swap_target: Option<PaneId>,
+    /// Terminale su cui si rilascerebbe quello trascinato per l'intestazione e riquadro da
+    /// evidenziare: il suo (scambio) o quello che il trascinato occuperebbe.
+    pane_drop: Option<(PaneId, Rect)>,
     empty: bool,
     no_terminals: bool,
     all_background: bool,
@@ -301,8 +302,16 @@ impl App {
                 sub_agent: fx.sub_agent,
             },
         };
-        // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse.
-        let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| (self.pane_name(d.id), d.pos.0, d.pos.1));
+        // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse; sopra
+        // un pane dice anche cosa farà il rilascio.
+        let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| {
+            let name = self.pane_name(d.id);
+            let text = match d.target.and_then(pane_drag::DropTarget::pane) {
+                Some((_, side)) => format!("{} · {name}", crate::entity::i18n::tr(pane_drag::zone_label(side))),
+                None => name,
+            };
+            (text, d.pos.0, d.pos.1)
+        });
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
         let panes = &self.panes;
         let welcome = &self.welcome;
@@ -423,6 +432,14 @@ impl App {
         let names: Vec<(PaneId, String)> = rects.iter().map(|(id, _)| (*id, self.pane_name(*id))).collect();
         // Riquadro dei terminali in background e terminali solo in background.
         let (deck_ids, deck_labels) = self.deck_labels();
+        let pane_drop = self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| {
+            let (id, side) = d.target?.pane()?;
+            let rect = match side {
+                Some(side) => self.move_preview(d.id, id, side)?,
+                None => rects.iter().find(|(p, _)| *p == id)?.1,
+            };
+            Some((id, rect))
+        });
         let tab = &self.tabs[self.active];
         let all_background = !empty && !tab.layout.panes().iter().any(|p| self.panes.contains_key(p)) && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let states = rects
@@ -448,7 +465,7 @@ impl App {
             upload_view: self.upload_view(),
             env_outdated: Vec::new(),
             drop_pane: None,
-            swap_target: self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::pane),
+            pane_drop,
             empty,
             no_terminals: !empty && self.active_without_terminals(),
             all_background,
@@ -728,10 +745,14 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         if drop_pane == Some(*id) {
             d.outline_round(r.x, r.y, r.w, r.h, style::RADIUS_PANE, hex(t.accent), style::DROP_OUTLINE_W);
         }
-        // Terminale con cui si scambierebbe quello trascinato per l'intestazione.
-        if v.swap_target == Some(*id) {
-            header::draw_drop_target(d, t, *r, style::RADIUS_PANE);
-        }
+    }
+    // Rilascio del terminale trascinato per l'intestazione, sopra tutti i pane: il riquadro può
+    // andare oltre quello di destinazione.
+    if let Some((id, r)) = v.pane_drop
+        && let Some(p) = panes.get(&id)
+    {
+        let t = if p.chat().is_some() { v.chat_theme } else { v.term_theme };
+        header::draw_drop_target(d, t, r, style::RADIUS_PANE);
     }
 }
 

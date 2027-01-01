@@ -7,7 +7,7 @@
 //! domande con le loro risposte, che dal vivo passano dalle `control_request`.
 
 use super::*;
-use crate::boundary::system::usage::parse_rfc3339;
+use crate::boundary::system::usage::{ClaudeContext, MsgUsage, parse_rfc3339};
 use crate::entity::chat::Recorded;
 
 /// Testi che Claude Code scrive al posto dell'utente.
@@ -18,16 +18,19 @@ const INTERRUPTED: &str = "[Request interrupted by user";
 /// Eventi di un transcript, o della sua parte finale. Le righe rotte o sconosciute si saltano.
 pub fn history(transcript: &str, cwd: &str) -> Vec<Recorded> {
     let options = StartOptions { cwd: cwd.into(), ..StartOptions::default() };
-    let mut r = Reader { adapter: Claude::new(&options), out: Vec::new(), at: 0, turn: false, finished: false, users: 0, asked: HashMap::new() };
+    let mut r = Reader { adapter: Claude::new(&options), out: Vec::new(), at: 0, turn: false, finished: false, users: 0, asked: HashMap::new(), context: ClaudeContext::default() };
     for line in transcript.lines() {
         // Le altre righe (richieste al servizio, istantanee dei file) sono molte e grandi.
-        if ["\"user\"", "\"assistant\"", "\"queued_command\""].iter().any(|k| line.contains(k))
+        if ["\"user\"", "\"assistant\"", "\"queued_command\"", "\"compact_boundary\""].iter().any(|k| line.contains(k))
             && let Ok(v) = serde_json::from_str(line)
         {
             r.line(v);
         }
     }
     r.end_turn(if r.finished { TurnEnd::Completed } else { TurnEnd::Interrupted });
+    if let Some(used) = r.context.used() {
+        r.push(ChatEvent::Usage { usage: Usage { context_used: Some(used), ..Usage::default() } });
+    }
     r.out
 }
 
@@ -42,6 +45,7 @@ struct Reader {
     users: u32,
     /// Domande senza risposta: id dello strumento → domande (vuote per un piano).
     asked: HashMap<String, Vec<Question>>,
+    context: ClaudeContext,
 }
 
 impl Reader {
@@ -81,6 +85,7 @@ impl Reader {
                     self.user(&a["prompt"]);
                 }
             }
+            "system" if v["subtype"] == "compact_boundary" => self.context.compacted(&v),
             _ => {}
         }
     }
@@ -112,6 +117,10 @@ impl Reader {
             return self.end_turn(TurnEnd::Failed);
         }
         self.finished = v["message"]["stop_reason"] != "tool_use";
+        // `<synthetic>`: scritto da Claude Code, non dal modello.
+        if v["message"]["usage"].is_object() && !text(&v["message"], "model").starts_with('<') {
+            self.context.reply(&MsgUsage::from_json(&v["message"]["usage"]));
+        }
         let blocks: Vec<Value> = v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_use").cloned().collect();
         self.adapt(v, before);
         for b in blocks {
@@ -225,6 +234,29 @@ mod tests {
     fn at(sec: u32, mut v: Value) -> String {
         v["timestamp"] = format!("2026-12-27T10:00:{sec:02}.250Z").into();
         v.to_string()
+    }
+
+    /// Una sessione ripresa mostra subito il suo contesto, anche se dopo `/compact` non si è
+    /// scritto altro.
+    #[test]
+    fn the_context_of_the_last_answer() {
+        let answer = |sec, tokens: u64| {
+            let usage = json!({ "input_tokens": 1, "cache_read_input_tokens": tokens - 1, "output_tokens": 10 });
+            at(sec, json!({ "type": "assistant", "message": { "id": format!("m{sec}"), "model": "claude-opus-5-5", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "ok" }], "usage": usage } }))
+        };
+        let used = |lines: &[String]| {
+            let mut c = Conversation::default();
+            for r in history(&lines.join("\n"), "C:\\prova") {
+                c.apply(r.event, r.at);
+            }
+            c.usage().context_used
+        };
+        let mut lines = vec![user(1, "ciao".into())];
+        assert_eq!(used(&lines), None);
+        lines.extend([answer(2, 30_000), user(3, "ancora".into()), answer(4, 200_000)]);
+        assert_eq!(used(&lines), Some(200_010));
+        lines.push(at(5, json!({ "type": "system", "subtype": "compact_boundary", "compactMetadata": { "trigger": "manual", "postTokens": 8_000 } })));
+        assert_eq!(used(&lines), Some(38_000), "istruzioni e strumenti, più ciò che resta");
     }
 
     fn user(sec: u32, content: Value) -> String {

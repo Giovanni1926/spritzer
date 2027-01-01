@@ -176,19 +176,22 @@ fn title(p: &Pending, asker: &str) -> String {
 /// solo fino a fine delega (#263).
 fn scope_for(rule: &Rule, delegated: bool) -> String {
     let label = visible(&rule.label());
-    let where_ = if delegated { "per questo delegato fino alla fine della delega" } else { "in questa conversazione" };
+    // Frasi intere: ognuna è una chiave del dizionario.
+    let text = match (rule, delegated) {
+        (Rule::Command { prefix: true, .. }, false) => "«Consenti sempre» vale in questa conversazione per «{}», anche con altri argomenti, nella cartella {}",
+        (Rule::Command { prefix: true, .. }, true) => "«Consenti sempre» vale per questo delegato fino alla fine della delega per «{}», anche con altri argomenti, nella cartella {}",
+        (Rule::Command { .. }, false) => "«Consenti sempre» vale in questa conversazione per «{}», scritto esattamente così, nella cartella {}",
+        (Rule::Command { .. }, true) => "«Consenti sempre» vale per questo delegato fino alla fine della delega per «{}», scritto esattamente così, nella cartella {}",
+        (Rule::Edit { .. }, false) => "«Consenti sempre» vale in questa conversazione per le modifiche a {}",
+        (Rule::Edit { .. }, true) => "«Consenti sempre» vale per questo delegato fino alla fine della delega per le modifiche a {}",
+        (Rule::Host { .. }, false) => "«Consenti sempre» vale in questa conversazione per tutte le pagine di {}",
+        (Rule::Host { .. }, true) => "«Consenti sempre» vale per questo delegato fino alla fine della delega per tutte le pagine di {}",
+        (Rule::Tool { .. }, false) => "«Consenti sempre» vale in questa conversazione per lo strumento {}, con qualsiasi parametro",
+        (Rule::Tool { .. }, true) => "«Consenti sempre» vale per questo delegato fino alla fine della delega per lo strumento {}, con qualsiasi parametro",
+    };
     match rule {
-        Rule::Command { prefix, cwd, .. } => {
-            let text = if *prefix {
-                "«Consenti sempre» vale {} per «{}», anche con altri argomenti, nella cartella {}"
-            } else {
-                "«Consenti sempre» vale {} per «{}», scritto esattamente così, nella cartella {}"
-            };
-            fill(text, &[where_, &label, &visible(cwd.as_deref().unwrap_or("?"))])
-        }
-        Rule::Edit { .. } => fill("«Consenti sempre» vale {} per le modifiche a {}", &[where_, &label]),
-        Rule::Host { .. } => fill("«Consenti sempre» vale {} per tutte le pagine di {}", &[where_, &label]),
-        Rule::Tool { .. } => fill("«Consenti sempre» vale {} per lo strumento {}, con qualsiasi parametro", &[where_, &label]),
+        Rule::Command { cwd, .. } => fill(text, &[&label, &visible(cwd.as_deref().unwrap_or("?"))]),
+        _ => fill(text, &[&label]),
     }
 }
 

@@ -115,8 +115,10 @@ una cartella, la schermata chiede «Ti fidi di questa cartella?».
   tab, nella barra di stato e nella colonna Agenti, con gli stessi suoni e lampeggi della barra
   delle applicazioni degli agenti nei terminali (vedi [agenti.md](agenti.md)).
 - Chiudere una conversazione con l'agente al lavoro, o in attesa di una risposta, chiede conferma.
-- La barra del consumo mostra contesto e limiti comunicati dall'agente. A differenza di quella dei
-  terminali non apre un dettaglio.
+- La barra del consumo mostra contesto e limiti comunicati dall'agente, già prima del primo messaggio,
+  e segue anche `/clear`, `/compact` e i cambi di modello (vedi
+  [consumo.md](consumo.md#barra-del-consumo)). A differenza di quella dei terminali non apre un
+  dettaglio.
 - Le conversazioni possono avere un tema e una grandezza del testo propri (impostazioni, vedi
   [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)). Il tema vale per tutto il pane,
   intestazione compresa.
@@ -612,7 +614,7 @@ fidata. `Invio` o un click nel menu li esegue subito; `Tab` li scrive nel campo,
 
 | Comando | Cosa fa |
 |---|---|
-| `/new`, `/clear` | comincia una conversazione nuova nello stesso pane, con lo stesso agente, modello, ragionamento e permessi; quella di prima resta fra le sessioni. Il testo dopo il comando resta nel campo. Se l'agente lavora chiede conferma |
+| `/new`, `/clear` | comincia una conversazione nuova nello stesso pane, con lo stesso agente, modello, ragionamento e permessi; quella di prima resta fra le sessioni. Il testo dopo il comando resta nel campo. La barra del consumo riparte da zero (vedi [consumo.md](consumo.md#barra-del-consumo)). Se l'agente lavora chiede conferma |
 | `/resume` | elenca le conversazioni della cartella con lo stesso agente e riprende quella scelta nello stesso pane; se è già aperta ci porta, se si può riprendere solo nel terminale lo dice e la apre lì |
 | `/model`, `/effort`, `/permissions` | aprono la tendina; il testo dopo il comando la filtra |
 | `/usage` | apre il pannello del consumo |
