@@ -510,6 +510,12 @@ fn body(pane: Rect) -> Rect {
     Rect::new(b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0))
 }
 
+/// Un turno chiuso come interrotto ferma anche le deleghe in corso, tranne quando
+/// l'interruzione è quella chiesta da «Invia ora» (il messaggio in coda deve partire).
+pub(super) fn stops_delegates(event: &ChatEvent, sending_now: bool) -> bool {
+    matches!(event, ChatEvent::TurnEnded { end: TurnEnd::Interrupted }) && !sending_now
+}
+
 impl App {
     /// `Ctrl+B g`, menu `▾` e launcher: conversazione nuova nella cartella del workspace, con
     /// l'agente dell'ultima chat del workspace se ha ancora un motore.
@@ -570,7 +576,9 @@ impl App {
             }
             let declared = matches!(event, ChatEvent::Options { .. });
             let commands = matches!(event, ChatEvent::Commands { .. });
-            let interrupted = matches!(&event, ChatEvent::TurnEnded { end: TurnEnd::Interrupted });
+            // Prima di applicarlo: `apply` consuma `send_next` quando «Invia ora» fa partire il
+            // messaggio in coda.
+            let stop_delegates = stops_delegates(&event, chat.conversation.sending_now());
             let outcome = chat.conversation.apply(event, now);
             // I comandi appena arrivati aprono anche un menu che non c'era.
             if commands && !touched_commands.contains(&id) {
@@ -578,7 +586,7 @@ impl App {
             }
             // Sul disco si va una volta sola, a fine giro.
             self.chat_settle(id, outcome, false);
-            if interrupted {
+            if stop_delegates {
                 self.delegate_interrupt_pane(id);
             }
             if declared {
@@ -1357,6 +1365,45 @@ mod tests {
         card.finish(DelegateOutcome::Finished, None, None, Vec::new(), 2);
         event(&mut c, ChatEvent::Delegate { card });
         assert!(!c.at_work());
+    }
+
+    /// «Invia ora» manda il messaggio senza fermare le deleghe: il `TurnEnded` interrotto che ne
+    /// segue non è un gesto esplicito. Se dopo «Invia ora» si preme Esc, Esc vince e le ferma.
+    #[test]
+    fn invia_ora_distingue_l_interruzione_da_esc_per_le_deleghe() {
+        let mut c = chat();
+        c.conversation.send(UserMessage::text("uno"), 1);
+        c.conversation.send(UserMessage::text("due"), 2);
+        let id = c.conversation.queue()[0].message.id.clone();
+        let out = c.conversation.send_queued_now(&id, 3);
+        assert_eq!(out.commands, [ChatCommand::Interrupt]);
+        assert!(c.conversation.sending_now());
+        let event = ChatEvent::TurnEnded { end: TurnEnd::Interrupted };
+        assert!(!stops_delegates(&event, c.conversation.sending_now()));
+        let out = c.conversation.apply(event, 4);
+        assert!(out.commands.iter().any(|cmd| matches!(cmd, ChatCommand::Send { message } if message.text == "due")));
+        assert!(!c.conversation.sending_now(), "consumato da apply");
+
+        // Dopo «Invia ora» Esc azzera l'attesa del messaggio: il TurnEnded interrotto ferma tutto.
+        let mut c = chat();
+        c.conversation.send(UserMessage::text("uno"), 1);
+        c.conversation.send(UserMessage::text("due"), 2);
+        let id = c.conversation.queue()[0].message.id.clone();
+        c.conversation.send_queued_now(&id, 3);
+        c.conversation.interrupt();
+        assert!(!c.conversation.sending_now());
+        let event = ChatEvent::TurnEnded { end: TurnEnd::Interrupted };
+        assert!(stops_delegates(&event, c.conversation.sending_now()));
+        let out = c.conversation.apply(event, 4);
+        assert!(!out.commands.iter().any(|cmd| matches!(cmd, ChatCommand::Send { .. })));
+        assert!(c.conversation.queue()[0].held, "il messaggio resta in coda");
+
+        // Esc o Stop senza «Invia ora» ferma le deleghe.
+        let mut c = chat();
+        c.conversation.send(UserMessage::text("uno"), 1);
+        c.conversation.interrupt();
+        let event = ChatEvent::TurnEnded { end: TurnEnd::Interrupted };
+        assert!(stops_delegates(&event, c.conversation.sending_now()));
     }
 
     #[test]

@@ -84,20 +84,25 @@ testi da analizzare vanno al fornitore dell'agente scelto.
 - Ogni agente ha un pallino tondo di stato, il titolo e sotto, in testo più piccolo, programma,
   workspace e cartella. L'agente del pane attivo è in un riquadro arrotondato, insieme ai suoi
   subagent aperti.
-- Sotto l'agente di un terminale ci sono i suoi subagent di Claude Code, letti dai transcript:
-  stato (● al lavoro, ✓, ✗), descrizione e attività corrente. Click su uno: dettaglio con tipo,
-  stato, durata, strumenti, inizio del prompt, ultima attività e «Apri transcript» (Invio apre,
-  Esc o click fuori chiude).
-- Sotto una conversazione ci sono tutte le deleghe e tutti i subagenti che ha richiamato, anche
-  dopo la riapertura di Spritzer, con lo stesso ordine dell'elenco nella chat: prima chi aspetta
-  un permesso, poi chi lavora, poi i finiti dal più recente. Ogni riga ha lo stato (● al lavoro,
-  ⚠ chiede un permesso, ✓ finito, ✗ fallito o rifiutato, pallino grigio interrotto), il nome e,
-  per una delega, motore e modello; per un subagente, tipo di agente e modello e, al lavoro,
-  l'ultimo passo (per esempio «Explore · claude-haiku-5-5 · Letto a.rs»). I subagenti avviati da un altro subagente non hanno una riga loro. Un click porta alla
-  scheda nella conversazione. Nei pane dei delegati e dei subagenti non ci sono righe.
+- Sotto l'agente di un terminale ci sono i suoi subagent di Claude Code attivi, quelli al lavoro
+  o in attesa di un permesso, letti dai transcript: stato (● al lavoro, ⚠ chiede un permesso),
+  descrizione e attività corrente. Appena un subagent finisce (finito, fallito o interrotto) la
+  sua riga sparisce dalla colonna. Click su uno: dettaglio con tipo, stato, durata, strumenti,
+  inizio del prompt, ultima attività e «Apri transcript» (Invio apre, Esc o click fuori chiude);
+  il dettaglio già aperto resta anche quando il subagent finisce.
+- Sotto una conversazione ci sono le deleghe e i subagenti attivi che ha richiamato, al lavoro o
+  in attesa di un permesso, con lo stesso ordine dell'elenco nella chat: prima chi aspetta un
+  permesso, poi chi lavora. Appena un agente finisce (finito, fallito, rifiutato o interrotto) la
+  sua riga sparisce dalla colonna; il resoconto resta nella sua scheda fra i messaggi. Ogni riga
+  ha lo stato (● al lavoro, ⚠ chiede un permesso), il nome e, per una delega, motore e modello;
+  per un subagente, tipo di agente e modello e l'ultimo passo (per esempio
+  «Explore · claude-haiku-5-5 · Letto a.rs»). I subagenti avviati da un altro subagente non hanno
+  una riga loro. Un click porta alla scheda nella conversazione. Nei pane dei delegati e dei
+  subagenti non ci sono righe.
 - Le righe si piegano con ▸/▾ e il numero accanto dice quante sono. Senza una tua scelta sono
-  aperte finché uno lavora o aspetta un permesso e si richiudono quando hanno finito tutti. Nella
-  striscia ridotta resta un contatore (oltre nove, «+»).
+  aperte finché c'è un agente attivo. Quando non ce ne sono non restano né la freccia né il
+  contatore, neanche nella striscia ridotta; nella striscia ridotta il contatore compare solo se
+  ci sono righe (oltre nove, «+»).
 - Le deleghe non suonano a fine lavoro: avvisano (taskbar e suono di attesa) solo quando chiedono
   un permesso; la richiesta compare come scheda nella conversazione che ha delegato e, se aperto,
   nel pane del delegato.

@@ -903,9 +903,10 @@ impl SubRow {
         SubRow { status: agent_sub_status(a.state), title, activity, agent: Some(a.id.clone()) }
     }
 
-    /// Una riga per ogni agente richiamato nella conversazione, con l'ordine dell'elenco nella chat.
+    /// Una riga per ogni agente attivo della conversazione (al lavoro o in attesa di un permesso),
+    /// con l'ordine dell'elenco nella chat: i finiti restano solo nella scheda fra i messaggi.
     pub fn from_conversation(conv: &Conversation) -> Vec<Self> {
-        agents::list(conv).iter().map(Self::from_agent).collect()
+        agents::list(conv).iter().filter(|a| a.state.busy()).map(Self::from_agent).collect()
     }
 }
 
@@ -1877,7 +1878,7 @@ mod tests {
     }
 
     #[test]
-    fn tutte_le_deleghe_e_i_subagenti_della_chat() {
+    fn solo_gli_agenti_attivi_della_chat_in_colonna() {
         let mut c = chat_con_agenti(
             &[("d1", DelegateStatus::Finished), ("d2", DelegateStatus::Running), ("d3", DelegateStatus::WaitingPermission), ("d4", DelegateStatus::Rejected)],
             &["t1", "t2"],
@@ -1885,13 +1886,22 @@ mod tests {
         let step = Step { id: "r".into(), kind: StepKind::Read, title: "a.rs".into(), parent: Some("t2".into()), ..Default::default() };
         c.apply(ChatEvent::Step { step }, 4);
         let rows = SubRow::from_conversation(&c);
-        assert_eq!(row_ids(&rows), ["d3", "d2", "t1", "t2", "d4", "d1"], "lo stesso ordine dell'elenco nella chat");
+        assert_eq!(row_ids(&rows), ["d3", "d2", "t1", "t2"], "solo gli attivi, prima chi aspetta un permesso poi chi lavora");
         let status: Vec<SubStatus> = rows.iter().map(|r| r.status).collect();
-        use SubStatus::{Done, Failed, Running, Waiting};
-        assert_eq!(status, [Waiting, Running, Running, Running, Failed, Done]);
+        use SubStatus::{Running, Waiting};
+        assert_eq!(status, [Waiting, Running, Running, Running]);
         assert_eq!((rows[1].title.as_str(), rows[1].activity.as_str()), ("documentatore", "GitHub Copilot"));
         assert_eq!((rows[2].title.as_str(), rows[2].activity.as_str()), ("cerca t1", "subagente"), "nessun passo ancora");
         assert_eq!(rows[3].activity, "Letto a.rs", "che cosa sta facendo");
+    }
+
+    #[test]
+    fn con_tutti_gli_agenti_finiti_non_ci_sono_righe() {
+        let c = chat_con_agenti(&[("d1", DelegateStatus::Finished), ("d2", DelegateStatus::Rejected)], &[]);
+        assert!(SubRow::from_conversation(&c).is_empty());
+        let mut c = chat_con_agenti(&[], &["t1"]);
+        c.apply(ChatEvent::StepDone { id: "t1".into(), status: StepStatus::Done, summary: None, output: None, exit_code: None }, 9);
+        assert!(SubRow::from_conversation(&c).is_empty());
     }
 
     #[test]
@@ -1901,8 +1911,7 @@ mod tests {
         assert!(open(None, &c), "il subagente lavora");
         assert!(!open(Some(false), &c), "▸ dell'utente");
         c.apply(ChatEvent::StepDone { id: "t1".into(), status: StepStatus::Done, summary: None, output: None, exit_code: None }, 9);
-        assert!(!open(None, &c), "anche la delega finita si richiude");
-        assert!(open(Some(true), &c), "▾ dell'utente");
+        assert!(!open(None, &c), "finito l'ultimo attivo non resta nessuna riga da tenere aperta");
         assert!(open(None, &chat_con_agenti(&[("d1", DelegateStatus::WaitingPermission)], &[])));
     }
 

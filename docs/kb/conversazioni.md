@@ -492,11 +492,13 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
 - Alla fine il delegante riceve l'esito (finito, interrotto, errore o rifiutato), i file toccati e
   il resoconto del delegato. Il resoconto è presentato come un dato, non come un'istruzione da
   eseguire.
-- Interrompere la conversazione delegante ferma anche tutti i suoi delegati, e così chiuderla,
-  passare al terminale o togliere la fiducia alla cartella: ogni scheda in corso diventa
-  **Interrotta**. Per fermarne uno solo c'è **Ferma** sulla sua scheda, o lo si chiede all'agente;
-  gli altri continuano. Anche uscire da Spritzer ferma le deleghe in corso (non si riprendono alla
-  riapertura).
+- Mandare un messaggio non ferma le deleghe, nemmeno con «Invia ora» o `Ctrl+Invio`: si interrompe
+  solo il turno dell'agente delegante, che riparte con il messaggio, e i delegati continuano; i
+  loro resoconti arrivano come sempre al delegante. Fermano tutte le deleghe in corso i gesti
+  espliciti: `Esc` o Stop, chiudere la conversazione, passare al terminale o togliere la fiducia
+  alla cartella; ogni scheda in corso diventa **Interrotta**. Per fermarne uno solo c'è **Ferma**
+  sulla sua scheda, o lo si chiede all'agente; gli altri continuano. Anche uscire da Spritzer ferma
+  le deleghe in corso (non si riprendono alla riapertura).
 - Le deleghe finite restano a disposizione finché la chat è aperta: una nuova non le scarta.
   L'agente delegante le rivede tutte con `delegate_list` (identificativo, agente, motore, inizio
   del compito, stato, durata, esito, se il resoconto è già stato letto e se si possono continuare),
@@ -519,9 +521,10 @@ nella descrizione dello strumento). Tutti i motori possono delegare a tutti.
     resoconti che ha già raccolto non si rimandano, e se li ha letti tutti non succede niente. Ogni
     resoconto si manda una volta sola.
   - Un messaggio dell'utente in coda parte prima. Ciò che c'è scritto nel campo resta com'è.
-  - Non riprende se l'utente ha interrotto l'agente o chiuso la chat: i resoconti avuti fin lì non si
-    mandano neanche dopo, ma l'agente può ancora chiederli. Dopo un turno finito con un errore
-    aspetta che l'utente scriva, e li riceve alla fine del turno successivo.
+  - Non riprende se l'utente ha fermato l'agente (Esc o Stop) o chiuso la chat: i resoconti avuti
+    fin lì non si mandano neanche dopo, ma l'agente può ancora chiederli. «Invia ora» invece non
+    ferma le deleghe e non silenzia i resoconti: arrivano alla fine del turno nuovo. Dopo un turno
+    finito con un errore aspetta che l'utente scriva, e li riceve alla fine del turno successivo.
   - Una delega fermata con **Ferma** entra nel messaggio insieme alle altre, ma da sola non fa
     riprendere l'agente. Lo stesso vale per una delega già conclusa che l'utente fa ripartire
     scrivendo nel suo pane.
@@ -572,9 +575,9 @@ pane, poi scorre. Le scorciatoie dell'app,
 | Tasti | Azione |
 |---|---|
 | `Invio` | manda; se l'agente lavora mette in coda |
-| `Ctrl+Invio` | interrompe l'agente e manda subito; con il campo vuoto manda il primo in coda |
+| `Ctrl+Invio` | interrompe il turno dell'agente e manda subito; con il campo vuoto manda il primo in coda. Le deleghe in corso continuano; con un subagente del motore al lavoro non interrompe e lascia il messaggio in coda (lo dice la riga di stato) |
 | `Shift+Invio` | va a capo |
-| `Esc` | annulla la modifica di un messaggio in coda, altrimenti risponde no alla scheda aperta (a campo vuoto), altrimenti interrompe l'agente |
+| `Esc` | annulla la modifica di un messaggio in coda, altrimenti risponde no alla scheda aperta (a campo vuoto), altrimenti interrompe l'agente e ferma le sue deleghe |
 | `↑` con il campo vuoto | richiama i messaggi già mandati; `↑` e `↓` li scorrono |
 | `Ctrl+Z`, `Ctrl+Y` o `Ctrl+Shift+Z` | annulla e ripete; dopo l'invio `Ctrl+Z` riporta il testo |
 | `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | seleziona tutto, copia, taglia, incolla |
@@ -583,7 +586,8 @@ pane, poi scorre. Le scorciatoie dell'app,
 - Con il mouse: trascinamento per selezionare, doppio click per la parola, triplo per la riga,
   `Shift`+click per allungare la selezione. Il tasto destro copia la selezione o, se non c'è, incolla.
 - Il pulsante tondo a destra manda il messaggio. Con l'agente al lavoro e il campo vuoto diventa un
-  quadrato che lo interrompe; mentre si modifica un messaggio in coda è una spunta che lo salva.
+  quadrato che interrompe l'agente e ferma le deleghe in corso; mentre si modifica un messaggio in
+  coda è una spunta che lo salva.
 - Il testo incollato va nel campo e non parte da solo.
 
 ### Comandi e skill con `/`
@@ -842,14 +846,18 @@ e a destra i tasti utili in quel momento («Esc interrompe»). In un pane strett
 - Un messaggio mandato mentre l'agente lavora compare fra la riga di stato e il campo e parte
   quando l'agente ha finito, uno per turno. Se ne vedono al massimo quattro: gli altri con la
   rotella.
-- «Invia ora» (una freccia in un pane stretto) interrompe l'agente e lo manda subito; gli altri
-  restano fermi.
+- «Invia ora» (una freccia in un pane stretto) interrompe il turno dell'agente e manda subito il
+  messaggio; gli altri restano fermi. Le deleghe in corso continuano e i loro resoconti arrivano
+  come sempre. Se sono al lavoro subagenti del motore, non interrompe (li ucciderebbe): il
+  messaggio resta in coda e parte a fine turno, e la riga di stato dice «Il messaggio parte a
+  fine turno, per non fermare i subagenti: Esc li ferma».
 - La matita, o un click sul testo, lo porta nel campo: `Invio` salva, `Esc` lascia com'era, e il
   testo che c'era prima torna nel campo. Finché lo si modifica la coda aspetta. Salvarlo vuoto lo
   toglie.
 - La × lo toglie dalla coda.
-- Dopo un'interruzione i messaggi in coda restano fermi, in grigio, e non partono da soli: si
-  modificano, si tolgono, si mandano con «Invia ora» o con `Invio` a campo vuoto (il primo).
+- Dopo un'interruzione (`Esc` o Stop) i messaggi in coda restano fermi, in grigio, e non partono da
+  soli: si modificano, si tolgono, si mandano con «Invia ora» o con `Invio` a campo vuoto (il
+  primo). `Esc` e Stop fermano anche le deleghe in corso; «Invia ora» no.
 
 ## Apri nel terminale e ritorno
 

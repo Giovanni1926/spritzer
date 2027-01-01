@@ -598,6 +598,10 @@ static EN: &[(&str, &str)] = &[
     ("Vuoto: il messaggio si toglie dalla coda", "Empty: the message is removed from the queue"),
     ("Invio salva · Esc annulla", "Enter saves · Esc cancels"),
     ("Invio manda il primo in coda", "Enter sends the first queued one"),
+    (
+        "Il messaggio parte a fine turno, per non fermare i subagenti: Esc li ferma",
+        "The message will be sent at the end of the turn, so the subagents keep working: Esc stops them",
+    ),
     ("Invia (Invio)", "Send (Enter)"),
     ("Chiede sempre", "Always ask"),
     ("Accetta le modifiche", "Accept edits"),

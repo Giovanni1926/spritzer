@@ -10,7 +10,7 @@ use crate::boundary::ui::subagent_panel::{self, Click};
 use crate::control::workspace::{self, AgentShape, SubRow};
 use crate::entity::chat::agents::AgentId;
 use crate::entity::layout::PaneId;
-use crate::entity::subagent::Subagent;
+use crate::entity::subagent::{SubStatus, Subagent};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -81,14 +81,20 @@ impl App {
         self.subs.lists.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// Righe sotto l'agente `id`: per una conversazione tutte le deleghe e i subagenti che ha
-    /// richiamato (#291), per un terminale i subagent di Claude Code. I pane dei delegati e dei
-    /// subagenti non ne hanno.
+    /// Subagent ancora attivi (al lavoro o in attesa di un permesso), nell'ordine dell'elenco:
+    /// sono gli unici con una riga in colonna Agenti, e il loro indice è quello del click.
+    fn active_subagents(&self, id: PaneId) -> Vec<&Subagent> {
+        active_subagents(self.sub_list(id))
+    }
+
+    /// Righe sotto l'agente `id`: per una conversazione le deleghe e i subagenti attivi che ha
+    /// richiamato (#291), per un terminale i subagent attivi di Claude Code. I pane dei delegati e
+    /// dei subagenti non ne hanno.
     fn agent_sub_rows(&self, id: PaneId) -> Vec<SubRow> {
         match self.panes.get(&id).and_then(|p| p.chat()) {
             Some(chat) if chat.link == ChatLink::Normal => SubRow::from_conversation(&chat.conversation),
             Some(_) => Vec::new(),
-            None => self.sub_list(id).iter().map(SubRow::from_subagent).collect(),
+            None => self.active_subagents(id).into_iter().map(SubRow::from_subagent).collect(),
         }
     }
 
@@ -134,8 +140,8 @@ impl App {
                 }
             }
             None => {
-                if let Some(s) = self.sub_list(id).get(j) {
-                    let tu = s.tool_use_id.clone();
+                let tu = self.active_subagents(id).get(j).map(|s| s.tool_use_id.clone());
+                if let Some(tu) = tu {
                     self.subs.panel.open(key(id), tu);
                 }
             }
@@ -179,5 +185,56 @@ impl App {
         }
         self.explorer.open_file(&path);
         self.relayout();
+    }
+}
+
+/// I subagent con una riga in colonna Agenti: solo chi lavora o aspetta un permesso. La lista
+/// completa resta in `SubState::lists` per il pannello di dettaglio già aperto.
+fn active_subagents(list: &[Subagent]) -> Vec<&Subagent> {
+    list.iter().filter(|s| matches!(s.status, SubStatus::Running | SubStatus::Waiting)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sub(id: &str, status: SubStatus) -> Subagent {
+        Subagent {
+            tool_use_id: id.into(),
+            agent_id: None,
+            kind: "Explore".into(),
+            description: id.into(),
+            prompt_head: String::new(),
+            status,
+            last_tool: String::new(),
+            tools: 0,
+            started: None,
+            ended: None,
+            file_id: None,
+            transcript: None,
+        }
+    }
+
+    #[test]
+    fn righe_e_click_vedono_la_stessa_lista_attiva() {
+        let list = vec![
+            sub("primo", SubStatus::Done),
+            sub("attesa", SubStatus::Waiting),
+            sub("lavoro", SubStatus::Running),
+            sub("fallito", SubStatus::Failed),
+            sub("fermo", SubStatus::Stopped),
+        ];
+        let ids: Vec<&str> = active_subagents(&list).iter().map(|s| s.tool_use_id.as_str()).collect();
+        assert_eq!(ids, ["attesa", "lavoro"]);
+        let rows: Vec<SubRow> = active_subagents(&list).into_iter().map(SubRow::from_subagent).collect();
+        assert_eq!(rows.len(), 2);
+        // L'indice j delle righe cade sullo stesso subagent che apre il pannello al click.
+        for (j, expected) in ["attesa", "lavoro"].into_iter().enumerate() {
+            assert_eq!(rows[j].title, expected);
+            let clicked = active_subagents(&list).get(j).map(|s| s.tool_use_id.clone());
+            assert_eq!(clicked.as_deref(), Some(expected));
+        }
+        assert!(active_subagents(&list).get(2).is_none());
+        assert!(active_subagents(&[sub("finito", SubStatus::Done)]).is_empty());
     }
 }

@@ -19,8 +19,8 @@ use crate::entity::chat::delegation::{self, AgentBrief, ENV_ADDR, ENV_TOKEN, MCP
 use crate::entity::chat::options::Catalog;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -42,6 +42,42 @@ pub fn run_stdio() {
     std::mem::forget(out.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
+struct InFlightEntry {
+    stream: TcpStream,
+    cancelled: Arc<AtomicBool>,
+}
+
+type InFlight = Arc<Mutex<HashMap<String, InFlightEntry>>>;
+
+/// Chiave stabile per l'id di una richiesta JSON-RPC (numero o stringa).
+fn request_key(id: &Value) -> String {
+    match id {
+        Value::String(s) => format!("s:{s}"),
+        Value::Number(n) => format!("n:{n}"),
+        other => format!("j:{other}"),
+    }
+}
+
+/// `notifications/cancelled`: annulla la chiamata indicata e chiude il suo collegamento, così il
+/// ponte di Spritzer se ne accorge e non considera consegnato il resoconto.
+fn cancel_requests(msg: &Value, inflight: &InFlight) {
+    let one = |m: &Value| {
+        if m.get("method").and_then(Value::as_str) != Some("notifications/cancelled") {
+            return;
+        }
+        let Some(id) = m.pointer("/params/requestId") else { return };
+        let entry = inflight.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_key(id));
+        if let Some(entry) = entry {
+            entry.cancelled.store(true, Ordering::Relaxed);
+            let _ = entry.stream.shutdown(Shutdown::Both);
+        }
+    };
+    match msg {
+        Value::Array(batch) => batch.iter().for_each(one),
+        single => one(single),
+    }
+}
+
 /// Ciclo JSON-RPC 2.0 su `input` / `out`, separato dalle variabili d'ambiente per i test.
 ///
 /// Ritorna alla chiusura di `input` senza aspettare le chiamate in corso: restituisce i thread
@@ -53,6 +89,7 @@ pub fn serve_stdio<W: Write + Send + 'static>(
     token: Option<&str>,
 ) -> Vec<JoinHandle<()>> {
     let mut calls: Vec<JoinHandle<()>> = Vec::new();
+    let inflight: InFlight = Arc::new(Mutex::new(HashMap::new()));
     for line in input.lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -72,6 +109,7 @@ pub fn serve_stdio<W: Write + Send + 'static>(
                 continue;
             }
         };
+        cancel_requests(&msg, &inflight);
         let slow = match &msg {
             Value::Array(batch) => batch.iter().any(is_tool_call),
             single => is_tool_call(single),
@@ -80,13 +118,14 @@ pub fn serve_stdio<W: Write + Send + 'static>(
             let out = out.clone();
             let addr = addr.map(str::to_string);
             let token = token.map(str::to_string);
+            let inflight = inflight.clone();
             calls.retain(|c| !c.is_finished());
             calls.push(std::thread::spawn(move || {
-                if let Some(r) = handle_message(&msg, addr.as_deref(), token.as_deref(), &out) {
+                if let Some(r) = handle_message(&msg, addr.as_deref(), token.as_deref(), &out, &inflight) {
                     send_line(&out, &r);
                 }
             }));
-        } else if let Some(r) = handle_message(&msg, addr, token, &out)
+        } else if let Some(r) = handle_message(&msg, addr, token, &out, &inflight)
             && !send_line(&out, &r)
         {
             break;
@@ -109,9 +148,15 @@ fn is_tool_call(msg: &Value) -> bool {
 
 /// Risposta a un messaggio o a un batch. Le `tools/call` di un batch girano insieme e la risposta
 /// resta un solo array, nell'ordine delle richieste.
-fn handle_message(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mutex<impl Write + Send>) -> Option<Value> {
+fn handle_message(
+    msg: &Value,
+    addr: Option<&str>,
+    token: Option<&str>,
+    out: &Mutex<impl Write + Send>,
+    inflight: &InFlight,
+) -> Option<Value> {
     let Value::Array(batch) = msg else {
-        return handle_rpc(msg, addr, token, out);
+        return handle_rpc(msg, addr, token, out, inflight);
     };
     let replies: Vec<Value> = std::thread::scope(|scope| {
         // Prima si avviano tutte, poi si raccolgono.
@@ -119,9 +164,9 @@ fn handle_message(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mu
             .iter()
             .map(|m| {
                 if is_tool_call(m) {
-                    Ok(scope.spawn(move || handle_rpc(m, addr, token, out)))
+                    Ok(scope.spawn(move || handle_rpc(m, addr, token, out, inflight)))
                 } else {
-                    Err(handle_rpc(m, addr, token, out))
+                    Err(handle_rpc(m, addr, token, out, inflight))
                 }
             })
             .collect();
@@ -130,7 +175,7 @@ fn handle_message(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mu
     (!replies.is_empty()).then_some(Value::Array(replies))
 }
 
-fn handle_rpc(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mutex<impl Write>) -> Option<Value> {
+fn handle_rpc(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mutex<impl Write>, inflight: &InFlight) -> Option<Value> {
     let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
     let id = msg.get("id").cloned()?;
     if method.starts_with("notifications/") {
@@ -159,7 +204,7 @@ fn handle_rpc(msg: &Value, addr: Option<&str>, token: Option<&str>, out: &Mutex<
                 .pointer("/params/_meta/progressToken")
                 .filter(|v| v.is_string() || v.is_number())
                 .cloned();
-            call_remote(addr, token, name, &args, progress_token.as_ref(), out)
+            call_remote(addr, token, name, &args, progress_token.as_ref(), out, inflight, &request_key(&id))
         }
         _ => {
             return Some(json!({
@@ -208,6 +253,35 @@ fn describe_remote(addr: Option<&str>, token: Option<&str>) -> Option<Remote> {
     })
 }
 
+struct InFlightCall<'a> {
+    map: &'a InFlight,
+    key: Option<String>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl<'a> InFlightCall<'a> {
+    fn register(map: &'a InFlight, key: &str, stream: &TcpStream) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let saved = stream.try_clone().ok().map(|clone| {
+            map.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                key.to_string(),
+                InFlightEntry { stream: clone, cancelled: cancelled.clone() },
+            );
+            key.to_string()
+        });
+        Self { map, key: saved, cancelled }
+    }
+}
+
+impl Drop for InFlightCall<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = &self.key {
+            self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn call_remote(
     addr: Option<&str>,
     token: Option<&str>,
@@ -215,6 +289,8 @@ fn call_remote(
     args: &Value,
     progress_token: Option<&Value>,
     mcp_out: &Mutex<impl Write>,
+    inflight: &InFlight,
+    request: &str,
 ) -> Value {
     let Some(token) = token.filter(|t| !t.trim().is_empty()) else {
         return tool_reply("Token della conversazione mancante: lo strumento di delega è riservato alle chat di Spritzer.", true);
@@ -223,43 +299,62 @@ fn call_remote(
         Ok(s) => s,
         Err(e) => return tool_reply(e, true),
     };
-    // Più lungo del limite di attesa più ampio (180 s di Codex), così la risposta «ancora al lavoro»
-    // arriva sempre prima della scadenza del socket.
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(360)));
+    let _inflight = InFlightCall::register(inflight, request, &stream);
+    let cancelled = _inflight.cancelled.clone();
     let req = json!({ "token": token, "action": "call", "name": name, "arguments": args });
     if writeln!(stream, "{req}").and_then(|()| stream.flush()).is_err() {
         return tool_reply("Connessione con la conversazione di Spritzer interrotta.", true);
     }
-    let reader = BufReader::new(stream);
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
-            continue;
+    // Il timeout breve serve solo a riprendere il controllo e accorgersi di un annullamento; le
+    // attese lunghe (180 s di Codex in poi) le gestisce il ponte con «ancora al lavoro».
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let mut pending: Vec<u8> = Vec::new();
+    let mut line = String::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return tool_reply("La delega è stata annullata.", true);
         }
-        let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
-        match frame["kind"].as_str() {
-            Some("progress") => {
-                if let Some(pt) = progress_token {
-                    let step = frame["step"].as_u64().unwrap_or(1);
-                    let message = frame["message"].as_str().unwrap_or_default();
-                    let note = json!({
-                        "jsonrpc": "2.0",
-                        "method": "notifications/progress",
-                        "params": {
-                            "progressToken": pt,
-                            "progress": step,
-                            "message": message,
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                pending.extend_from_slice(&buf[..n]);
+                while let Some(pos) = pending.iter().position(|b| *b == b'\n') {
+                    line.clear();
+                    line.push_str(&String::from_utf8_lossy(&pending[..pos]));
+                    pending.drain(..=pos);
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
+                    match frame["kind"].as_str() {
+                        Some("progress") => {
+                            if let Some(pt) = progress_token {
+                                let step = frame["step"].as_u64().unwrap_or(1);
+                                let message = frame["message"].as_str().unwrap_or_default();
+                                let note = json!({
+                                    "jsonrpc": "2.0",
+                                    "method": "notifications/progress",
+                                    "params": {
+                                        "progressToken": pt,
+                                        "progress": step,
+                                        "message": message,
+                                    }
+                                });
+                                send_line(mcp_out, &note);
+                            }
                         }
-                    });
-                    send_line(mcp_out, &note);
+                        Some("done") => {
+                            let text = frame["text"].as_str().unwrap_or_default();
+                            let is_error = frame["isError"] == true;
+                            return tool_reply(text, is_error);
+                        }
+                        _ => {}
+                    }
                 }
             }
-            Some("done") => {
-                let text = frame["text"].as_str().unwrap_or_default();
-                let is_error = frame["isError"] == true;
-                return tool_reply(text, is_error);
-            }
-            _ => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {}
+            Err(_) => break,
         }
     }
     tool_reply("La conversazione di Spritzer è stata chiusa mentre la delega era in corso.", true)
@@ -292,13 +387,38 @@ pub enum BridgeEvent {
     Done { text: String, is_error: bool },
 }
 
+/// Risposta a una chiamata MCP in attesa. Diventa chiusa quando il ponte si accorge che il
+/// processo dell'agente si è scollegato: un resoconto mandato dopo non risulta consegnato.
+#[derive(Clone)]
+pub struct CallReply {
+    tx: Sender<BridgeEvent>,
+    closed: Arc<AtomicBool>,
+}
+
+impl CallReply {
+    pub fn new(tx: Sender<BridgeEvent>) -> Self {
+        Self { tx, closed: Arc::new(AtomicBool::new(false)) }
+    }
+
+    pub fn send(&self, event: BridgeEvent) -> Result<(), BridgeEvent> {
+        if self.is_closed() {
+            return Err(event);
+        }
+        self.tx.send(event).map_err(|e| e.0)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+}
+
 /// Richiesta consegnata dal ponte TCP al thread principale (`Wake::Delegate`).
 pub enum BridgeCommand {
     Call {
         token: String,
         name: String,
         args: Value,
-        reply: Sender<BridgeEvent>,
+        reply: CallReply,
     },
     /// Il limite di attesa della singola chiamata MCP è scaduto: chiede il testo «ancora al lavoro»
     /// (o il risultato finale se il turno si è appena concluso) e sgancia l'attesa.
@@ -457,9 +577,11 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
             // va letto prima che gli argomenti passino all'app.
             let asked_id = args["id"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string);
             let (ev_tx, ev_rx) = channel();
+            let closed = Arc::new(AtomicBool::new(false));
+            let reply = CallReply { tx: ev_tx, closed: closed.clone() };
             if shared
                 .tx
-                .send(BridgeCommand::Call { token: token.to_string(), name: name.clone(), args, reply: ev_tx })
+                .send(BridgeCommand::Call { token: token.to_string(), name: name.clone(), args, reply: reply.clone() })
                 .is_err()
             {
                 let _ = writeln!(
@@ -470,6 +592,7 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
                 return;
             }
             shared.waker.wake(Wake::Delegate);
+            let _watch = Watcher::spawn(&stream, closed.clone());
 
             let limit = slot.wait_limit.unwrap_or_else(|| delegation::wait_limit(slot.caller));
             let deadline = Instant::now() + limit;
@@ -477,22 +600,40 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
             let mut step = 0u64;
 
             loop {
+                if reply.is_closed() {
+                    return;
+                }
                 let remaining = deadline.saturating_duration_since(Instant::now());
-                match ev_rx.recv_timeout(remaining) {
-                    Ok(BridgeEvent::Started { id }) => run_id = Some(id),
-                    Ok(BridgeEvent::Progress(message)) => {
-                        step += 1;
-                        let frame = json!({ "kind": "progress", "step": step, "message": message });
-                        if writeln!(stream, "{frame}").and_then(|()| stream.flush()).is_err() {
+                // Un pezzo alla volta per accorgersi presto della disconnessione del processo.
+                let wait = remaining.min(Duration::from_millis(100));
+                match ev_rx.recv_timeout(wait) {
+                    Ok(event) => {
+                        if reply.is_closed() {
                             return;
                         }
-                    }
-                    Ok(BridgeEvent::Done { text, is_error }) => {
-                        let _ = writeln!(stream, "{}", json!({ "kind": "done", "text": text, "isError": is_error }));
-                        let _ = stream.flush();
-                        return;
+                        match event {
+                            BridgeEvent::Started { id } => run_id = Some(id),
+                            BridgeEvent::Progress(message) => {
+                                step += 1;
+                                let frame = json!({ "kind": "progress", "step": step, "message": message });
+                                if writeln!(stream, "{frame}").and_then(|()| stream.flush()).is_err() {
+                                    return;
+                                }
+                            }
+                            BridgeEvent::Done { text, is_error } => {
+                                let _ = writeln!(stream, "{}", json!({ "kind": "done", "text": text, "isError": is_error }));
+                                let _ = stream.flush();
+                                return;
+                            }
+                        }
                     }
                     Err(RecvTimeoutError::Timeout) => {
+                        if reply.is_closed() {
+                            return;
+                        }
+                        if Instant::now() < deadline {
+                            continue;
+                        }
                         let (snap_tx, snap_rx) = channel();
                         let _ = shared.tx.send(BridgeCommand::StillWorking {
                             token: token.to_string(),
@@ -508,6 +649,9 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
                         return;
                     }
                     Err(RecvTimeoutError::Disconnected) => {
+                        if reply.is_closed() {
+                            return;
+                        }
                         let _ = writeln!(
                             stream,
                             "{}",
@@ -522,6 +666,52 @@ fn serve_connection(mut stream: TcpStream, shared: &Shared) {
         _ => {
             let _ = writeln!(stream, "{}", json!({ "kind": "done", "text": "Azione sconosciuta.", "isError": true }));
         }
+    }
+}
+
+/// Sorveglia il lato client del ponte durante una chiamata: se il processo dell'agente chiude il
+/// collegamento, la risposta diventa chiusa e un resoconto mandato dopo non risulta consegnato.
+struct Watcher {
+    stop: Arc<AtomicBool>,
+}
+
+impl Watcher {
+    fn spawn(stream: &TcpStream, closed: Arc<AtomicBool>) -> Option<Self> {
+        let mut watch = stream.try_clone().ok()?;
+        let _ = watch.set_read_timeout(Some(Duration::from_millis(80)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::Builder::new()
+            .name("spritzer-mcp-watch".into())
+            .spawn(move || {
+                let mut buf = [0u8; 16];
+                while !flag.load(Ordering::Relaxed) {
+                    match watch.read(&mut buf) {
+                        Ok(0) => {
+                            closed.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        Ok(_) => {}
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(_) => {
+                            closed.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { stop })
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -1058,5 +1248,68 @@ mod tests {
         assert_eq!(asked, None);
         assert!(text.contains("ancora al lavoro") && text.contains("id ricevuto"), "{text}");
         assert!(!text.contains("d1"), "{text}");
+    }
+
+    #[test]
+    fn se_il_ponte_si_scollega_il_waiter_diventa_chiuso() {
+        let server = DelegateServer::start(Waker::default()).unwrap();
+        server.upsert_slot(
+            "t",
+            SlotInfo {
+                caller: Engine::Claude,
+                cwd: PathBuf::new(),
+                off: BTreeSet::new(),
+                trust_file: None,
+                book_file: None,
+                catalog: Catalog::default(),
+                wait_limit: Some(Duration::from_secs(30)),
+            },
+        );
+        let addr = server.addr().to_string();
+        let mut stream = TcpStream::connect(&addr).unwrap();
+        writeln!(stream, "{}", json!({ "token": "t", "action": "call", "name": "delegate", "arguments": { "task": "x" } })).unwrap();
+        stream.flush().unwrap();
+        let start = Instant::now();
+        let reply = loop {
+            let mut found = None;
+            for cmd in server.drain() {
+                if let BridgeCommand::Call { reply, .. } = cmd {
+                    found = Some(reply);
+                }
+            }
+            if let Some(reply) = found {
+                break reply;
+            }
+            assert!(start.elapsed() < PATIENCE, "nessuna chiamata al ponte");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        drop(stream);
+        let start = Instant::now();
+        while !reply.is_closed() {
+            assert!(start.elapsed() < PATIENCE, "il ponte non si è accorto della disconnessione");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(reply.send(BridgeEvent::Done { text: "fatto".into(), is_error: false }).is_err());
+    }
+
+    #[test]
+    fn la_notifica_di_annullamento_chiude_il_collegamento_della_chiamata() {
+        let session = Session::start();
+        session.send(&call(1, "lunga", json!(1)));
+        let (_request, mut stream) = session.request();
+        session.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 1 }
+        }));
+        let reply = session.reply();
+        assert_eq!(reply["id"], 1);
+        assert_eq!(reply["result"]["isError"], true);
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut buf = [0u8; 1];
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => {}
+            Ok(n) => panic!("il collegamento al ponte doveva chiudersi, letti {n} byte"),
+        }
     }
 }
